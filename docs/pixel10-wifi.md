@@ -31,9 +31,9 @@ IOMMU carries over, what it showed about the chip does not.
 | File | What |
 |---|---|
 | [`drivers/wifi/lga/hakios.lga_wifi.c`](../drivers/wifi/lga/hakios.lga_wifi.c), `hakios.lga_wifi_plan.h` | this phone's half: the five steps of `lga_wifi=`, the IOMMU looked at, the chip given to the driver and switched off again |
-| [`drivers/wifi/lga/hakios.lga_wifi_phone.c`](../drivers/wifi/lga/hakios.lga_wifi_phone.c) | what the phone has for its radio: its address, its slot, its files |
+| [`drivers/wifi/lga/hakios.lga_wifi_phone.c`](../drivers/wifi/lga/hakios.lga_wifi_phone.c) | what the phone has for its radio: its address and its files |
 | [`drivers/storage/super/hakios.vendor_file.c`](../drivers/storage/super/hakios.vendor_file.c), `hakios.lpro.h` | a file of `/vendor`, where Android keeps that as a logical partition; read only |
-| `drivers/soc/fdt/hakios.fdt_ro.h` | one property of the boot loader's device tree |
+| `drivers/soc/lga/board/hakios.lga_abl.c`, over `drivers/soc/fdt/hakios.fdt_ro.h` | what the boot loader's device tree says: the address, the slot; Bluetooth's too |
 | `drivers/soc/lga/pcie/` | the port: a chip's driver asks for it by number and gives it back; the PHY's corrections |
 | [`drivers/wifi/lx/hakios.radio_port.h`](../drivers/wifi/lx/hakios.radio_port.h) | the line between a phone's half and the shared half (`hakios.lx.c`, `hakios.brcmfmac.c`). The S9 sets none, and goes the way it went |
 | `drivers/wifi/brcmfmac/hakios.bcm4383.h` | the chip's PCI name, its files, their sizes |
@@ -69,7 +69,7 @@ neither the chip nor its port: there it shows only that nothing else broke.
 | `lga_wifi=4` | ... the interface, and one scan: how many networks, how strong; no names. iOS does not see it. Then off |
 | `lga_wifi=5` | ... `en0` and iOS's Wi-Fi; stays on |
 | `lga_wifi_phy=0` | the port's PHY on its ROM's firmware, without the phone's corrections |
-| `lga_wifi_slot=a` or `b` | which half of the phone's partitions the files are from, whatever the boot loader says |
+| `lga_wifi_slot=a` or `b` | which half of the phone's partitions the files are from, whatever the boot loader says; Bluetooth's patch too |
 | `lga_wifi_coherent=0` | the memory shared with the chip mapped uncached |
 | `wifi_ssid=`, `wifi_psk=` | with step 5: a network to join at once. **An image made with these carries the password.** Keep it to yourself, or join from Settings |
 
@@ -122,7 +122,7 @@ still lacks.
 - **Low-power states** of the link and the chip; waking the phone (the chip's wake pad, 0x20, is known and unused).
 - **WPA3**, 6 GHz and Wi-Fi 6 rates above what the S9's station asks for: joining is open networks and WPA2, as there.
 - **Limits by model** (above), and a country set by anything but the chip's own default.
-- **Bluetooth**, which is the same chip on a serial port.
+- **Bluetooth**, the same chip's other half, has [a page of its own](pixel10-bluetooth.md): it starts after this.
 
 ## Sources
 

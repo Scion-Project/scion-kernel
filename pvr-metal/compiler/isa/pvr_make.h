@@ -69,8 +69,41 @@ struct pvr_instruction pvr_make_math(enum pvr_math_fn fn, struct pvr_register to
 /* `words` registers; the address is in two registers, `offset` one more or PVR_NOWHERE */
 struct pvr_instruction pvr_make_load(uint32_t words, struct pvr_register to, struct pvr_register address, struct pvr_register offset);
 struct pvr_instruction pvr_make_store(uint32_t words, struct pvr_register from, struct pvr_register address, struct pvr_register offset);
+/* one of those whose words are `apart` bytes from each other, the first `skip` of them left out */
+#define PVR_APART_MOST  1023u
+#define PVR_SKIP_MOST   3u
+struct pvr_instruction pvr_make_apart(struct pvr_instruction access, uint32_t apart, uint32_t skip);
 struct pvr_instruction pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from,
     struct pvr_register address, struct pvr_register offset);
+
+/*
+ * An image looked at: `source` is a row of registers with the coordinates, the layer, what is compared, the instance's own
+ * level, the gradients (x by x, x by y, y by x ...) and the offsets, of those there are; the fields that say which and
+ * PVR_PARTS are the caller's. Four numbers that were gathered come as (0, 0), (1, 0), (0, 1), (1, 1).
+ */
+struct pvr_instruction pvr_make_texture(enum pvr_texture_op op, struct pvr_register to, struct pvr_register source,
+    struct pvr_register image, struct pvr_register sampler);
+/* offsets in texels, -32 to 31, in one word */
+#define PVR_OFFSET(axis, texels)        (((uint32_t)(texels) & 0x3fu) << (PVR_OFFSET_BITS * (axis)))
+/* two registers for pvr_make_store_texel() and atomics. The condition is set where there is no such texel. `axes`: a bit
+ * each for x, y, and the depth or layer; `at` is a row of those there are */
+struct pvr_instruction pvr_make_texel(uint32_t axes, struct pvr_register to, struct pvr_register at, struct pvr_register image);
+/* four numbers as a texel has them, in up to four registers. `how`: a shared register with an image's pack word (state/pvr_pixel.h) */
+struct pvr_instruction pvr_make_pack(struct pvr_register to, struct pvr_register from, struct pvr_register how);
+struct pvr_instruction pvr_make_store_texel(struct pvr_register packed, struct pvr_register texel);
+
+/* what was stored before the group met is there for the loads behind it */
+struct pvr_instruction pvr_make_fence(void);
+
+/* the instances' levels by `n`: see enum pvr_mask_op */
+struct pvr_instruction pvr_make_levels(enum pvr_mask_op op, uint32_t n);
+/* ... only where the condition is set, or clear */
+struct pvr_instruction pvr_make_levels_if(enum pvr_mask_op op, uint32_t n, bool set);
+/* out of `level` - 1 ifs and loops, a loop counting twice */
+struct pvr_instruction pvr_make_leave(uint32_t level);
+#define PVR_LEVEL_MOST  15u
+/* ... every one is 0: before the first of these */
+struct pvr_instruction pvr_make_levels_none(void);
 
 struct pvr_instruction pvr_make_flow(enum pvr_flow_op op);
 /* `words`: from the first of this one, back when below 0 */

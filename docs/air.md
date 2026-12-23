@@ -1621,8 +1621,8 @@ Still unimplemented, and now known by name rather than by surprise: the inverse 
 trigonometry (`acos`, `asin`, `atan`, `acosh`, `asinh`, `atanh`, `cosh`, `sinh`, `tanh`),
 `sincos` (two results from one call), `hadd`, `rhadd`, `mad_hi`, `mad_sat`, `any_msb`/`all_msb`,
 the `gamma_*` conversions, the `pack` family, and `assert`. Of `unpack` only `unorm4x8` is
-implemented, because only that one occurs; of the seventeen `air.simd_*` reductions and shuffles
-in Apple's list only `simd_sum` is, for the same reason.
+implemented, because only that one occurs. The `air.simd_*` and `air.quad_*` functions are in
+`tools/mesa/air/air_groups.c`: all of Metal's but the prefix sums and the ballot of a quad.
 
 ### 3.3 The sampler state word, decoded, applied and checked
 

@@ -77,8 +77,69 @@ pads(void)
 	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "its input let in, the drive strength kept");
 	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "already let in: nothing written");
 	CHECK(!lga_pad_input(&b, 4) && pad_writes == 1, "nor on a pad there is not");
+	/* a shared wire: driven low or let go, never driven high, whatever was driven before */
+	padreg[3][2] = 0xe;             /* driven high, pulled up */
+	pad_writes = 0;
+	CHECK(lga_pad_open_drain(&b, 3, false) && padreg[3][2] == 0xa && pad_writes == 1, "a shared wire driven low in one write, the pull kept");
+	padreg[3][2] = 0xe;
+	CHECK(lga_pad_open_drain(&b, 3, true) && padreg[3][2] == 0x2 && pad_writes == 2, "and let go: no level left to drive");
+	CHECK(lga_pad_pull(&b, 3, LGA_PAD_PULL_NONE) && padreg[3][2] == 0x0 && lga_pad_pull(&b, 3, LGA_PAD_PULL_UP) && padreg[3][2] == 0x2, "its pull");
+	padreg[3][2] = 0xffffffff;
+	CHECK(lga_pad_pull(&b, 3, 1) && padreg[3][2] == 0xd, "its pull alone: what it drives stays, bits this kernel does not know do not");
+	pad_writes = 0;
+	CHECK(!lga_pad_pull(&b, 3, 4) && !lga_pad_pull(&b, 4, 2) && !lga_pad_open_drain(&b, 4, false) && pad_writes == 0, "a pull or a pad there is not");
 	padreg[3][1] = 0;
 	padreg[3][2] = 0;
+}
+
+/* a pad's interrupt: its four registers, in the order that lets nothing old through */
+static uint32_t irq_order[12][2];
+static unsigned irq_writes;
+
+static void
+irq_wr(void *ctx, uint32_t off, uint32_t v)
+{
+	if (irq_writes < 12) {
+		irq_order[irq_writes][0] = off;
+		irq_order[irq_writes][1] = v;
+	}
+	irq_writes++;
+	if (off % LGA_PAD_STRIDE <= 0x1c) {
+		pad_wr(ctx, off, v);
+	}
+}
+
+static uint32_t
+irq_rd(void *ctx, uint32_t off)
+{
+	return pad_rd(ctx, off);
+}
+
+static void
+pad_irqs(void)
+{
+	static const uint32_t want[6][2] = { { 0x2020, 0 }, { 0x2010, 0xffffff09 }, { 0x2014, 1 }, { 0x2018, 1 }, { 0x201c, 1 }, { 0x2020, 1 } };
+	struct lga_pads b = { irq_rd, irq_wr, NULL, 4 };
+	padreg[2][1] = 1;               /* a plain pad */
+	padreg[2][2] = 0x2;
+	padreg[2][4] = 0xffffff0f;      /* high, some other trigger, and bits this kernel does not know */
+	irq_writes = 0;
+	CHECK(lga_pad_low_irq(&b, 2) && irq_writes == 6 && memcmp(irq_order, want, sizeof(want)) == 0,
+	    "a pad's interrupt on while it is low: masked, the trigger, the old cleared, caught, let through");
+	irq_writes = 0;
+	CHECK(lga_pad_irq_done(&b, 2) && irq_writes == 2 && irq_order[0][0] == 0x2014 && irq_order[0][1] == 1 && irq_order[1][0] == 0x2018 &&
+	    irq_order[1][1] == 1, "cleared: both of its registers");
+	irq_writes = 0;
+	CHECK(lga_pad_no_irq(&b, 2) && irq_writes == 2 && irq_order[0][0] == 0x2020 && irq_order[0][1] == 0 && irq_order[1][0] == 0x201c &&
+	    irq_order[1][1] == 0, "off: masked first");
+	irq_writes = 0;
+	padreg[2][1] = 2;
+	CHECK(!lga_pad_low_irq(&b, 2), "not for a pad a block has");
+	padreg[2][1] = 1;
+	padreg[2][2] = 0xa;
+	CHECK(!lga_pad_low_irq(&b, 2), "nor for one that is driven from here");
+	CHECK(!lga_pad_low_irq(&b, 4) && !lga_pad_irq_done(&b, 4) && !lga_pad_no_irq(&b, 4) && irq_writes == 0, "nor for one there is not");
+	memset(padreg, 0, sizeof(padreg));
 }
 
 /* the AoC's controller: where the second pages of its shared pads are, every register of its 91 pads */
@@ -501,12 +562,15 @@ facts(void)
 	CHECK(a->rx_data_credits == 0x51 && b->rx_data_credits == 0x49, "frankel's Wi-Fi port has fewer receive credits");
 	CHECK(b->enable_delay_us == 200000 && b->perst_delay_us == 18000 && a->perst_delay_us == 20000, "the waits Android gives each endpoint");
 	CHECK(a->phy_pa == 0x0c550000 && b->phy_pa == 0x3c550000, "each PHY's program RAM");
+	CHECK(lga_pcie_speed(a, 0) == 4 && lga_pcie_speed(a, 1) == 1 && lga_pcie_speed(a, 4) == 4 && lga_pcie_speed(b, 4) == 2 && lga_pcie_speed(b, 0) == 2,
+	    "the generation asked for, never above the port's");
 }
 
 int
 main(void)
 {
 	pads();
+	pad_irqs();
 	second_pages();
 	facts();
 	corrections();

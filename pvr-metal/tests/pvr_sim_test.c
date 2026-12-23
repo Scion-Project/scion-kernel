@@ -3,32 +3,14 @@
  * The simulated PowerVR shader instance (compiler/sim) and the makers of whole instructions (compiler/isa/pvr_make.h):
  * small shaders put together here, their answers against the same sums done in C, and what has to stop a run.
  */
-#include "pvr_constants.h"
-#include "pvr_make.h"
-#include "pvr_sim_parts.h"
+#include "pvr_sim_test.h"
 
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+unsigned checks;
 
-static unsigned checks;
-
-#define CHECK(c) do { \
-	checks++; \
-	if (!(c)) { \
-		fprintf(stderr, "pvr_sim_test: line %d: %s\n", __LINE__, #c); \
-		exit(1); \
-	} \
-} while (0)
-
-#define MEMORY_AT       0x81fffffff0ull /* the lower word runs over within it */
-#define MEMORY_WORDS    16u
-
-static uint32_t memory_words[MEMORY_WORDS];
-static struct pvr_sim sim;
-static uint32_t program[512];
-static unsigned program_words;
+uint32_t memory_words[MEMORY_WORDS];
+struct pvr_sim sim;
+uint32_t program[PROGRAM_WORDS];
+unsigned program_words;
 
 static bool
 memory_read(void *owner, uint64_t address, void *out, unsigned bytes)
@@ -50,12 +32,7 @@ memory_write(void *owner, uint64_t address, const void *in, unsigned bytes)
 	return true;
 }
 
-static struct pvr_register temp(uint32_t i) { return pvr_register(PVR_BANK_TEMP, i); }
-static struct pvr_register local(uint32_t i) { return pvr_register(PVR_BANK_LOCAL, i); }
-static struct pvr_register chain(uint32_t i) { return pvr_register(PVR_BANK_CHAIN, i); }
-static struct pvr_register shared(uint32_t i) { return pvr_register(PVR_BANK_SHARED, i); }
-
-static struct pvr_register
+struct pvr_register
 number(uint32_t value)
 {
 	uint32_t index;
@@ -67,7 +44,7 @@ number(uint32_t value)
 static uint32_t bits(float f) { uint32_t w; memcpy(&w, &f, 4); return w; }
 
 /* an empty program, the address of the memory in shared 0 and 1, `n` temporaries filled */
-static void
+void
 start(unsigned n, const uint32_t *values)
 {
 	sim.memory = (struct pvr_sim_memory){ memory_words, memory_read, memory_write };
@@ -80,7 +57,7 @@ start(unsigned n, const uint32_t *values)
 	program_words = 0;
 }
 
-static void
+void
 put(struct pvr_instruction in)
 {
 	unsigned n = pvr_isa_encode(&in, program + program_words);
@@ -89,7 +66,7 @@ put(struct pvr_instruction in)
 	program_words += n;
 }
 
-static void
+void
 put_with(struct pvr_instruction in, uint32_t issue, uint32_t fine, uint32_t sync)
 {
 	in.field[PVR_ISSUE] = issue;
@@ -98,7 +75,7 @@ put_with(struct pvr_instruction in, uint32_t issue, uint32_t fine, uint32_t sync
 	put(in);
 }
 
-static void
+void
 end(uint32_t sync)
 {
 	struct pvr_instruction in = pvr_make_flow(PVR_FLOW_END);
@@ -107,13 +84,13 @@ end(uint32_t sync)
 	put(in);
 }
 
-static bool
+bool
 run(void)
 {
 	return pvr_sim_run(&sim, program, program_words);
 }
 
-static void
+void
 stops(const char *why)
 {
 	bool good = run();
@@ -289,8 +266,8 @@ test_numbers(void)
 			start(3, (const uint32_t[3]){ a, 0x80, b });
 			put(pvr_make_move(local(0), temp(1)));
 			put_with(pvr_make_wide_sum(temp(9), chain(1), temp(0), local(0), PVR_TYPE_S32, temp(2)), PVR_ISSUE_SYNC0, 0, 0);
-			put_with(pvr_make_move(temp(10), chain(1)), PVR_ISSUE_SYNC0, 0, 1);
-			end(1);
+			put_with(pvr_make_move(temp(10), chain(1)), PVR_ISSUE_SYNC1, 0, 1);
+			end(2);
 			CHECK(run() && ((uint64_t)sim.temp[10].value << 32 | sim.temp[9].value) == (0x8000000000ull | a) + (uint64_t)(int64_t)(int32_t)b);
 		}
 	}
@@ -364,7 +341,7 @@ test_bits(void)
 			in = pvr_make_logic(PVR_LOGIC_A & PVR_LOGIC_B, PVR_NOWHERE, temp(0), temp(1), PVR_ZERO);
 			in.field[PVR_X30] = in.field[PVR_PRED] = 1;
 			put_with(in, PVR_ISSUE_SYNC0, 0, 0);
-			put_with(pvr_make_choice(temp(9), number(1), number(2)), PVR_ISSUE_SYNC0, 0, 1);
+			put_with(pvr_make_choice(temp(9), number(1), number(2)), PVR_ISSUE_SYNC1, 0, 1);
 			end(1);
 			CHECK(run() && sim.temp[9].value == ((a & b) == 0 ? 1u : 2u));
 		}
@@ -448,6 +425,8 @@ test_memory(void)
 	static const struct { enum pvr_atomic_op op; uint32_t with, looked_for, now; } atomics[] = {
 		{ PVR_ATOMIC_ADD, 5, 0, 108 }, { PVR_ATOMIC_EXCHANGE, 5, 0, 5 }, { PVR_ATOMIC_UMIN, 5, 0, 5 }, { PVR_ATOMIC_UMIN, 500, 0, 103 },
 		{ PVR_ATOMIC_AND, 6, 0, 6 }, { PVR_ATOMIC_COMPARE, 5, 103, 5 }, { PVR_ATOMIC_COMPARE, 5, 104, 103 },
+		{ PVR_ATOMIC_UMAX, 0x80000000, 0, 0x80000000 }, { PVR_ATOMIC_SMAX, 0x80000000, 0, 103 }, { PVR_ATOMIC_SMIN, 0x80000000, 0, 0x80000000 },
+		{ PVR_ATOMIC_SMIN, 104, 0, 103 }, { PVR_ATOMIC_OR, 0x18, 0, 0x7f }, { PVR_ATOMIC_XOR, 0x7, 0, 0x60 },
 	};
 	for EACH(i, atomics) {
 		memory_words[3] = 103;
@@ -458,42 +437,27 @@ test_memory(void)
 	}
 }
 
-/* r = 0; for (q = 0; q != n; q++) r += words[q]; words[0] = r */
+/* bytes and halves; what is above one in its register is left open, so nobody may count on it */
 static void
-test_loop(void)
+test_narrow(void)
 {
-	for (uint32_t n = 0; n < 5; n++) {
-		struct pvr_instruction in;
-		unsigned out, back;
+	struct pvr_instruction in;
 
-		for (uint32_t i = 0; i < MEMORY_WORDS; i++) {
-			memory_words[i] = 1u << i;
-		}
-		start(1, &n);
-		put_with(pvr_make_integer_compare(PVR_COMPARE_GT_ZERO, PVR_TYPE_U32, temp(0), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
-		put(pvr_make_move(temp(1), PVR_ZERO));
-		put_with(pvr_make_move(temp(2), PVR_ZERO), PVR_ISSUE_SYNC1, 0, 0);
-		out = program_words;
-		put_with(pvr_make_branch(PVR_BRANCH_IF_CLEAR, 100), 0, 0, 3);
-		back = program_words;
-		put_with(pvr_make_integer(PVR_INTEGER_MUL, PVR_TYPE_U32, temp(3), temp(1), PVR_ZERO, number(4)), PVR_ISSUE_SYNC0, 0, 0);
-		put_with(pvr_make_load(1, temp(4), shared(0), temp(3)), PVR_ISSUE_FINE0, 1, 1);
-		put(pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, temp(2), temp(2), temp(4), PVR_ZERO));
-		put_with(pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, temp(1), temp(1), number(1), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
-		put_with(pvr_make_integer_compare(PVR_COMPARE_NE, PVR_TYPE_U32, temp(1), temp(0)), PVR_ISSUE_SYNC1, 0, 1);
-		put_with(pvr_make_branch(PVR_BRANCH_IF_SET, (int32_t)back - (int32_t)program_words), 0, 0, 2);
-		in = pvr_make_branch(PVR_BRANCH_IF_CLEAR, (int32_t)(program_words - out));
-		in.field[PVR_WAIT_SYNC] = 3;
-		CHECK(pvr_isa_encode(&in, program + out) == back - out);
-		put_with(pvr_make_store(1, temp(2), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
-		/* over a word that is no instruction */
-		out = program_words;
-		put(pvr_make_branch(PVR_BRANCH_ALWAYS, 100));
-		program[program_words++] = 0xffffffff;
-		in = pvr_make_branch(PVR_BRANCH_ALWAYS, (int32_t)(program_words - out));
-		CHECK(pvr_isa_encode(&in, program + out) == program_words - 1 - out);
+	for (uint32_t bytes = 1; bytes <= 2; bytes++) {
+		uint32_t mask = bytes == 1 ? 0xffu : 0xffffu;
+
+		memory_words[1] = 0x89abcdef;
+		memory_words[2] = 0;
+		start(2, (const uint32_t[2]){ 6, 10 });
+		in = pvr_make_load(1, temp(4), shared(0), temp(0));
+		in.field[PVR_BYTES] = bytes;
+		put_with(in, PVR_ISSUE_FINE0, 1, 0);
+		in = pvr_make_store(1, temp(4), shared(0), temp(1));
+		in.field[PVR_BYTES] = bytes;
+		put_with(in, PVR_ISSUE_SYNC0, 0, 0);
 		end(1);
-		CHECK(run() && memory_words[0] == (1u << n) - 1u);
+		CHECK(run() && (sim.temp[4].value & mask) == (0x89abu & mask) && (sim.temp[4].value & ~mask) != 0);
+		CHECK(memory_words[2] == (0x89abu & mask) << 16);
 	}
 }
 
@@ -554,6 +518,29 @@ test_stops(void)
 	put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
 	end(2);
 	stops("nobody waited for");
+	/* a store waits by itself: what is behind it has not */
+	for (uint32_t wait = 0; wait < 2; wait++) {
+		start(1, ones);
+		put_with(pvr_make_move(temp(1), temp(0)), PVR_ISSUE_SYNC0, 0, 0);
+		put_with(pvr_make_store(1, temp(1), shared(0), PVR_NOWHERE), PVR_ISSUE_FINE2, 0, 1);
+		put_with(pvr_make_move(temp(2), temp(1)), 0, 1u << (PVR_ISSUE_FINE2 - PVR_ISSUE_FINE0), wait);
+		end(0);
+		if (wait == 0) {
+			CHECK(!run() && sim.wrong != NULL && strstr(sim.wrong, "before its result was waited for") != NULL);
+		} else {
+			CHECK(run());
+		}
+	}
+	/* a store looks at its registers when it gets to them */
+	start(1, ones);
+	put(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE));
+	put(pvr_make_move(temp(0), PVR_ZERO));
+	stops("may not have read yet");
+	start(1, ones);
+	sim.temps = 4;
+	put(pvr_make_move(temp(4), temp(0)));
+	stops("there is no such register");
+	sim.temps = 0;
 	start(1, (const uint32_t[1]){ MEMORY_WORDS * 4 });
 	put(pvr_make_load(1, temp(1), shared(0), temp(0)));
 	stops("a load from memory that is not there");
@@ -584,7 +571,7 @@ test_stops(void)
 	put(in);
 	stops("a result is not kept");
 	start(1, ones);
-	in = pvr_make_float(3, temp(1), temp(0), temp(0), PVR_ZERO);
+	in = pvr_make_float(5, temp(1), temp(0), temp(0), PVR_ZERO);
 	put(in);
 	stops("a float operation that is not known");
 	start(1, ones);
@@ -744,7 +731,7 @@ test_rare(void)
 		put_with(pvr_make_integer_compare(PVR_COMPARE_ZERO, PVR_TYPE_U32, temp(1), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
 		in = pvr_make_choice(temp(9), temp(0), temp(0));
 		in.field[PVR_S2_NEG] = 1;
-		put_with(in, PVR_ISSUE_SYNC0, 0, 1);
+		put_with(in, PVR_ISSUE_SYNC1, 0, 1);
 		end(1);
 		CHECK(run() && sim.temp[9].value == bits(i == 0 ? -3.0f : 3.0f));
 	}
@@ -820,10 +807,10 @@ test_constants(void)
 	value = 42;
 	CHECK(!pvr_constant(PVR_CONSTANTS, 0, &value) && !pvr_constant(2, UINT32_MAX, &value) && value == 42);
 	CHECK(pvr_constant(2, 0x1f00, &value) && (value & 0x1f00) == 0x1c00);
-	CHECK(!pvr_constant_find(0x12345678, &index));
+	CHECK(!pvr_constant_find(0x12345678, &index) && !pvr_constant_find(0x10000, &index));
 	for (uint32_t i = 0; i < PVR_CONSTANTS; i++) {
 		/* no number twice */
-		CHECK(!pvr_constant(i, UINT32_MAX, &value) || (pvr_constant_find(value, &index) && index == i));
+		CHECK(i == PVR_CONSTANT_STOPS || !pvr_constant(i, UINT32_MAX, &value) || (pvr_constant_find(value, &index) && index == i));
 	}
 }
 
@@ -836,7 +823,10 @@ main(void)
 	test_bits();
 	test_slow();
 	test_memory();
-	test_loop();
+	test_narrow();
+	test_task();
+	test_textures();
+	test_graphics();
 	test_rare();
 	test_banks();
 	test_fields();

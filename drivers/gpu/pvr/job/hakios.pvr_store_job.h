@@ -95,7 +95,7 @@ pvr_store_job(const struct pvr_share_io *io, const struct pvr_seen *usc, const s
 	if (usc->va < PVR_HEAP_USC_BASE || usc->va - PVR_HEAP_USC_BASE > PVR_HEAP_USC_SIZE - PVR_STORE_USC_BYTES || (usc->va & 15) != 0 ||
 	    pds->va < PVR_HEAP_PDS_BASE || pds->va - PVR_HEAP_PDS_BASE > PVR_HEAP_PDS_SIZE - PVR_STORE_PDS_BYTES ||
 	    (bytes != 4 && bytes != 8) || (target & (bytes - 1)) != 0 ||
-	    pvr_compute_body(body, &job) != 0 || pvr_cdm_dispatch(blocks[0], &one) != 0) {
+	    pvr_compute_body(body, &job) != 0 || pvr_cdm_dispatch(blocks[0], &one) != PVR_CDM_WORDS) {
 		return -1;
 	}
 	pvr_usc_store(store, 0, 2, bytes);

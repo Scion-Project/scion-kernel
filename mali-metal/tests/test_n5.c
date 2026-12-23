@@ -321,8 +321,8 @@ test_device_buffers(void)
          "%d, buffers 0x%x): %s", fok ? fsh.table_ubo : 0, fok ? fsh.device_buffers : 0, mm_last_error());
    /* again from the cache: the trailer gives the same */
    struct mm_shader again;
-   const unsigned hits = mdev->cache_hits;
-   CHECK(vok && cached && mm_compile_air(mdev, v0, f0, NULL, &layout, NULL, &again) && mdev->cache_hits == hits + 1 &&
+   const unsigned hits = mdev->cache.hits;
+   CHECK(vok && cached && mm_compile_air(mdev, v0, f0, NULL, &layout, NULL, &again) && mdev->cache.hits == hits + 1 &&
             again.table_ubo == vsh.table_ubo && again.device_buffers == vsh.device_buffers,
          "the cached binary's trailer keeps the table and the buffers: %s", mm_last_error());
    /* a device buffer declared and never read: no table (QuartzCore's fixed_frag_lph_cph; a "broken trailer" else) */

@@ -45,11 +45,11 @@ The bus is wired to both the main CPU and the always-on core (AoC), and only one
 - **At the start it is the main CPU's.** Google's kernel marks itself the owner when the touch driver registers, without
   asking the AoC. It hands the bus over when the screen goes off and asks for it back when the screen comes on, or after
   the AoC restarted, by messages to a service on the AoC (at most 500 ms for an answer).
-- **In this kernel nothing runs on the AoC** ([pixel10-audio.md](pixel10-audio.md)), so nobody can take the bus and nobody
-  could answer. The driver switches the serial block and the three pads to SPI and uses them.
-- **If that changes** (the AoC's firmware is started, for sound), the AoC may take the pads. The driver looks at the data
+- **In this kernel nothing runs on the AoC unless `lga_aoc=4` or `5` starts it** ([pixel10-aoc.md](pixel10-aoc.md)), so nobody can take the
+  bus and nobody could answer. The driver switches the serial block and the three pads to SPI and uses them.
+- **With the AoC's firmware running** it may take the pads. The driver looks at the data
   pad's function every 256 reads and after every failed read. When it is no longer SPI's, all fingers are lifted and the
-  driver stops for good. Sharing the bus then means writing the messages above.
+  driver stops for good. Sharing the bus means writing the messages above; they are not written yet.
 
 ## Why it is polled
 

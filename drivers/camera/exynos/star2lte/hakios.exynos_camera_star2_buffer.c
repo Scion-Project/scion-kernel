@@ -131,8 +131,8 @@ buffer_get(void)
 void
 buffer_fill(void)
 {
-	memset((void *)buffer, CANARY, RING_SLOTS * SLOT_BYTES);
-	cache_flush(buffer, RING_SLOTS * SLOT_BYTES);
+	memset((void *)buffer, CANARY, CAM_RING_SLOTS * SLOT_BYTES);
+	cache_flush(buffer, CAM_RING_SLOTS * SLOT_BYTES);
 	frame = buffer;
 }
 
@@ -315,7 +315,7 @@ slot_written(void)
 {
 	uint32_t mask = 0;
 
-	for (uint32_t i = 0; i < RING_SLOTS; i++) {
+	for (uint32_t i = 0; i < CAM_RING_SLOTS; i++) {
 		uint64_t w = *(const volatile uint64_t *)(buffer + (uint64_t)i * SLOT_BYTES + (uint64_t)FRAME_H * LINE_BYTES - 8);
 
 		mask |= w != 0xA5A5A5A5A5A5A5A5ULL ? 1u << i : 0;
@@ -344,8 +344,8 @@ frame_wait(uint64_t until, uint32_t poll_us)
 				ptr = (ptr + 7) & 7;
 			}
 			wr(wdma, VCMN + VCMN_INT_SRC, DMA_FRM_END0 | (src2 & DMA_FRM_START0));
-			slot = (ptr + slot_fix) % RING_SLOTS;
-			if (ring_checks < RING_SLOTS) {
+			slot = (ptr + slot_fix) % CAM_RING_SLOTS;
+			if (ring_checks < CAM_RING_SLOTS) {
 				fresh = slot_written() & ~ring_written;
 				ring_written |= fresh;
 				ring_checks++;
@@ -353,7 +353,7 @@ frame_wait(uint64_t until, uint32_t poll_us)
 					uint32_t truth = (uint32_t)__builtin_ctz(fresh);
 
 					if (truth != slot) {
-						slot_fix = (slot_fix + truth + RING_SLOTS - slot) % RING_SLOTS;
+						slot_fix = (slot_fix + truth + CAM_RING_SLOTS - slot) % CAM_RING_SLOTS;
 					}
 					say("exynos_camera: the ring: frame end %u, frame pointer %u (INT_SRC %#x then %#x): slot %u by the "
 					    "pointer, slot %u by the fill (the pointer's offset now %u)\n", ring_checks, ptr, src, src2, slot,

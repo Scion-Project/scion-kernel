@@ -19,7 +19,7 @@ import importlib.util
 import os
 import sys
 
-SUBSYSTEMS = {"input", "storage", "gpu", "camera", "haptic", "audio", "power", "wifi", "bluetooth", "modem", "net", "core", "display", "media", "usb", "virtio", "soc"}
+SUBSYSTEMS = {"input", "storage", "gpu", "camera", "haptic", "audio", "power", "wifi", "bluetooth", "gnss", "modem", "net", "core", "display", "media", "usb", "virtio", "soc"}
 TREE_DIRS = ("bsd/dev/", "iokit/Kernel/")
 
 

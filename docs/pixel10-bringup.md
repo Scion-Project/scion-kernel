@@ -196,7 +196,8 @@ the Pixel 10's kernel alone (`CONFIG_HAKIOS_LGA_PANEL`), on by default on the ph
 says where a DSI host is. **Written and host-tested; not run on a Pixel 10.**
 
 **Which panel.** A frankel carries one of two panels, and its device tree lists both (`lga-frankel-display.dtsi`: `google,gs-flea` and `google,gs-fleb`,
-DSI at 756 Mbps); the boot loader picks one. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
+DSI at 756 Mbps); the boot loader picks one, and the driver asks the panel itself which it is: its picture parameter set (DCS 0xA2, the panel's own
+copy of the DSC settings) names the slice, 540 x 101 on a flea and 540 x 24 on a fleb. Both are 1080 x 2424, command mode, DSC 1.2a with two slices 540 pixels wide, four lanes, 60 and 120 Hz. They
 differ in their vendor command sets, their DSC slice height (flea 101 lines, fleb 24), their porches and their brightness ranges:
 
 | | flea | fleb |
@@ -226,10 +227,10 @@ It uses the command interface (CRI) of the DSI host the boot loader left running
 | Brightness | a level 0-255 becomes DCS 0x51 with a DBV inside the panel's normal range, high byte first; the first four are read back with 0x52 |
 | Sleep (`hakios_disp_power(false)`) | display off (0x28), sleep in (0x10), with the panel's waits (flea 0 and 120 ms, fleb 100 and 120 ms; a panel that is not known gets the longer). The core starts no frame meanwhile. The rails and the reset line are not touched: the panel sleeps powered |
 | Wake (`hakios_disp_power(true)`) | sleep out (0x11), 120 ms, display on (0x29); then the rate and the brightness it had are sent again |
-| Rate (`hakios_disp_set_hz`, `lga_panel_hz=60\|120`) | flea: `F0 5A 5A`, `83 08` (60 Hz) or `83 00` (120 Hz), `F7 2F`, `F0 A5 A5`; fleb: `2F 02` (60 Hz) or `2F 00` (120 Hz), then the empty command. Only for a panel that is known (`lga_panel_kind=`); never on fleb at revision EVT1.1 or with its revision unread (Google's driver sends that revision a 71-byte table too, which is not here). Not sent unless asked: the panel stays at the rate the boot loader left, and the display core measures it |
+| Rate (`hakios_disp_set_hz`, `lga_panel_hz=60\|120`) | flea: `F0 5A 5A`, `83 08` (60 Hz) or `83 00` (120 Hz), `F7 2F`, `F0 A5 A5`; fleb: `2F 02` (60 Hz) or `2F 00` (120 Hz), then the empty command. Only for a panel that is known; never on fleb at revision EVT1.1 or with its revision unread (Google's driver sends that revision a 71-byte table too, which is not here). **120 is sent at start** (`lga_panel_hz=0`: nothing, the panel stays at the rate the boot loader left); the display core measures what came of it from the panel's pulses, and iOS is told that and not what was asked |
 
-`lga_panel_kind=1` says flea, `=2` fleb. Without it only the DBVs inside every normal range of both panels are sent (184-3427), so a wrong guess cannot
-reach high brightness mode on either, and no rate is set. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the
+`lga_panel_kind=1` says flea, `=2` fleb, for a panel that does not answer 0xA2 or answers something else. Such a panel, without it, gets only the DBVs inside every normal range of both panels (184-3427), so a wrong guess cannot
+reach high brightness mode on either, and no rate. `lga_panel_brightness=N` sets a level once the panel has answered. Nothing is written unless the
 panel answers its power mode with "sleep out, display on"; the only stores are to the CRI's header and payload FIFOs; the only commands sent are the ones
 above: no init sequence, no high brightness mode, no vendor command but the two panels' rate commands. Level 0 is the range's bottom, not "pixels off" as
 in Google's drivers. The rate and sleep commands are from the same MIT panel drivers (`flea_change_frequency()`, `fleb_change_frequency()`,
@@ -245,7 +246,7 @@ same display block, a different panel).
 ends, 12-bit DBVs); the revision decode for every build code; every level's DBV, for every panel and revision and for "either", inside the normal range,
 never in high brightness mode, never darker for a higher level; the 0x51 bytes against the 0x51 commands Google's drivers send whole (flea's AOD levels 0x016D
 and 0x02F5, fleb's 0x0EF2 = 3826, its normal top); the CRI words; the rate and sleep sequences byte for byte against Google's, the list of commands that may be
-sent against every one-, two- and three-byte command, and each command as its DSI packet; 44 mistakes put into copies of the headers, each caught.
+sent against every one-, two- and three-byte command, and each command as its DSI packet; 48 mistakes put into copies of the headers, each caught.
 **Not checked anywhere**: whether a rate command alone changes the rate without the rest of Google's mode set (its drivers also retune the tearing-effect
 width); whether the panel keeps its state across sleep in and out with its rails on (the rate and brightness are sent again in case not); which rate the
 boot loader leaves; that this host takes CRI commands while the boot loader's frames
@@ -253,9 +254,17 @@ run (on the 10 Pro it did); the replies' exact data types on this panel; which p
 
 **First run on a Pixel 10** (after the bring-up checklist's steps 1 to 7, on a phone whose data is expendable): boot with `lga_panel=1` and read the log's
 `lga_panel:` lines (power mode, extinfo, revision, DBV now). If the power mode reads with bits 4 and 2 set, boot again with `lga_panel=2
-lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. Record the
-extinfo bytes: they say which panel the phone has, and `lga_panel_kind=` can then be set. With the kind set, `lga_panel_hz=60` and then `=120`: the log's
-`lga_panel: ... Hz set` line, and the display core's five-second line should measure the new rate from the pulses.
+lga_panel_brightness=40` and then `=220`: the panel should be visibly dimmer, then brighter, and the read-back DBV should equal the one sent. The
+`lga_panel:` lines say which panel answered and that 120 Hz was sent, and the display core's five-second line should measure 120 from the pulses;
+`lga_panel_hz=60` is the way back.
+
+**iOS at 120 Hz.** iOS's display service (the fork's `SweetFramebuffer.cpp`, `SweetFramebufferPace.h`) waits at its start for the panel's driver to be
+through and takes the rate the core measured. At more than 60 Hz it says so as an iPhone 14 Pro does: `supports-apt` in the device tree's `disp0`, and in
+`IOMFBDisplayRefresh` the shortest interval and the length of a step, half a refresh. CoreAnimation then draws up to 120 frames a second and holds what has
+not asked for more to 60, as on the iPhone. At 60 Hz `supports-apt` is left out: with it apps would be held to 30. Its ticks come from the core, right
+after each refresh, so a frame has the whole refresh to be drawn in. Frames go into two buffers in turn and are shown whole (`SweetFramebufferFlip.h`): one
+takes about 7 of the 8.3 ms to be sent, and drawn into the buffer that is being sent it would show torn. `sweetfb_flip=0` is one buffer, as before, and so
+is a core that does not take the second one (a controller behind its SMMU).
 
 ## Storage: read only, unless a partition of this port's own is named
 
@@ -481,22 +490,22 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 | Step | What | State |
 |---|---|---|
 | 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/i2c/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
-| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | next |
-| 3 | The front camera's supplies in the stock tree's order, its clock and reset, its ID over I2C bus 8; everything off again | planned; the first rail writes, so with the owner present |
-| 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |
-| 5 | The ISP, or raw frames demosaiced on the CPU as the S9's first frames were, then iOS's capture interface | research |
+| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | written, tested on a computer, not run on a phone: `lga_camera=2`, [pixel10-camera.md](pixel10-camera.md) |
+| 3 | Each camera's supplies in the stock tree's order, its clock and reset, its ID over its own I2C bus; everything off again | written, tested on a computer, not run on a phone: `lga_camera=3` and `4`; the first rail writes, so with the owner present |
+| 4 | CSI-2 receive: raw frames of each sensor into memory, and of the receiver's own test picture | written, tested on a computer, not run on a phone: `lga_camera=5` to `7` |
+| 5 | The frames given to iOS's capture stack, which makes the picture itself, as on the S9 | written, tested on a computer in parts, not run on a phone: `lga_camera=8` |
 
-Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
-exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
-vendor partition are the owner's files, not ours to publish).
+Step 4 needed what only Google's camera HAL holds. A separate reader wrote the facts down; the long sensor tables stay on the
+phone's own vendor partition, where the driver reads them at run time.
 
 ## USB: the phone as a device (`lga_usb=`)
 
 The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
 **Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
 and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
-port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
-mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up. The order is not quite that of
+mainline Linux's two drivers (`dwc3-google.c`, `phy-google-usb.c`): it has the two changes Omamobile's kernel (GPL-2.0, read for
+the fact) needed on a Pixel 10 Pro Fold: the PHY's clocks run before its registers are written, and VBUS is reported after its reset.
 
 `lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
 where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
@@ -511,17 +520,17 @@ even read them. A first run on a phone, one step at a time:
 
 What only a phone can answer:
 
-- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11, on three PMIC rails) and the USB-C controller's
-  own switch. The boot loader uses both for fastboot; whether it leaves them on is unknown. This kernel writes neither: a
-  rail, or the USB-C controller's `USBSW_CTRL`, would be a decision for the phone's owner first.
+- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11) and a switch in the USB-C port controller. After
+  `fastboot boot` both should be on, after a start from flash the repeater's 3.3 V should be off. `lga_usbc=`
+  ([pixel10-usbc.md](pixel10-usbc.md)) says in the log which, and can turn it on.
 - **Does the SMMU let the controller at its memory?** It is given a MiB of the boot loader's own reservation, which worked
   on a Pixel 10 Pro (NOTICE). The driver says what the SMMU does and writes nothing to it.
 - **Does the port run without SuperSpeed** after a boot loader that may have used it? SuperSpeed itself needs Google's
   firmware for its PHY, which is not ours to carry.
-- **An unplugged cable** is not noticed as such: nothing here reads the USB-C controller.
 
-The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
-the boot loader left them.
+An unplugged cable is noticed where the USB-C driver runs (`lga_spmi=2`); without it the link rests until the computer is back.
+
+The phone is only ever the device: no host mode, no power out. The charger and the gauge stay as the boot loader left them.
 
 ## The keys (`lga_keys=`)
 
@@ -565,20 +574,50 @@ nothing here writes to it. Google's help says
 [at least 30 seconds](https://support.google.com/pixelphone/answer/16250690), and Power with volume down for
 [up to 30 seconds](https://support.google.com/pixelphone/answer/16493042) for fastboot on a Pixel 6 or later. Whether either
 is shorter on this phone is not known. Android's own power and volume up for 6 s is its kernel's debugging aid and does not exist here.
+
 ## Wi-Fi
 
 [pixel10-wifi.md](pixel10-wifi.md): a BCM4383 on PCIe port 1, driven by the Galaxy S9's brcmfmac (`lga_wifi=1` to `5`, off by default) with the phone's own firmware, read
 from its Android at run time. Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
+## Bluetooth
+
+[pixel10-bluetooth.md](pixel10-bluetooth.md): the other half of the same chip, on a serial port of the main processor (`lga_bt=1` to `7`, off by default; from 4 on also
+`lga_bt_power=1`, because it sets two pads of the main power chip). Written, built and host-tested, not run on a phone.
+
+## The modem
+
+[pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+
+## GPS
+
+[pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
+daemon are written and host-tested; the chip's firmware comes through the modem (`s5400=7`, [pixel10-modem.md](pixel10-modem.md)), not run on a phone either.
+
+## Temperatures
+
+[pixel10-thermal.md](pixel10-thermal.md): the sensors belong to the CPM, which is asked four to ten times a second (`lga_thermal=1` to `4`, off by default; needs `lga_cpm=3`). When it
+is hot the largest cores are left idle and iOS is told; at the stock limit the phone shuts down. Written and host-tested, not run on a phone.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
-microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+microphones, belong to the AoC, which runs only Google's signed firmware.
+
+[pixel10-aoc.md](pixel10-aoc.md): that core. The kernel can load the phone's own firmware for it from its vendor partition, have the phone's security processor check it, start it
+and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
 ## The touch screen
 
 [pixel10-touch.md](pixel10-touch.md): the chip is on an SPI bus the main CPU has at the start, and has a driver (`lga_touch=`; 1 a look, 2 the fingers to the
 log, 3 to iOS). Not run on a phone.
+
+## The sensors
+
+[pixel10-sensors.md](pixel10-sensors.md): motion, compass, barometer, light and proximity are the always-on core's in Android. While that core does not run, the main CPU
+reads the chips itself over their pads (`lga_sensors=`; 1 a look, 2 the samples to the log, 3 to iOS). They need two supplies that the boot loader most
+likely leaves off (`lga_sensors_power=1`). Not run on a phone.
 
 ## What iOS 27 would need for this phone
 

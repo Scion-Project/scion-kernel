@@ -13,7 +13,7 @@ drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             2413  # #625: +58, bt_census= wiring (the codec is hakios.bt_census.h); split next. +133 (#904): the S8's BCM4361 on the 8895's UART_BT (scion-greatlte)
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1238  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
@@ -61,7 +61,7 @@ tools/ios27/fullroot/pipeline/cache/aot/fp16_stub.py      1424
 tools/ios27/mesa-ios/starbite-drm/starbite_drm.c           985
 tools/ios27/metal2/NativeBridgeMetalFrontend.mm           3506  # +4 (#836): the four install calls of DrawNote.h, FetchProbe.h (two) and YCbCrProbe.h, each guarded by its env toggle. +5 (13 Dec, #730): SWEET_MTL2_MSAA2 (SampleCountTwo.h): its include and flag, the device query and its install. +634 (11 Dec, #582): the 15 frontend patches folded in from tools/ios27/metal/patches; the bundle already built them, the check did not see them. +2 (#716): the one install line of KernelLibraries.h and its import. +1: the include of CallbackPool.h (its three uses are on lines already there). +25: SWEET_MTL2_SURFACE_SWEEP's sites (the sweep at a lookup, the counters where surfaces are retained and released, residency-set and command-buffer counts); its body is in SurfaceImportSweep.h, SurfaceStats.h and SurfaceHolders.h. Split next +7 (#735): a colour attachment's resolveTexture/Level/Slice handed to the nmb ABI (MM_MSAA). +31 (#764, raised once so the gate-tested binary stays identical): Metal's texture swizzle on the texture and view paths (nmd_texture_swizzle); split tracked in #768. +18 (#829): the journal's K line, one per compute pipeline, so a phone's specialized kernels can be journaled for the warm cache.
 tools/ios27/metal2/bridge/NativeMetalObjects.rs           2490  # +3: nmbx_pass_descriptor_bytes, the frontend's check that the bridge was built from its header. +31: the frame-rate switches, +12: the shader-cache split switch (9 Dec) +4 (#735): the ABI struct's resolve_texture/level/slice fields, layout only.
-tools/mesa/air/air_intrinsics.c                           2679  # -122: the atomics moved to air_atomics.c. +19 (#847): air.fmedian3 and median3 as max(min(a,b), min(max(a,b),c)). +7 (#778, #779): abs_diff's signed form with its note (+3), a texture read whose level or sample is a vector refused by name (+4). +42: the Mesa 26.2.6 port (#474), the intrinsics whose signatures changed +17 (#740): air.*sincos stores the cosine through its pointer.
+tools/mesa/air/air_intrinsics.c                           2205  # -474: the SIMD-group and quad functions moved to air_groups.c. -122: the atomics moved to air_atomics.c. +19 (#847): air.fmedian3 and median3 as max(min(a,b), min(max(a,b),c)). +7 (#778, #779): abs_diff's signed form with its note (+3), a texture read whose level or sample is a vector refused by name (+4). +42: the Mesa 26.2.6 port (#474), the intrinsics whose signatures changed +17 (#740): air.*sincos stores the cosine through its pointer.
 tools/mesa/air/air_metal.c                                7072
 tools/mesa/air/air_metal.h                                1313
 tools/mesa/air/air_metal_test.c                           6765
@@ -85,12 +85,12 @@ tools/ios27/appstore/src/inject_storepages.m                3985  # ios-hyper aa
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
-tools/modem/shannon_test.c                                 982
+tools/modem/shannon_test.c                                 1038  # +13: the address taken off again
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
 userland/src/audio_plugin.c                               1480  # 18 Dec: +15, a refused format or rate said (#813); #645: +77, the microphones iOS picks from (the rules are hakios_mic_select.h); #651: +45, a headset's microphone followed, the input's jack; 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file); upstream 9b8b928 (every haptic burst said, #446)
-userland/src/camera_device.c                              2453  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h; 18 Dec: worker() in its steps (#791)
+userland/src/camera_device.c                              2401  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h; 18 Dec: worker() in its steps (#791); 23 Dec: its cameras out to camera_table.h
 userland/src/camera_isp.c                                 1729  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1) and their gains (pipe_whole); 18 Dec: render_nv12_bilinear() in its steps (#791)
 userland/src/eagl.c                                       4909  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open). +64 (#891): Mali-G71 surface sharing, planar packing and mirror fill (S8-iOS, scion-greatlte)
 userland/src/gfx/gfx_gl.c                                 1083

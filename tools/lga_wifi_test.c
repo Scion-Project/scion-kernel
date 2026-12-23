@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hakios.fdt_ro.h"
+#include "hakios.lga_abl_text.h"
+#include "hakios.lga_pcie_smmu.h"
 #include "hakios.lga_wifi_plan.h"
 #include "hakios.mac_scrub.h"
 
@@ -125,13 +127,13 @@ static bool
 mac(const char *text, uint8_t out[6])
 {
 	memset(out, 0xee, 6);
-	return lga_wifi_mac((const uint8_t *)text, strlen(text), out);
+	return lga_abl_mac((const uint8_t *)text, strlen(text), out);
 }
 
 static char
 slot(const char *line)
 {
-	return lga_wifi_slot((const uint8_t *)line, strlen(line) + 1);
+	return lga_abl_slot_of((const uint8_t *)line, strlen(line) + 1);
 }
 
 int
@@ -154,31 +156,42 @@ main(void)
 	CHECK(LGA_WIFI_PORT == 1, "the port");
 
 	/* the SMMU: a Pixel 10 Pro's registers were 0, 0, 0x2e1f */
-	CHECK(LGA_WIFI_SMMU_PA == 0x35100000ull && LGA_WIFI_SMMU_CR0 == 0x20 && LGA_WIFI_SMMU_CR0ACK == 0x24 && LGA_WIFI_SMMU_GBPA == 0x44, "where it is");
-	CHECK(lga_wifi_smmu_does(0, 0, 0x2e1f) == LGA_WIFI_SMMU_BYPASS && lga_wifi_smmu_ok(LGA_WIFI_SMMU_BYPASS), "off, and all goes through");
-	CHECK(lga_wifi_smmu_does(0, 0, 0x102e1f) == LGA_WIFI_SMMU_REFUSES && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_REFUSES), "off, and all is refused");
-	CHECK(lga_wifi_smmu_does(0xd, 0xd, 0x2e1f) == LGA_WIFI_SMMU_TRANSLATES && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_TRANSLATES), "on");
-	CHECK(lga_wifi_smmu_does(1, 0, 0) == LGA_WIFI_SMMU_CHANGING && lga_wifi_smmu_does(0, 1, 0) == LGA_WIFI_SMMU_CHANGING &&
-	    lga_wifi_smmu_does(0, 0, 0x80002e1f) == LGA_WIFI_SMMU_CHANGING && !lga_wifi_smmu_ok(LGA_WIFI_SMMU_CHANGING), "being switched");
-	CHECK(lga_wifi_smmu_does(0xc, 0, 0x2e1f) == LGA_WIFI_SMMU_BYPASS, "its queues alone do not translate");
+	CHECK(LGA_PCIE_SMMU_PA == 0x35100000ull && LGA_PCIE_SMMU_CR0 == 0x20 && LGA_PCIE_SMMU_CR0ACK == 0x24 && LGA_PCIE_SMMU_GBPA == 0x44, "where it is");
+	CHECK(lga_pcie_smmu_does(0, 0, 0x2e1f) == LGA_PCIE_SMMU_BYPASS && lga_pcie_smmu_ok(LGA_PCIE_SMMU_BYPASS), "off, and all goes through");
+	CHECK(lga_pcie_smmu_does(0, 0, 0x102e1f) == LGA_PCIE_SMMU_REFUSES && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_REFUSES), "off, and all is refused");
+	CHECK(lga_pcie_smmu_does(0xd, 0xd, 0x2e1f) == LGA_PCIE_SMMU_TRANSLATES && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_TRANSLATES), "on");
+	CHECK(lga_pcie_smmu_does(1, 0, 0) == LGA_PCIE_SMMU_CHANGING && lga_pcie_smmu_does(0, 1, 0) == LGA_PCIE_SMMU_CHANGING &&
+	    lga_pcie_smmu_does(0, 0, 0x80002e1f) == LGA_PCIE_SMMU_CHANGING && !lga_pcie_smmu_ok(LGA_PCIE_SMMU_CHANGING), "being switched");
+	CHECK(lga_pcie_smmu_does(0xc, 0, 0x2e1f) == LGA_PCIE_SMMU_BYPASS, "its queues alone do not translate");
 
 	/* the address */
 	CHECK(mac("00:11:22:ab:CD:eF", out) && memcmp(out, right, 6) == 0, "with colons");
 	CHECK(mac("001122abCDeF", out) && memcmp(out, right, 6) == 0, "without");
-	CHECK(lga_wifi_mac((const uint8_t *)"00:11:22:ab:cd:ef\0\0", 19, out) && memcmp(out, right, 6) == 0, "zero bytes after it");
+	CHECK(lga_abl_mac((const uint8_t *)"00:11:22:ab:cd:ef\0\0", 19, out) && memcmp(out, right, 6) == 0, "zero bytes after it");
 	static const char *const wrong[] = { "", "00:11:22:ab:cd", "00:11:22:ab:cd:ef:01", "001122abcdef0", "00-11-22-ab-cd-ef", "0:11:22:ab:cd:ef0",
 		"00:11:22:ab:cd:eg", "00:11:22:ab:cd:e:", "02:11:22:ab:cd:ef", "01:11:22:ab:cd:ef", "03:11:22:ab:cd:ef", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff",
 		"000000000000", "025244570001", "00:11:22:ab:cd ef", " 0:11:22:ab:cd:ef" };
 	for (unsigned i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
 		CHECK(!mac(wrong[i], out) && memcmp(out, untouched, 6) == 0, "no address of a maker's");
 	}
-	CHECK(!lga_wifi_mac((const uint8_t *)"00:11\0002:ab:cd:ef", 17, out), "a zero byte in the middle");
+	CHECK(!lga_abl_mac((const uint8_t *)"00:11\0002:ab:cd:ef", 17, out), "a zero byte in the middle");
 
 	/* Android's half */
 	CHECK(slot("androidboot.slot_suffix=_a") == 'a' && slot("quiet androidboot.slot_suffix=_b androidboot.x=1") == 'b', "a slot");
 	CHECK(slot("") == 0 && slot("androidboot.slot_suffix=") == 0 && slot("androidboot.slot_suffix=_") == 0 && slot("androidboot.slot_suffix=_c") == 0 &&
 	    slot("androidboot.slot_suffix=_ab") == 0 && slot("xandroidboot.slot_suffix=_a") == 0 && slot("androidboot.slot=_a") == 0, "none");
-	CHECK(lga_wifi_slot((const uint8_t *)"androidboot.slot_suffix=_a", 26) == 'a' && lga_wifi_slot((const uint8_t *)"androidboot.slot_suffix=_a", 25) == 0, "a line that just ends");
+	CHECK(lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 26) == 'a' && lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 25) == 0, "a line that just ends");
+	/* any other word of that line */
+	{
+		static const char line[] = "quiet androidboot.x_hwid=no androidboot.hwid=0x12 last=";
+		const uint8_t *at;
+		size_t n;
+
+		CHECK(lga_abl_word((const uint8_t *)line, sizeof(line), "androidboot.hwid=", &at, &n) && n == 4 && memcmp(at, "0x12", 4) == 0, "a word");
+		CHECK(lga_abl_word((const uint8_t *)line, sizeof(line), "last=", &at, &n) && n == 0, "a word that says nothing");
+		CHECK(!lga_abl_word((const uint8_t *)line, sizeof(line), "hwid=", &at, &n), "a word's end is not a word");
+		CHECK(!lga_abl_word((const uint8_t *)line, 30, "androidboot.hwid=", &at, &n), "a word past the line's end");
+	}
 
 	/* the tree */
 	size = make_tree();

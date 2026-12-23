@@ -9,6 +9,8 @@
 #ifndef _HAKIOS_PVR_FWIF_71_COMPUTE_H_
 #define _HAKIOS_PVR_FWIF_71_COMPUTE_H_
 
+#include "hakios.pvr_scratch.h"
+
 #include <stdint.h>
 
 #define PVR71_CJ_WORDS          32u             /* 120 bytes, and 8 so that the ring stays in sixteens */
@@ -19,12 +21,14 @@
 #define PVR71_CJ_SHARED         0x28u           /* registers all instances share */
 #define PVR71_CJ_SHARED_STOCK   0x1402083ull    /* ... the stock driver's for 64 of them */
 #define PVR71_CJ_STATE          0x30u           /* 1 KiB for a job that is interrupted */
+#define PVR71_CJ_SCRATCH        0x48u           /* how many tasks of a cluster have memory of their own at once, and how much */
 #define PVR71_CJ_TIMES          0x50u           /* how often the list is gone through */
 #define PVR71_CJ_STACK_BYTES    0x800u
 #define PVR71_CJ_STATE_BYTES    0x400u
 
 struct pvr_compute_job {
 	uint64_t list, stack, state, borders, yuv;      /* addresses in the job's address space */
+	uint32_t scratch;                               /* pvr_scratch() of the largest shader in the list, or 0 */
 };
 
 static inline void
@@ -39,7 +43,8 @@ static inline int
 pvr_compute_body(uint32_t body[PVR71_CJ_WORDS], const struct pvr_compute_job *j)
 {
 	if (j->list == 0 || (j->list & 31) != 0 || j->stack == 0 || (j->stack & 0xff) != 0 || j->state == 0 ||
-	    (j->state & 0x7f) != 0 || j->borders == 0 || (j->borders & 0x3f) != 0 || j->yuv == 0 || (j->yuv & 0x3f) != 0) {
+	    (j->state & 0x7f) != 0 || j->borders == 0 || (j->borders & 0x3f) != 0 || j->yuv == 0 || (j->yuv & 0x3f) != 0 ||
+	    !pvr_scratch_valid(j->scratch)) {
 		return -1;
 	}
 	for (uint32_t i = 0; i < PVR71_CJ_WORDS; i++) {
@@ -51,6 +56,7 @@ pvr_compute_body(uint32_t body[PVR71_CJ_WORDS], const struct pvr_compute_job *j)
 	pvr_compute_put(body, PVR71_CJ_STACK, j->stack);
 	pvr_compute_put(body, PVR71_CJ_SHARED, PVR71_CJ_SHARED_STOCK);
 	pvr_compute_put(body, PVR71_CJ_STATE, j->state);
+	pvr_scratch_words(&body[PVR71_CJ_SCRATCH / 4], j->scratch);
 	pvr_compute_put(body, PVR71_CJ_TIMES, 1);
 	return 0;
 }

@@ -42,7 +42,7 @@ The two modules' configuration-only files differ in the name alone. Broadcom's o
 calibration of the two makers' front ends, which neither open file carries.
 
 `tools/bt-open-hcd.py --check FILE` holds any `.hcd` to the driver's rules (`bcm_hcd_check()` of
-`drivers/bluetooth/bcm4361/hakios.bcm_hci.h`) and prints its structure: the records, the address ranges written, the
+`drivers/bluetooth/bcm/hakios.bcm_hci.h`) and prints its structure: the records, the address ranges written, the
 launch address and the description the driver would log. It prints no contents.
 
 `tools/bt-open-hcd-test.sh` reads the files back with a parser of its own, holds `--check` against the driver's own
@@ -69,8 +69,8 @@ This is what the reader could not tell from the files, and what only a phone can
 
 ## Phone test plan (not yet run)
 
-The driver's own lines below are in `drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c` (`module_patch()`, `patch()`, the
-lines after it, `stage7()`).
+The driver's own lines below are in `drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c` (`module_patch()`)
+and `drivers/bluetooth/bcm/` (`hakios.bcm_link.h`: the patch checked and sent; `hakios.bcm_bt.c`: the steps).
 
 **Putting a file on a test root.** The driver looks in `/private/var/hakios/bt/` for `bcm4361B2_murata.hcd` and
 `bcm4361B2_semco.hcd`, or for the file `bt_hcd=<name or absolute path>` names on the boot line. The way that needs no

@@ -42,6 +42,10 @@ mistake hakios.lga_pad.h '#define LGA_PAD_TX_DOUT         (1u << 2)' '#define LG
 mistake hakios.lga_pad.h 'uint32_t tx = b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK;' 'uint32_t tx = b->rd32(b->ctx, off);' 'a pad driven low still carrying the old level'
 mistake hakios.lga_pad.h 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad < b->pads;' 'return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad <= b->pads;' 'a pad past the end of the controller'
 mistake hakios.lga_pad.h 'b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT)' 'b->rd32(b->ctx, off) & LGA_PAD_TX_DOUT' 'the pull lost when a pad is let go'
+mistake hakios.lga_pad.h '| (high ? 0 : LGA_PAD_TX_OE)' '| (high ? LGA_PAD_TX_OE | LGA_PAD_TX_DOUT : LGA_PAD_TX_OE)' 'a shared wire driven high'
+mistake hakios.lga_pad.h '(b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK) | (high' '(b->rd32(b->ctx, off) & ~LGA_PAD_TX_OE) | (high' 'a shared wire driven to the old level'
+mistake hakios.lga_pad.h '(tx & (LGA_PAD_TX_DOUT | LGA_PAD_TX_OE)) | pull' '(tx & LGA_PAD_TX_DOUT) | pull' 'a pad let go with its pull changed'
+mistake hakios.lga_pad.h '|| pull > LGA_PAD_TX_PULL_MASK' '' 'a pull written over the level'
 mistake hakios.lga_pad.h '		if (dmuxsel == (1u << n)) {' '		if (dmuxsel == n) {' 'DMUXSEL read as a number, not as one bit'
 mistake hakios.lga_pad.h '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL, 1u << n);' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL, n);' 'a function written as a number, not as one bit'
 mistake hakios.lga_pad.h 'if (!lga_pad_ok(b, pad) || n >= LGA_PAD_FUNCTIONS) {' 'if (!lga_pad_ok(b, pad)) {' 'a tenth function written'
@@ -51,6 +55,13 @@ mistake hakios.lga_pad.h '	if (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_
 	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' '	b->wr32(b->ctx, base + LGA_PAD_DMUXSEL' 'a pad still driven from here handed to a block'
 mistake hakios.lga_pad.h 'b->wr32(b->ctx, off, param | LGA_PAD_PARAM_INPUT);' 'b->wr32(b->ctx, off, LGA_PAD_PARAM_INPUT);' 'the drive strength lost with the input let in'
 mistake hakios.lga_pad.h '#define LGA_PAD_PARAM_INPUT     (1u << 8)' '#define LGA_PAD_PARAM_INPUT     (1u << 7)' 'another bit of the pad for its input'
+mistake hakios.lga_pad.h '#define LGA_PAD_RX_WHILE_LOW    (0x4u << 1)' '#define LGA_PAD_RX_WHILE_LOW    (0x5u << 1)' 'an interrupt while the pad is high, which is all the time'
+mistake hakios.lga_pad.h ' & ~LGA_PAD_RX_TRIGGER_MASK) | LGA_PAD_RX_WHILE_LOW' ') | LGA_PAD_RX_WHILE_LOW' 'the old trigger mixed into the new one'
+mistake hakios.lga_pad.h '	b->wr32(b->ctx, base + LGA_PAD_ISR, 1);
+' '' 'an old interrupt let through when it is switched on'
+mistake hakios.lga_pad.h 'b->rd32(b->ctx, base + LGA_PAD_DMUXSEL) != 1u << LGA_PAD_PLAIN ||' '' 'the interrupt of a pad a block has'
+mistake hakios.lga_pad.h '	b->wr32(b->ctx, pad * LGA_PAD_STRIDE + LGA_PAD_ISR_OVF, 1);
+' '' 'the second of two interrupts never cleared'
 mistake hakios.lga_pad.h '	if (off % LGA_PAD_STRIDE <= LGA_PAD_DMUXSEL) {' '	if (off % LGA_PAD_STRIDE < LGA_PAD_DMUXSEL) {' 'the function of a shared pad looked for in its second page'
 mistake hakios.lga_pad.h '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 41, 42, 55, 56, 57, 58, 65, 66' '		12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 42, 41, 55, 56, 57, 58, 65, 66' 'the two amplifiers selects swapped'
 mistake hakios.lga_pad.h '			*second = i * LGA_PAD_STRIDE + off % LGA_PAD_STRIDE;' '			*second = off;' 'the second pages taken to be laid out as the first'
@@ -108,4 +119,6 @@ mistake hakios.lga_pcie_seq.h '	for (uint32_t row = 0; table != NULL && row < LG
 	for (uint32_t row = 0; table != NULL && row < LGA_PCIE_PHY_ROWS; row++) {
 		hw->phy_ram(hw->ctx, lga_pcie_phy_row_offset(table, row), lga_pcie_phy_row_value(table, row));
 	}' 'the corrections written after the PHY was told to go on'
+mistake hakios.lga_pcie_ports.h 'return asked == 0 || asked > p->max_speed ? p->max_speed : asked;' 'return asked == 99 ? 99 : p->max_speed;' "the modem's boot ROM trained too fast"
+mistake hakios.lga_pcie_ports.h 'asked == 0 || asked > p->max_speed ?' 'asked == 0 ?' "a link trained faster than its port allows"
 echo "lga-pcie-test: $n mistakes, all caught"

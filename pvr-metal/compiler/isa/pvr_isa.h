@@ -4,11 +4,11 @@
  * What a compiler for the Pixel 10's GPU writes with, and what reads its output again. Plain C, nothing from a system.
  *
  * An instruction is one to four words; the last has its top bit set. Words at the end that would hold nothing special
- * are left out, which is why the same instruction can be four bytes or sixteen. Seven kinds are here. The fields'
+ * are left out, which is why the same instruction can be four bytes or sixteen. Fourteen kinds are here. The fields'
  * bits lie scattered over the words (pvr_isa_tables.c), the same in every instruction of a kind.
  *
  * Source: measured. The vendor's compiler was given instructions with one field changed at a time and the words it made
- * were compared; none of its code, tables or shaders is here. Eighty-nine thousand instructions with fields at random
+ * were compared; none of its code, tables or shaders is here. A hundred thousand instructions with fields at random
  * came out the same. A field whose meaning is not known yet is called PVR_X and a number. The names of the MIT-licensed
  * measurements this started from (float add and multiply, loads and stores, waits) are in NOTICE.
  */
@@ -17,6 +17,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#include "pvr_isa_graphics.h"
 
 #define PVR_ISA_WORDS   4u              /* the longest instruction */
 
@@ -28,6 +30,13 @@ enum pvr_kind {
 	PVR_MATH,            /* reciprocals, logarithms, sines */
 	PVR_MEMORY,          /* loads, stores, atomics */
 	PVR_FLOW,            /* waits, branches, the end */
+	PVR_MASK,            /* which instances of the task go on */
+	PVR_TEXTURE,         /* an image, sampled or read: up to four numbers */
+	PVR_TEXEL,           /* where in memory a texel is, for storing one */
+	PVR_VARYING,         /* a fragment's: what the vertices gave, worked out for where the instance is */
+	PVR_RESULT,          /* what a vertex gives, a word at a time; whether a fragment is there, and how deep */
+	PVR_PIXEL,           /* a fragment's: a colour into its pixel, blended with what is there or not */
+	PVR_PIXEL_LOAD,      /* ... what is in the pixel now */
 	PVR_KINDS
 };
 
@@ -42,7 +51,7 @@ enum pvr_field {
 	PVR_CHAIN_BANK,        /* a float: where an operand goes as well. Whole numbers: where the upper word goes. A count: the count */
 	PVR_CHAIN,             /* ... in which of its places */
 	PVR_DST_FMT,
-	PVR_SAT,
+	PVR_SAT,               /* no less than 0 and no more than 1 */
 	PVR_CHAIN_OP,          /* which operand, 0 to 2, as it lay in its register */
 	PVR_S0_BANK,
 	PVR_S0,
@@ -130,19 +139,63 @@ enum pvr_field {
 	PVR_SKIP,              /* rows left out before the first: a small offset, in strides */
 	PVR_X26,
 	PVR_X28,
-	PVR_X29,
+	PVR_COHERENT,          /* 1: memory that others, or the same shader in another way, look at too */
 	PVR_COND,              /* when the branch is taken: enum pvr_when_branch */
 	PVR_X8,
+	PVR_LEVELS,            /* how far an instance's level goes up or down */
+	PVR_LEVEL,             /* PVR_MASK_LEAVE: ... what it becomes */
+	PVR_ASKS,              /* 1: the instance's condition has a say */
+	PVR_ASKS_NOT,          /* 1: ... the other way round */
+	PVR_FIRST,             /* 1: every level is 0 before */
+	PVR_IMAGE_BANK,        /* the handle of an image: where its state is (state/pvr_image.h) */
+	PVR_IMAGE,
+	PVR_SAMPLER_BANK,      /* ... of a sampler */
+	PVR_SAMPLER,
+	PVR_LOD_BANK,          /* one level of detail for the whole task, or none here */
+	PVR_LOD,
+	PVR_LOD_HOW,           /* enum pvr_lod_how */
+	PVR_LOD_EACH,          /* every instance has its own, among what is in PVR_SRC */
+	PVR_PARTS,             /* how many components less one. PVR_TEXTURE_GATHER: which one */
+	PVR_AS_FLOAT,          /* the result as floats; else as the texel has it */
+	PVR_OFFSETS,           /* these are said to be in PVR_SRC: so many texels on */
+	PVR_LAYER,             /* ... the layer of an array */
+	PVR_FETCH,             /* texels are counted, not from 0 to 1, and nothing is filtered: a read */
+	PVR_COMPARES,          /* ... what the texels are compared with */
+	PVR_AXES,              /* how many coordinates less one, without the layer */
+	PVR_MORE,              /* a hint: another one comes soon */
+	PVR_HAS_X,             /* which coordinates of a texel are there. The third is a depth, a layer or a side */
+	PVR_HAS_Y,
+	PVR_HAS_Z,
+	PVR_W,                 /* the coefficient with 1 / w in it */
+	PVR_PERSPECTIVE,       /* enum pvr_perspective */
+	PVR_HALF,              /* the result as half floats, two in a register */
+	PVR_PLACE,             /* enum pvr_place */
+	PVR_TO_BANK,           /* a vertex: which word of its results, a number. A fragment: the samples it has, or none here */
+	PVR_TO,
+	PVR_OVER,              /* 1: the colour takes the place of what is there; 0: the two are blended */
+	PVR_CONST_BANK,        /* four halves for enum pvr_blend's constant, or none here */
+	PVR_CONST,
+	PVR_WIDE,              /* two registers are read, not one */
+	PVR_LAST,              /* the last colour of this fragment */
+	PVR_PIXEL_FMT,         /* enum pvr_pixel_format */
+	PVR_COLOR_OP,          /* enum pvr_blend_op */
+	PVR_ALPHA_OP,
+	PVR_COLOR_SRC,         /* enum pvr_blend */
+	PVR_COLOR_DST,
+	PVR_ALPHA_SRC,         /* enum pvr_blend_alpha */
+	PVR_ALPHA_DST,
+	PVR_SRGB,              /* what is blended is for a texture with sRGB's curve */
 	PVR_FIELDS
 };
 
 /* where an operand is */
 enum pvr_bank {
 	PVR_BANK_NONE = 0,
-	PVR_BANK_CHAIN = 1,     /* what the instruction before put aside, or any before it: eight places */
-	PVR_BANK_LOCAL = 2,     /* a few registers the next arithmetic instruction can read without a wait */
+	PVR_BANK_CHAIN = 1,     /* an instance's own, a few, that the next arithmetic instruction can read without a wait */
+	PVR_BANK_LOCAL = 2,     /* ... and a few there is one of for all instances of a task, not one each */
 	PVR_BANK_TEMP = 4,      /* a shader instance's own registers */
 	PVR_BANK_INPUT = 5,     /* ... those filled before it started */
+	PVR_BANK_COEFFICIENT = 6, /* what the vertices gave for each of a fragment's inputs: enum pvr_plane */
 	PVR_BANK_SHARED = 7,    /* one set for all instances of a job */
 	PVR_BANK_CONSTANT = 8,  /* a table of common numbers, 0 the number 0 */
 	PVR_BANK_SPECIAL = 10,  /* what the core knows of the instance */
@@ -161,6 +214,8 @@ enum pvr_float_op {
 	PVR_FLOAT_MAD = 0,
 	PVR_FLOAT_MUL = 1,
 	PVR_FLOAT_ADD = 2,      /* s0 + s2 */
+	PVR_FLOAT_DDX = 3,      /* how much more s0 is one pixel to the right, and one further down: from the quad's own row or column */
+	PVR_FLOAT_DDY = 4,
 	PVR_FLOAT_SELECT = 7,   /* s2 or s0, after a comparison */
 	PVR_FLOAT_MOVE = 8,     /* s2 */
 	PVR_FLOAT_COMPARE = 9,  /* s0 with s2 */
@@ -197,6 +252,7 @@ enum pvr_compare {
 	PVR_COMPARE_NE = 6,
 	PVR_COMPARE_LT = 7,
 	PVR_COMPARE_LE = 8,
+	PVR_COMPARE_PAIR = 11,  /* none: with PVR_CMP_ON 2 of a choice, s0 is the result and s1, or 0, the register after it */
 };
 
 /* where a mask's width, its place or a distance to shift by is: one of these, and 0 to 3 for the byte (five bits of it) */
@@ -242,20 +298,96 @@ enum pvr_math_fn {
 	PVR_MATH_ATAN = 12,
 };
 
-enum pvr_memory_op { PVR_MEMORY_STORE = 4, PVR_MEMORY_LOAD = 5, PVR_MEMORY_ATOMIC = 6 };
+/* a fence: what others stored before they came to the group's meeting is seen by the loads behind it */
+enum pvr_memory_op {
+	PVR_MEMORY_FENCE = 3,
+	PVR_MEMORY_STORE = 4,
+	PVR_MEMORY_LOAD = 5,
+	PVR_MEMORY_ATOMIC = 6,
+	PVR_MEMORY_STORE_TEXEL = 10,    /* where PVR_TEXEL said, as many bytes as a texel of that image has */
+};
 
 enum pvr_atomic_op {
 	PVR_ATOMIC_ADD = 0,
 	PVR_ATOMIC_EXCHANGE = 2,
 	PVR_ATOMIC_COMPARE = 3,         /* the new value, then the one it has to find */
 	PVR_ATOMIC_UMIN = 4,
+	PVR_ATOMIC_SMIN = 5,
+	PVR_ATOMIC_UMAX = 6,
+	PVR_ATOMIC_SMAX = 7,
 	PVR_ATOMIC_AND = 8,
+	PVR_ATOMIC_OR = 9,
+	PVR_ATOMIC_XOR = 10,
 };
 
-enum pvr_flow_op { PVR_FLOW_BRANCH = 0, PVR_FLOW_WAIT = 10, PVR_FLOW_END = 12 };
+enum pvr_flow_op {
+	PVR_FLOW_BRANCH = 0,
+	PVR_FLOW_ORDER = 7,     /* on when the fragments before in the same pixel are through with what PVR_OFF says: enum pvr_order */
+	PVR_FLOW_WAIT = 10,
+	PVR_FLOW_END = 12,
+	PVR_FLOW_GROUP = 13,    /* on when all of the group are here */
+};
 
-/* PVR_COND. Instances that go different ways need nothing else: the core keeps track */
-enum pvr_when_branch { PVR_BRANCH_ALWAYS = 0, PVR_BRANCH_IF_CLEAR = 5, PVR_BRANCH_IF_SET = 6 };
+/* PVR_BANK_SPECIAL */
+enum pvr_special {
+	/* together they say which of the groups that can run at once an instance belongs to */
+	PVR_SPECIAL_CLUSTER = 9, PVR_SPECIAL_GROUP = 56,
+	/* the product of the two is where a task's part of the scratch memory starts, for one instance */
+	PVR_SPECIAL_SCRATCH_SLOT = 0, PVR_SPECIAL_SCRATCH_BYTES = 11,
+	PVR_SPECIAL_INSTANCE = 14,      /* which of its task it is, 0 to 127 */
+	/* a fragment's */
+	PVR_SPECIAL_FRONT = 8,          /* not 0 on the side of the triangle the state calls the front */
+	PVR_SPECIAL_SAMPLE = 16,        /* which sample, when each has an instance */
+	PVR_SPECIAL_X = 27,             /* the middle of its pixel, floats. Only PVR_COMPARE_PAIR gets these */
+	PVR_SPECIAL_Y = 29,
+	PVR_SPECIAL_LAYER = 37,         /* of the targets */
+	PVR_SPECIAL_SAMPLES = 49,       /* a bit for each sample it covers. 0: it is there for the derivatives of the others */
+};
+
+/* PVR_COND. The instances of a task run together, so they all go or none does; PVR_MASK is for those that differ */
+enum pvr_when_branch {
+	PVR_BRANCH_ALWAYS = 0,
+	PVR_BRANCH_IF_NONE = 2,         /* no instance goes on here */
+	PVR_BRANCH_IF_CLEAR = 5,        /* the condition, the same in all of them */
+	PVR_BRANCH_IF_SET = 6,          /* ... or behind PVR_MASK_LOOP: some go round again */
+};
+
+/*
+ * PVR_OP of PVR_MASK. Every instance has a level. Those at 0 go on; for the others nothing that comes has any effect,
+ * whatever it is. n is PVR_LEVELS. An instance `may` when PVR_ASKS is 0 or its condition is what is asked for.
+ */
+enum pvr_mask_op {
+	PVR_MASK_IN = 0,                /* above 0: n more. At 0, and may not: n */
+	PVR_MASK_OUT = 1,               /* n less, 0 at least */
+	PVR_MASK_ELSE = 2,              /* 0 becomes 1 and 1 becomes 0 */
+	PVR_MASK_LOOP = 3,              /* at 0, and may not: n. If none is left at 0: n less for all, and the loop is over */
+	PVR_MASK_LEAVE = 4,             /* at 0, and may: PVR_LEVEL */
+};
+
+/* PVR_OP of PVR_TEXTURE */
+enum pvr_texture_op { PVR_TEXTURE_SAMPLE = 3, PVR_TEXTURE_GATHER = 4 };
+
+/*
+ * What PVR_SRC of PVR_TEXTURE starts, a register each and in this order, what is not asked for left out: the coordinates,
+ * the layer, what is compared with, the level of detail (PVR_LOD_EACH), the gradients, the offsets. The gradients are x
+ * by x, x by y, y by x and so on. The offsets are one register, six bits with a sign for each axis from bit 0 on. All are
+ * floats but for the offsets; with PVR_FETCH coordinates, layer and level are whole numbers.
+ */
+enum pvr_lod_how {
+	PVR_LOD_BIAS = 0,               /* a fragment's own, and what PVR_LOD_EACH says added to it */
+	PVR_LOD_GIVEN = 1,
+	PVR_LOD_GRADIENTS = 2,
+	PVR_LOD_OWN = 3,                /* a fragment's: by how far the places its quad looks at are apart */
+};
+
+#define PVR_OFFSET_BITS         6u
+
+/*
+ * PVR_TEXEL takes whole numbers from PVR_SRC on and gives two registers for PVR_MEMORY: an address, and from bit
+ * PVR_TEXEL_FORMAT on of the second eight bits of the image's format. The condition becomes set where there is no such
+ * texel.
+ */
+#define PVR_TEXEL_FORMAT        18u
 
 struct pvr_instruction {
 	enum pvr_kind kind;

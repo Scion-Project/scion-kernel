@@ -1,0 +1,372 @@
+/* SPDX-License-Identifier: MIT-0 */
+/*
+ * Textures and images made what the core has instructions for (pvr_nir_texture.c): everything 32 bits wide, levels given,
+ * an image read as a texture is, offsets in one word (nir_tex_src_backend1), sizes out of what the driver says.
+ *
+ * What stays as it was is something there is no instruction for: the shader is stopped there.
+ */
+#include "pvr_nir_lower.h"
+
+#include "nir_builder.h"
+#include "nir_format_convert.h"
+
+#define PVR_TEXTURES_MOST       256u
+
+struct pvr_texture_use {
+	BITSET_DECLARE(read, PVR_TEXTURES_MOST);
+	BITSET_DECLARE(written, PVR_TEXTURES_MOST);
+};
+
+static nir_def *
+pvr_texture_wide(nir_builder *b, nir_def *def, nir_alu_type type)
+{
+	return def->bit_size == 32 ? def : nir_convert_to_bit_size(b, def, nir_alu_type_get_base_type(type), 32);
+}
+
+/* a result the shader wants 16 bits wide: made with 32 and made narrow behind that */
+static void
+pvr_texture_narrow(nir_builder *b, nir_def *def, nir_alu_type type)
+{
+	nir_def *narrow;
+	unsigned bits = def->bit_size;
+
+	if (bits == 32) {
+		return;
+	}
+	def->bit_size = 32;
+	b->cursor = nir_after_def(def);
+	narrow = nir_convert_to_bit_size(b, def, nir_alu_type_get_base_type(type), bits);
+	nir_def_rewrite_uses_after(def, narrow);
+}
+
+/* -- sizes -- */
+
+static bool
+pvr_texture_is_flat(enum glsl_sampler_dim dim)
+{
+	return dim == GLSL_SAMPLER_DIM_2D || dim == GLSL_SAMPLER_DIM_CUBE;
+}
+
+/* the driver's words (PVR_SHARED_TEXTURE_SIZE): width, height, depth or how many layers, levels */
+static nir_def *
+pvr_texture_size_words(nir_builder *b, nir_def *which)
+{
+	return nir_image_size(b, 4, 32, which, nir_imm_int(b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .image_array = true);
+}
+
+static nir_def *
+pvr_texture_size(nir_builder *b, nir_def *which, nir_def *level, enum glsl_sampler_dim dim, bool array)
+{
+	unsigned axes = dim == GLSL_SAMPLER_DIM_3D ? 3 : pvr_texture_is_flat(dim) ? 2 : 1;
+	nir_def *words = pvr_texture_size_words(b, which), *part[4];
+
+	for (unsigned i = 0; i < axes; i++) {
+		part[i] = nir_umax_imm(b, nir_ushr(b, nir_channel(b, words, i), level), 1);
+	}
+	if (array) {
+		part[axes++] = nir_channel(b, words, 2);
+	}
+	return nir_vec(b, part, axes);
+}
+
+/* -- textures -- */
+
+/* six bits a side: what the core adds to a place by itself */
+static void
+pvr_texture_offsets(nir_builder *b, nir_tex_instr *tex)
+{
+	nir_def *offset = nir_steal_tex_src(tex, nir_tex_src_offset), *word = NULL;
+
+	if (offset == NULL) {
+		return;
+	}
+	offset = pvr_texture_wide(b, offset, nir_type_int);
+	for (unsigned i = 0; i < offset->num_components; i++) {
+		nir_def *part = nir_ishl_imm(b, nir_iand_imm(b, nir_channel(b, offset, i), 0x3f), 6 * i);
+
+		word = word != NULL ? nir_ior(b, word, part) : part;
+	}
+	nir_tex_instr_add_src(tex, nir_tex_src_backend1, word);
+}
+
+/* a level the shader names. Without neighbours to tell one by it is 0, and what the call adds to it */
+static void
+pvr_texture_level(nir_builder *b, nir_tex_instr *tex)
+{
+	nir_def *bias = nir_steal_tex_src(tex, nir_tex_src_bias), *level = nir_steal_tex_src(tex, nir_tex_src_lod);
+	nir_def *least = nir_steal_tex_src(tex, nir_tex_src_min_lod);
+
+	level = level != NULL ? level : bias != NULL ? bias : nir_imm_float(b, 0.0f);
+	level = pvr_texture_wide(b, level, nir_type_float);
+	level = least != NULL ? nir_fmax(b, level, pvr_texture_wide(b, least, nir_type_float)) : level;
+	nir_tex_instr_add_src(tex, nir_tex_src_lod, level);
+	tex->op = nir_texop_txl;
+}
+
+/* A texel by its number is only looked for in a level that is there: the core has a mistake otherwise, one FreeSilicon's Mesa
+ * driver knows as 74247 and guards against the same way. Metal does not say what such a texel is; here it is the last level's */
+static void
+pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
+{
+	int at = nir_tex_instr_src_index(tex, nir_tex_src_lod);
+	nir_def *level, *levels;
+
+	if (at < 0 || nir_src_is_const(tex->src[at].src)) {
+		return;
+	}
+	level = pvr_texture_wide(b, tex->src[at].src.ssa, nir_type_uint);
+	levels = nir_channel(b, pvr_texture_size_words(b, nir_imm_int(b, tex->texture_index)), 3);
+	nir_src_rewrite(&tex->src[at].src, nir_umin(b, level, nir_iadd_imm(b, levels, -1)));
+}
+
+/* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that */
+static bool
+pvr_texture_least(nir_builder *b, nir_tex_instr *tex, void *data)
+{
+	nir_def *coord, *bias, *x, *y;
+
+	(void)data;
+	if ((tex->op != nir_texop_tex && tex->op != nir_texop_txb) || nir_tex_instr_src_index(tex, nir_tex_src_min_lod) < 0) {
+		return false;
+	}
+	b->cursor = nir_before_instr(&tex->instr);
+	bias = nir_steal_tex_src(tex, nir_tex_src_bias);
+	coord = pvr_texture_wide(b, nir_get_tex_src(tex, nir_tex_src_coord), nir_type_float);
+	coord = nir_trim_vector(b, coord, tex->coord_components - tex->is_array);
+	x = nir_ddx(b, coord);
+	y = nir_ddy(b, coord);
+	if (bias != NULL) {
+		bias = nir_fexp2(b, pvr_texture_wide(b, bias, nir_type_float));
+		x = nir_fmul(b, x, bias);
+		y = nir_fmul(b, y, bias);
+	}
+	nir_tex_instr_add_src(tex, nir_tex_src_ddx, x);
+	nir_tex_instr_add_src(tex, nir_tex_src_ddy, y);
+	tex->op = nir_texop_txd;
+	return true;
+}
+
+static bool
+pvr_texture_question(nir_builder *b, nir_tex_instr *tex)
+{
+	nir_def *which = nir_imm_int(b, tex->texture_index), *level = nir_get_tex_src(tex, nir_tex_src_lod), *answer;
+
+	switch (tex->op) {
+	case nir_texop_txs:
+		level = level != NULL ? pvr_texture_wide(b, level, nir_type_uint) : nir_imm_int(b, 0);
+		answer = pvr_texture_size(b, which, level, tex->sampler_dim, tex->is_array);
+		break;
+	case nir_texop_query_levels:
+		answer = nir_channel(b, pvr_texture_size_words(b, which), 3);
+		break;
+	case nir_texop_texture_samples:
+		answer = nir_imm_int(b, 1);
+		break;
+	default:
+		return false;
+	}
+	nir_def_replace(&tex->def, nir_u2uN(b, answer, tex->def.bit_size));
+	return true;
+}
+
+static bool
+pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
+{
+	b->cursor = nir_before_instr(&tex->instr);
+	if (tex->sampler_dim == GLSL_SAMPLER_DIM_MS || tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
+		return false;
+	}
+	if (nir_tex_instr_is_query(tex)) {
+		return pvr_texture_question(b, tex);
+	}
+	switch (tex->op) {
+	case nir_texop_tex:
+	case nir_texop_txb:
+	case nir_texop_txl:
+		/* a fragment has neighbours: the core finds the level */
+		if (tex->op == nir_texop_txl || b->shader->info.stage != MESA_SHADER_FRAGMENT) {
+			pvr_texture_level(b, tex);
+		}
+		break;
+	case nir_texop_txf:
+		pvr_texture_level_there(b, tex);
+		break;
+	case nir_texop_txd:
+	case nir_texop_tg4:
+		break;
+	default:
+		return false;
+	}
+	pvr_texture_offsets(b, tex);
+	for (unsigned i = 0; i < tex->num_srcs; i++) {
+		if (tex->src[i].src.ssa->bit_size != 32) {
+			nir_src_rewrite(&tex->src[i].src, pvr_texture_wide(b, tex->src[i].src.ssa, nir_tex_instr_src_type(tex, i)));
+		}
+	}
+	pvr_texture_narrow(b, &tex->def, tex->dest_type);
+	tex->dest_type = nir_alu_type_get_base_type(tex->dest_type) | 32;
+	return true;
+}
+
+/* -- images -- */
+
+static bool
+pvr_image_known(nir_intrinsic_instr *in)
+{
+	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
+
+	return nir_src_is_const(in->src[0]) && nir_src_as_uint(in->src[0]) < PVR_TEXTURES_MOST &&
+	    (dim == GLSL_SAMPLER_DIM_1D || dim == GLSL_SAMPLER_DIM_2D || dim == GLSL_SAMPLER_DIM_3D);
+}
+
+static unsigned
+pvr_image_axes(nir_intrinsic_instr *in)
+{
+	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
+
+	return (dim == GLSL_SAMPLER_DIM_3D ? 3 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 1) + nir_intrinsic_image_array(in);
+}
+
+/* an image is read as a texture that is not filtered; `shared`: the shader writes it as well */
+static bool
+pvr_image_load(nir_builder *b, nir_intrinsic_instr *in, bool shared)
+{
+	nir_alu_type type = nir_alu_type_get_base_type(nir_intrinsic_dest_type(in));
+	nir_tex_instr *tex = nir_tex_instr_create(b->shader, 2);
+	nir_def *answer;
+
+	tex->op = nir_texop_txf;
+	tex->sampler_dim = nir_intrinsic_image_dim(in);
+	tex->is_array = nir_intrinsic_image_array(in);
+	tex->coord_components = pvr_image_axes(in);
+	tex->dest_type = type | 32;
+	tex->texture_index = nir_src_as_uint(in->src[0]);
+	tex->backend_flags = shared ? PVR_TEXTURE_SHARED : 0;
+	tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_trim_vector(b, in->src[1].ssa, tex->coord_components));
+	tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, in->src[3].ssa);
+	nir_def_init(&tex->instr, &tex->def, 4, 32);
+	nir_builder_instr_insert(b, &tex->instr);
+	answer = nir_trim_vector(b, &tex->def, in->def.num_components);
+	nir_def_replace(&in->def, nir_convert_to_bit_size(b, answer, type, in->def.bit_size));
+	return true;
+}
+
+/* no conversion the core has makes a texel sRGB: whether it has to be is only known when the image is there */
+static nir_def *
+pvr_image_srgb(nir_builder *b, nir_intrinsic_instr *in, nir_def *color)
+{
+	nir_def *is = nir_ine_imm(b, nir_image_format(b, 32, in->src[0].ssa, .image_dim = nir_intrinsic_image_dim(in),
+	    .image_array = nir_intrinsic_image_array(in)), 0), *curved;
+
+	nir_push_if(b, is);
+	curved = nir_format_linear_to_srgb(b, nir_trim_vector(b, color, 3));
+	curved = nir_vec4(b, nir_channel(b, curved, 0), nir_channel(b, curved, 1), nir_channel(b, curved, 2), nir_channel(b, color, 3));
+	nir_pop_if(b, NULL);
+	return nir_if_phi(b, curved, color);
+}
+
+static bool
+pvr_image_store(nir_builder *b, nir_intrinsic_instr *in, bool shared)
+{
+	nir_alu_type type = nir_alu_type_get_base_type(nir_intrinsic_src_type(in));
+	nir_def *value = nir_pad_vector(b, pvr_texture_wide(b, in->src[3].ssa, type), 4);
+
+	if (type == nir_type_float) {
+		value = pvr_image_srgb(b, in, value);
+		b->cursor = nir_before_instr(&in->instr);
+	}
+	nir_src_rewrite(&in->src[3], value);
+	nir_intrinsic_set_src_type(in, type | 32);
+	nir_intrinsic_set_access(in, nir_intrinsic_access(in) | (shared ? ACCESS_COHERENT : 0));
+	return true;
+}
+
+static bool
+pvr_image_lower(nir_builder *b, nir_intrinsic_instr *in, const struct pvr_texture_use *use)
+{
+	nir_def *answer;
+	bool shared;
+
+	switch (in->intrinsic) {
+	case nir_intrinsic_image_load:
+	case nir_intrinsic_image_store:
+	case nir_intrinsic_image_size:
+	case nir_intrinsic_image_levels:
+	case nir_intrinsic_image_samples:
+		break;
+	default:
+		return false;
+	}
+	/* four words of size are what this makes of a question for it */
+	if (!pvr_image_known(in) || (in->intrinsic == nir_intrinsic_image_size && in->def.num_components == 4)) {
+		return false;
+	}
+	b->cursor = nir_before_instr(&in->instr);
+	shared = BITSET_TEST(use->read, nir_src_as_uint(in->src[0])) && BITSET_TEST(use->written, nir_src_as_uint(in->src[0]));
+	switch (in->intrinsic) {
+	case nir_intrinsic_image_load: return pvr_image_load(b, in, shared);
+	case nir_intrinsic_image_store: return pvr_image_store(b, in, shared);
+	case nir_intrinsic_image_size:
+		answer = pvr_texture_size(b, in->src[0].ssa, in->src[1].ssa, nir_intrinsic_image_dim(in), nir_intrinsic_image_array(in));
+		break;
+	case nir_intrinsic_image_levels: answer = nir_channel(b, pvr_texture_size_words(b, in->src[0].ssa), 3); break;
+	default: answer = nir_imm_int(b, 1); break;
+	}
+	nir_def_replace(&in->def, answer);
+	return true;
+}
+
+/* -- all of them -- */
+
+static bool
+pvr_texture_uses(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	struct pvr_texture_use *use = data;
+	bool reads = in->intrinsic == nir_intrinsic_image_load, writes = in->intrinsic == nir_intrinsic_image_store;
+
+	(void)b;
+	if (in->intrinsic == nir_intrinsic_image_atomic || in->intrinsic == nir_intrinsic_image_atomic_swap) {
+		reads = writes = true;
+	}
+	if ((reads || writes) && nir_src_is_const(in->src[0]) && nir_src_as_uint(in->src[0]) < PVR_TEXTURES_MOST) {
+		if (reads) {
+			BITSET_SET(use->read, nir_src_as_uint(in->src[0]));
+		}
+		if (writes) {
+			BITSET_SET(use->written, nir_src_as_uint(in->src[0]));
+		}
+	}
+	return false;
+}
+
+static bool
+pvr_texture_one(nir_builder *b, nir_instr *instr, void *data)
+{
+	switch (instr->type) {
+	case nir_instr_type_tex: return pvr_texture_lower(b, nir_instr_as_tex(instr));
+	case nir_instr_type_intrinsic: return pvr_image_lower(b, nir_instr_as_intrinsic(instr), data);
+	default: return false;
+	}
+}
+
+void
+pvr_nir_lower_textures(nir_shader *nir)
+{
+	/* the core has no gradients of a cube's sides that were measured, and none that stop at a level */
+	const nir_lower_tex_options options = {
+		.lower_txp = ~0u,
+		.lower_txf_offset = true,
+		.lower_rect = true,
+		.lower_txd_cube_map = true,
+		.lower_txd_clamp = true,
+		.lower_tg4_offsets = true,
+	};
+	struct pvr_texture_use use = { 0 };
+
+	if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+		NIR_PASS(_, nir, nir_shader_tex_pass, pvr_texture_least, nir_metadata_control_flow, NULL);
+	}
+	NIR_PASS(_, nir, nir_lower_tex, &options);
+	nir_shader_intrinsics_pass(nir, pvr_texture_uses, nir_metadata_all, &use);
+	NIR_PASS(_, nir, nir_shader_instructions_pass, pvr_texture_one, nir_metadata_none, &use);
+}

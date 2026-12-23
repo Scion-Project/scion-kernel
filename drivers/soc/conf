@@ -48,11 +48,14 @@ driver SOC_RUNTIME
 
 driver LGA_CPM
 	file    bsd/dev/hakios.lga_cpm.c
+	file    bsd/dev/hakios.lga_abl.c
 	default n
 	help    the Pixel 10's power-management processor (the Tensor G5's CPM) through its pair of mailbox blocks, polled: the
 	help    one way a driver switches a subsystem's power or a reset or clock inside one ("hakios.lga_cpm.h"). lga_cpm=1 a
 	help    look, reading only; 2 the queue protocol started and five subsystems' states asked for; 3 the kernel's other
-	help    drivers may switch through it. The Pixel 10's alone; not run on a phone
+	help    drivers may switch through it. The Pixel 10's alone; not run on a phone. With it, what the boot loader says of the
+	help    phone in its own device tree (abl_fdt=; "hakios.lga_abl.h"), for the drivers of its radios: the addresses of its
+	help    Wi-Fi and Bluetooth, never said, and which half of the partitions Android runs from (lga_wifi_slot= goes before it)
 
 driver LGA_GPIO
 	file    bsd/dev/hakios.lga_gpio.c
@@ -65,10 +68,25 @@ driver LGA_GSA
 	file    bsd/dev/hakios.lga_gsa.c
 	default n
 	help    the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's
-	help    encryption keys alone ("hakios.lga_gsa.h"): three commands and one key slot, every other refused. lga_gsa=1 a
+	help    encryption keys ("hakios.lga_gsa.h"), three commands and one key slot, and for the check of the always-on
+	help    core's firmware, one command and one place in memory; every other is refused. lga_gsa=1 a
 	help    look, reading only; 2 a key made and thrown away, to see it answer; 3 the flash's encryption may ask it. 2 and
 	help    3 on a phone are for its owner to approve first. Needs LGA_CPM's mailbox code. The Pixel 10's alone; not run
 	help    on a phone
+
+driver LGA_AOC
+	file    bsd/dev/hakios.lga_aoc.c
+	file    bsd/dev/hakios.lga_aoc_hw.c
+	file    bsd/dev/hakios.lga_aoc_bells.c
+	file    bsd/dev/hakios.lga_aoc_ports.c
+	requires LGA_CPM LGA_GSA TRUSTY VENDOR_FILE
+	default n
+	help    the Pixel 10's always-on core (the AoC), which the speakers, the microphones and the sensors are behind.
+	help    lga_aoc=1 a look, reading only; 2 Trusty asked about the core; 3 the phone's own firmware read and looked at;
+	help    4 that firmware checked by the security processor and started; 5 its services open to other drivers. 4 and 5
+	help    need lga_cpm=3, trusty=2, the phone's storage, and lga_aoc_power=1 if its sensors' two supplies are off (they are
+	help    switched on at the voltage the phone sets). lga_aoc_restart=N starts it again up to N times after a crash. Off
+	help    until asked for. Not run on a phone (docs/pixel10-aoc.md)
 
 driver LGA_PCIE
 	file    bsd/dev/hakios.lga_pcie.c
@@ -84,8 +102,8 @@ driver LGA_SPI
 	default n
 	help    the Pixel 10's SPI buses (the DesignWare SPI master, polled), for the kernel's other drivers
 	help    ("hakios.lga_spi.h"): lga_spi=1 a look; 2 each known bus powered and 64 bytes sent through its own loopback;
-	help    3 drivers may send messages. Bus 15, the modem's boot bus; 18, the speaker amplifiers', and 20, the touch
-	help    chip's, started when their driver asks. Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). Not run on a phone
+	help    3 drivers may send messages. Bus 15, the modem's boot bus; 6, the GNSS receiver's, 18, the speaker
+	help    amplifiers', and 20, the touch chip's, started when their driver asks. Needs LGA_CPM (lga_cpm=3) and LGA_GPIO (lga_gpio=2). Not run on a phone
 
 driver LGA_RESTART
 	file    bsd/dev/hakios.lga_restart.c
@@ -109,14 +127,15 @@ driver LGA_I2C
 	help    the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers
 	help    ("hakios.lga_i2c.h"): lga_i2c=1 a look; 2 each known bus powered, its set of pads put on I2C, both lines seen
 	help    high and the block found; 3 drivers may send messages. Bus 7 is the camera flash's and the cameras' power
-	help    chips', bus 10 the vibration motor's. Needs lga_cpm=3 and lga_gpio=2. Not run on a phone
+	help    chips', bus 10 the vibration motor's, 1, 3, 8 and 13 the cameras', started when their driver asks. Needs lga_cpm=3 and lga_gpio=2. Not run on a phone
 
 driver LGA_SPMI
 	file    bsd/dev/hakios.lga_spmi.c
 	default n
 	help    the Pixel 10's SPMI bus, the wires its power chips hang on (SmartDV's master, polled), for the kernel's other
 	help    drivers ("hakios.lga_spmi.h"): lga_spmi=1 a look, nothing written; 2 the stock settings written and chips'
-	help    registers may be read. Read only: there is no command in it that writes to a chip. Not run on a phone
+	help    registers may be read; 3 the USB-C port controller's few allowed writes (LGA_USBC), and no other device's.
+	help    Not run on a phone
 
 driver TRUSTY
 	file    bsd/dev/hakios.trusty.c

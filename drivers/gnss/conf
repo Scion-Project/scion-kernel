@@ -1,0 +1,13 @@
+# drivers/gnss/conf: satellite positioning receivers with a bus of their own. The S9's is behind its sensor hub (input/ssp).
+# CONFIG_HAKIOS_<NAME>=y in a defconfig builds a driver into the kernel; "standard" files are always built.
+# tools/hakios-config.py reads this file; docs/drivers-config.md says what each word means and how it reaches XNU.
+
+driver LGA_GNSS
+	file    bsd/dev/hakios.lga_gnss.c
+	requires LGA_CPM LGA_GPIO LGA_SPI
+	default n
+	help    the Pixel 10's GNSS receiver (Samsung's S5540 on SPI bus 6) as a pipe of bytes, /dev/hakios-kepler, root only:
+	help    lga_gnss=1 a look at its supplies and lines; 2 the device, which touches nothing before it is opened. What runs
+	help    over it is user space's (tools/ios27/gnss). It does not start the chip: its firmware comes through the modem
+	help    (S5400, s5400=7). Needs lga_cpm=3, lga_gpio=2 and lga_spi=3. Not run on a phone
+	help    (docs/pixel10-gnss.md)

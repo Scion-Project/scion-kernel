@@ -1,0 +1,132 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* Vertices and fragments on the simulated core: a task after the other, with what its front end would give them. */
+#include "pvr_nir_run.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t
+run_bits(float f)
+{
+	uint32_t bits;
+
+	memcpy(&bits, &f, sizeof(bits));
+	return bits;
+}
+
+/* the results of a task's instances */
+static bool
+run_vertices_task(struct run *run, struct pvr_sim *sims, unsigned n, uint32_t *results)
+{
+	unsigned words = run->program.vertex.words;
+
+	if (!pvr_sim_run_task(sims, n, run->program.words, run->program.count)) {
+		run->wrong = sims[0].wrong;
+		return false;
+	}
+	for (unsigned i = 0; i < n; i++) {
+		if (sims[i].results != words || !sims[i].last) {
+			run->wrong = "a vertex gave more or less than it said";
+			return false;
+		}
+		memcpy(results + i * words, sims[i].result, words * 4u);
+	}
+	return true;
+}
+
+bool
+run_vertices(struct run *run, uint32_t first, uint32_t count, uint32_t first_instance, uint32_t instances, uint32_t *results)
+{
+	struct pvr_sim *sims = calloc(PVR_SIM_TASK, sizeof(sims[0]));
+	uint32_t all = count * instances;
+	bool good = true;
+
+	run_begin(run);
+	for (uint32_t done = 0; good && done < all; done += PVR_SIM_TASK) {
+		unsigned n = all - done < PVR_SIM_TASK ? all - done : PVR_SIM_TASK;
+
+		for (unsigned i = 0; i < n; i++) {
+			run_instance(run, &sims[i], i);
+			pvr_sim_give(&sims[i].input[0], first + (done + i) % count);
+			pvr_sim_give(&sims[i].input[1], first_instance + (done + i) / count);
+			if (run->program.vertex.bases) {
+				pvr_sim_give(&sims[i].input[2], first);
+				pvr_sim_give(&sims[i].input[3], first_instance);
+			}
+		}
+		good = run_vertices_task(run, sims, n, results + done * run->program.vertex.words);
+	}
+	run_end(run);
+	free(sims);
+	return good;
+}
+
+/* the pixel of an instance: quads along a row, four instances each */
+static uint32_t
+run_pixel(const struct run_area *area, uint32_t i, uint32_t *x, uint32_t *y)
+{
+	uint32_t quad = i / 4u;
+
+	*x = quad % (area->width / 2u) * 2u + (i & 1u);
+	*y = quad / (area->width / 2u) * 2u + (i >> 1 & 1u);
+	return *y * area->width + *x;
+}
+
+static void
+run_fragment_start(struct run *run, const struct run_area *area, struct pvr_sim *sim, uint32_t i)
+{
+	uint32_t x, y, at = run_pixel(area, i, &x, &y);
+
+	run_instance(run, sim, i);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_X], run_bits((float)x + 0.5f));
+	pvr_sim_give(&sim->special[PVR_SPECIAL_Y], run_bits((float)y + 0.5f));
+	pvr_sim_give(&sim->special[PVR_SPECIAL_FRONT], area->back ? 0 : 0x100u);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_LAYER], area->layer);
+	pvr_sim_give(&sim->special[PVR_SPECIAL_SAMPLES], area->covered == NULL || area->covered[at]);
+	sim->coefficient = area->coefficient;
+	sim->coefficients = run->program.fragment.coefficients;
+	sim->pixel = area->pixel + at * area->pixel_words;
+	sim->pixel_words = area->pixel_words;
+}
+
+static bool
+run_fragment_end(struct run *run, const struct run_area *area, const struct pvr_sim *sim, uint32_t i)
+{
+	const struct pvr_fragment_program *program = &run->program.fragment;
+	uint32_t x, y, at = run_pixel(area, i, &x, &y);
+
+	if (sim->told != program->gives_result || sim->colored != (program->targets != 0) ||
+	    (sim->told && sim->gave != (program->gives_depth * PVR_RESULT_DEPTH | program->gives_samples * PVR_RESULT_SAMPLES))) {
+		run->wrong = "a fragment did not do what its program said";
+		return false;
+	}
+	if (area->said != NULL) {
+		area->said[at] = (struct run_fragment){ !sim->told || sim->kept, sim->gave, sim->depth, sim->samples };
+	}
+	return true;
+}
+
+bool
+run_fragments(struct run *run, const struct run_area *area)
+{
+	struct pvr_sim *sims = calloc(PVR_SIM_TASK, sizeof(sims[0]));
+	uint32_t all = area->width * area->height;
+	bool good = true;
+
+	run_begin(run);
+	for (uint32_t done = 0; good && done < all; done += PVR_SIM_TASK) {
+		unsigned n = all - done < PVR_SIM_TASK ? all - done : PVR_SIM_TASK;
+
+		for (unsigned i = 0; i < n; i++) {
+			run_fragment_start(run, area, &sims[i], done + i);
+		}
+		good = pvr_sim_run_task(sims, n, run->program.words, run->program.count);
+		run->wrong = good ? run->wrong : sims[0].wrong;
+		for (unsigned i = 0; i < n && good; i++) {
+			good = run_fragment_end(run, area, &sims[i], done + i);
+		}
+	}
+	run_end(run);
+	free(sims);
+	return good;
+}

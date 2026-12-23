@@ -26,6 +26,29 @@ driver LGA_FLASH
 	help    /dev/hakios-torch, lga_flash_ma an LED at full level, 100 at most, lga_flash_max_s at a time). Torch mode
 	help    only: never the flash mode. Needs lga_i2c=3. Not run on a phone
 
+driver LGA_CAMERA
+	file    bsd/dev/hakios.lga_camera.c
+	file    bsd/dev/hakios.lga_cam_board.c
+	file    bsd/dev/hakios.lga_cam_capture.c
+	file    bsd/dev/hakios.lga_cam_fe.c
+	file    bsd/dev/hakios.lga_cam_memory.c
+	file    bsd/dev/hakios.lga_cam_vendor.c
+	file    bsd/dev/hakios.lga_cam_live.c
+	file    bsd/dev/hakios.lga_cam_lens.c
+	requires LGA_I2C VENDOR_FILE CAMERA_CORE
+	default n
+	help    the Pixel 10's four cameras (lga_camera=N: 1 a look, reading only; 2 the supplies all
+	help    cameras share and the two power chips' numbers; 3 one camera identified, lga_cam=; 4 all four; 5 the front end behind
+	help    them on and reset; 6 its own test picture stored; 7 frames of one camera stored; 8 all four behind
+	help    /dev/hakios-camera for iOS). 2, 3, 4, 7 and 8 need lga_cam_power=1, because they switch supplies, and lga_i2c=3.
+	help    lga_lens=1 looks at a camera's lens, 2 drives it. Not run on a phone
+
+driver CAMERA_CORE
+	file    bsd/dev/hakios.camera_ring.c
+	file    bsd/dev/hakios.camera_node.c
+	help    what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of
+	help    frames behind it (hakios.camera_core.h). Does nothing by itself: a phone's own driver (EXYNOS_CAMERA) fills it
+
 driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera.c
 	file    bsd/dev/hakios.exynos_camera_pmic.c
@@ -54,7 +77,7 @@ driver EXYNOS_CAMERA
 	file    bsd/dev/hakios.exynos_camera_star2_rear.c
 	file    bsd/dev/hakios.exynos_camera_star2_tele.c
 	file    bsd/dev/hakios.exynos_camera_star2_lens.c
-	requires EXYNOS_HSI2C
+	requires EXYNOS_HSI2C CAMERA_CORE
 	default n
 	help    the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and
 	help    MCLK, its model ID over I2C; the ISPPRE domain, CSIS1, its D-PHY and VC0's WDMA; one frame of the CSIS's test

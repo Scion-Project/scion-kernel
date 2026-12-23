@@ -54,6 +54,10 @@ struct hakios_disp_panel_ops {
 /* the drivers' side. One controller and one panel: the first of each to register (EBUSY after) */
 int hakios_disp_register(const struct hakios_disp_ops *ops, void *ctx, uint32_t hz, uint32_t flags);
 int hakios_disp_panel_register(const struct hakios_disp_panel_ops *ops, void *ctx);
+/* the panel's driver, at startup: it is about to ask its panel who it is and set its rate; and once that is over, however
+ * it went (hakios_disp_wait_settled) */
+void hakios_disp_panel_coming(void);
+void hakios_disp_panel_settled(void);
 /* the panel's driver: the panel is now at this rate (it was told so by something other than hakios_disp_set_hz) */
 void hakios_disp_mode_changed(uint32_t hz);
 
@@ -66,6 +70,13 @@ int hakios_disp_present(uint64_t phys, uint32_t rowbytes);
 int hakios_disp_latched(void);                  /* 1: the frame last presented is on its way to the glass or there */
 uint32_t hakios_disp_refreshes(void);           /* the panel's refreshes so far: the display service's vsync count */
 uint32_t hakios_disp_hz(void);                  /* the refresh rate: measured where it can be, else as asked for */
+/* wait, at most `ms`, until the panel's driver is through with its panel and the rate has been measured: hakios_disp_hz()
+ * is the rate the display will have from then on. False: the time was up first. Thread context */
+bool hakios_disp_wait_settled(uint32_t ms);
+/* `fn(arg)` right after every refresh, once the frame due at it has been started: the moment to draw the next one. Called
+ * from a thread, without a lock; not while the panel sleeps. One listener. ENOTSUP where the controller sends its frames by
+ * itself: nothing here runs at its refreshes */
+int hakios_disp_on_refresh(void (*fn)(void *arg), void *arg);
 int hakios_disp_power(bool on);                 /* the panel asleep (no frame is started meanwhile), or awake */
 int hakios_disp_set_hz(uint32_t hz);            /* the panel's refresh rate, where its driver can set one */
 

@@ -31,7 +31,8 @@
  * command and the enable functions' last).
  *
  * Which of the two a frankel carries is in its device tree (lga-frankel-display.dtsi lists both, with DSI at 756 Mbps:
- * "google,gs-flea" and "google,gs-fleb"), chosen by the boot loader; nothing read here says which a given phone has.
+ * "google,gs-flea" and "google,gs-fleb"), chosen by the boot loader; which a given phone has is read from the panel
+ * (hakios.lga_panel.h: lga_panel_kind_of_pps).
  * The struct and its layout are Scion's; the numbers are Google's. Plain C, no kernel header (tools/arch-layers.conf: a
  * codec, exercised by tools/lga_panel_test.c).
  */
@@ -61,6 +62,7 @@
 #define GS_DCS_EXTINFO_2        0xDC
 #define GS_DCS_SET_BRIGHTNESS   0x51    /* two bytes, the level's high byte first (swab16 then little-endian) */
 #define GS_DCS_GET_BRIGHTNESS   0x52
+#define GS_DCS_GET_PPS          0xA2    /* how the picture it takes is compressed: the DSC picture parameter set */
 
 struct gs_panel_brightness {
 	uint16_t dbv_min, dbv_max;      /* the normal range (the panel's "level"), DBV */

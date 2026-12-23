@@ -55,6 +55,35 @@
  * range are sent */
 #define LGA_PANEL_EITHER        (-1)
 
+/*
+ * Which panel answered, by the picture parameter set it takes its frames with (DCS 0xA2; VESA DSC 1.2a's layout: at
+ * bytes 6 to 13 the picture's height and width and a slice's height and width, high byte first). The two panels cut the
+ * same picture into slices of different heights, and a panel holding the other's would show no picture: so this says which
+ * it is, and in the terms the boot loader itself had to get right. A set that is not one of the two is LGA_PANEL_EITHER.
+ */
+#define LGA_PANEL_PPS_BYTES     14u
+
+static inline int
+lga_panel_kind_of_pps(const uint8_t *pps, uint32_t n)
+{
+	if (pps == 0 || n < LGA_PANEL_PPS_BYTES) {
+		return LGA_PANEL_EITHER;
+	}
+	for (int k = 0; k < GS_PANEL_COUNT; k++) {
+		const struct gs_panel_fact *p = &gs_panels[k];
+		const uint16_t want[4] = { p->vdisplay, p->hdisplay, p->dsc_slice_height, p->dsc_slice_width };
+		bool same = true;
+
+		for (uint32_t i = 0; i < 4; i++) {
+			same = same && (pps[6 + 2 * i] << 8 | pps[7 + 2 * i]) == want[i];
+		}
+		if (same) {
+			return k;
+		}
+	}
+	return LGA_PANEL_EITHER;
+}
+
 static inline uint8_t
 lga_panel_rev(uint8_t build_code)
 {

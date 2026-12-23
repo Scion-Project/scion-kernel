@@ -130,6 +130,15 @@ void hakios_s6sy761_init(void) {}
 void hakios_exynos_sd_init(void);
 void hakios_exynos_sd_init(void) {}
 #endif
+#ifndef HAKIOS_LGA_USBC
+void hakios_lga_usbc_console(const char *arg);
+void hakios_lga_usbc_console(__unused const char *arg) {}
+void hakios_lga_usbc_no_host(void);
+void hakios_lga_usbc_no_host(void) {}
+struct typec_offer;
+bool hakios_typec_offer(struct typec_offer *offer);
+bool hakios_typec_offer(__unused struct typec_offer *offer) { return false; }
+#endif
 #ifndef HAKIOS_MAX77705
 void hakios_max77705_init(void) {}
 void hakios_max77705_usb_console(const char *arg);
@@ -169,8 +178,10 @@ void hakios_s2mpb02_bus_unlock(void) {}
 #endif
 #ifndef HAKIOS_BCM4361_BT
 void hakios_bcm4361_bt_init(void) {}
+#endif
+#ifndef HAKIOS_BCM_BT
 extern void loader_log_line(const char *line);
-void hakios_bt_console(__unused const char *arg) { loader_log_line("usb: bt: this kernel has no Bluetooth driver (BCM4361_BT)\n"); }
+void hakios_bt_console(__unused const char *arg) { loader_log_line("usb: bt: this kernel has no Bluetooth driver (BCM_BT)\n"); }
 #endif
 /* the USB console's "warm": the warm restart is the iOS 27 kernel's (its fork's bsd/dev/starlte_warm.c) */
 extern void loader_log_line(const char *line);

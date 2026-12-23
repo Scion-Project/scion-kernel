@@ -22,6 +22,14 @@
 #define PVR_HEAP_PDS_SIZE       0x100000000ull
 #define PVR_HEAP_USC_BASE       0xe000000000ull         /* shaders; its last 32 MiB are the firmware's for breakpoints */
 #define PVR_HEAP_USC_SIZE       0xfe000000ull
+/* ... of a picture: the lists of what is drawn, the records that start fragment shaders, and what is said of textures and
+ * samplers. A list, a draw's state and a shader's register name a place in them by its offset */
+#define PVR_HEAP_LISTS_BASE     0xeb00000000ull
+#define PVR_HEAP_LISTS_SIZE     0x100000000ull
+#define PVR_HEAP_RECORDS_BASE   0xed00000000ull
+#define PVR_HEAP_RECORDS_SIZE   0x1000000ull
+#define PVR_HEAP_STATES_BASE    0xf000000000ull
+#define PVR_HEAP_STATES_SIZE    0x100000000ull
 
 struct pvr_range {
 	struct pvr_range *next;

@@ -91,6 +91,13 @@ pvr_sim_float(struct pvr_sim *sim, const struct pvr_instruction *in)
 	case PVR_FLOAT_MUL: r = s[0] * s[1]; break;
 	case PVR_FLOAT_ADD: r = s[0] + s[2]; break;
 	case PVR_FLOAT_MOVE: r = s[2]; break;
+	case PVR_FLOAT_DDX:
+	case PVR_FLOAT_DDY:
+		if (f[PVR_S0_FMT] != PVR_FORMAT_FLOAT || (f[PVR_S0_ABS] | f[PVR_S0_NEG] | f[PVR_S0_FLOOR]) != 0) {
+			return pvr_sim_stop(sim, "a slope of something that is not known");
+		}
+		r = sim->slope[0][f[PVR_OP] == PVR_FLOAT_DDY];
+		break;
 	case PVR_FLOAT_FRACT: r = s[0] - floorf(s[0]); break;
 	case PVR_FLOAT_COMPARE: looks = true; r = s[0]; break;
 	case PVR_FLOAT_SELECT:
@@ -120,10 +127,9 @@ pvr_sim_float(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (looks && f[PVR_OP] != PVR_FLOAT_MINMAX) {
 		/* a comparison of its own, or one of what this instruction made */
 		if (!pvr_sim_float_compare(sim, f[PVR_CMP], f[PVR_OP] == PVR_FLOAT_COMPARE ? s[0] : r,
-		    f[PVR_OP] == PVR_FLOAT_COMPARE ? s[2] : 0.0f, &compared)) {
+		    f[PVR_OP] == PVR_FLOAT_COMPARE ? s[2] : 0.0f, &compared) || !pvr_sim_set_predicate(sim, compared, true)) {
 			return false;
 		}
-		pvr_sim_set_predicate(sim, compared, true);
 	}
 	/* the chain gets an operand as it was in its register */
 	if (f[PVR_CHAIN_BANK] != PVR_BANK_NONE &&

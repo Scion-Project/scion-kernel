@@ -1,7 +1,7 @@
 # iOS 27 on the Galaxy S9: Bluetooth, where it stands and what it needs (12 December 2026)
 
 The S9's BCM4361 has Bluetooth on its own UART (UART_BT); Wi-Fi is the same chip's PCIe half (brcmfmac). The kernel brings the
-Bluetooth half up (`bt=7`, drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c) and hands the HCI stream to iOS's own BlueTool and
+Bluetooth half up (`bt=7`, drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c over what every such phone shares, drivers/bluetooth/bcm/) and hands the HCI stream to iOS's own BlueTool and
 bluetoothd (root step `92-audio-bt`, tools/ios27/audio-bt/README.md).
 
 ## Where it stops (from the phones' logs; no new phone run)

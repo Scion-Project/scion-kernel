@@ -42,12 +42,47 @@ pvr_sim_convert_word(struct pvr_sim *sim, uint32_t how, uint32_t word, uint32_t 
 	}
 }
 
+/* what an image's texels are, in a register: four numbers into as many registers as a texel needs. The rest is not known */
+static bool
+pvr_sim_convert_packed(struct pvr_sim *sim, const uint32_t *f)
+{
+	uint32_t how, from[4], to[4], words;
+
+	if (f[PVR_N_BANK] != PVR_BANK_NUMBER || f[PVR_N] != 4 || f[PVR_X16] != PVR_BANK_NUMBER ||
+	    (f[PVR_X10] | f[PVR_X11] | f[PVR_X17] | f[PVR_X22]) != 0) {
+		return pvr_sim_stop(sim, "a conversion with a field that is not known");
+	}
+	if (!pvr_sim_get(sim, f[PVR_FMT_BANK], f[PVR_FMT], &how)) {
+		return false;
+	}
+	for (uint32_t i = 0; i < 4; i++) {
+		if (!pvr_sim_get(sim, f[PVR_SRC_BANK], f[PVR_SRC] + i, &from[i])) {
+			return false;
+		}
+	}
+	if (!pvr_sim_pack(sim, how, from, to, &words)) {
+		return false;
+	}
+	for (uint32_t i = 0; i < 4; i++) {
+		if (!pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST] + i, i < words ? to[i] : 0xa5c396e1u, PVR_SIM_SLOW)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool
 pvr_sim_convert(struct pvr_sim *sim, const struct pvr_instruction *in)
 {
 	const uint32_t *f = in->field;
 	uint32_t n = f[PVR_N], word, packed = 0;
 
+	if (f[PVR_SRC_BANK] == PVR_BANK_COEFFICIENT) {
+		return pvr_sim_plane(sim, in);
+	}
+	if (f[PVR_FMT_BANK] == PVR_BANK_SHARED) {
+		return pvr_sim_convert_packed(sim, f);
+	}
 	if (f[PVR_FMT_BANK] != PVR_BANK_NUMBER || f[PVR_N_BANK] != PVR_BANK_NUMBER || n < 1 || n > 4 || f[PVR_X16] != PVR_BANK_NUMBER ||
 	    (f[PVR_X10] | f[PVR_X11] | f[PVR_X17] | f[PVR_X22]) != 0) {
 		return pvr_sim_stop(sim, "a conversion with a field that is not known");

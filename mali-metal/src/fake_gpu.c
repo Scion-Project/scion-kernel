@@ -145,6 +145,7 @@ mm_fake_gpu_new(void)
    f->gpu = (struct mm_gpu){
       .ops = &fake_ops,
       .impl = f,
+      .simulated = true,
       .gpu_id = MM_G72_GPU_ID,
       .tiler_features = MM_G72_TILER_FEATURES,
    };

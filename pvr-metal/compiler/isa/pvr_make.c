@@ -287,6 +287,16 @@ pvr_make_store(uint32_t words, struct pvr_register from, struct pvr_register add
 }
 
 struct pvr_instruction
+pvr_make_apart(struct pvr_instruction access, uint32_t apart, uint32_t skip)
+{
+	access.field[PVR_ROWS] = access.field[PVR_BYTES] / 4u;
+	access.field[PVR_BYTES] = 4;
+	access.field[PVR_STRIDE] = apart;
+	access.field[PVR_SKIP] = skip;
+	return access;
+}
+
+struct pvr_instruction
 pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_register from, struct pvr_register address,
     struct pvr_register offset)
 {
@@ -296,7 +306,104 @@ pvr_make_atomic(enum pvr_atomic_op op, struct pvr_register to, struct pvr_regist
 	pvr_operand(&in, PVR_DATA_BANK, from);
 	pvr_operand(&in, PVR_STRIDE_BANK, PVR_NOWHERE);
 	in.field[PVR_ATOMIC] = op;
-	in.field[PVR_X29] = 1;
+	in.field[PVR_COHERENT] = 1;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_texture(enum pvr_texture_op op, struct pvr_register to, struct pvr_register source, struct pvr_register image,
+    struct pvr_register sampler)
+{
+	struct pvr_instruction in = pvr_make(PVR_TEXTURE);
+
+	in.field[PVR_OP] = op;
+	pvr_operand(&in, PVR_DST_BANK, to);
+	pvr_operand(&in, PVR_SRC_BANK, source);
+	pvr_operand(&in, PVR_IMAGE_BANK, image);
+	pvr_operand(&in, PVR_SAMPLER_BANK, sampler);
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_texel(uint32_t axes, struct pvr_register to, struct pvr_register at, struct pvr_register image)
+{
+	struct pvr_instruction in = pvr_make(PVR_TEXEL);
+
+	pvr_operand(&in, PVR_DST_BANK, to);
+	pvr_operand(&in, PVR_SRC_BANK, at);
+	pvr_operand(&in, PVR_IMAGE_BANK, image);
+	in.field[PVR_HAS_X] = axes & 1u;
+	in.field[PVR_HAS_Y] = axes >> 1 & 1u;
+	in.field[PVR_HAS_Z] = axes >> 2 & 1u;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_pack(struct pvr_register to, struct pvr_register from, struct pvr_register how)
+{
+	struct pvr_instruction in = pvr_make_convert(PVR_FLOAT_TO_UNORM8, 4, to, from);
+
+	pvr_operand(&in, PVR_FMT_BANK, how);
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_store_texel(struct pvr_register packed, struct pvr_register texel)
+{
+	struct pvr_instruction in = pvr_make_access(PVR_MEMORY_STORE_TEXEL, 1, texel, PVR_NOWHERE);
+
+	pvr_operand(&in, PVR_DATA_BANK, packed);
+	pvr_operand(&in, PVR_STRIDE_BANK, PVR_NOWHERE);
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_fence(void)
+{
+	struct pvr_instruction in = pvr_make(PVR_MEMORY);
+
+	in.field[PVR_OP] = PVR_MEMORY_FENCE;
+	in.field[PVR_X32] = 2;
+	in.field[PVR_COHERENT] = 1;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels(enum pvr_mask_op op, uint32_t n)
+{
+	struct pvr_instruction in = { .kind = PVR_MASK };
+
+	in.field[PVR_ISSUE] = PVR_ISSUE_SYNC0;
+	in.field[PVR_OP] = op;
+	in.field[PVR_LEVELS] = n;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels_if(enum pvr_mask_op op, uint32_t n, bool set)
+{
+	struct pvr_instruction in = pvr_make_levels(op, n);
+
+	in.field[PVR_ASKS] = 1;
+	in.field[PVR_ASKS_NOT] = !set;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_leave(uint32_t level)
+{
+	struct pvr_instruction in = pvr_make_levels(PVR_MASK_LEAVE, 0);
+
+	in.field[PVR_LEVEL] = level;
+	return in;
+}
+
+struct pvr_instruction
+pvr_make_levels_none(void)
+{
+	struct pvr_instruction in = pvr_make_levels(PVR_MASK_IN, 0);
+
+	in.field[PVR_FIRST] = 1;
 	return in;
 }
 
