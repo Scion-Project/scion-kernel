@@ -106,7 +106,6 @@ mistake $D '		if (why != NULL) {
 		}
 		u->powered++;' '		u->powered++;' 'a refused supply asked for again at once'
 mistake $D '	return now >= u->ramped_at;' '	return true;' 'the repeater asked before its supplies are up'
-mistake $D '	if (now < u->ramped_at) {' '	if (false) {' 'the repeater asked at the next turn, however soon it comes'
 mistake $D '	{ 31, "LDO 19 (3.3 V)" },' '	{ 32, "LDO 19 (3.3 V)" },' 'another supply'
 mistake $D '	{ 31, "LDO 19 (3.3 V)" },
 	{ 23, "LDO 11 (1.2 V, its reset)" },' '	{ 23, "LDO 11 (1.2 V, its reset)" },

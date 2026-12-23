@@ -290,8 +290,9 @@ static void
 blind_sink(void)
 {
 	ph.reg[0x1a] = 0x0f;
-	start(5, 3, 0);
+	start(5, 3, 2);
 	run(2500);
+	CHECK(!ph.attached, "no interrupt at this step");
 	nothing_written();
 	run(1500);
 	CHECK(ph.writes == 1 && phone_writes_to(0x1a) == 1 && ph.reg[0x1a] == 0x0a, "after two seconds of it, a sink");
@@ -547,6 +548,23 @@ powered(void)
 	nothing_written();
 }
 
+/* with the arguments of all later steps, and everything they are for */
+static void
+only_powered(void)
+{
+	ph.reg[0x93] = 0;
+	ph.reg[0x1a] = 0x0f;
+	start(3, 3, 2);
+	run(10000);
+	nothing_written();
+	ph.reg[0x1a] = 0x0a;
+	phone_plug(FAR_COMPUTER, false, 1);
+	run(12000);
+	CHECK(!ph.configured && said("the switch at the connector is open: no data") >= 1, "step 3 says that the switch is open and leaves it");
+	CHECK(!ph.attached, "and takes no interrupt");
+	nothing_written();
+}
+
 static void
 not_powered(void)
 {
@@ -628,7 +646,8 @@ static const struct { const char *name; void (*run)(void); } scenarios[] = {
 	{ "one line", half_blind }, { "a port that looks", looking }, { "VBUS not watched", vbus_not_watched }, { "a hard reset", hard_reset },
 	{ "the interrupt", listening }, { "a storm", interrupt_storm }, { "no pad", interrupt_refused }, { "no line", gic_refused },
 	{ "a bus that fails", bus_fails }, { "no bus", no_bus }, { "another chip", other_chip }, { "off", off }, { "a look", look_only },
-	{ "the repeater", no_repeater }, { "supplies turned on", powered }, { "supplies left off", not_powered }, { "faults and water", faults },
+	{ "the repeater", no_repeater }, { "supplies turned on", powered }, { "supplies and no more", only_powered },
+	{ "supplies left off", not_powered }, { "faults and water", faults },
 };
 
 int
