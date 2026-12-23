@@ -9,6 +9,8 @@
 #ifndef _HAKIOS_PVR_FWIF_71_COMPUTE_H_
 #define _HAKIOS_PVR_FWIF_71_COMPUTE_H_
 
+#include "hakios.pvr_scratch.h"
+
 #include <stdint.h>
 
 #define PVR71_CJ_WORDS          32u             /* 120 bytes, and 8 so that the ring stays in sixteens */
@@ -24,26 +26,10 @@
 #define PVR71_CJ_STACK_BYTES    0x800u
 #define PVR71_CJ_STATE_BYTES    0x400u
 
-/* Scratch, the memory a shader's instances have for themselves (pvr-metal/compiler/ir/pvr_scratch.h). A task takes 128
- * times what an instance has, and each cluster has this much for its tasks */
-#define PVR71_SCRATCH_CLUSTER   0x200000u
-#define PVR71_SCRATCH_LEAST     592u            /* the least the stock driver was seen to give an instance */
-#define PVR71_SCRATCH_MOST      (PVR71_SCRATCH_CLUSTER / 128u)
-
 struct pvr_compute_job {
 	uint64_t list, stack, state, borders, yuv;      /* addresses in the job's address space */
-	uint32_t scratch;                               /* pvr_compute_scratch() of the largest shader in the list, or 0 */
+	uint32_t scratch;                               /* pvr_scratch() of the largest shader in the list, or 0 */
 };
-
-/* what an instance gets whose shader needs `bytes`; 0: none, or more than there can be */
-static inline uint32_t
-pvr_compute_scratch(uint32_t bytes)
-{
-	if (bytes == 0 || bytes > PVR71_SCRATCH_MOST) {
-		return 0;
-	}
-	return bytes < PVR71_SCRATCH_LEAST ? PVR71_SCRATCH_LEAST : (bytes + 15u) & ~15u;
-}
 
 static inline void
 pvr_compute_put(uint32_t body[PVR71_CJ_WORDS], uint32_t at, uint64_t value)
@@ -58,7 +44,7 @@ pvr_compute_body(uint32_t body[PVR71_CJ_WORDS], const struct pvr_compute_job *j)
 {
 	if (j->list == 0 || (j->list & 31) != 0 || j->stack == 0 || (j->stack & 0xff) != 0 || j->state == 0 ||
 	    (j->state & 0x7f) != 0 || j->borders == 0 || (j->borders & 0x3f) != 0 || j->yuv == 0 || (j->yuv & 0x3f) != 0 ||
-	    (j->scratch != 0 && pvr_compute_scratch(j->scratch) != j->scratch)) {
+	    !pvr_scratch_valid(j->scratch)) {
 		return -1;
 	}
 	for (uint32_t i = 0; i < PVR71_CJ_WORDS; i++) {
@@ -70,9 +56,7 @@ pvr_compute_body(uint32_t body[PVR71_CJ_WORDS], const struct pvr_compute_job *j)
 	pvr_compute_put(body, PVR71_CJ_STACK, j->stack);
 	pvr_compute_put(body, PVR71_CJ_SHARED, PVR71_CJ_SHARED_STOCK);
 	pvr_compute_put(body, PVR71_CJ_STATE, j->state);
-	if (j->scratch != 0) {
-		pvr_compute_put(body, PVR71_CJ_SCRATCH, (uint64_t)j->scratch << 32 | PVR71_SCRATCH_CLUSTER / (128u * j->scratch));
-	}
+	pvr_scratch_words(&body[PVR71_CJ_SCRATCH / 4], j->scratch);
 	pvr_compute_put(body, PVR71_CJ_TIMES, 1);
 	return 0;
 }

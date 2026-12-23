@@ -91,6 +91,22 @@ main(void)
 	battery_latest_put(&l, &r, 3000); battery_latest_get(&l, 3000, &s);
 	CHECK(s.charge_mah == 0 && s.full_mah == 0);
 
+	/* what is on the cable, and nothing of it with none */
+	{
+		static const struct { int32_t usb; int adapter; } types[] = { { 0, 5 }, { 1, 1 }, { 2, 3 }, { 3, 2 }, { 4, 5 }, { 5, 5 }, { 6, 5 } };
+		for (unsigned i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+			r = good(); r.external = 1; r.usb_type = types[i].usb; r.usb_ua = 1500000; r.usb_uv = 5075000;
+			battery_latest_put(&l, &r, 3000); battery_latest_get(&l, 3000, &s);
+			CHECK(s.adapter == types[i].adapter && s.adapter_ma == 1500 && s.adapter_mv == 5075);
+			r.external = 0;
+			battery_latest_put(&l, &r, 3000); battery_latest_get(&l, 3000, &s);
+			CHECK(s.adapter == 0 && s.adapter_ma == 0 && s.adapter_mv == 0);
+		}
+		r = good(); r.external = 1; r.usb_type = 1; r.usb_ua = -1000000; r.usb_uv = -5000000;
+		battery_latest_put(&l, &r, 3000); battery_latest_get(&l, 3000, &s);
+		CHECK(s.adapter == 1 && s.adapter_ma == 0 && s.adapter_mv == 0);
+	}
+
 	/* every charge from 0 to 100 %: within half a percent of what was reported, never over 100 */
 	for (int p = 0; p <= 10000; p++) {
 		r = good(); r.percent_hundredths = p;

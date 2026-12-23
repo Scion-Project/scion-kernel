@@ -11,17 +11,17 @@ drivers/
 ├── soc/exynos/         what the Exynos family's drivers share: I2C and SPI on USI, ACPM, the big cluster, the secure OS
 ├── soc/pci/            what every PCIe root complex shares: a function's configuration space, the DesignWare core's common part
 ├── soc/spi/            the DesignWare SPI master any SoC with one shares
-├── soc/spmi/           SmartDV's SPMI master, reads only
+├── soc/spmi/           SmartDV's SPMI master: reads, and writes in a header of their own
 ├── soc/trusty/         the link to Trusty, the secure side's OS on Google's Tensor phones: calls, FF-A shares, queues, messages
-├── soc/lga/            the Tensor G5's own blocks, a folder each: cpm/ (the power-management processor and its mailbox), gpio/ (the pads), i2c/, spi/, spmi/ (its buses), pcie/ (the two ports), gpu/ (the GPU's power and its service in Trusty), restart/ (restart and power-off)
-├── usb/                dwc3/ (the DesignWare controller in device mode), function/ (CDC-ACM, the log and the console on it), and the SoCs' halves: exynos/, lga/ (the Tensor G5)
+├── usb/                dwc3/ (the DesignWare controller in device mode), function/ (CDC-ACM, the log and the console on it), and the SoCs' halves: exynos/, lga/ (the Tensor G5, and its USB-C connector); typec/ (a USB-C port's rules for any phone in core/, and the chips: tcpci/, max77779/, tusb2e11/)
+├── soc/lga/            the Tensor G5's own blocks, a folder each: cpm/ (the power-management processor and its mailbox), gpio/ (the pads), i2c/, spi/, spmi/ (its buses), pcie/ (the two ports), gpu/ (the GPU's power and its service in Trusty), gsa/ (the security processor), aoc/ (the always-on core, its firmware and services), restart/ (restart and power-off)
 ├── virtio/             virtio over PCI and MMIO and its devices (QEMU, AVF)
 ├── display/            core/ (the display core: one interface for every controller and panel, frame pacing), dpu/exynos/ (DECON, DPP), dpu/lga/ (the Pixel 10's DC9x00), panel/ (the backlight service; s6e3ha8/; lga/, the Pixel 10's flea and fleb)
 ├── media/mfc/          the video codec
 ├── gpu/                adreno/, mali/, pvr/ (PowerVR, the Pixel 10's), vgpu/, and the IOKit object user space talks to
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it); flash/ (the LM3644, the Pixel 10's flashlight)
 ├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, codec/ (cs47l93/, max98/ (the S9's codec and amplifiers), cs35l43/ (the Pixel 10's, control only))
-├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub: hub/ the link and firmware, sensors/ what each sensor's samples become); the S9's keys
+├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub: hub/ the link and firmware, sensors/ what each sensor's samples become); sensors/ (the way from any phone's sensors to iOS; chips/ one file a sensor chip; lga/ the Pixel 10's); the S9's keys
 ├── power/              battery/, thermal/, pmic/, cpufreq/; exynos/ (cpufreq/, thermal/, suspend/), max77705/, max77779/ (the Pixel 10's gauge)
 ├── storage/            ufs/ (host/ UFSHCI with per-SoC hooks, disk/ the block device, partition/ the GPT, guard/ what may be written), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)

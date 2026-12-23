@@ -15,8 +15,11 @@
  * Nothing is read without max77779=. A reading that fails is said (the first, and every twelfth after it) and the
  * power source keeps the last good one.
  *
- * Not here: the charger's limits, the USB port's controller, wireless charging's chip, the battery's own memory
- * chip, and interrupts (the state is polled).
+ * What is on the USB-C port (a computer or a charger, the current it offers) is that port's driver's word
+ * (hakios_typec_offer(), hakios.lga_usbc.c), passed on with a reading. It is what is offered: nothing is set by it.
+ *
+ * Not here: the charger's limits, wireless charging's chip, the battery's own memory chip, and interrupts (the state is
+ * polled).
  *
  * Sources: hakios.max77779_fg.h says where the chip's facts are from; that the gauge is device 6 and the charger
  * device 3 on the bus, and that no sense resistor is named (so the chip's driver takes 2 milli-ohms), is the
@@ -34,6 +37,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.lga_spmi.h"
 #include "hakios.max77779_fg.h"
+#include "hakios.typec_offer.h"
 
 #define FIRST_READ_MS           1500            /* after the bus's own start */
 #define POLL_S_DEFAULT          5
@@ -79,6 +83,7 @@ static void
 report(const struct max77779_reading *r)
 {
 	struct hakios_battery_state b;
+	struct typec_offer offer;
 	memset(&b, 0, sizeof(b));
 	b.size = sizeof(b);
 	b.percent_hundredths = r->percent_hundredths;
@@ -92,7 +97,14 @@ report(const struct max77779_reading *r)
 	b.full_uah = r->full_uah;
 	b.design_uah = r->design_uah;
 	b.cycles = r->cycles;
-	b.usb_type = r->external ? 2 : 0;
+	if (r->external) {
+		b.usb_type = TYPEC_USB_TYPE_DCP;        /* a charger, as long as the USB-C port's driver does not know better */
+		if (hakios_typec_offer(&offer)) {
+			b.usb_type = offer.usb_type != TYPEC_USB_TYPE_UNKNOWN ? offer.usb_type : b.usb_type;
+			b.usb_current_ua = offer.ma * 1000;
+			b.usb_voltage_uv = offer.mv * 1000;
+		}
+	}
 	hakios_battery_report(&b);
 }
 

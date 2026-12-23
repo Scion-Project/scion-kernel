@@ -10,8 +10,9 @@
  *   gsa_key_wrap()  a long-term key wrapped for this boot: what gsa_slot_set() takes
  *   gsa_slot_set()  a key into this kernel's slot. A refusal empties the slot, so that an old key is never used for a new one
  *   gsa_slot_clear() the slot emptied
+ *   gsa_aoc_load()  the always-on core's firmware checked: nothing to do with keys, and through a gate of its own
  *
- * The buffer is wiped after every command, whatever came of it. After a failure of the mailbox itself nothing more is
+ * The buffer is wiped after every command about a key, whatever came of it. After a failure of the mailbox itself nothing more is
  * sent until the next boot, and the buffer is never used for anything else: the GSA may still write into it.
  */
 #ifndef _HAKIOS_GSA_CALL_H_
@@ -21,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include "hakios.gsa_aoc.h"
 #include "hakios.gsa_msg.h"
 #include "hakios.mba_q.h"
 
@@ -79,11 +81,13 @@ gsa_start(struct gsa_client *c)
 	return NULL;
 }
 
-/* the transport alone: the message out, its acknowledge, the answer; a failure ends the client */
+/*
+ * The transport alone: the message out, its acknowledge, the answer; a failure ends the client. `why`: what the gate of this
+ * kind of message says of it, NULL when it may be sent.
+ */
 static inline const char *
-gsa_exchange(struct gsa_client *c, const uint32_t m[GSA_MSG_WORDS], uint32_t answer[GSA_MSG_WORDS], uint32_t polls)
+gsa_exchange(struct gsa_client *c, const char *why, const uint32_t m[GSA_MSG_WORDS], uint32_t answer[GSA_MSG_WORDS], uint32_t polls)
 {
-	const char *why = gsa_message_error(m, c->buffer_pa);
 	bool acked = false;
 
 	if (!c->started) {
@@ -128,7 +132,7 @@ gsa_command(struct gsa_client *c, uint32_t command, const uint8_t *in, uint32_t 
 		memcpy(c->buffer, in, in_length);
 	}
 	c->sync(c->ctx, c->buffer, GSA_BUFFER, false);
-	why = gsa_exchange(c, m, answer, polls);
+	why = gsa_exchange(c, gsa_message_error(m, c->buffer_pa), m, answer, polls);
 	if (why == NULL) {
 		why = gsa_answer_error(answer, command, &length);
 	}
@@ -183,6 +187,18 @@ gsa_slot_set(struct gsa_client *c, const uint8_t *wrapped, uint32_t length, uint
 		(void)gsa_slot_clear(c, polls);
 	}
 	return why;
+}
+
+/* the always-on core's firmware checked, where it lies: hakios.gsa_aoc.h */
+static inline const char *
+gsa_aoc_load(struct gsa_client *c, const struct gsa_aoc *image, uint32_t polls)
+{
+	uint32_t m[GSA_MSG_WORDS], answer[GSA_MSG_WORDS];
+	const char *why;
+
+	gsa_aoc_message(m, image);
+	why = gsa_exchange(c, gsa_aoc_error(image), m, answer, polls);
+	return why != NULL ? why : gsa_aoc_answer_error(answer, image);
 }
 
 #endif /* _HAKIOS_GSA_CALL_H_ */

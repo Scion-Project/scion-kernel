@@ -504,8 +504,9 @@ vendor partition are the owner's files, not ours to publish).
 The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
 **Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
 and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
-port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
-mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up. The order is not quite that of
+mainline Linux's two drivers (`dwc3-google.c`, `phy-google-usb.c`): it has the two changes Omamobile's kernel (GPL-2.0, read for
+the fact) needed on a Pixel 10 Pro Fold: the PHY's clocks run before its registers are written, and VBUS is reported after its reset.
 
 `lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
 where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
@@ -520,17 +521,17 @@ even read them. A first run on a phone, one step at a time:
 
 What only a phone can answer:
 
-- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11, on three PMIC rails) and the USB-C controller's
-  own switch. The boot loader uses both for fastboot; whether it leaves them on is unknown. This kernel writes neither: a
-  rail, or the USB-C controller's `USBSW_CTRL`, would be a decision for the phone's owner first.
+- **Do D+ and D- reach the connector?** They pass a repeater (TI's TUSB2E11) and a switch in the USB-C port controller. After
+  `fastboot boot` both should be on, after a start from flash the repeater's 3.3 V should be off. `lga_usbc=`
+  ([pixel10-usbc.md](pixel10-usbc.md)) says in the log which, and can turn it on.
 - **Does the SMMU let the controller at its memory?** It is given a MiB of the boot loader's own reservation, which worked
   on a Pixel 10 Pro (NOTICE). The driver says what the SMMU does and writes nothing to it.
 - **Does the port run without SuperSpeed** after a boot loader that may have used it? SuperSpeed itself needs Google's
   firmware for its PHY, which is not ours to carry.
-- **An unplugged cable** is not noticed as such: nothing here reads the USB-C controller.
 
-The phone is only ever the device: no host mode, no power out, and the charger, the gauge and the USB-C controller stay as
-the boot loader left them.
+An unplugged cable is noticed where the USB-C driver runs (`lga_spmi=2`); without it the link rests until the computer is back.
+
+The phone is only ever the device: no host mode, no power out. The charger and the gauge stay as the boot loader left them.
 
 ## The keys (`lga_keys=`)
 
@@ -593,12 +594,21 @@ daemon are written and host-tested; the chip's firmware comes through the modem,
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
-microphones, belong to the AoC, which runs only Google's signed firmware. Blocked there; the page says on what exactly, and how the AoC would be driven.
+microphones, belong to the AoC, which runs only Google's signed firmware.
+
+[pixel10-aoc.md](pixel10-aoc.md): that core. The kernel can load the phone's own firmware for it from its vendor partition, have the phone's security processor check it, start it
+and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
 
 ## The touch screen
 
 [pixel10-touch.md](pixel10-touch.md): the chip is on an SPI bus the main CPU has at the start, and has a driver (`lga_touch=`; 1 a look, 2 the fingers to the
 log, 3 to iOS). Not run on a phone.
+
+## The sensors
+
+[pixel10-sensors.md](pixel10-sensors.md): motion, compass, barometer, light and proximity are the always-on core's in Android. While that core does not run, the main CPU
+reads the chips itself over their pads (`lga_sensors=`; 1 a look, 2 the samples to the log, 3 to iOS). They need two supplies that the boot loader most
+likely leaves off (`lga_sensors_power=1`). Not run on a phone.
 
 ## What iOS 27 would need for this phone
 

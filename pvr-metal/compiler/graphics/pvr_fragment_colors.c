@@ -12,6 +12,7 @@
 struct pvr_fragment_targets {
 	struct pvr_storage target[PVR_TARGETS_MOST];
 	nir_def *color[PVR_TARGETS_MOST];       /* what the shader gives at the end */
+	unsigned targets;                       /* how many there are */
 	bool of_shader;                         /* a target with only alpha has it in the fourth component, not in the first */
 	struct pvr_fragment_program *program;
 	const char **wrong;
@@ -194,6 +195,7 @@ pvr_fragment_colors(nir_shader *nir, const struct pvr_fragment_state *state, str
 		if (!pvr_storage_target(&state->target[i], &all.target[i])) {
 			return pvr_stage_stop(wrong, "a target whose format nothing can be drawn to");
 		}
+		all.targets += state->target[i].blend.format != PIPE_FORMAT_NONE;
 	}
 	nir_shader_clear_pass_flags(nir);
 	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_fragment_fetch, nir_metadata_control_flow, &all);
@@ -208,7 +210,10 @@ pvr_fragment_colors(nir_shader *nir, const struct pvr_fragment_state *state, str
 			pvr_fragment_store(&b, &all.target[i], i, all.color[i]);
 			program->targets |= (uint8_t)(1u << i);
 		}
+		program->through |= state->target[i].blend.format != PIPE_FORMAT_NONE &&
+		    (all.color[i] == NULL || all.target[i].how != PVR_STORES_OVER);
 	}
+	program->through |= all.targets > 1 || program->reads_pixel;    /* several: as the stock driver has it */
 	nir_progress(true, b.impl, nir_metadata_control_flow);
 	return *wrong == NULL;
 }

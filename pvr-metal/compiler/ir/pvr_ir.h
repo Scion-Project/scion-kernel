@@ -6,12 +6,12 @@
 #ifndef PVR_IR_H
 #define PVR_IR_H
 
+#include "../pvr_program.h"
 #include "pvr_make.h"
 
 /* a bank next to those of enum pvr_bank: the register is a value's number and which of its words */
 #define PVR_BANK_VALUE          64u
 #define PVR_IR_WORDS_MOST       16u
-#define PVR_SHAREDS_MOST        480u    /* an operand can name 512; the rest is the driver's */
 #define PVR_IR_NOWHERE          UINT32_MAX
 #define PVR_IR_LATER            0x20000000u     /* the first of the places that are not there yet */
 
@@ -21,35 +21,6 @@ struct pvr_ir_block {
 	/* the blocks an instance can go on with, or PVR_IR_NOWHERE. The task itself goes on with the one behind it unless a
 	 * branch says otherwise, and until there are words a branch has the number of a block for its distance */
 	uint32_t next[2];
-};
-
-/* what the driver puts into the shared registers before a shader starts */
-enum pvr_shared_kind {
-	PVR_SHARED_NUMBER,              /* `index` itself */
-	PVR_SHARED_BUFFER,              /* the address of a buffer the shader may write, two registers */
-	PVR_SHARED_CONSTANTS,           /* ... of one it only reads */
-	PVR_SHARED_TABLES,              /* ... of the shader's own: the program brings what is in it, two registers */
-	PVR_SHARED_BUFFER_BYTES,        /* the size of a buffer */
-	PVR_SHARED_GROUPS,              /* how many groups there are, three registers */
-	PVR_SHARED_GROUP_SIZE,          /* how many instances a group has in each direction, three registers */
-	PVR_SHARED_GROUP_MEMORY,        /* the address of the groups' own memory, two registers: PVR_GROUP_ID, PVR_GROUP_OWN */
-	PVR_SHARED_GROUP_BYTES,         /* ... how much of it a group has */
-	PVR_SHARED_SCRATCH,             /* the address of the instances' own memory (pvr_scratch.h), two registers */
-	PVR_SHARED_SCRATCH_STRIDE,      /* ... how far one cluster's is from the next one's */
-	PVR_SHARED_TEXTURE,             /* the handle of an image's state (state/pvr_image.h) */
-	PVR_SHARED_TEXTURE_SIZE,        /* width, height, depth or how many layers, how many levels: four registers */
-	PVR_SHARED_TEXTURE_PACK,        /* how a texel is stored: pack of state/pvr_pixel.h, then whether it is sRGB, two registers */
-	PVR_SHARED_SAMPLER,             /* the handle of a sampler's state (state/pvr_sampler.h) */
-	PVR_SHARED_SAMPLER_FETCH,       /* ... of pvr_sampler_fetch */
-	PVR_SHARED_BLEND_COLOR,         /* the constant colour of a pipeline's blending, four registers */
-	PVR_SHARED_BLEND_HALVES,        /* ... as halves, two registers */
-};
-
-struct pvr_shared {
-	enum pvr_shared_kind kind;
-	uint32_t index;                 /* which buffer, texture or sampler, or the number */
-	uint32_t at;                    /* the first of its registers */
-	uint32_t words;
 };
 
 struct pvr_ir {

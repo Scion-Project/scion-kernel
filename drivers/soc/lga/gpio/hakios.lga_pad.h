@@ -9,7 +9,9 @@
  *   +0x04 DMUXSEL  which function has the pad: one bit set, bit n the pad's n-th function of at most nine. Function 0
  *                  is the pad as a plain pad on every controller; the others are per controller and per pad
  *   +0x08 TXDATA   1:0 the pull (0 none, 1 down, 2 up, 3 strong up), bit 2 the level driven, bit 3 output enable
- *   +0x10 RXDATA   bit 0 the level at the pad
+ *   +0x10 RXDATA   bit 0 the level at the pad, 3:1 which change at it is an interrupt (4: the pad being low)
+ *   +0x14 ISR      an interrupt of the pad, and +0x18 ISR_OVF one that came on top of it: written 1 to clear
+ *   +0x1c IER      1: the change is caught. +0x20 IMR 1: ... and pulls the pad's own line to the GIC
  *
  * A pad is driven by one write that sets the level and the output enable together and leaves the pull as it was, so
  * that it never drives the old level for a moment. A pad is handed to a block (its second, third ... function) or
@@ -22,8 +24,9 @@
  * are in the second one while the pad is on its CPM function, which is what makes it the main CPU's plain pad there
  * (LGA_PAD_SHARED_PLAIN, not function 0: that one is the AoC's own). lga_pad_aoc_second() says where a register is.
  *
- * Sources: the register offsets, the fields of TXDATA and RXDATA and DMUXSEL's one bit per function are facts read
- * from Google's GPL-2.0 pin controller driver for the SoC (drivers/pinctrl/google); none of its code is here. Not yet run on a phone.
+ * Sources: the register offsets, the fields of TXDATA and RXDATA, the interrupt's four registers and DMUXSEL's one bit
+ * per function are facts read from Google's GPL-2.0 pin controller driver for the SoC (drivers/pinctrl/google); none of
+ * its code is here. Not yet run on a phone.
  */
 #ifndef _HAKIOS_LGA_PAD_H_
 #define _HAKIOS_LGA_PAD_H_
@@ -39,9 +42,17 @@
 #define LGA_PAD_TXDATA          0x08
 #define LGA_PAD_RXDATA          0x10
 #define LGA_PAD_TX_PULL_MASK    0x3u
+#define LGA_PAD_PULL_NONE       0
+#define LGA_PAD_PULL_UP         2
 #define LGA_PAD_TX_DOUT         (1u << 2)
 #define LGA_PAD_TX_OE           (1u << 3)
 #define LGA_PAD_RX_LEVEL        (1u << 0)
+#define LGA_PAD_RX_TRIGGER_MASK (0x7u << 1)
+#define LGA_PAD_RX_WHILE_LOW    (0x4u << 1)
+#define LGA_PAD_ISR             0x14
+#define LGA_PAD_ISR_OVF         0x18
+#define LGA_PAD_IER             0x1c
+#define LGA_PAD_IMR             0x20
 #define LGA_PAD_FUNCTIONS       9u              /* at most, on any pad */
 #define LGA_PAD_PLAIN           0u              /* the function that makes it a plain pad */
 #define LGA_PAD_SHARED_PLAIN    6u              /* ... that makes one of the AoC's shared pads the main CPU's plain pad */
@@ -67,6 +78,50 @@ static inline bool
 lga_pad_ok(const struct lga_pads *b, uint32_t pad)
 {
 	return b != NULL && b->rd32 != NULL && b->wr32 != NULL && pad < b->pads;
+}
+
+/*
+ * A plain pad's interrupt: its line to the GIC up while the pad is low, once what was caught before is cleared. Refused
+ * for a pad on another function or driven from here: the line would say nothing about what is at the pad.
+ */
+static inline bool
+lga_pad_low_irq(const struct lga_pads *b, uint32_t pad)
+{
+	uint32_t base = pad * LGA_PAD_STRIDE;
+	if (!lga_pad_ok(b, pad) || b->rd32(b->ctx, base + LGA_PAD_DMUXSEL) != 1u << LGA_PAD_PLAIN ||
+	    (b->rd32(b->ctx, base + LGA_PAD_TXDATA) & LGA_PAD_TX_OE)) {
+		return false;
+	}
+	b->wr32(b->ctx, base + LGA_PAD_IMR, 0);
+	b->wr32(b->ctx, base + LGA_PAD_RXDATA, (b->rd32(b->ctx, base + LGA_PAD_RXDATA) & ~LGA_PAD_RX_TRIGGER_MASK) | LGA_PAD_RX_WHILE_LOW);
+	b->wr32(b->ctx, base + LGA_PAD_ISR, 1);
+	b->wr32(b->ctx, base + LGA_PAD_ISR_OVF, 1);
+	b->wr32(b->ctx, base + LGA_PAD_IER, 1);
+	b->wr32(b->ctx, base + LGA_PAD_IMR, 1);
+	return true;
+}
+
+/* what was caught cleared, after the chip behind the pad was served: a pad that is still low is caught again at once */
+static inline bool
+lga_pad_irq_done(const struct lga_pads *b, uint32_t pad)
+{
+	if (!lga_pad_ok(b, pad)) {
+		return false;
+	}
+	b->wr32(b->ctx, pad * LGA_PAD_STRIDE + LGA_PAD_ISR, 1);
+	b->wr32(b->ctx, pad * LGA_PAD_STRIDE + LGA_PAD_ISR_OVF, 1);
+	return true;
+}
+
+static inline bool
+lga_pad_no_irq(const struct lga_pads *b, uint32_t pad)
+{
+	if (!lga_pad_ok(b, pad)) {
+		return false;
+	}
+	b->wr32(b->ctx, pad * LGA_PAD_STRIDE + LGA_PAD_IMR, 0);
+	b->wr32(b->ctx, pad * LGA_PAD_STRIDE + LGA_PAD_IER, 0);
+	return true;
 }
 
 /*
@@ -129,6 +184,33 @@ lga_pad_release(const struct lga_pads *b, uint32_t pad)
 	}
 	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
 	b->wr32(b->ctx, off, b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT));
+	return true;
+}
+
+/*
+ * A wire that several chips share and nobody drives high (I2C's two): low is driven, high is letting go, and the pull
+ * brings it up. One write, the pull kept, and the level to drive is always low, so that no chip is ever driven against
+ */
+static inline bool
+lga_pad_open_drain(const struct lga_pads *b, uint32_t pad, bool high)
+{
+	if (!lga_pad_ok(b, pad)) {
+		return false;
+	}
+	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
+	b->wr32(b->ctx, off, (b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK) | (high ? 0 : LGA_PAD_TX_OE));
+	return true;
+}
+
+/* the pad's own pull: LGA_PAD_PULL_*; nothing else of the pad changes */
+static inline bool
+lga_pad_pull(const struct lga_pads *b, uint32_t pad, uint8_t pull)
+{
+	if (!lga_pad_ok(b, pad) || pull > LGA_PAD_TX_PULL_MASK) {
+		return false;
+	}
+	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA, tx = b->rd32(b->ctx, off);
+	b->wr32(b->ctx, off, (tx & (LGA_PAD_TX_DOUT | LGA_PAD_TX_OE)) | pull);
 	return true;
 }
 
