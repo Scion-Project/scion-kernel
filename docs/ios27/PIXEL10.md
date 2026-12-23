@@ -151,7 +151,7 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
 | Lock Screen | drawn: the iPhone 14 Pro's wallpaper, the date, battery and home bar; a swipe up opens it |
 | Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
-| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank, the status bar shows no time |
+| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank |
 | Settings, Phone, Clock | open by touch; the glass tab bar of Phone and Clock is torn |
 | Search | opens from the Home Screen in about 40 seconds, its keyboard types. iOS locks itself after 30 seconds without a touch and QEMU then keeps the last picture: touch the screen now and then before calling it hung |
 | a second start | the Lock Screen after about 5 minutes instead of 22, the Home Screen after 7 instead of 36: a new root registers its apps and draws their icons once |
@@ -198,8 +198,9 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 - **`46-timebase`**: iOS has 24 MHz built in as constants; the Tensor's counter runs at 38.4 MHz as every document says. The step puts 625/24
   in the places [TIMEBASE.md](TIMEBASE.md) lists. **The loader's first line prints `CNTFRQ=`**: another number there means building the root
   again with `TIMEBASE_HZ=` that number; until then every clock and animation of iOS runs at the wrong speed.
-- **`48-cache-words`**: four words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had the same ones since
-  October, at its own cache's addresses. PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
+- **`48-cache-words`**: six words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had four of them since
+  October, at its own cache's addresses; the other two are the size of the screen
+  (below). PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
   was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
   context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
   `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
@@ -219,6 +220,19 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 - **Display values**: the panel is 1080 x 2424. The identity is the iPhone 14 Pro's (1179 x 2556 at @3x, Dynamic Island): its device tree
   from the builder's own IPSW, turned into `identity.h` by `mkidentity.py`, never in git.
 - Where the image lives while the phone's storage is Android's: [pixel10-root.md](../pixel10-root.md).
+
+### The status bar and the size of the screen
+
+The panel is 360 x 808 points at three pixels a point, and no iPhone has that. Two places in iOS had to be told what to take instead:
+
+- **The Home Screen's layout.** SpringBoardHome knows a phone by its exact size or else goes down a ladder of sizes, and a screen smaller than all
+  of them comes out as type 4, "iPhone X (D22, Zoomed)": the small icons of an iPhone with Display Zoom. The word at `0x1c6d855fc` makes the
+  last step type 9, "iPhone 12 mini (D52)", the nearest in points. A screen with an exact entry never gets there.
+- **The status bar's layout**, which SystemStatusUI picks by the width in pixels and the size of the notch. For 1080 pixels it has the two minis'
+  only. SpringBoard takes the notch from the same type, but the bar multiplies it by the screen's scale over the mini's 2.88 (the mini draws at 3
+  and scales down), so at our 3 nothing fitted and the bar had no time. The word at `0x229af55e0` says 3 for that layout.
+
+The S9 has the first problem too; there `userland/src/inject_sb.c` sets the stored type before anything asks.
 
 Left out for this phone (`lists/skip-frankel.list`), and why:
 
