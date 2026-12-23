@@ -610,6 +610,12 @@ microphones, belong to the AoC, which runs only Google's signed firmware. Blocke
 [pixel10-touch.md](pixel10-touch.md): the chip is on an SPI bus the main CPU has at the start, and has a driver (`lga_touch=`; 1 a look, 2 the fingers to the
 log, 3 to iOS). Not run on a phone.
 
+## The sensors
+
+[pixel10-sensors.md](pixel10-sensors.md): motion, compass, barometer, light and proximity are the always-on core's in Android. While that core does not run, the main CPU
+reads the chips itself over their pads (`lga_sensors=`; 1 a look, 2 the samples to the log, 3 to iOS). They need two supplies that the boot loader most
+likely leaves off (`lga_sensors_power=1`). Not run on a phone.
+
 ## What iOS 27 would need for this phone
 
 Not implemented, not planned in this repository: this is what the evidence says, for whoever does it. The kernel here is XNU 8796 (iOS 16.5).

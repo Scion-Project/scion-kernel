@@ -91,7 +91,8 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
 | Temperatures | asked of the CPM (`lga_thermal=`, [pixel10-thermal.md](../pixel10-thermal.md)): the pressure for iOS through `thermald`, the largest cores left idle, a shutdown at the stock limit | stock device tree, Google's GPL-2.0 modules (facts) | written and host-tested, the shutdown seen in QEMU with made-up temperatures, not run on a phone |
 | CPU speed | a level of the chip's own table for each group of cores (`lga_cpufreq=`, [pixel10-cpu-speed.md](../pixel10-cpu-speed.md)), by the S9's law, under a ceiling made of the temperatures | stock device tree, Google's GPL-2.0 modules and omamobile's (facts) | written and host-tested, not run on a phone |
-| Sensors, sleep | none | | missing |
+| Sensors | the ICM-45631, MMC5616WA, SPL07-003 and TMD3743 read by the main CPU over their pads (`lga_sensors=`, with `lga_sensors_power=1`), and the S9's HID services and rotation behind them ([pixel10-sensors.md](../pixel10-sensors.md)); not together with the AoC | the phone's sensor settings and firmware through a separate reader, public data sheets, MIT, Anders Madsen (facts) | written and host-tested, not run on a phone |
+| Sleep | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel

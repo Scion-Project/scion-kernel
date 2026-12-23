@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h and
- * hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h and hakios.cpm_speed.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h,
+ * hakios.cpm_sensor_rail.h, hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h and hakios.cpm_speed.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -13,6 +13,7 @@
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
+#include "hakios.cpm_sensor_rail.h"
 #include "hakios.cpm_speed.h"
 #include "hakios.cpm_thermal_set.h"
 
@@ -50,6 +51,10 @@ struct cpm {
 	uint32_t speed_domains, speed_steps[4], speed_step[4][40];      /* its clock domains; 0x4000: usable */
 	const char *speed_name[4];
 	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
+	uint32_t selector[CPM_PMIC_RAILS];
+	unsigned rail_switches;                 /* a supply turned on or off ... */
+	uint16_t switched[8];                   /* ... which, in order */
+	bool rail_stays_off, rail_refused;
 	/* what it saw */
 	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
 	unsigned ntold;
@@ -140,6 +145,20 @@ cpm_take(struct cpm *k)
 		uint32_t nr = m[1] & 0xffff, v = 0;
 		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
 		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
+		case 0x0103: v = k->selector[nr % CPM_PMIC_RAILS]; break;
+		case 0x0102:
+			k->switched[k->rail_switches++ % 8] = (uint16_t)nr;
+			if (m[2] != 1 || m[3] != 0) {
+				k->pmic_sets++;         /* off, or something else: never asked for */
+			}
+			if (k->rail_refused) {
+				put(k, hdr, 5u << 24 | (m[1] & 0xffffff), 0, 0);
+				return;
+			}
+			if (k->pmic_status == 0 && !k->rail_stays_off) {
+				k->rail_on[nr % CPM_PMIC_RAILS] = m[2];
+			}
+			break;
 		case 0x0301: v = k->pad_direction[nr % 64]; break;
 		case 0x0303: v = k->pad_value[nr % 64]; break;
 		case 0x0304:
@@ -488,6 +507,54 @@ bt_pad_tests(void)
 	CHECK(cpm_bt_pad_set(&c, 38, true, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
+/* the sensors' two supplies: turned on when off and set to their stock voltage, and nothing else */
+static void
+sensor_rail_tests(void)
+{
+	enum { LDO5S = 0x3b, LDO7S = 0x3d };            /* by hand: 13 + 28 + 13 + 1 + n - 1 */
+	struct cpm k;
+	struct cpm_client c;
+	bool on[CPM_SENSOR_RAILS];
+	make(&k, &c);
+	CHECK(IS(cpm_sensor_rails_on(&c, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	for (unsigned i = 0; i < CPM_PMIC_RAILS; i++) {
+		k.selector[i] = 7;                      /* any other supply's */
+	}
+	k.selector[LDO7S] = 60;
+	k.selector[LDO5S] = 210;
+	k.rail_on[LDO5S] = 1;
+	CHECK(cpm_sensor_rails_read(&c, on, POLLS) == NULL && !on[0] && on[1] && k.rail_switches == 0, "read: 1.8 V off, 3.3 V on");
+	k.rail_on[LDO5S] = 0;
+	CHECK(cpm_sensor_rails_on(&c, POLLS) == NULL && k.rail_on[LDO7S] == 1 && k.rail_on[LDO5S] == 1, "both on");
+	CHECK(k.rail_switches == 2 && k.switched[0] == LDO7S && k.switched[1] == LDO5S && k.pmic_sets == 0, "1.8 V first, nothing else written");
+	CHECK(cpm_sensor_rails_on(&c, POLLS) == NULL && k.rail_switches == 2, "both on already: nothing written");
+	k.rail_on[LDO7S] = 0;
+	k.selector[LDO5S] = 0;
+	CHECK(cpm_sensor_rails_on(&c, POLLS) == NULL && k.rail_switches == 3 && k.switched[2] == LDO7S, "one on already: left as it is, whatever it is set to");
+	k.rail_on[LDO7S] = k.rail_on[LDO5S] = 0;
+	CHECK(IS(cpm_sensor_rails_on(&c, POLLS), "a sensor supply is off and not set to its stock voltage: neither is turned on") &&
+	    k.rail_switches == 3, "3.3 V set to something else: neither turned on");
+	k.selector[LDO5S] = 210;
+	k.selector[LDO7S] = 61;
+	CHECK(cpm_sensor_rails_on(&c, POLLS) != NULL && k.rail_switches == 3, "1.81 V is not 1.8 V");
+	k.selector[LDO7S] = 60;
+	k.rail_stays_off = true;
+	CHECK(IS(cpm_sensor_rails_on(&c, POLLS), "a sensor supply was turned on and still reads off") && k.rail_switches == 4, "read back, and 3.3 V left off");
+	k.rail_stays_off = false;
+	k.rail_refused = true;
+	CHECK(IS(cpm_sensor_rails_on(&c, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 5, "may read, may not turn on: said");
+	k.rail_refused = false;
+	k.pmic_status = 5;
+	CHECK(IS(cpm_sensor_rails_on(&c, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 5, "not permitted: said");
+	k.pmic_status = 0;
+	for (unsigned i = 0; i < CPM_PMIC_RAILS; i++) {
+		CHECK(k.rail_on[i] == 0, "no other supply was ever turned on");
+	}
+	k.no_response = true;
+	CHECK(cpm_sensor_rails_on(&c, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
+}
+
 /* the CPM's own notices when it is hot: counted, never in the way of the end of a power-up, however many come */
 static void
 notice_tests(void)
@@ -656,6 +723,7 @@ main(void)
 	call_tests();
 	pmic_tests();
 	bt_pad_tests();
+	sensor_rail_tests();
 	notice_tests();
 	thermal_read_tests();
 	thermal_set_tests();

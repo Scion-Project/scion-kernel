@@ -160,7 +160,7 @@ For daily use on iOS 27 step 2 is the least, and 4 the aim: idle cores are a blu
 | | What |
 |---|---|
 | `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, eleven boots, one of them with 40 to 103 °C in two seconds and on; 83 planted mistakes, all caught |
-| `tools/lga-cpm-test.sh` | the questions and the stock settings against a model of the CPM, also with its own notices in between; 48 mistakes, all caught |
+| `tools/lga-cpm-test.sh` | the questions and the stock settings against a model of the CPM, also with its own notices in between; 57 mistakes (48 before the sensors' supplies came to it), all caught |
 | `tools/thermal-gov-test.sh` | the S9's governor does to the letter what it did before the split: three hashes over runs of its output, taken from the old code |
 | QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. With no CPM there: every sensor missing, level 2, three cores left idle, the line a second with every core 98 to 100 % idle, the system goes on. **With the CPM's answers replaced by a made-up heating chip (a throwaway change, not in the repository)**: levels 1, 2, 3 and their cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI. That second run was made with the first, slower version; the cut-off at 120 °C was run by the test above only |
 
