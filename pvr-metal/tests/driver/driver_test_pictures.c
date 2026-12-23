@@ -5,7 +5,6 @@
 #include "mm_log.h"
 #include "pvr_common.h"
 #include "pvr_sampler.h"
-#include "pvr_starts.h"
 
 #include <math.h>
 
@@ -169,43 +168,6 @@ test_after_refusal(struct scene *s)
 
 /* -- targets -- */
 
-/* what a start shader is given: the state of a target, and the colours */
-static void
-test_start_registers(const struct pvr_user_background *b, struct registers *r)
-{
-	memset(r, 0, sizeof(*r));
-	r->n = b->shared_registers;
-	walk_loads(r, b->shared_code, b->shared_data, b->shared_data_words);
-}
-
-static const struct pvr_program *
-test_start_program(struct scene *s, enum pvr_begins begins, uint8_t at, unsigned target)
-{
-	struct pvr_start_state state;
-	const struct pvr_shader *shader;
-	const unsigned made = s->gpu.device->starts.made;
-
-	memset(&state, 0, sizeof(state));
-	state.target[target].format = PIPE_FORMAT_B8G8R8A8_UNORM;
-	state.target[target].begins = begins;
-	state.target[target].at = at;
-	shader = pvr_starts_find(s->gpu.device, &state);
-	CHECK(shader != NULL);
-	test_check(s->gpu.device->starts.made == made, "a shader for the start of a tile, made once", made);
-	return shader->program;
-}
-
-/* whether the words at a handle tell of rows at such a place */
-static bool
-test_state_is(const struct registers *r, const struct pvr_program *program, const struct pvr_image *image)
-{
-	uint32_t want[PVR_IMAGE_WORDS];
-	const int at = scene_register(program, PVR_SHARED_TEXTURE, 0);
-
-	return at >= 0 && pvr_image_state(image, want) &&
-	    memcmp(memory_in(PVR_ROOM_STATES, r->word[at] << 4, PVR_IMAGE_WORDS), want, sizeof(want)) == 0;
-}
-
 static void
 test_clear_and_load(struct scene *s)
 {
@@ -224,12 +186,12 @@ test_clear_and_load(struct scene *s)
 	test_check(scene_job(s)->queue == PVR_USER_PICTURES && u->width == SCENE_WIDTH && u->height == SCENE_HEIGHT && u->samples_log2 == 0 && u->pixel_words == 1,
 	    "a picture", u->pixel_words);
 	test_check((u->flags & PVR_USER_EVERYWHERE) != 0 && u->end.images == 1 && u->spill.images == 1, "a clear goes everywhere", u->flags);
-	program = test_start_program(s, PVR_BEGINS_COLOR, 0, 0);
-	test_start_registers(&u->background, &r);
+	program = scene_start_program(s, PVR_BEGINS_COLOR, 0, 0, 0);
+	scene_start_registers(&u->background, &r);
 	test_check(picture_holds(scene_address(&r, scene_register(program, PVR_SHARED_CONSTANTS, PVR_START_COLORS)), quarter, 16), "the colour of a clear", 0);
-	program = test_start_program(s, PVR_BEGINS_TEXTURE, 0, 0);
-	test_start_registers(&u->again, &r);
-	test_check(test_state_is(&r, program, &rows), "what a tile that begins again loads", 0);
+	program = scene_start_program(s, PVR_BEGINS_TEXTURE, 0, 0, 0);
+	scene_start_registers(&u->again, &r);
+	test_check(scene_state_is(&r, program, &rows), "what a tile that begins again loads", 0);
 	mm_pass_destroy_done(pass, true);
 
 	/* nothing drawn, nothing changed: no job */
@@ -246,8 +208,8 @@ test_clear_and_load(struct scene *s)
 	scene_submit(s, pass);
 	u = &scene_job(s)->pass;
 	test_check((u->flags & PVR_USER_EVERYWHERE) == 0, "tiles nothing is drawn in stay as they are", u->flags);
-	test_start_registers(&u->background, &r);
-	test_check(test_state_is(&r, program, &rows), "a target that is loaded", 0);
+	scene_start_registers(&u->background, &r);
+	test_check(scene_state_is(&r, program, &rows), "a target that is loaded", 0);
 	mm_pass_destroy_done(pass, true);
 	mm_image_swizzle(s->target, 0);
 }

@@ -145,3 +145,41 @@ scene_address(const struct registers *r, int at)
 	CHECK(at >= 0 && (uint32_t)at + 1 < r->n && r->there[at] && r->there[at + 1]);
 	return (uint64_t)r->word[at + 1] << 32 | r->word[at];
 }
+
+/* -- the start of a tile -- */
+
+void
+scene_start_registers(const struct pvr_user_background *b, struct registers *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->n = b->shared_registers;
+	walk_loads(r, b->shared_code, b->shared_data, b->shared_data_words);
+}
+
+const struct pvr_program *
+scene_start_program(struct scene *s, enum pvr_begins begins, uint8_t at, unsigned target, uint8_t samples_log2)
+{
+	struct pvr_start_state state;
+	const struct pvr_shader *shader;
+	const unsigned made = s->gpu.device->starts.made;
+
+	memset(&state, 0, sizeof(state));
+	state.samples_log2 = samples_log2;
+	state.target[target].format = PIPE_FORMAT_B8G8R8A8_UNORM;
+	state.target[target].begins = begins;
+	state.target[target].at = at;
+	shader = pvr_starts_find(s->gpu.device, &state);
+	CHECK(shader != NULL);
+	test_check(s->gpu.device->starts.made == made, "a shader for the start of a tile, made once", made);
+	return shader->program;
+}
+
+bool
+scene_state_is(const struct registers *r, const struct pvr_program *program, const struct pvr_image *image)
+{
+	uint32_t want[PVR_IMAGE_WORDS];
+	const int at = scene_register(program, PVR_SHARED_TEXTURE, 0);
+
+	return at >= 0 && pvr_image_state(image, want) &&
+	    memcmp(memory_in(PVR_ROOM_STATES, r->word[at] << 4, PVR_IMAGE_WORDS), want, sizeof(want)) == 0;
+}

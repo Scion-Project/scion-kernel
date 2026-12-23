@@ -166,8 +166,8 @@ mm_image_new_msaa(struct mm_device *device, uint64_t mtl, uint32_t width, uint32
 {
 	(void)device;
 	(void)base;
-	mm_set_error(MM_DRIVER ": not supported: %ux%u pixels of format %llu with %u samples each: where they are in memory was not "
-	    "measured yet", width, height, PVR_MTL(mtl), samples);
+	mm_set_error(MM_DRIVER ": not supported: %ux%u pixels of format %llu with %u samples each in memory of their own: they are in "
+	    "tiles only", width, height, PVR_MTL(mtl), samples);
 	return NULL;
 }
 

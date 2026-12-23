@@ -284,7 +284,7 @@ test_without_memory(struct test_gpu *t)
 
 	test_check(image != NULL && !mm_image_ordered(image) && t->device->states.used == used, "an image without memory", 0);
 	mm_image_destroy(image);
-	test_check(mm_image_new_msaa(t->device, 80, 64, 64, 4, 0x1000) == NULL && strstr(mm_last_error(), "measured") != NULL, "more than one sample", 0);
+	test_check(mm_image_new_msaa(t->device, 80, 64, 64, 4, 0x1000) == NULL && strstr(mm_last_error(), "in tiles only") != NULL, "more than one sample", 0);
 	test_check(mm_image_new_levels(t->device, 160, 64, 64, 1, 0x1000, 0) == NULL, "a format of another GPU", 0);     /* PVRTC */
 }
 

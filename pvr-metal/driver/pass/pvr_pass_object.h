@@ -52,6 +52,7 @@ struct mm_pass {
 	bool compute, ended;
 	struct mm_draw_stats drawn;
 	uint32_t width, height;
+	uint8_t samples_log2;                   /* of a pixel: a pipeline has to have the same */
 	struct pvr_pass_target target[MM_MAX_COLORS];
 	bool has_depth, has_stencil;
 	union {
