@@ -138,7 +138,10 @@ mistake pvr_client '	if (!pvr_vm_settled(&c->vm)) {
 	}
 	return pvr_client_answer(pvr_compute' '	return pvr_client_answer(pvr_compute' 'a grid before its memory is there'
 mistake pvr_client '!pvr_scratch_valid(job->grid.scratch) ||' '' 'scratch for compute that is none'
-mistake pvr_client '	    job->grid.reserved != 0 || ' '	    ' 'a word for later used now'
+mistake pvr_client '	    (job->grid.flags & ~PVR_USER_GRID_FLAGS) != 0 || ' '	    ' 'what a grid cannot say'
+mistake pvr_client '(job->grid.flags & PVR_USER_GRID_ATOMICS) != 0 ? PVR71_CJ_ATOMICS : 0' 'false ? PVR71_CJ_ATOMICS : 0' 'atomics of a grid not told'
+mistake pvr_client '(job->grid.flags & PVR_USER_GRID_WAITS) != 0 ? PVR71_CJ_GROUP_WAITS : 0' 'false ? PVR71_CJ_GROUP_WAITS : 0' 'large groups that wait not told'
+mistake pvr_take '	to->atomics = (from->flags & PVR_USER_PASS_ATOMICS) != 0;' '' 'atomics of a picture not told'
 mistake pvr_client '!pvr_take_in(job->grid.list, PVR_HEAP_GENERAL_BASE, PVR_HEAP_GENERAL_SIZE, 32) || ' '' 'a grid'\''s list anywhere'
 mistake pvr_client 'c->hangs >= PVR_CLIENT_HANGS' 'false' 'hangs without an end'
 mistake pvr_client 'job->size != sizeof(*job) || ' '' 'a job of another size'

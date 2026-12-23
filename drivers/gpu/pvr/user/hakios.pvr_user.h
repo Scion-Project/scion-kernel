@@ -126,7 +126,8 @@ struct pvr_user_background {
 #define PVR_USER_STENCIL        0x10u   /* ... a stencil image */
 #define PVR_USER_STENCIL_LOADS  0x20u
 #define PVR_USER_STENCIL_STORES 0x40u
-#define PVR_USER_PASS_FLAGS     0x7fu
+#define PVR_USER_PASS_ATOMICS   0x80u   /* a fragment shader changes memory with atomics (a vertex shader's do not count) */
+#define PVR_USER_PASS_FLAGS     0xffu
 
 /* struct pvr_stores */
 struct pvr_user_stores {
@@ -152,8 +153,11 @@ struct pvr_user_pass {
 struct pvr_user_grid {
 	uint64_t list;
 	uint32_t scratch;               /* pvr_scratch() of the largest shader in it, or 0 (hakios.pvr_scratch.h) */
-	uint32_t reserved;
+	uint32_t flags;                 /* PVR_USER_GRID_ */
 };
+#define PVR_USER_GRID_ATOMICS   1u      /* a shader in it changes memory with atomics, groups' own memory too */
+#define PVR_USER_GRID_WAITS     2u      /* ... has more than 128 instances a group, and they wait for each other */
+#define PVR_USER_GRID_FLAGS     3u
 
 struct pvr_user_job {
 	uint32_t queue;                 /* enum pvr_user_queue: which of the two it is */

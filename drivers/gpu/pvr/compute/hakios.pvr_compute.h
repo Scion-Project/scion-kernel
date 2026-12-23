@@ -70,15 +70,15 @@ pvr_compute_open(struct pvr_compute *c, struct pvr_vm *vm, const struct pvr_page
 	return PVR_MMU_OK;
 }
 
-/* list: the address of its blocks (hakios.pvr_cdm.h). 0 and the job's number, or a PVR_QUEUE_ negative with nothing sent.
+/* list: the address of its blocks (hakios.pvr_cdm.h); flags: PVR71_CJ_GROUP_WAITS, PVR71_CJ_ATOMICS. 0 and the job's number, or a PVR_QUEUE_ negative with nothing sent.
  * The caller rings; the address space has to be settled */
 static inline int
-pvr_compute_send(struct pvr_compute *c, const struct pvr_share *s, uint64_t list, uint32_t scratch, const struct pvr_wait *waits,
-    uint32_t n_waits, uint32_t *number)
+pvr_compute_send(struct pvr_compute *c, const struct pvr_share *s, uint64_t list, uint32_t scratch, uint32_t flags,
+    const struct pvr_wait *waits, uint32_t n_waits, uint32_t *number)
 {
 	const uint64_t zeros = c->piece[PVR_COMPUTE_ZEROS].range.va, stack = c->piece[PVR_COMPUTE_STACK].range.va;
 	const struct pvr_compute_job job = { .list = list, .stack = stack, .state = stack + PVR_COMPUTE_STATE, .borders = zeros, .yuv = zeros,
-		.scratch = scratch };
+		.scratch = scratch, .flags = flags };
 	uint32_t body[PVR71_CJ_WORDS];
 
 	if (c->phase != PVR_COMPUTE_OPEN) {

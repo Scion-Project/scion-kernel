@@ -317,10 +317,10 @@ static inline int
 pvr_client_grid(struct pvr_client *c, const struct pvr_share *s, const struct pvr_user_job *job, uint32_t *number)
 {
 	struct pvr_wait waits[PVR_QUEUE_WAITS];
-	uint32_t n;
+	uint32_t n, flags;
 
 	if (!pvr_take_in(job->grid.list, PVR_HEAP_GENERAL_BASE, PVR_HEAP_GENERAL_SIZE, 32) || !pvr_scratch_valid(job->grid.scratch) ||
-	    job->grid.reserved != 0 || !pvr_client_waits(c, &job->vertices, waits, &n)) {
+	    (job->grid.flags & ~PVR_USER_GRID_FLAGS) != 0 || !pvr_client_waits(c, &job->vertices, waits, &n)) {
 		return PVR_CLIENT_BAD;
 	}
 	if (c->compute.phase == PVR_COMPUTE_NONE && pvr_compute_open(&c->compute, &c->vm, c->pages, pvr_client_ids(c, 1)) != PVR_MMU_OK) {
@@ -330,7 +330,9 @@ pvr_client_grid(struct pvr_client *c, const struct pvr_share *s, const struct pv
 	if (!pvr_vm_settled(&c->vm)) {
 		return PVR_CLIENT_LATER;
 	}
-	return pvr_client_answer(pvr_compute_send(&c->compute, s, job->grid.list, job->grid.scratch, waits, n, number));
+	flags = ((job->grid.flags & PVR_USER_GRID_ATOMICS) != 0 ? PVR71_CJ_ATOMICS : 0) |
+	    ((job->grid.flags & PVR_USER_GRID_WAITS) != 0 ? PVR71_CJ_GROUP_WAITS : 0);
+	return pvr_client_answer(pvr_compute_send(&c->compute, s, job->grid.list, job->grid.scratch, flags, waits, n, number));
 }
 
 /* a job sent, its name in job->number. job: the kernel's own copy, all of it looked at here. 0 or a negative with nothing sent */

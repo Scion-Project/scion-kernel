@@ -125,12 +125,12 @@ test_take(void)
 	static uint32_t a[PVR_FRAGMENT_WORDS], b[PVR_FRAGMENT_WORDS];
 	uint32_t i;
 	*u = (struct pvr_user_pass){ .width = 200, .height = 100, .samples_log2 = 2, .pixel_words = 3, .root = PVR_HEAP_GENERAL_BASE + 0x40, .vertex_shared = 70,
-		.flags = 0x7f, .vertex_scratch = 592, .fragment_scratch = 1024, .end = u->end, .spill = u->spill,
+		.flags = 0xff, .vertex_scratch = 592, .fragment_scratch = 1024, .end = u->end, .spill = u->spill,
 		.background = { 1, 2, 3, 4, 5 }, .again = { 6, 7, 8, 9, 10 }, .depth_kind = 1, .depth_clear = 0x123456, .stencil_clear = 0xab, .depth_bytes = 0x8000,
 		.depth_width = 256, .depth_height = 128, .depth = PVR_HEAP_GENERAL_BASE + 0x100000, .stencil = PVR_HEAP_GENERAL_BASE + 0x100000 };
 	u->end.program = 0x44; u->spill.program = 0x55;
 	want = (struct pvr_pass){ .width = 200, .height = 100, .samples_log2 = 2, .pixel_words = 3, .root = PVR_HEAP_GENERAL_BASE + 0x40, .vertex_shared = 70,
-		.vertex_scratch = 592, .fragment_scratch = 1024, .everywhere = true, .end = { .program = 0x44, .images = 1 }, .spill = { .program = 0x55, .images = 2 },
+		.vertex_scratch = 592, .fragment_scratch = 1024, .everywhere = true, .atomics = true, .end = { .program = 0x44, .images = 1 }, .spill = { .program = 0x55, .images = 2 },
 		.background = { 1, 2, 3, 4, 5 }, .again = { 6, 7, 8, 9, 10 },
 		.depth = { .kind = PVR_DEPTH_24_STENCIL_8, .depth = { true, true, true }, .stencil = { true, true, true }, .va = PVR_HEAP_GENERAL_BASE + 0x100000,
 			.stencil_va = PVR_HEAP_GENERAL_BASE + 0x100000, .width = 256, .height = 128, .bytes = 0x8000, .clear = 0x123456, .clear_stencil = 0xab } };
@@ -143,18 +143,18 @@ test_take(void)
 	CHECK(memcmp(a, b, sizeof(a)) == 0);
 	pvr_pass_fragment_spill(a, &p); pvr_pass_fragment_spill(b, &want);
 	CHECK(memcmp(a, b, sizeof(a)) == 0);
-	for (i = 1; i < 0x80; i <<= 1) {                /* each flag says one thing */
+	for (i = 1; i < 0x100; i <<= 1) {                /* each flag says one thing */
 		u->flags = i | (i & 0xc ? 2 : i & 0x60 ? 0x10 : 0);
 		u->depth = u->flags & 2 ? was.depth : 0; u->stencil = u->flags & 0x10 ? was.stencil : 0;
 		CHECK(pvr_user_pass_take(&p, u));
-		CHECK(p.everywhere == (i == 1) && p.depth.depth.here == ((i & 0xe) != 0) && p.depth.depth.loads == (i == 4) && p.depth.depth.stores == (i == 8));
+		CHECK(p.everywhere == (i == 1) && p.atomics == (i == 0x80) && p.depth.depth.here == ((i & 0xe) != 0) && p.depth.depth.loads == (i == 4) && p.depth.depth.stores == (i == 8));
 		CHECK(p.depth.stencil.here == ((i & 0x70) != 0) && p.depth.stencil.loads == (i == 0x20) && p.depth.stencil.stores == (i == 0x40));
 	}
 #define REFUSED(change) do { *u = was; change; CHECK(!pvr_user_pass_take(&p, u)); *u = was; } while (0)
 #define TAKEN(change) do { *u = was; change; CHECK(pvr_user_pass_take(&p, u)); *u = was; } while (0)
 	REFUSED(u->width = 0); REFUSED(u->height = 0); REFUSED(u->width = 8193); REFUSED(u->height = 8193); REFUSED(u->width = 0xffffffff);
 	REFUSED(u->samples_log2 = 4); REFUSED(u->samples_log2 = 256); REFUSED(u->pixel_words = 9); REFUSED(u->pixel_words = 256);
-	REFUSED(u->flags = 0x80); REFUSED(u->flags |= 0x80000000);
+	REFUSED(u->flags = 0x100); REFUSED(u->flags |= 0x80000000);
 	REFUSED(u->vertex_shared = 0x1001); REFUSED(u->vertex_scratch = 600); REFUSED(u->fragment_scratch = 0x10000);
 	REFUSED(u->root = 0); REFUSED(u->root = PVR_HEAP_LISTS_BASE); REFUSED(u->root++); REFUSED(u->root = PVR_HEAP_GENERAL_BASE - 16);
 	REFUSED(u->root = PVR_HEAP_GENERAL_BASE + PVR_HEAP_GENERAL_SIZE); REFUSED(u->root = PVR_MMU_KEEPS_BASE); REFUSED(u->root |= 1ull << 49);
@@ -368,7 +368,7 @@ test_jobs(void)
 	j = a_picture(64, 64); NOT_SENT(j.pass.width = 0); j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = P(4)); j = a_picture(64, 64); NOT_SENT(j.pixels.job[3] = G(4));
 	j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = PVR_USER_JOB(2, 1)); j = a_picture(64, 64); NOT_SENT(j.vertices.job[0] = PVR_USER_JOB(1, 0));
 	j = a_grid(); NOT_SENT(j.grid.list = 0); j = a_grid(); NOT_SENT(j.grid.list += 8); j = a_grid(); NOT_SENT(j.grid.list = PVR_MMU_KEEPS_BASE);
-	j = a_grid(); NOT_SENT(j.grid.scratch = 5); j = a_grid(); NOT_SENT(j.grid.reserved = 1); j = a_grid(); NOT_SENT(j.vertices.job[1] = G(4));
+	j = a_grid(); NOT_SENT(j.grid.scratch = 5); j = a_grid(); NOT_SENT(j.grid.flags = 4); j = a_grid(); NOT_SENT(j.grid.flags = 0x80000001); j = a_grid(); NOT_SENT(j.vertices.job[1] = G(4));
 	CHECK(c[0].line[0].sent == 3 && c[0].line[1].sent == 3);
 	/* more than fit at once: later, and then they do */
 	fw.hang_job = c[0].draw.fragment.id << 16 | 4;
@@ -388,6 +388,14 @@ test_jobs(void)
 	j = a_grid(); j.grid.scratch = 592;
 	CHECK(submit(0, &j) == 0);
 	step(); step();
+	/* what its shaders do, in the firmware's bits */
+	CHECK(grid_flags == 0);
+	j = a_grid(); j.grid.flags = PVR_USER_GRID_ATOMICS;
+	CHECK(submit(0, &j) == 0); step(); step();
+	CHECK(grid_flags == 0x20);
+	j = a_grid(); j.grid.flags = PVR_USER_GRID_WAITS;
+	CHECK(submit(0, &j) == 0); step(); step();
+	CHECK(grid_flags == 0x2);
 	(void)end(0);
 	all_gone();
 	/* no second catalogue: not from a program */

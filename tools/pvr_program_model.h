@@ -111,7 +111,7 @@ a_grid(void)
 }
 
 /* -- a compute "core": it only looks at what the kernel put in -- */
-static uint32_t grids;
+static uint32_t grids, grid_flags;
 static bool
 core_grid(uint32_t cx, uint32_t body, uint32_t size)
 {
@@ -122,6 +122,7 @@ core_grid(uint32_t cx, uint32_t body, uint32_t size)
 	CHECK(state >= stack + 0x800 || state + 0x400 <= stack);
 	CHECK(draw_walk(cx, borders, false, &entry) != 0 && (entry >> 1 & 1) != 0);     /* read only */
 	grids++;
+	grid_flags = m(body + 0x40);
 	return true;
 }
 

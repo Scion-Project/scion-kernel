@@ -122,6 +122,7 @@ pvr_user_pass_take(struct pvr_pass *to, const struct pvr_user_pass *from)
 	to->vertex_scratch = from->vertex_scratch;
 	to->fragment_scratch = from->fragment_scratch;
 	to->everywhere = (from->flags & PVR_USER_EVERYWHERE) != 0;
+	to->atomics = (from->flags & PVR_USER_PASS_ATOMICS) != 0;
 	return pvr_take_stores(&to->end, &from->end, from->width, from->height) &&
 	    pvr_take_stores(&to->spill, &from->spill, from->width, from->height) &&
 	    pvr_take_background(&to->background, &from->background) && pvr_take_background(&to->again, &from->again) &&

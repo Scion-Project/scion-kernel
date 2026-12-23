@@ -21,6 +21,9 @@
 #define PVR71_CJ_SHARED         0x28u           /* registers all instances share */
 #define PVR71_CJ_SHARED_STOCK   0x1402083ull    /* ... the stock driver's for 64 of them */
 #define PVR71_CJ_STATE          0x30u           /* 1 KiB for a job that is interrupted */
+#define PVR71_CJ_FLAGS          0x40u
+#define PVR71_CJ_GROUP_WAITS    0x2u            /* ... a group of more than 128 instances waits for itself */
+#define PVR71_CJ_ATOMICS        0x20u           /* ... a shader changes memory with atomics, whatever the group's size */
 #define PVR71_CJ_SCRATCH        0x48u           /* how many tasks of a cluster have memory of their own at once, and how much */
 #define PVR71_CJ_TIMES          0x50u           /* how often the list is gone through */
 #define PVR71_CJ_STACK_BYTES    0x800u
@@ -29,6 +32,7 @@
 struct pvr_compute_job {
 	uint64_t list, stack, state, borders, yuv;      /* addresses in the job's address space */
 	uint32_t scratch;                               /* pvr_scratch() of the largest shader in the list, or 0 */
+	uint32_t flags;                                 /* PVR71_CJ_GROUP_WAITS, PVR71_CJ_ATOMICS */
 };
 
 static inline void
@@ -56,6 +60,7 @@ pvr_compute_body(uint32_t body[PVR71_CJ_WORDS], const struct pvr_compute_job *j)
 	pvr_compute_put(body, PVR71_CJ_STACK, j->stack);
 	pvr_compute_put(body, PVR71_CJ_SHARED, PVR71_CJ_SHARED_STOCK);
 	pvr_compute_put(body, PVR71_CJ_STATE, j->state);
+	body[PVR71_CJ_FLAGS / 4] = j->flags;
 	pvr_scratch_words(&body[PVR71_CJ_SCRATCH / 4], j->scratch);
 	pvr_compute_put(body, PVR71_CJ_TIMES, 1);
 	return 0;
