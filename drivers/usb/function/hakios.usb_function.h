@@ -33,7 +33,7 @@ void usb_acm_down(void);
 void usb_acm_complete(int p);
 void usb_acm_pump(void);
 
-/* hakios.usb_disk.c: the disk's two endpoints; without that driver, or without usb_disk=1, there are none (drivers/core/hakios.stubs.c) */
+/* hakios.usb_disk.c: the disk's two endpoints; without that driver, or without usb_disk=1, there are none (hakios.usb_acm.c) */
 bool usb_disk_on(void);
 void usb_disk_up(void);                 /* the host has configured the device */
 void usb_disk_down(void);
