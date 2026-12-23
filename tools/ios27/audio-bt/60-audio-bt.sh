@@ -70,6 +70,8 @@ if [[ -n ${HCD:-} ]]; then
 			{ echo "60-audio-bt: $h is not one of the patches $SUMS names (by name and sha256)" >&2; exit 1; }
 	done
 fi
+# (fullroot/steps.d/93-bt-hal-plugin.sh renames it while bluetoothd is off, and it is on now)
+b=$A/Plug-Ins/HAL/BTAudioHALPlugin.driver; if [[ ! -d $b && -d $b.disabled ]]; then mv "$b.disabled" "$b"; fi
 if [[ $SOUND == 1 && ! -d $A/Plug-Ins/HAL/BTAudioHALPlugin.driver ]]; then
 	[[ -n ${OS_MNT:-} && -d $OS_MNT/System/Library/Audio ]] || { echo "60-audio-bt: $A missing and no OS_MNT" >&2; exit 1; }
 	[[ -d $A ]] || { mkdir -p "$A"; : > "$A/.scion-from-ipsw"; }

@@ -1,6 +1,19 @@
 # Reading daemon logs on the iOS 27 root
 
-`logd` is off on Scion's iOS 27 roots, so `log stream`/`log show` have nothing to read and a daemon's
+On the Pixel 10's root `logd` runs, and a root that may be written keeps its log, as an iPhone does. After the run, on a Mac:
+
+```
+cp -c ROOT.img CLONE.img; mkdir -p /tmp/r
+hdiutil attach -nomount -owners off -imagekey diskimage-class=CRawDiskImage CLONE.img    # says /dev/diskN
+mount -t hfs -o nobrowse,noowners /dev/diskN /tmp/r
+python3 tools/ios27/oslog/root-logarchive.py /tmp/r run.logarchive && log show --archive run.logarchive --info > run.txt
+```
+
+A clone, writable: a read-only attach fails while the volume's journal waits for its replay.
+`/Library/Preferences/Logging/com.apple.system.logging.plist` with `Enable-Private-Data` true, on a test root only, shows what is
+otherwise `<private>`. With `ufs_root=ram:` (writes kept in RAM) the log is gone with the run.
+
+`logd` is off on Scion's S9 roots, so there `log stream`/`log show` have nothing to read and a daemon's
 `os_log` messages go nowhere. These are the ways to see them, from least to most effort.
 
 ## 1. A running job, no root change: `joblog`
