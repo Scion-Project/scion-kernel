@@ -341,8 +341,9 @@ to_nv12(struct fast *w, const uint16_t k[9], bool video_range)
 	}
 }
 
-/* which source, and where in it each pixel lies */
-static void
+/* which source, and where in it each pixel lies; false when eight pixels lie further apart than sample_line() can fetch at once,
+ * which a picture narrower than about a sixteenth of its part of the sensor's has */
+static bool
 plan(struct fast *w)
 {
 	uint32_t x0, y0, cw, ch;
@@ -378,12 +379,16 @@ plan(struct fast *w)
 			w->shade_x[x + k] = w->columns > 1 ? fminf((float)left[k] / (w->columns - 1) * (LSC_W - 1), LSC_W - 1.001f) : 0;
 		}
 		for (int k = 0; k < 8; k++) {
+			if (right[k] - e->base > 15) {
+				return false;
+			}
 			e->left[2 * k] = (uint8_t)(2 * (left[k] - e->base));
 			e->right[2 * k] = (uint8_t)(2 * (right[k] - e->base));
 			e->left[2 * k + 1] = e->left[2 * k] + 1;
 			e->right[2 * k + 1] = e->right[2 * k] + 1;
 		}
 	}
+	return true;
 }
 
 /* everything in one piece of memory; each line with room before its first column and after its last */
@@ -546,7 +551,10 @@ isp_fast_nv12(const struct isp *isp, const struct hakios_camera_frame *f, const 
 		return false;
 	}
 	places(f->bayer, &w.red, &w.blue);
-	plan(&w);
+	if (!plan(&w)) {
+		free(w.memory);
+		return false;
+	}
 	w.cut = (int16_t)fminf(LUT_WHITE * least * isp->digital + 0.5f, 32767);
 	for (int i = 0; i < 9; i++) {
 		const float v = isp->ccm[i / 3][i % 3] * 4096;

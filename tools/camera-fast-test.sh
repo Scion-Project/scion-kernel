@@ -75,5 +75,6 @@ mistake 'cw >> (w->level + 1) >= w->width' 'cw >> w->level >= w->width' "too man
 mistake 'scale * ch / w->height' 'scale * cw / w->width * 1.004f' "the lines not quite in place"
 mistake 'chroma(sum[2], sum[0], sum[1], k[5], k[3], k[4])' 'chroma(sum[0], sum[1], sum[2], k[5], k[3], k[4])' "Cb from red"
 mistake 'video_range ? 16u << 16 : 0' 'video_range ? 0u : 0' "black at 0 in both ranges"
+mistake 'right[k] - e->base > 15' 'right[k] - e->base > 31' "black pixels in a very small picture"
 mistake 'const size_t wide = w->f->width + 2 * PAD' 'const size_t wide = w->f->width / 2 + 2 * PAD' "lines too short"
 echo "camera-fast-test: $n mistakes, all caught"
