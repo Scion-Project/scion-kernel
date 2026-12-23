@@ -225,8 +225,10 @@ jobs:
           python3 tools/extern-check.py
       - name: "The iOS 27 tree's build lines from profiles/ios-27.copy (its third field) - put into conf/files once, a file the fork lists refused, an incremental tree's missing line added; and 8 wrong copies of the tool that must fail"
         run: python3 tools/fork-conf-files-test.py
-      - name: The device and SoC repositories hold together, and a device's own drivers reach the kernel
+      - name: The device and SoC repositories hold together, every phone's defconfig is one make accepts, and a device's own drivers reach the kernel
+        # sync: the VPS runner does not run the first step, and needs the repositories at the manifest's revisions here
         run: |
+          python3 tools/hakios-device.py sync
           python3 tools/hakios-device.py check
           python3 tools/hakios-device-test.py
       - name: Each SoC's table, fragment and matrix row agree; a block without its numbers is off

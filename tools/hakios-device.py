@@ -181,6 +181,14 @@ def cmd_list(_a):
     return 0
 
 
+def refusals(defconfig, shown):
+    """What tools/hakios-config.py has against `defconfig`: the lines with which `make NAME_defconfig` stops."""
+    out = subprocess.run([sys.executable, os.path.join(HERE, "hakios-config.py"), "defconfig", defconfig, "-o", os.devnull],
+                         capture_output=True, text=True, cwd=ROOT)
+    return ["%s: %s" % (shown, l.replace("hakios-config: ", "")) for l in (out.stdout + out.stderr).splitlines()
+            if "PROBLEM" in l or out.returncode != 0 and l.startswith("hakios-config:") and "made from" not in l and "characters" not in l]
+
+
 def check_one(kind, name, hc):
     problems = []
     try:
@@ -216,11 +224,9 @@ def check_one(kind, name, hc):
                 problems.append("%s/configs/%s does not #include common_defconfig: a device is the common kernel plus its own" % (shown, defconfig))
             if soc not in (None, "none") and soc + ".config" not in includes:
                 problems.append("%s/configs/%s does not #include %s.config (its SoC's facts)" % (shown, defconfig, soc))
-            out = subprocess.run([sys.executable, os.path.join(HERE, "hakios-config.py"), "defconfig", defconfig, "-o", os.devnull],
-                                 capture_output=True, text=True, cwd=ROOT)
-            for l in (out.stdout + out.stderr).splitlines():
-                if "PROBLEM" in l or out.returncode != 0 and l.startswith("hakios-config:") and "made from" not in l and "characters" not in l:
-                    problems.append("%s/configs/%s: %s" % (shown, defconfig, l.replace("hakios-config: ", "")))
+            # every defconfig the device has is one `make NAME_defconfig` must accept, not only the one device.conf names
+            for each in sorted(n for n in os.listdir(os.path.dirname(path)) if n.endswith("_defconfig")):
+                problems += refusals(each, "%s/configs/%s" % (shown, each))
         firmware = one(fields, "firmware")
         if firmware and not os.path.isfile(os.path.join(top, firmware)):
             problems.append("%s/device.conf: firmware %s is not there" % (shown, firmware))
