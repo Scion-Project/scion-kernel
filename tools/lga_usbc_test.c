@@ -101,7 +101,7 @@ static void replugs_told(void) { replugs(2, 300); nothing_written(); CHECK(ph.ha
 static void
 replugs_listening(void)
 {
-	replugs(5, 60);
+	replugs(6, 60);
 	CHECK(ph.handled > 100 && ph.pad_dones == ph.handled && !ph.masked, "each interrupt served, the line let through again");
 	unsigned reads = ph.reads;
 	run(600000);
@@ -137,7 +137,7 @@ glitch(void)
 {
 	phone_plug(FAR_COMPUTER, false, 1);
 	ph.vbus_holds = 0;
-	start(5, 3, 2);                                 /* the interrupt sees every one of them */
+	start(6, 3, 2);                                 /* the interrupt sees every one of them */
 	run(4000);
 	for (unsigned i = 0; i < 40; i++) {
 		phone_plug(FAR_NOTHING, false, 0);
@@ -173,7 +173,7 @@ cold_joined(void)
 {
 	struct typec_offer o;
 
-	cold(3, 3);
+	cold(4, 3);
 	CHECK(ph.configured && ph.sessions == 1, "the switch closed: data");
 	CHECK(ph.writes == 1 && phone_writes_to(0x93) == 1 && ph.wrong == 0, "by one write, after the charger detection");
 	CHECK(said("D+ and D- joined to the connector (the switch was 0): done") == 1, "said");
@@ -194,7 +194,7 @@ static void
 cold_listening(void)
 {
 	ph.reg[0x93] = 0;
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(5000);
 	phone_plug(FAR_COMPUTER, false, 1);
 	CHECK(session_within(2000) != ~0u && phone_writes_to(0x93) == 1, "looked at soon again after a plug");
@@ -203,7 +203,7 @@ cold_listening(void)
 static void
 cold_one_key(void)
 {
-	cold(3, 2);
+	cold(4, 2);
 	CHECK(!ph.configured && said("lga_spmi=3 is not on the command line") == 3, "without lga_spmi=3: three tries, no write");
 	nothing_written();
 }
@@ -212,7 +212,7 @@ static void
 stuck_switch(void)
 {
 	ph.frozen_switch = true;
-	cold(3, 3);
+	cold(4, 3);
 	run(60000);
 	CHECK(ph.writes == 3 && said("did not keep what was written") == 3, "a switch that does not close: three tries and no more");
 }
@@ -224,7 +224,7 @@ charger(void)
 
 	ph.reg[0x93] = 0;
 	phone_plug(FAR_CHARGER, false, 3);
-	start(3, 3, 0);
+	start(4, 3, 0);
 	run(4000);
 	CHECK(hakios_typec_offer(&o) && o.usb_type == 2 && o.ma == 3000, "a charger, 3 A");
 	nothing_written();
@@ -246,7 +246,7 @@ other_partners(void)
 	struct typec_offer o;
 
 	phone_plug(FAR_CHARGING_PORT, true, 1);
-	start(3, 3, 0);
+	start(4, 3, 0);
 	run(4000);
 	CHECK(ph.configured && hakios_typec_offer(&o) && o.usb_type == 3 && o.ma == 1500, "a computer's charging port: 1.5 A");
 	phone_plug(FAR_DEBUG, false, 3);
@@ -268,7 +268,7 @@ stick(void)
 {
 	ph.reg[0x1a] = 0x05;                            /* left as a source */
 	phone_plug(FAR_STICK, false, 0);
-	start(4, 3, 0);
+	start(5, 3, 0);
 	run(20000);
 	CHECK(said("wants power from the phone: none is given") == 1, "a stick seen");
 	CHECK(ph.writes == 0 && !ph.vbus, "and given nothing; the lines not changed under it");
@@ -280,7 +280,7 @@ blind_told(void)
 {
 	ph.reg[0x1a] = 0x0f;
 	phone_plug(FAR_COMPUTER, false, 1);
-	start(3, 3, 0);
+	start(4, 3, 0);
 	run(20000);
 	CHECK(!ph.vbus && said("the port shows no sink on both CC lines") == 1, "nothing comes, and the log says why, once");
 	nothing_written();
@@ -290,7 +290,7 @@ static void
 blind_sink(void)
 {
 	ph.reg[0x1a] = 0x0f;
-	start(4, 3, 0);
+	start(5, 3, 0);
 	run(2500);
 	nothing_written();
 	run(1500);
@@ -307,7 +307,7 @@ half_blind(void)
 {
 	ph.reg[0x1a] = 0x0e;
 	phone_plug(FAR_COMPUTER, false, 1);
-	start(4, 3, 0);
+	start(5, 3, 0);
 	run(20000);
 	CHECK(ph.configured && ph.writes == 0, "a plug that works is left alone");
 	phone_plug(FAR_NOTHING, false, 0);
@@ -322,7 +322,7 @@ static void
 looking(void)
 {
 	ph.reg[0x1a] = 0x4a;
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(10000);
 	CHECK(phone_writes_to(0x1a) == 0, "a port that looks by itself is left to it");
 	phone_plug(FAR_COMPUTER, true, 2);
@@ -370,7 +370,7 @@ hard_reset(void)
 static void
 listening(void)
 {
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(5000);
 	CHECK(ph.reg[0x12] == 3 && ph.reg[0x13] == 0 && ph.reg[0x14] == 4 && ph.pad_on && ph.attached, "the two alerts, the pad and the line");
 	CHECK(said("the interrupt for the CC lines and VBUS: on") == 1, "said");
@@ -406,7 +406,7 @@ static void
 interrupt_storm(void)
 {
 	phone_plug(FAR_COMPUTER, false, 1);
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(3000);
 	unsigned before = ph.handled;
 	for (unsigned i = 0; i < 20000; i++) {          /* a line of the chip's that is up again as soon as it is cleared */
@@ -426,7 +426,7 @@ interrupt_storm(void)
 static void
 interrupt_refused(void)
 {
-	start(5, 3, 1);
+	start(6, 3, 1);
 	run(5000);
 	CHECK(said("no interrupt any more: lga_gpio=2 is not on the command line") == 1 && ph.reg[0x12] == 0, "no pad: no interrupt");
 	phone_plug(FAR_COMPUTER, false, 1);
@@ -437,7 +437,7 @@ static void
 gic_refused(void)
 {
 	gic_refuses = true;
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(5000);
 	CHECK(said("the GIC does not give the line") == 1 && !ph.pad_on && ph.reg[0x12] == 0, "no line: the pad let go too");
 	phone_plug(FAR_COMPUTER, false, 1);
@@ -450,7 +450,7 @@ bus_fails(void)
 	struct typec_offer o;
 
 	phone_plug(FAR_COMPUTER, false, 1);
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(4000);
 	ph.dead = true;
 	run(30000);
@@ -496,7 +496,7 @@ static void
 other_chip(void)
 {
 	ph.reg[0x02] = 0x59;
-	start(5, 3, 2);
+	start(6, 3, 2);
 	run(5000);
 	CHECK(thread_ended && said("not a MAX77779's port controller") == 1, "another chip is not driven");
 	nothing_written();
@@ -528,15 +528,54 @@ look_only(void)
 	nothing_written();
 }
 
+/* an ordinary start, without fastboot: the boot loader never turned the repeater's supplies on */
+static void
+powered(void)
+{
+	ph.rail33 = ph.rail12 = false;
+	start(3, 2, 0);
+	run(10000);
+	CHECK(ph.rail_asks == 0, "nothing turned on for nobody");
+	phone_plug(FAR_COMPUTER, false, 1);
+	CHECK(session_within(8000) != ~0u && ph.rail_asks == 2 && ph.rail33 && ph.rail12, "two supplies, and there is data");
+	CHECK(said("LDO 19 (3.3 V) was off, turned on: done") == 1 && said("LDO 11 (1.2 V, its reset) was off, turned on: done") == 1, "said");
+	CHECK(said("supplies: on; repeater: answers") == 1 && said("open all the way") == 1, "and the way looked at after it");
+	phone_plug(FAR_NOTHING, false, 0);
+	run(3000);
+	phone_plug(FAR_COMPUTER, true, 1);
+	CHECK(session_within(3000) != ~0u && ph.rail_asks == 2, "on already for the next plug: left alone");
+	nothing_written();
+}
+
+static void
+not_powered(void)
+{
+	ph.rail33 = ph.rail12 = false;
+	ph.rail_refused = true;
+	phone_plug(FAR_COMPUTER, false, 1);
+	start(3, 2, 0);
+	run(120000);
+	CHECK(ph.rail_asks == 3 && said("was off, turned on: the supply does not stand") == 3, "refused: three tries, and the second supply left off");
+	ph.rail_refused = false;
+	ph.rail_known = false;
+	phone_plug(FAR_NOTHING, false, 0);
+	run(3000);
+	phone_plug(FAR_COMPUTER, false, 1);
+	run(20000);
+	CHECK(ph.rail_asks == 3 && said("supplies: not all read: lga_cpm=3 is not on the command line") >= 1, "not known: not turned on");
+	nothing_written();
+}
+
 static void
 no_repeater(void)
 {
-	ph.rail = false;
+	ph.rail33 = false;
 	phone_plug(FAR_COMPUTER, false, 1);
 	start(2, 2, 0);
 	run(20000);
-	CHECK(said("the repeater has no 3.3 V (LDO 19 is off): no data") >= 1 && ph.i2c_asked == 0, "no supply: said, and the chip not asked");
-	ph.rail = true;
+	CHECK(said("supplies: off: LDO 19 (3.3 V); repeater: it has no power") >= 1 && said("the repeater is without a supply: no data") >= 1 &&
+	    ph.i2c_asked == 0 && ph.rail_asks == 0, "no supply: said, and the chip not asked");
+	ph.rail33 = true;
 	ph.repeater_off = true;
 	phone_plug(FAR_NOTHING, false, 0);
 	run(1000);
@@ -589,7 +628,7 @@ static const struct { const char *name; void (*run)(void); } scenarios[] = {
 	{ "one line", half_blind }, { "a port that looks", looking }, { "VBUS not watched", vbus_not_watched }, { "a hard reset", hard_reset },
 	{ "the interrupt", listening }, { "a storm", interrupt_storm }, { "no pad", interrupt_refused }, { "no line", gic_refused },
 	{ "a bus that fails", bus_fails }, { "no bus", no_bus }, { "another chip", other_chip }, { "off", off }, { "a look", look_only },
-	{ "the repeater", no_repeater }, { "faults and water", faults },
+	{ "the repeater", no_repeater }, { "supplies turned on", powered }, { "supplies left off", not_powered }, { "faults and water", faults },
 };
 
 int

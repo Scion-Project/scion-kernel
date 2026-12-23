@@ -91,19 +91,34 @@ mistake $C '	if (d->cc_ctrl1 & MAX77779_CC_DRY_WATCH) {' '	if (0) {' 'a chip tha
 mistake $R 'return !(s->global_config & TUSB2E11_PORT1_OFF);' 'return true;' 'a repeater that is switched off not said'
 
 # what follows from a look
-mistake $D '	if (rail_why == NULL && !rail) {' '	if (0) {' 'a repeater without power not said'
-mistake $D 'rail_why == NULL && !rail ? "it has no power" : tusb2e11_look' 'false ? "it has no power" : tusb2e11_look' 'a chip without power asked over the bus'
+mistake $D '	if (off != NULL) {
+		return' '	if (0) {
+		return' 'a repeater without power not said'
+mistake $D 'off != NULL ? "it has no power" : tusb2e11_look' 'false ? "it has no power" : tusb2e11_look' 'a chip without power asked over the bus'
 mistake $D '	if (rail_why != NULL || rep_why != NULL) {
 		return "the switch' '	if (0) {
 		return "the switch' 'what was not read said to be right'
-mistake $D 'u->step < LGA_USBC_JOIN ||' 'u->step < LGA_USBC_TELL ||' 'the switch closed a step too early'
+mistake $D 'u->step < LGA_USBC_POWER || u->port.state != TYPEC_ATTACHED || ' 'u->step < LGA_USBC_TELL || u->port.state != TYPEC_ATTACHED || ' 'the supplies turned on a step too early'
+mistake $D 'u->step < LGA_USBC_POWER || u->port.state != TYPEC_ATTACHED || ' 'u->step < LGA_USBC_POWER || ' 'the supplies turned on with no cable in'
+mistake $D ' || u->power_tries >= LGA_USBC_TRIES' '' 'a supply that does not come on tried for ever'
+mistake $D '		if (why != NULL) {
+			break;
+		}
+		u->powered++;' '		u->powered++;' 'a refused supply asked for again at once'
+mistake $D '	return now >= u->ramped_at;' '	return true;' 'the repeater asked before its supplies are up'
+mistake $D '	if (now < u->ramped_at) {' '	if (false) {' 'the repeater asked at the next turn, however soon it comes'
+mistake $D '	{ 31, "LDO 19 (3.3 V)" },' '	{ 32, "LDO 19 (3.3 V)" },' 'another supply'
+mistake $D '	{ 31, "LDO 19 (3.3 V)" },
+	{ 23, "LDO 11 (1.2 V, its reset)" },' '	{ 23, "LDO 11 (1.2 V, its reset)" },
+	{ 31, "LDO 19 (3.3 V)" },' 'the reset let go before the 3.3 V'
+mistake $D 'u->step < LGA_USBC_JOIN ||' 'u->step < LGA_USBC_POWER ||' 'the switch closed a step too early'
 mistake $D '(u->detail.bc_status1 & MAX77779_BC_RUNNING) ||' '' 'the switch closed under the charger detection'
 mistake $D '(max77779_tcpc_bc12(&u->detail) == TYPEC_BC12_DCP && !u->no_host)' 'max77779_tcpc_bc12(&u->detail) == TYPEC_BC12_DCP' 'a computer taken for a charger left without data'
 mistake $D '(max77779_tcpc_bc12(&u->detail) == TYPEC_BC12_DCP && !u->no_host)' 'false' "a charger's pins joined"
 mistake $D 'u->detail.usbsw == MAX77779_USBSW_JOINED ||' '' 'a closed switch closed again'
 mistake $D '	    u->join_tries >= LGA_USBC_TRIES || ' '	    ' 'a switch that does not close tried for ever'
 mistake $D 'tcpci_blind_to_sources(&u->look) && u->port.state == TYPEC_UNATTACHED' 'tcpci_blind_to_sources(&u->look)' 'the lines changed under a plug'
-mistake $D '	if (u->step < LGA_USBC_SINK) {' '	if (u->step < LGA_USBC_JOIN) {' 'the lines changed a step too early'
+mistake $D '	if (u->step < LGA_USBC_SINK) {' '	if (u->step < LGA_USBC_POWER) {' 'the lines changed a step too early'
 mistake $D 'LGA_USBC_BLIND_MS, now)' '0, now)' 'the lines changed at the first look'
 mistake $D '		if (!u->blind_said) {' '		if (true) {' 'a blind port said at every look'
 mistake $D 'u->step < LGA_USBC_LISTEN ||' 'u->step < LGA_USBC_SINK ||' 'the interrupt taken a step too early'

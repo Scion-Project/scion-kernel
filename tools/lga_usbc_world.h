@@ -221,7 +221,8 @@ hakios_lga_i2c_transfer(unsigned bus, uint32_t addr, const uint8_t *tx, size_t n
 	if (!ph.i2c_ready) {
 		return "lga_i2c=3 is not on the command line";
 	}
-	if (!ph.rail) {
+	CHECK(phone_repeater() || !ph.rail_known, "a repeater known to be without power, or just given it, is not asked");
+	if (!phone_repeater()) {
 		return "nobody answered";
 	}
 	rx[0] = tx[0] == 0xb2 ? (ph.repeater_off ? 0x40 : 0) : tx[0] == 0xb0 ? 0x11 : 0;
@@ -231,9 +232,23 @@ hakios_lga_i2c_transfer(unsigned bus, uint32_t addr, const uint8_t *tx, size_t n
 const char *
 hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on)
 {
-	CHECK(rail == 31, "LDO 19 of the main power chip");
-	*on = ph.rail;
+	CHECK(rail == 31 || rail == 23, "one of the repeater's two supplies on the main chip");
+	*on = rail == 31 ? ph.rail33 : ph.rail12;
 	return ph.rail_known ? NULL : "lga_cpm=3 is not on the command line";
+}
+
+const char *
+hakios_lga_cpm_rail_turn_on(uint16_t rail)
+{
+	CHECK((rail == 31 && !ph.rail33) || (rail == 23 && !ph.rail12 && ph.rail33), "3.3 V, and the reset's 1.2 V after it");
+	CHECK(args.usbc >= 3 && ph.rail_known && ph.vbus, "from step 3 on, known to be off, with a cable in");
+	ph.rail_asks++;
+	if (ph.rail_refused) {
+		return "the supply does not stand at its stock voltage: left off";
+	}
+	*(rail == 31 ? &ph.rail33 : &ph.rail12) = true;
+	ph.powered_at = ph.ms;
+	return NULL;
 }
 
 const char *

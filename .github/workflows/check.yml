@@ -411,7 +411,7 @@ jobs:
         run: sh tools/max77705-haptic-test.sh
       - name: What iOS asks of a vibration motor and what the motor is asked in turn (hakios.haptic_request.h, the Galaxy S9's and the Pixel 10's) - strength within its floor and cap, a run cut and rested as long - and twenty-four mistakes each caught (sanitizers)
         run: sh tools/haptic-request-test.sh
-      - name: The CS40L27 as the Pixel 10's vibration motor's driver (hakios.cs40l27.h) against a model of the chip that hibernates and forgets, every register tried against the list of writes ever made (no calibration, no one-time memory, no firmware), the bus failing at every message, and fifty-eight mistakes each caught (sanitizers)
+      - name: The CS40L27 as the Pixel 10's vibration motor's driver (hakios.cs40l27.h) against a model of the chip that hibernates and forgets, every register tried against the list of writes ever made (no calibration, no one-time memory, no firmware), the bus failing at every message, and sixty-seven mistakes each caught (sanitizers)
         run: sh tools/cs40l27-test.sh
       - name: The S9's /product/haptics (adt-haptics-node.py) is the donor's as it is, and only with haptics= on the line
         run: python3 tools/ios27/haptics/adt-haptics-node-test.py
@@ -429,7 +429,7 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and twenty-six mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and thirty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h) against a model of it, no command but three and no key slot but one
         run: sh tools/lga-gsa-test.sh
@@ -445,7 +445,7 @@ jobs:
         run: sh tools/lga-usb-test.sh
       - name: A USB-C port's rules (drivers/usb/typec/core) and the standard port controller's registers (tcpci) with a made-up cable, both ways round, pulled, turned, shaken and half dead, and thirty-nine mistakes each caught (sanitizers)
         run: sh tools/typec-port-test.sh
-      - name: The Pixel 10's USB-C driver as it stands on a made-up phone, cable, computer and charger - every register and value tried against its list of writes, plugs, re-plugs, glitches, cold boots, a stuck interrupt, a dead bus - and fifty-eight mistakes each caught (sanitizers)
+      - name: The Pixel 10's USB-C driver as it stands on a made-up phone, cable, computer and charger - every register and value tried against its list of writes, plugs, re-plugs, glitches, cold boots, a stuck interrupt, a dead bus - and sixty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usbc-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh

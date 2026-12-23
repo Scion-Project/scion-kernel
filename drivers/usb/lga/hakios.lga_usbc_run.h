@@ -6,7 +6,7 @@
  * told to; tools/lga-usbc-test.sh hands in a made-up phone, cable and computer.
  *
  * The chips: the port controller is in the MAX77779 (../typec/max77779), and the repeater on D+ and D- is a TUSB2E11
- * (../typec/tusb2e11) whose 3.3 V is the supply LDO 19 of the main power chip. docs/pixel10-usbc.md has the sources.
+ * (../typec/tusb2e11) with supplies from the power chips. docs/pixel10-usbc.md has the sources.
  */
 #ifndef _HAKIOS_LGA_USBC_RUN_H_
 #define _HAKIOS_LGA_USBC_RUN_H_
@@ -23,6 +23,7 @@ enum lga_usbc_step {
 	LGA_USBC_OFF,
 	LGA_USBC_LOOK,                  /* read and say */
 	LGA_USBC_TELL,                  /* ... and tell the USB link and the battery. The last that writes nothing */
+	LGA_USBC_POWER,                 /* ... the repeater's supplies turned on when found off, with a cable in */
 	LGA_USBC_JOIN,                  /* ... D+ and D- joined to the connector when found apart */
 	LGA_USBC_SINK,                  /* ... a sink on the CC lines when the port shows none */
 	LGA_USBC_LISTEN,                /* ... the chip's interrupt instead of looking all the time */
@@ -45,16 +46,32 @@ static const struct typec_timing lga_usbc_timing = {
 #define LGA_USBC_DETAIL_SOON_MS 1000u
 #define LGA_USBC_DETAIL_MS      30000u
 #define LGA_USBC_BLIND_MS       2000u           /* a port that shows no sink this long will not get one by itself */
+#define LGA_USBC_RAMP_MS        10u             /* the repeater from its supplies to its first answer; the stock driver gives it 5 */
 #define LGA_USBC_TRIES          3u              /* of one write that does not take, for each plug */
 #define LGA_USBC_WAKES_A_TURN   200u            /* interrupts in ten seconds: more is a line that is stuck */
 
-/* the repeater's 3.3 V: LDO 19 of the main power chip, by the CPM's number for it */
-#define LGA_USBC_REPEATER_RAIL  31u
+/*
+ * The repeater's supplies that may be off, by the CPM's numbers, in the order the stock driver turns them on: 3.3 V, and the
+ * 1.2 V that holds its reset line up. The third, 1.85 V, also feeds the screen's logic and the amplifiers and is always on in
+ * the stock tree; it is on the second power chip, whose supplies the boot loader counts otherwise than Android
+ * (docs/pixel10-usbc.md), so it is not asked about here.
+ */
+struct lga_usbc_supply {
+	uint16_t rail;
+	const char *name;
+};
+
+static const struct lga_usbc_supply lga_usbc_supplies[] = {
+	{ 31, "LDO 19 (3.3 V)" },
+	{ 23, "LDO 11 (1.2 V, its reset)" },
+};
+#define LGA_USBC_SUPPLIES       (sizeof(lga_usbc_supplies) / sizeof(lga_usbc_supplies[0]))
 
 struct lga_usbc_ops {
 	struct max77779_tcpc_io tcpc;
 	struct tusb2e11_io repeater;
 	const char *(*rail_on)(uint16_t rail, bool *on);        /* NULL, or why not */
+	const char *(*rail_turn_on)(uint16_t rail);             /* ... only if off and at its stock voltage */
 	const char *(*charger_sees_vbus)(bool *there);          /* the charger's word, for a port controller that is not looking */
 	bool (*host)(void);                                     /* a computer has configured the USB link */
 	void (*link)(bool there);                               /* the USB link's cable */
@@ -74,14 +91,15 @@ struct lga_usbc {
 	bool no_host;                           /* asked: the link found no computer on this plug */
 	bool path_asked;                        /* the way of the data to be looked at and said */
 	bool listening, listen_off;             /* the chip's interrupt line is on; it is not wanted any more */
-	uint32_t join_tries, sink_tries, listen_tries;
+	uint64_t ramped_at;                     /* not asked before: its supplies were just turned on */
+	uint32_t power_tries, join_tries, sink_tries, listen_tries;
 	bool blind, blind_said;
 	uint64_t blind_since;
 	uint32_t wakes;                         /* interrupts since wakes_at */
 	uint64_t wakes_at;
 	bool offered;
 	struct typec_offer offer;
-	uint32_t joins, sinks, resets;
+	uint32_t powered, joins, sinks, resets;
 };
 
 static inline void
@@ -104,10 +122,10 @@ lga_usbc_no_host(struct lga_usbc *u)
  * Anything not known is said as such and is not taken for wrong.
  */
 static inline const char *
-lga_usbc_path_text(const char *rail_why, bool rail, const char *rep_why, const struct tusb2e11_state *rep, bool joined)
+lga_usbc_path_text(const char *rail_why, const struct lga_usbc_supply *off, const char *rep_why, const struct tusb2e11_state *rep, bool joined)
 {
-	if (rail_why == NULL && !rail) {
-		return "the repeater has no 3.3 V (LDO 19 is off): no data";
+	if (off != NULL) {
+		return "the repeater is without a supply: no data";
 	}
 	if (rep_why == NULL && !tusb2e11_passes(rep)) {
 		return "the repeater's port is switched off: no data";
@@ -121,22 +139,42 @@ lga_usbc_path_text(const char *rail_why, bool rail, const char *rep_why, const s
 	return "open all the way";
 }
 
+/* the first of the repeater's supplies that is off, or NULL; and why one could not be asked about */
+static inline const char *
+lga_usbc_supply_off(const struct lga_usbc *u, const struct lga_usbc_supply **off)
+{
+	*off = NULL;
+	for (size_t i = 0; i < LGA_USBC_SUPPLIES && *off == NULL; i++) {
+		bool on = false;
+		const char *why = u->ops->rail_on(lga_usbc_supplies[i].rail, &on);
+
+		if (why != NULL) {
+			return why;
+		}
+		if (!on) {
+			*off = &lga_usbc_supplies[i];
+		}
+	}
+	return NULL;
+}
+
 static inline void
 lga_usbc_say_path(struct lga_usbc *u)
 {
 	struct tusb2e11_state rep = { 0 };
-	bool rail = false, joined = u->detail.usbsw == MAX77779_USBSW_JOINED;
-	const char *rail_why = u->ops->rail_on(LGA_USBC_REPEATER_RAIL, &rail);
+	const struct lga_usbc_supply *off;
+	bool joined = u->detail.usbsw == MAX77779_USBSW_JOINED;
+	const char *rail_why = lga_usbc_supply_off(u, &off);
 	/* without its supply it cannot answer, and an unpowered chip on the bus is not asked */
-	const char *rep_why = rail_why == NULL && !rail ? "it has no power" : tusb2e11_look(&u->ops->repeater, &rep);
+	const char *rep_why = off != NULL ? "it has no power" : tusb2e11_look(&u->ops->repeater, &rep);
 
-	u->ops->say("lga_usbc: data: LDO 19 %s%s; repeater: %s", rail_why != NULL ? "not read: " : rail ? "on" : "off",
-	    rail_why != NULL ? rail_why : "", rep_why != NULL ? rep_why : "answers");
+	u->ops->say("lga_usbc: data: supplies: %s%s; repeater: %s", rail_why != NULL ? "not all read: " : off != NULL ? "off: " : "on",
+	    rail_why != NULL ? rail_why : off != NULL ? off->name : "", rep_why != NULL ? rep_why : "answers");
 	if (rep_why == NULL) {
 		u->ops->say(" (revision %x, config %x, serial %x, port %x)", rep.revision, rep.global_config, rep.uart_port1, rep.config_port1);
 	}
 	u->ops->say("; switch %x (%s)\n", u->detail.usbsw, joined ? "closed" : "not on USB");
-	u->ops->say("lga_usbc: data: %s\n", lga_usbc_path_text(rail_why, rail, rep_why, &rep, joined));
+	u->ops->say("lga_usbc: data: %s\n", lga_usbc_path_text(rail_why, off, rep_why, &rep, joined));
 }
 
 /* everything read, in three lines: at the first look, on the console, and with an event */
@@ -217,7 +255,36 @@ lga_usbc_say_events(struct lga_usbc *u, uint32_t ev)
 	}
 }
 
-/* step 3: the switch closed, once the charger detection is through with the two lines. A wall charger has no use for it,
+/*
+ * Step 3: the repeater's supplies turned on, with a cable in. The boot loader does that only when it uses USB itself
+ * (fastboot), so after an ordinary start they are thought to be off. False while the repeater is coming up.
+ */
+static inline bool
+lga_usbc_power(struct lga_usbc *u, uint64_t now)
+{
+	const struct lga_usbc_supply *off;
+
+	if (now < u->ramped_at) {
+		return false;
+	}
+	if (u->step < LGA_USBC_POWER || u->port.state != TYPEC_ATTACHED || u->power_tries >= LGA_USBC_TRIES) {
+		return true;
+	}
+	u->power_tries++;
+	for (size_t i = 0; i < LGA_USBC_SUPPLIES && lga_usbc_supply_off(u, &off) == NULL && off != NULL; i++) {
+		const char *why = u->ops->rail_turn_on(off->rail);
+
+		u->ops->say("lga_usbc: the repeater's %s was off, turned on: %s\n", off->name, why != NULL ? why : "done");
+		if (why != NULL) {
+			break;
+		}
+		u->powered++;
+		u->ramped_at = now + LGA_USBC_RAMP_MS;
+	}
+	return now >= u->ramped_at;
+}
+
+/* step 4: the switch closed, once the charger detection is through with the two lines. A wall charger has no use for it,
  * unless the link was told a cable is in and found nobody: then the detection may have been wrong */
 static inline void
 lga_usbc_join(struct lga_usbc *u)
@@ -238,7 +305,7 @@ lga_usbc_join(struct lga_usbc *u)
 	}
 }
 
-/* step 4: a sink on both lines, only with nothing plugged in: changing what the port shows would end a plug that works */
+/* step 5: a sink on both lines, only with nothing plugged in: changing what the port shows would end a plug that works */
 static inline void
 lga_usbc_sink(struct lga_usbc *u, uint64_t now)
 {
@@ -269,7 +336,7 @@ lga_usbc_sink(struct lga_usbc *u, uint64_t now)
 }
 
 /*
- * Step 5: the chip's interrupt line kept on. At the start of a turn, so that a change after the alerts are cleared pulls
+ * Step 6: the chip's interrupt line kept on. At the start of a turn, so that a change after the alerts are cleared pulls
  * the line again. A chip that was reset has its own masks back: they are set again.
  */
 static inline const char *
@@ -302,7 +369,7 @@ lga_usbc_listen(struct lga_usbc *u)
 	return NULL;
 }
 
-/* the interrupt given up: from now on the port is looked at in time, as without step 5 */
+/* the interrupt given up: from now on the port is looked at in time, as without step 6 */
 static inline void
 lga_usbc_unlisten(struct lga_usbc *u, const char *because)
 {
@@ -377,7 +444,7 @@ lga_usbc_turn(struct lga_usbc *u, uint64_t now)
 	u->looked = true;
 	ev = typec_port_look(&u->port, &seen, now);
 	if (ev & (TYPEC_EV_ATTACHED | TYPEC_EV_DETACHED)) {
-		u->join_tries = u->sink_tries = 0;
+		u->power_tries = u->join_tries = u->sink_tries = 0;
 		u->no_host = false;
 		u->path_asked = u->path_asked || (ev & TYPEC_EV_ATTACHED);
 	}
@@ -395,7 +462,7 @@ lga_usbc_turn(struct lga_usbc *u, uint64_t now)
 		lga_usbc_say_state(u, u->ops->say);
 	}
 	lga_usbc_faults(u, faults);
-	if (u->path_asked && u->detailed) {
+	if (u->path_asked && u->detailed && lga_usbc_power(u, now)) {
 		u->path_asked = false;
 		lga_usbc_say_path(u);
 	}

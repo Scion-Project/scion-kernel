@@ -192,6 +192,12 @@ In the repository:
   own phone; no code of it is here. The chip's IDs and memory map, the files' names in the phone and the pads are facts read in
   Google's published kernel for the Pixel 10 (GPL-2.0) and in public dumps of its Android (docs/pixel10-wifi.md); no code and
   no firmware of theirs is here.
+- the Pixel 10's USB-C driver (drivers/usb/typec/, drivers/usb/lga/hakios.lga_usbc*): that USB data passes after `fastboot boot`
+  with nothing written to the port controller or the repeater, and not by itself after an ordinary start, are findings of the
+  same Pixel 10 Pro port (Scion-Project/scion-blazer, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own
+  phone; no code of it is here. The registers, supplies and voltages are facts read in Google's published kernel (GPL-2.0), the
+  stock device tree and a mainline Linux for the same SoC (Omamobile, GPL-2.0); what the boot loader leaves was described by a
+  separate reader (docs/pixel10-usbc.md). No code of theirs is here.
 - the Pixel 10's Bluetooth driver (drivers/bluetooth/lga/): that the chip's half starts from two pads of the power chip and the
   serial port of LSIO_E, in that order and after its Wi-Fi, is a finding of the same Pixel 10 Pro port (Scion-Project/scion-blazer,
   MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own phone; no code of it is here. The registers, pads,

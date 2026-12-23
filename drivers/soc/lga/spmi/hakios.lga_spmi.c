@@ -10,7 +10,7 @@
  *                the wires
  *   lga_spmi=2   ... the block given the stock device tree's settings, its interrupts masked, and the kernel's
  *                other drivers may read chips' registers (hakios.lga_spmi.h)
- *   lga_spmi=3   ... and the USB-C driver may make the writes on its list, when its own steps ask for one (lga_usbc=3
+ *   lga_spmi=3   ... and the USB-C driver may make the writes on its list, when its own steps ask for one (lga_usbc=4
  *                and up). Two arguments, so that one mistyped number writes nothing
  * Nothing is touched without lga_spmi=.
  *

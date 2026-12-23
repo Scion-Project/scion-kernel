@@ -40,6 +40,7 @@ driver LGA_USBC
 	help    the Pixel 10's USB-C connector, through the port controller in its MAX77779 (lga_spmi=2): which side the plug is
 	help    in, attached or not, the current offered, faults and signs of water, and whether the way of D+ and D- is open;
 	help    the USB link told when the cable goes and comes, the battery's driver what is on it. lga_usbc=1 a look; 2 those
-	help    two told (the default); 3 the D+/D- switch closed when found open; 4 the port made a sink when it shows none;
-	help    5 its interrupt used. 3 to 5 write to the port controller and need lga_spmi=3; no charger limit, no USB-PD,
+	help    two told (the default); 3 two supplies of the USB repeater turned on when found off (lga_cpm=3); 4 the D+/D- switch
+	help    closed when found open; 5 the port made a sink when it shows none;
+	help    6 its interrupt used. 4 to 6 write to the port controller and need lga_spmi=3; no charger limit, no USB-PD,
 	help    no power out. Not run on a phone

@@ -10,13 +10,15 @@
  *   lga_usbc=1   a look: the port read and every change said
  *   lga_usbc=2   ... the USB link told when the cable goes and comes, the battery's driver what is on it. The default
  *                where this driver is built: up to here nothing is written to any chip
- *   lga_usbc=3   ... the switch between the connector's D+/D- and the phone closed, if a plug is in and it is open
- *   lga_usbc=4   ... the CC lines set to "sink", if nothing is plugged in and the port shows none
- *   lga_usbc=5   ... the port controller's interrupt (pad 0x27) used, and the port looked at every 2 s instead of 2 to 4
+ *   lga_usbc=3   ... two of the repeater's supplies (LDO 19 and LDO 11 of the main power chip) turned on, if a plug is in
+ *                and they are off, as they are thought to be after a start without fastboot. Also needs lga_cpm=3
+ *   lga_usbc=4   ... the switch between the connector's D+/D- and the phone closed, if a plug is in and it is open
+ *   lga_usbc=5   ... the CC lines set to "sink", if nothing is plugged in and the port shows none
+ *   lga_usbc=6   ... the port controller's interrupt (pad 0x27) used, and the port looked at every 2 s instead of 2 to 4
  *                times a second. Also needs lga_gpio=2
- * Reading needs lga_spmi=2 and the writes of 3 to 5 lga_spmi=3: without the first nothing here runs, and one line says
- * so. The repeater and its supply are read if lga_i2c=3 and lga_cpm=3 are there. A step is undone by a restart without
- * it; nothing written here outlasts the power being taken from the chip.
+ * Reading needs lga_spmi=2 and the writes of 4 to 6 lga_spmi=3: without the first nothing here runs, and one line says
+ * so. The repeater and its supplies are read if lga_i2c=3 and lga_cpm=3 are there. A step is undone by a restart without
+ * it; nothing written here outlasts the power being taken from the chips.
  *
  * Never: the charger's limits, a voltage asked for (USB-PD), VBUS or VCONN given, the SBU pins (the secure chip's debug
  * lines). The list of the writes there are is hakios.max77779_tcpc_gate.h's.
@@ -97,6 +99,7 @@ static const struct lga_usbc_ops ops = {
 	.tcpc = { tcpc_read, tcpc_write, NULL },
 	.repeater = { repeater_read, NULL },
 	.rail_on = hakios_lga_cpm_rail_is_on,
+	.rail_turn_on = hakios_lga_cpm_rail_turn_on,
 	.charger_sees_vbus = charger_sees_vbus,
 	.host = hakios_usb_gadget_host,
 	.link = hakios_usb_gadget_vbus,

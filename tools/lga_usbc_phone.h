@@ -41,7 +41,9 @@ struct phone {
 	void (*handler)(void *, uint32_t);
 	void *ctx;
 	/* the repeater */
-	bool rail, rail_known, repeater_off, i2c_ready;
+	bool rail33, rail12, rail_known, rail_refused, repeater_off, i2c_ready;
+	unsigned rail_asks;             /* to turn one on */
+	uint32_t powered_at;            /* the last one came on */
 	unsigned i2c_asked;
 	/* the USB link, after hakios.dwc3_link.c */
 	int link_told, link_seen;       /* -1 not known */
@@ -126,11 +128,18 @@ phone_bc12(void)
 	had_vbus = ph.vbus;
 }
 
+/* the repeater has all it needs, and has had it for the 3 ms the stock driver gives it */
+static bool
+phone_repeater(void)
+{
+	return ph.rail33 && ph.rail12 && ph.ms - ph.powered_at >= 3;
+}
+
 /* D+ and D- reach a computer */
 static bool
 phone_data(void)
 {
-	return (ph.far == FAR_COMPUTER || ph.far == FAR_CHARGING_PORT || ph.far == FAR_DEBUG) && ph.vbus && ph.rail && !ph.repeater_off &&
+	return (ph.far == FAR_COMPUTER || ph.far == FAR_CHARGING_PORT || ph.far == FAR_DEBUG) && ph.vbus && phone_repeater() && !ph.repeater_off &&
 	    ph.reg[0x93] == 0x09;
 }
 
@@ -262,7 +271,7 @@ phone_new(void)
 	ph.reg[0x1a] = 0x0a;
 	ph.reg[0x1e] = 0x08;
 	ph.reg[0x93] = 0x09;
-	ph.rail = ph.rail_known = ph.i2c_ready = true;
+	ph.rail33 = ph.rail12 = ph.rail_known = ph.i2c_ready = true;
 	ph.link_told = ph.link_seen = -1;
 	ph.rp = 1;
 	ph.far_power = true;
