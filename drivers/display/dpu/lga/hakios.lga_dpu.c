@@ -37,6 +37,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.disp_core.h"
 #include "hakios.lga_board.h"
+#include "hakios.lga_dpu.h"
 #include "hakios.lga_dpu_internal.h"
 
 #define LGA_DPU_PA              0x0EE00000ULL           /* sswrp_dpu 0x0EC00000 + dc9x00@200000 */
@@ -101,6 +102,19 @@ lga_show(void *ctx __unused, uint64_t phys, uint32_t rowbytes)
 		say("lga_dpu: buffer %llx (rows of %u) not shown: %s (said once)\n", phys, rowbytes, why);
 	}
 	return why == NULL ? 0 : -1;
+}
+
+bool
+hakios_lga_dpu_frame(struct hakios_lga_frame *frame)
+{
+	uint32_t red, green, blue, alpha;
+
+	if (!took || !smmu.read || smmu.state != DC9X00_SMMU_OFF || !lga_fb_layer_masks(&scanout.info, &red, &green, &blue, &alpha) ||
+	    blue != 0xffu || green != 0xff00u) {
+		return false;
+	}
+	*frame = (struct hakios_lga_frame){ scanout.info.address, scanout.info.width, scanout.info.height, scanout.info.stride_bytes };
+	return true;
 }
 
 static const struct hakios_disp_ops lga_ops = {
