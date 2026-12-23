@@ -14,6 +14,8 @@
 #ifndef _HAKIOS_THERMAL_PROVIDER_H_
 #define _HAKIOS_THERMAL_PROVIDER_H_
 
+#include <stdbool.h>
+
 #define HAKIOS_THERMAL_NOT_READ_MC      (-273000)
 
 /* What a driver publishes: its own variables, read each time a name is asked for. */
@@ -35,5 +37,9 @@ const char *hakios_thermal_provider_name(void);
 
 /* For other drivers (a GPU or modem that wants to back off): the hottest temperature, in millidegrees; -273000: not read. */
 int hakios_thermal_max_mc(void);
+
+/* ... for one that acts on it many times a second (the Pixel 10's CPU speeds): that temperature, the pressure, and a count that
+ * moves with each new reading. False, and nothing set, until a driver has registered that gives a pressure */
+bool hakios_thermal_state(int *max_mc, int *pressure, int *reads);
 
 #endif /* _HAKIOS_THERMAL_PROVIDER_H_ */

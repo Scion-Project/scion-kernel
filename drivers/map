@@ -269,7 +269,6 @@ power/exynos/suspend bsd/dev/hakios.quiet_diag.h
 power/exynos/suspend bsd/dev/hakios.screen_off.h
 power/exynos/cpufreq bsd/dev/hakios.anim_floor.h
 power/exynos/cpufreq bsd/dev/hakios.idle_big.h
-power/exynos/cpufreq bsd/dev/hakios.scion_gov.c
 power/exynos/thermal bsd/dev/hakios.exynos_tmu.c
 power/exynos/suspend bsd/dev/hakios.exynos_mct.h
 power/exynos/suspend bsd/dev/hakios.sweet_suspend.h
@@ -398,6 +397,7 @@ soc/lga/cpm bsd/dev/hakios.cpm_cam.h
 soc/lga/cpm bsd/dev/hakios.cpm_thermal.h
 soc/lga/cpm bsd/dev/hakios.cpm_thermal_set.h
 soc/lga/cpm bsd/dev/hakios.cpm_thermal_stock.h
+soc/lga/cpm bsd/dev/hakios.cpm_speed.h
 soc/lga/gsa bsd/dev/hakios.lga_gsa.c
 soc/lga/gsa bsd/dev/hakios.lga_gsa.h
 soc/lga/gsa bsd/dev/hakios.gsa_msg.h
@@ -567,6 +567,17 @@ core     iokit/Kernel/hakios.physmap.cpp
 core    bsd/dev/hakios.socinfo.c
 core    bsd/dev/hakios.cryptobench.c
 power/cpufreq   bsd/dev/hakios.perfctl.c
+power/cpufreq   bsd/dev/hakios.scion_gov.c
+power/cpufreq   bsd/dev/hakios.scion_gov.h
+power/cpufreq   bsd/dev/hakios.core_mhz.h
+power/cpufreq/lga bsd/dev/hakios.lga_cpufreq.c
+power/cpufreq/lga bsd/dev/hakios.lga_speed_ceiling.h
+power/cpufreq/lga bsd/dev/hakios.lga_speed_table.h
+power/idle   bsd/dev/hakios.idle_down.h
+power/idle/exynos   bsd/dev/hakios.idle_exynos9810.h
+power/idle/lga   bsd/dev/hakios.idle_lga.h
+power/idle/lga   bsd/dev/hakios.lga_idle_guard.c
+power/idle/lga   bsd/dev/hakios.lga_idle_guard.h
 power/thermal   bsd/dev/hakios.thermal.c
 power/thermal   bsd/dev/hakios.thermal_provider.c
 power/thermal   bsd/dev/hakios.thermal_provider.h
@@ -582,6 +593,9 @@ power/thermal/lga bsd/dev/hakios.lga_thermal_watch.c
 power/thermal/lga bsd/dev/hakios.lga_thermal_watch.h
 power/thermal/lga bsd/dev/hakios.lga_ntc.h
 power/pmic   bsd/dev/hakios.pmic.c
+power/suspend bsd/dev/hakios.s2idle.h
+power/suspend/lga bsd/dev/hakios.lga_suspend.c
+power/suspend/lga bsd/dev/hakios.lga_wake.h
 power/pmic   bsd/dev/hakios.s2mps18_rtc.c
 power/battery   bsd/dev/hakios.battguard.c
 bluetooth bsd/dev/hakios.bt.c

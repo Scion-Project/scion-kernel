@@ -410,6 +410,19 @@ hakios_lga_cpm_thermal_stock(uint8_t zone)
 	return why;
 }
 
+const char *
+hakios_lga_cpm_speed_tables(struct cpm_speed_table *t, uint32_t n)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the speed tables", cpm_speed_read(&client, t, n, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
 /* lga_cpm=1: what is there, reading only. True if the blocks are what the rest of this file expects. */
 static bool
 look(void)

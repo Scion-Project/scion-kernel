@@ -600,6 +600,11 @@ daemon are written and host-tested; the chip's firmware comes through the modem 
 [pixel10-thermal.md](pixel10-thermal.md): the sensors belong to the CPM, which is asked four to ten times a second (`lga_thermal=1` to `4`, off by default; needs `lga_cpm=3`). When it
 is hot the largest cores are left idle and iOS is told; at the stock limit the phone shuts down. Written and host-tested, not run on a phone.
 
+## The CPU's speed
+
+[pixel10-cpu-speed.md](pixel10-cpu-speed.md): each group of cores has a register that takes a level of the chip's own table (`lga_cpufreq=1` reads, `2` to `4` set, off by
+default; needs `lga_cpm=3`, and `lga_thermal=2` to go over 1200 MHz). Its ceiling falls with the temperature. Written and host-tested, not run on a phone.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the

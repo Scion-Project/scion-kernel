@@ -110,10 +110,18 @@ drivers/power/exynos/thermal/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/thermal/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
 drivers/power/thermal/hakios.thermal_ladder.h bsd/sys/hakios.thermal_ladder.h
 drivers/power/thermal/hakios.thermal_reading.h bsd/sys/hakios.thermal_reading.h
-drivers/power/exynos/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
+drivers/power/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
+drivers/power/cpufreq/hakios.scion_gov.h bsd/dev/hakios.scion_gov.h
 drivers/power/exynos/suspend/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
 drivers/power/exynos/suspend/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
 drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h osfmk/arm64/hakios.sweet_suspend_hw.h
+# switching idle cores off (sweetc2=): the rules both phones share and a table for each, for osfmk/arm64/sweet_c2.c
+drivers/power/idle/hakios.idle_down.h osfmk/arm64/hakios.idle_down.h
+drivers/power/idle/exynos/hakios.idle_exynos9810.h osfmk/arm64/hakios.idle_exynos9810.h
+drivers/power/idle/lga/hakios.idle_lga.h osfmk/arm64/hakios.idle_lga.h
+# ... and what holds the Pixel 10's cores on when the fork or the boot shim cannot bring one back
+drivers/power/idle/lga/hakios.lga_idle_guard.c bsd/dev/hakios.lga_idle_guard.c optional scion_frankel
+drivers/power/idle/lga/hakios.lga_idle_guard.h bsd/dev/hakios.lga_idle_guard.h
 drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h bsd/dev/hakios.exynos_cpufreq_ceiling.h
 drivers/power/exynos/suspend/hakios.quiet_diag.h bsd/dev/hakios.quiet_diag.h
 drivers/power/exynos/suspend/hakios.screen_off.h bsd/dev/hakios.screen_off.h
@@ -235,6 +243,7 @@ drivers/soc/lga/cpm/hakios.cpm_cam.h bsd/dev/hakios.cpm_cam.h
 drivers/soc/lga/cpm/hakios.cpm_thermal.h bsd/dev/hakios.cpm_thermal.h
 drivers/soc/lga/cpm/hakios.cpm_thermal_set.h bsd/dev/hakios.cpm_thermal_set.h
 drivers/soc/lga/cpm/hakios.cpm_thermal_stock.h bsd/dev/hakios.cpm_thermal_stock.h
+drivers/soc/lga/cpm/hakios.cpm_speed.h bsd/dev/hakios.cpm_speed.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys and the always-on core's firmware
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -340,6 +349,10 @@ drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h
 drivers/input/hakios.key_state.h bsd/dev/hakios.key_state.h
 drivers/input/hakios.key_post.h bsd/dev/hakios.key_post.h
+# the Pixel 10's sleep, rehearsed and never entered (lga_suspend=1; docs/pixel10-sleep.md)
+drivers/power/suspend/lga/hakios.lga_suspend.c bsd/dev/hakios.lga_suspend.c optional scion_frankel
+drivers/power/suspend/lga/hakios.lga_wake.h bsd/dev/hakios.lga_wake.h
+drivers/power/suspend/hakios.s2idle.h bsd/dev/hakios.s2idle.h
 # the Pixel 10's vibration motor (on unless lga_haptic=0): the CS40L27 on I2C bus 10, /dev/hakios-haptic for iOS
 drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional scion_frankel
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h
@@ -437,6 +450,11 @@ drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
 drivers/power/thermal/hakios.thermal_say.h bsd/dev/hakios.thermal_say.h
 drivers/power/thermal/hakios.thermal_provider.c bsd/dev/hakios.thermal_provider.c optional scion_frankel
 drivers/power/thermal/hakios.thermal_provider.h bsd/dev/hakios.thermal_provider.h
+# the Pixel 10's CPU speed (lga_cpufreq=), under a ceiling made of those temperatures; its law is hakios.scion_gov.c above
+drivers/power/cpufreq/lga/hakios.lga_cpufreq.c bsd/dev/hakios.lga_cpufreq.c optional scion_frankel
+drivers/power/cpufreq/lga/hakios.lga_speed_ceiling.h bsd/dev/hakios.lga_speed_ceiling.h
+drivers/power/cpufreq/lga/hakios.lga_speed_table.h bsd/dev/hakios.lga_speed_table.h
+drivers/power/cpufreq/hakios.core_mhz.h bsd/dev/hakios.core_mhz.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
