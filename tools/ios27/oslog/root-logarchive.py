@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
 # root-logarchive.py ROOT OUT.logarchive : the unified log a root wrote for itself (logd on: the Pixel 10's root), as an archive that a
-# Mac's `log show --archive OUT.logarchive` reads. ROOT is the image, attached with -owners off -readonly after the run (the files are
-# private to root otherwise). The tracev3, uuidtext and timesync files are copied as they are; `log show` also wants an Info.plist,
-# which `log collect` would write on the phone: its boot and start time are read from the newest timesync file (a 48-byte header:
-# "\xb0\xbb", header size, a word, the boot's UUID, timebase numerator and denominator, wall clock in ns, time zone, daylight saving).
+# Mac's `log show --archive OUT.logarchive` reads. ROOT is a clone of the image after the run, mounted with -owners off (the files
+# are private to root otherwise) and writable (a read-only attach fails while the volume's journal waits for its replay).
+# The tracev3, uuidtext and timesync files are copied as they are; `log show` also wants an Info.plist, which `log collect` would
+# write on the phone: the newest boot's UUID and start time are read from the newest timesync file. That file is a row of records
+# with their size at byte 2: a boot ("\xb0\xbb", size, a word, UUID, timebase numerator and denominator, wall clock in ns, time zone,
+# daylight saving), then its clock settings ("Ts"), then perhaps the next boot.
 import glob, os, plistlib, shutil, struct, sys, uuid
 
 DAY = 86400 * 10**9
 
 def boot(b):
-    sig, size, _, u, _, _, wall, _, _ = struct.unpack_from('<HHI16sIIqII', b)
-    if sig != 0xbbb0 or size < 48:
+    last, o = None, 0
+    while o + 4 <= len(b):
+        sig, size = struct.unpack_from('<HH', b, o)
+        if sig == 0xbbb0 and 48 <= size <= len(b) - o:
+            u, _, _, wall = struct.unpack_from('<16sIIq', b, o + 8)
+            last = str(uuid.UUID(bytes=u)).upper(), wall
+        elif b[o:o + 2] != b'Ts' or not size:
+            raise ValueError('not a timesync file')
+        o += size
+    if not last:
         raise ValueError('not a timesync file')
-    return str(uuid.UUID(bytes=u)).upper(), wall
+    return last
 
 def info(u, wall):
     ref = lambda ticks, ns: {'ContinuousTime': ticks, 'UUID': u, 'WallTime': ns}
@@ -31,7 +41,7 @@ def main(root, out):
     sync = sorted(glob.glob(out + '/timesync/*.timesync'))
     if not sync:
         sys.exit('root-logarchive: no timesync file in %sdiagnostics: this root wrote no log' % db)
-    plistlib.dump(info(*boot(open(sync[-1], 'rb').read(48))), open(out + '/Info.plist', 'wb'))
+    plistlib.dump(info(*boot(open(sync[-1], 'rb').read())), open(out + '/Info.plist', 'wb'))
     print('log show --archive %s --info --debug' % out)
 
 if __name__ == '__main__':

@@ -3,10 +3,13 @@
 On the Pixel 10's root `logd` runs, and a root that may be written keeps its log, as an iPhone does. After the run, on a Mac:
 
 ```
-hdiutil attach -readonly -nobrowse -owners off -imagekey diskimage-class=CRawDiskImage -mountpoint /tmp/r ROOT.img
+cp -c ROOT.img CLONE.img; mkdir -p /tmp/r
+hdiutil attach -nomount -owners off -imagekey diskimage-class=CRawDiskImage CLONE.img    # says /dev/diskN
+mount -t hfs -o nobrowse,noowners /dev/diskN /tmp/r
 python3 tools/ios27/oslog/root-logarchive.py /tmp/r run.logarchive && log show --archive run.logarchive --info > run.txt
 ```
 
+A clone, writable: a read-only attach fails while the volume's journal waits for its replay.
 `/Library/Preferences/Logging/com.apple.system.logging.plist` with `Enable-Private-Data` true, on a test root only, shows what is
 otherwise `<private>`. With `ufs_root=ram:` (writes kept in RAM) the log is gone with the run.
 
