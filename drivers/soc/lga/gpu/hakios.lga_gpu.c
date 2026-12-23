@@ -17,11 +17,10 @@
  *               (hakios.lga_gpu_service.c says how)
  *   lga_gpu=5   ... and the firmware started, the core staying on
  *   lga_gpu=6   ... and asked how it is (both: hakios.lga_gpu_boot.c)
+ *   lga_gpu=7   ... page tables, 8 queues, 9 a restart, 10 a shader, 11 a triangle into memory, 12 one on the display,
+ *               13 the GPU for programs (all: hakios.lga_gpu_work.c; docs/pixel10-gpu.md)
  * Nothing is touched without lga_gpu=. Nothing inside the subsystem is mapped for reading before the CPM has said
  * the subsystem is on.
- *
- * What this is not yet: the GPU's MMU, the command queues, and everything Metal needs above
- * them. Those come as their own steps.
  *
  * Sources: hakios.lga_gpu_seq.h and hakios.pvr_core.h say where their facts are from; the addresses are the phone's
  * stock device tree (Google's factory image CP3A.261005.005). The same steps passed on a Pixel 10 Pro in the port
