@@ -359,6 +359,14 @@ jobs:
         run: sh tools/camera-isp-test.sh
       - name: The Pixel 10's cameras' colours (userland/src/camera_sensor.c) - the published matrices of each camera, from raw samples to the picture and back, held to a second program's - and seventeen mistakes each caught (sanitizers)
         run: sh tools/camera-sensor-test.sh
+      - name: The Pixel 10's camera modules' factory measurements are read and never written, and believed only when they look like a camera's (drivers/camera/lga/factory) - models of the four memories, and twenty-four mistakes each caught (sanitizers)
+        run: sh tools/lga-factory-test.sh
+      - name: What the factory measured in the picture (userland/src/camera_factory.c) - the module's lights, its shading, and whether the raw frames have that shading at all - and eighteen mistakes each caught (sanitizers)
+        run: sh tools/camera-factory-test.sh
+      - name: The software ISP's exposure and white balance (userland/src/camera_loops.c) ask for what they always did on the S9, and on the Pixel 10's four sensors settle from starlight to snow within limits that follow from their noise and matrices - and eighteen mistakes each caught (sanitizers)
+        run: sh tools/camera-loops-test.sh
+      - name: The software ISP's quick pictures (userland/src/camera_fast.c, NEON written out in C here) are within two levels of the same worked out plainly, for every order of colours, size, zoom and range, whole or in eight pieces - and twenty-two mistakes each caught (sanitizers)
+        run: sh tools/camera-fast-test.sh
       - name: The S9's software ISP makes the same pictures, to the byte, as before render_nv12_bilinear() was taken apart (8640 fingerprints), and six broken copies make others
         run: sh tools/camera-isp-same-test.sh
       - name: The Exynos 9810 camera drivers (the S9's front and rear, the S9+'s) were split into files by moving code only (tools/camera-seq/split-check.py on the commits that split them), and seven broken splits are caught

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1123 arguments**: 1010 read by the kernel, 24 by the loader, 114 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1125 arguments**: 1011 read by the kernel, 24 by the loader, 115 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -824,7 +824,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (387)
+## User space (389)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -890,6 +890,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cam_af_y` | K | `hakios.ak737x.c` | `CONFIG_CAM_AF_Y` |  |
 | `cam_colour` | U | `camera_tuning.c` | `CONFIG_CAM_COLOUR` |  |
 | `cam_colour_any` | U | `camera_colour.c` | `CONFIG_CAM_COLOUR_ANY` |  |
+| `cam_fast` | U | `camera_tuning.c` | `CONFIG_CAM_FAST` |  |
 | `cam_front_af` | U | `inject_media.c` | `CONFIG_CAM_FRONT_AF` |  |
 | `cam_fusion` | U | `camera_stills.c` | `CONFIG_CAM_FUSION` |  |
 | `cam_idle_stop` | U | `camera_device.c` | `CONFIG_CAM_IDLE_STOP` |  |
@@ -1005,6 +1006,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
 | `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |
 | `lga_cam` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAM` |  |
+| `lga_cam_factory` | K | `hakios.lga_cam_factory.c` | `CONFIG_LGA_CAM_FACTORY` |  |
 | `lga_cam_full` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_FULL` |  |
 | `lga_cam_power` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CAM_POWER` |  |
 | `lga_cam_smmu` | K | `hakios.lga_cam_fe.c` | `CONFIG_LGA_CAM_SMMU` |  |
