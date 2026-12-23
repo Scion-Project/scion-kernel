@@ -167,7 +167,8 @@ test_take(void)
 	u->end.images = 8;
 	CHECK(pvr_user_pass_take(&p, u));
 	u->end.images = 9;
-	CHECK(!pvr_user_pass_take(&p, u));
+	/* ... and not written behind the array first: the sanitizers take an array at a structure's end for one without */
+	CHECK(!pvr_user_pass_take(&p, u) && p.spill.program == 0);
 	REFUSED(u->end.images = 9); REFUSED(u->spill.images = 9); REFUSED(u->end.images = 2); REFUSED(u->spill.images = 3);
 	REFUSED(u->end.image[0][0] |= 8); REFUSED(u->end.image[0][0] &= ~0x100u); REFUSED(u->end.image[0][0] |= 1u << 9); REFUSED(u->end.image[0][1] |= 4);
 	REFUSED(u->spill.image[1][1] |= 1u << 31); REFUSED(u->end.image[0][2]++); REFUSED(u->end.image[0][2] = 199); REFUSED(u->end.image[0][3]--); REFUSED(u->end.image[0][4] = 1);
