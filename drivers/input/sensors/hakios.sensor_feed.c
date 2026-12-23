@@ -74,9 +74,15 @@ hakios_sensor_feed_lost(void)
 }
 
 bool
-hakios_sensor_feed_wanted(void)
+hakios_sensor_feed_tapped(void)
 {
-	return sample_tap != NULL || open_now;
+	return sample_tap != NULL;
+}
+
+bool
+hakios_sensor_feed_open(void)
+{
+	return open_now;
 }
 
 static int

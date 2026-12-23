@@ -44,6 +44,15 @@ driver LGA_TOUCH
 	help    3 to iOS; lga_touch_trace=N). Reads the chip only; switches no supply and drives no reset. Not in one kernel
 	help    with S6SY761: both have kern.hakios.touch_events. Not run on a phone
 
+driver LGA_SENSORS
+	file    bsd/dev/hakios.lga_sensors.c
+	file    bsd/dev/hakios.lga_sensor_wires.c
+	requires LGA_CPM LGA_GPIO
+	default n
+	help    the Pixel 10's accelerometer, gyroscope, magnetometer, barometer, light and proximity sensors, read by the main
+	help    CPU over pads it moves itself, while the always-on core does not run (lga_sensors=N: 1 a look, 2 the samples to the
+	help    log, 3 to iOS). lga_sensors_power=1 lets it turn on their two supplies, a PMIC write. Not run on a phone
+
 driver SSP
 	file    bsd/dev/hakios.ssp.c
 	file    bsd/dev/hakios.ssp_power.c

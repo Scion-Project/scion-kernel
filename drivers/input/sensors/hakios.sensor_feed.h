@@ -41,7 +41,8 @@ void hakios_sensor_feed_make_device(const struct hakios_sensor_source *source);
 void hakios_sensor_feed_post(const struct hakios_sensor_sample *sample);
 /* samples the device's readers were too slow for, since the start */
 uint32_t hakios_sensor_feed_lost(void);
-/* somebody takes samples: the kernel's own consumer is there, or a program has the device open */
-bool hakios_sensor_feed_wanted(void);
+/* who takes samples: the kernel's own consumer is there; a program has the device open */
+bool hakios_sensor_feed_tapped(void);
+bool hakios_sensor_feed_open(void);
 
 #endif /* _HAKIOS_SENSOR_FEED_H_ */
