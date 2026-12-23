@@ -68,6 +68,21 @@ struct isp_tuning {
 	void            *file;
 };
 
+/*
+ * What the exposure's and the white balance's loops (camera_loops.c) have to know of a sensor. A camera without its own
+ * (isp->loops NULL) has isp_loops_usual: the Galaxy S9's and the POCO's.
+ */
+struct isp_loops {
+	uint32_t        lines_least;    /* the shortest exposure to ask for */
+	float           gain_first;     /* the sensor's gain goes this far before the frames get longer */
+	float           digital_most;   /* and the processor's this far when the sensor's is at its most */
+	float           red_least, red_most, blue_least, blue_most;     /* the white balance's gains stay between these */
+	float           lux_first;      /* the lux index of a scene that takes 33 ms at 1x (camera_lux_index()) */
+	float           near;           /* a frame's gain this part off what was asked is what was asked */
+	uint32_t        patience;       /* frames to wait for an exposure that was asked for; 0: for ever */
+};
+extern const struct isp_loops isp_loops_usual;
+
 struct isp {
 	float           wb[3];          /* the white balance's gains, green 1 */
 	float           digital;        /* more gain, for what AE cannot reach with the sensor's */
@@ -79,6 +94,8 @@ struct isp {
 	uint8_t         gamma[4096];    /* linear (959 above black is 3836) to 8 bits, sRGB's curve */
 	uint32_t        asked_lines, asked_gain, asked_frame_lines;     /* what AE asked for last */
 	bool            asked;
+	uint32_t        asked_waited;   /* frames since that were not of it */
+	const struct isp_loops *loops;  /* the sensor's own limits, or NULL */
 	uint32_t        max_frame_lines;        /* the longest frame AE may ask for (0: twice the shortest) */
 	struct isp_tuning *tuning;              /* isp_load_tuning()'s, or none */
 };
@@ -102,6 +119,8 @@ bool isp_ae(struct isp *isp, const struct hakios_camera_frame *f, const struct i
  * tuning's reference lights when there is one, a little of the way at a time.
  */
 void isp_awb(struct isp *isp, const struct isp_stats *s);
+/* the white balance put at once where the tuning's reference lights have this colour temperature; nothing without them */
+void isp_awb_start(struct isp *isp, float kelvin);
 /*
  * A picture of the frame, width x height, of the sensor's middle part with the picture's proportions
  * (rows from first_row to end_row only, for doing it in pieces). NV12: y and uv planes, full range (420f) or video

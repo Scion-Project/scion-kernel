@@ -111,6 +111,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **15** run 10 with iOS's camera library of this version, each camera in turn: a grey or white card in daylight, then under a lamp; something red, green and blue; the same with `cam_colour=0` and `cam_colour=2` on the command line | one line per camera, `the gn8's colours from its published matrices` (`imx712`, `3j1-tele`, `3j1-front`); the card grey in both lights; red, green and blue stronger than with `0` and not brighter than life | `sensor 0`, or no such line: the library or the kernel is an older one. The card green or pink in every light: the raw samples are not what the matrices were measured on; send a picture of the card with the log. Red and blue changed places: the colours' order (run 8) |
 | **16** run 4's arguments with `lga_cam_factory=1` | for each camera `white under three lights: believable; the shading: believable, as brightness` (or `as a gain`: just as good) | `never written` for all four: the place is wrong. `its checksum does not fit`, front only and the shading only: what the sum covers was guessed wrongly. For the main camera both orders of its bytes were tried. Whatever is not believable is not used |
 | **17** run 15 with `lga_cam_factory=2`: each camera held close before an evenly lit white wall or a sheet of paper, moved a little every second, ten seconds; then the grey card again | `the gn8's factory measurements: its lights taken, its shading taken`, then once per camera `raw frames have 1.0 of the module's shading, after ... views: corrected`; the wall as bright in the corners as in the middle | about `0.0` and `not corrected any more`: the raw frames come corrected from the sensor already, or the grid is something else. Between `0.3` and `0.7`: something in between; send the line. No such line: every view was too bright, too dark or the same. Corners that get worse on one side: the grid is turned or mirrored; send a picture of the wall. `too far from the model's`: the module's lights and the published matrices disagree by more than a quarter |
+| **18** run 10 in the main camera: from a bright window to a dark corner and back, then the same with each camera | the picture gets to a usable brightness in about a second each time, both ways, and stays there; the Camera app's log line shows gains up to 44x on the main camera, 11x on the ultra-wide, 14x on the other two before the frames get longer | stays dark or bright: the exposure asked for never came back in the frames; send the log. Pumps up and down: the frames say an exposure they were not taken with (it counts on what was asked being seen three frames later) |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -176,6 +177,13 @@ Then `userland/src/camera_factory.c`:
   under 0.4 the correction is switched off for as long as the program runs.
 
 A tuning file's own shading, if it has one, wins. The light the grid was measured under is not known; it is used for all.
+
+**Exposure and white balance.** The two loops are `userland/src/camera_loops.c`, for every phone; what they have to know of a sensor is in its row of
+`camera_sensor.h`, each number with the reason for it: the shortest exposure, how much gain before frames get longer (where the noise of a middle grey is an
+eighth of it), how far the white balance may go, and the scale of the lux index. The noise they come from is a pair of numbers for each sensor
+in the phone's own camera library; which of the two is which is a guess. The usual limits, those of the Galaxy S9, would not have done here: this driver's sensors
+take a gain in steps, and give 299 where 300 was asked, for which the loop would have waited for ever; and the main camera takes no exposure under 16 lines. A
+camera's first picture starts with the white balance of a light of 5000 K, and one that is switched to with that of the camera before.
 
 ## What is next
 

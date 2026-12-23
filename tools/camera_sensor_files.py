@@ -30,7 +30,7 @@ def dng(lamp, day, order, swapped, unit):
 
 
 header, folder = sys.argv[1:]
-rows = re.findall(r'\{ 0x[0-9a-f]+, \d, "([\w-]+)",[^{]*\{([^}]*)\},\s*\{([^}]*)\} \}', open(header).read())
+rows = re.findall(r'\{ 0x[0-9a-f]+, \d, "([\w-]+)",[^{]*\{([^}]*)\},\s*\{([^}]*)\},', open(header).read())
 if len(rows) != 4:
     sys.exit('camera_sensor_files: %d rows in the table, not 4' % len(rows))
 for n, (name, lamp, day) in enumerate(rows):

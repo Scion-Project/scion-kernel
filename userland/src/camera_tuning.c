@@ -23,7 +23,7 @@ camera_lux_index(const struct isp *isp, const struct hakios_camera_frame *f)
 {
 	double exposure = f->exposure_lines * (double)f->line_ns / 1e9 * f->gain / f->gain_unity * isp->digital;
 
-	return (float)(197 + 46 * log2(exposure > 1e-6 ? exposure / 0.0333 : 1e-6 / 0.0333));
+	return (float)((isp->loops != NULL ? isp->loops : &isp_loops_usual)->lux_first + 46 * log2(exposure > 1e-6 ? exposure / 0.0333 : 1e-6 / 0.0333));
 }
 
 /*
@@ -151,20 +151,26 @@ load_modelled(struct isp *isp, const struct hakios_camera_frame *f)
 {
 	const struct camera_sensor *s = camera_sensor_find(f);
 	const long colour = scion_boot_arg_number("cam_colour", 1);
+	const float was = isp_cct(isp), light = was > 0 ? was : 5000;   /* another camera's a moment ago, of the same scene; else a cloudy noon */
 	char path[96];
 
 	isp->lsc.on = false;
+	isp->loops = s != NULL ? &s->loops : NULL;
+	isp->asked = false;                     /* (it was another camera's) */
+	isp->digital = 1;
 	if (s != NULL && colour == 1) {
 		snprintf(path, sizeof(path), HAKIOS_CAMERA_FW "/camera-%s.isp", s->name);
 		if (isp_load_tuning(isp, path)) {
 			say("the %s's colour tuning from %s: %u colour matrices' lights, %u lens shadings'", s->name, path,
 			    isp->tuning->ccm.lights, isp->tuning->lsc.lights);
 			load_factory(isp, s, f);
+			isp_awb_start(isp, light);
 			return;
 		}
 		if ((isp->tuning = camera_sensor_tuning(s)) != NULL) {
 			say("the %s's colours from its published matrices (no %s), not measured on this phone", s->name, path);
 			load_factory(isp, s, f);
+			isp_awb_start(isp, light);
 			return;
 		}
 	}
@@ -184,6 +190,7 @@ camera_load_tuning(struct isp *isp, const struct hakios_camera_frame *f)
 	if (f->reserved[CAMERA_MODEL] != 0) {
 		load_modelled(isp, f);
 	} else {
+		isp->loops = NULL;
 		load_numbered(isp, f->sensor);
 	}
 }

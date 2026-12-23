@@ -10,13 +10,14 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good"
-cp userland/src/camera_factory.[ch] userland/src/camera_sensor.[ch] userland/src/camera_isp.[ch] userland/src/hakios.camera.h \
+cp userland/src/camera_factory.[ch] userland/src/camera_sensor.[ch] userland/src/camera_isp.[ch] userland/src/camera_loops.c userland/src/hakios.camera.h \
     drivers/camera/lga/*/*.h drivers/soc/lga/cpm/*.h "$tmp/good/"
 F="-O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_isp.c" -o "$tmp/isp.o"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_sensor.c" -o "$tmp/sensor.o"
+cc $F -I "$tmp/good" -c "$tmp/good/camera_loops.c" -o "$tmp/loops.o"
 build() {       # build <folder> <output>
-	cc $F -I "$1" tools/camera_factory_test.c "$1/camera_factory.c" "$tmp/isp.o" "$tmp/sensor.o" -lm -o "$2"
+	cc $F -I "$1" tools/camera_factory_test.c "$1/camera_factory.c" "$tmp/isp.o" "$tmp/sensor.o" "$tmp/loops.o" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test"
