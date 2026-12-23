@@ -11,11 +11,13 @@
 
 unsigned test_checks, test_wrong;
 
+#define TEST_SEED 0x9e3779b97f4a7c15ull
+
+static uint64_t state = TEST_SEED;
+
 uint32_t
 test_random(void)
 {
-	static uint64_t state = 0x9e3779b97f4a7c15ull;
-
 	state ^= state << 13;
 	state ^= state >> 7;
 	state ^= state << 17;
@@ -107,16 +109,15 @@ test_store(nir_builder *b, nir_def *value, unsigned buffer, nir_def *offset)
 int
 main(int argc, char **argv)
 {
+	/* each with random numbers of its own: a new test in one does not change what the others see */
+	static void (*const tests[])(void) = { test_operations, test_memory, test_simd, test_textures, test_images, test_vertex, test_fragment, test_colors, test_starts };
+
 	glsl_type_singleton_init_or_ref();
-	test_operations();
-	test_memory();
-	test_simd();
-	test_textures();
-	test_images();
-	test_vertex();
-	test_fragment();
-	test_colors();
-	test_starts();
+	for (unsigned i = 0; i < ARRAY_SIZE(tests); i++) {
+		state = TEST_SEED + i;
+		tests[i]();
+	}
+	state = TEST_SEED + ARRAY_SIZE(tests);
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}
