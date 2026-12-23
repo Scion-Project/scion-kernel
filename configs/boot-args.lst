@@ -434,6 +434,9 @@ ksample	k
 ksample_us	k
 ktrace-bg	k
 lga_amp	k
+lga_aoc	k
+lga_aoc_power	k
+lga_aoc_restart	k
 lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
@@ -480,6 +483,7 @@ lga_suspend	k
 lga_touch	k
 lga_touch_trace	k
 lga_usb	k
+lga_usbc	k
 lga_vpu	k
 lga_wifi	k
 lga_wifi_coherent	k

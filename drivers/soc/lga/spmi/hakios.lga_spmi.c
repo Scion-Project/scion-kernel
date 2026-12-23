@@ -2,13 +2,16 @@
  * The Pixel 10's SPMI bus: the two wires its power chips hang on (the MAX77779's charger, fuel gauge and the rest,
  * and the USB port's controller). The master is a block of SmartDV's in the part of the Tensor G5 that is always
  * powered, beside the CPM, so there is no power, clock or reset to ask for. The block itself is plain C beside this
- * file (drivers/soc/spmi/hakios.smartdv_spmi.h), run on a computer against a model (tools/smartdv-spmi-test.sh), and
- * it can only read. This file is where the bus is, its settings, and the policy.
+ * file (drivers/soc/spmi/hakios.smartdv_spmi.h), run on a computer against a model (tools/smartdv-spmi-test.sh).
+ * This file is where the bus is, its settings, and the policy: every device may be read, and one may be written, the
+ * USB-C port controller, with the few values its own list has (hakios.max77779_tcpc_gate.h).
  *
  *   lga_spmi=1   a look: the block's CONTROL word as the boot loader left it, said. Nothing written, nothing on
  *                the wires
  *   lga_spmi=2   ... the block given the stock device tree's settings, its interrupts masked, and the kernel's
  *                other drivers may read chips' registers (hakios.lga_spmi.h)
+ *   lga_spmi=3   ... and the USB-C driver may make the writes on its list, when its own steps ask for one (lga_usbc=4
+ *                and up). Two arguments, so that one mistyped number writes nothing
  * Nothing is touched without lga_spmi=.
  *
  * Not known: whether the CPM's own firmware talks on this bus while the kernel runs (the stock tree calls the bus
@@ -30,7 +33,9 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.lga_spmi.h"
+#include "hakios.max77779_tcpc_gate.h"
 #include "hakios.smartdv_spmi.h"
+#include "hakios.smartdv_spmi_write.h"
 
 #define SPMI_PA                 0x053f1000ULL
 #define SPMI_SIZE               0x300
@@ -77,6 +82,22 @@ hakios_lga_spmi_read(uint8_t device, uint16_t addr, uint8_t *buf, size_t n)
 	return why;
 }
 
+const char *
+hakios_lga_spmi_typec_write(uint16_t reg, const uint8_t *bytes, size_t n)
+{
+	const char *why = max77779_tcpc_gate(reg, bytes, n);
+	if (why != NULL) {
+		return why;
+	}
+	if (mode < 3) {
+		return "lga_spmi=3 is not on the command line";
+	}
+	lck_mtx_lock(&spmi_lock);
+	why = smartdv_spmi_write(&spmi, LGA_SPMI_TYPEC, (uint8_t)reg, bytes, n);
+	lck_mtx_unlock(&spmi_lock);
+	return why;
+}
+
 __startup_func
 static void
 lga_spmi_init(void)
@@ -98,6 +119,6 @@ lga_spmi_init(void)
 	}
 	smartdv_spmi_start(&spmi);
 	mode = want;
-	say("lga_spmi: chips' registers may be read\n");
+	say("lga_spmi: chips' registers may be read%s\n", mode >= 3 ? ", and the USB-C port controller's few written" : "");
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lga_spmi_init);
