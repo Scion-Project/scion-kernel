@@ -153,7 +153,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/hakios.exynos_soc.h>
-#include <sys/hakios.scion_gov.h>
+#include "hakios.scion_gov.h"
 #include "hakios.exynos_cpufreq_ceiling.h"
 #include "hakios.dark.h"
 #include "hakios.exynos_video.h"
@@ -178,6 +178,7 @@ extern int thread_block(void *continuation);
 /* (kern/sched_prim.h, not included: its thread_block and thread_bind are declared above as this file has used them) */
 extern wait_result_t assert_wait_deadline(event_t event, wait_interrupt_t interruptible, uint64_t deadline);
 extern kern_return_t thread_wakeup_prim(event_t event, boolean_t one_thread, wait_result_t result);
+#include "hakios.core_mhz.h"          /* after the declarations it uses */
 
 #define LEVELS_MOST     32
 #define TARGET_LOAD     60      /* percent: the busiest core's share wanted at the new rate (gov_target=) */
@@ -188,7 +189,6 @@ extern kern_return_t thread_wakeup_prim(event_t event, boolean_t one_thread, wai
 #define HYSTERESIS_MC   5000
 #define NO_TEMP_BIG_MAX 1794000 /* without temperatures, the M3s no faster than this */
 #define ANSWERS_LOGGED  8       /* changes whose APM answer is logged, per cluster */
-#define SPIN_LOOPS      8192    /* measure_mhz(): 32 additions each, 262144 cycles (0.1 to 0.6 ms) */
 #define BOUNCE_MS       300     /* a rate raised within this of falling has bounced */
 #define RES_BUCKETS     5
 #define BURST_MS        120     /* the M3s at their ceiling after a finger comes down */
@@ -1535,10 +1535,8 @@ set_rate(struct cluster *c, uint32_t khz, uint32_t max)
 }
 
 /*
- * The rate a core of the cluster really runs at, in MHz: this thread moved to the first of its cores the scheduler has
- * (one that has been idle: a core not yet the kernel's has not), and a chain of 32 dependent additions run SPIN_LOOPS
- * times with interrupts off -- one addition a cycle on both the A55 and the M3, the loop's own subtraction and branch
- * beside them -- timed with mach_absolute_time. 0 when there is no such core. Back on any core afterwards.
+ * The rate a core of the cluster really runs at, in MHz (core_mhz()): the first of its cores the scheduler has, one that has
+ * been idle: a core not yet the kernel's has not. 0 when there is no such core.
  */
 static bool ever_idle_cpu(unsigned int i);
 
@@ -1546,8 +1544,6 @@ static uint32_t
 measure_mhz(const struct cluster *c)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
-	uint64_t loops = SPIN_LOOPS, x = 0, began, took, ns;
-	boolean_t enabled;
 	int cpu = -1;
 
 	for (unsigned int i = 0; i < topology->num_cpus && i < MAX_CPUS; i++) {
@@ -1556,26 +1552,7 @@ measure_mhz(const struct cluster *c)
 			break;
 		}
 	}
-	if (cpu < 0 || cpu_to_processor(cpu) == NULL) {
-		return 0;
-	}
-	(void)thread_bind(cpu_to_processor(cpu));
-	(void)thread_block(NULL);             /* over to it now */
-	enabled = ml_set_interrupts_enabled(FALSE);
-	began = mach_absolute_time();
-	__asm__ volatile (
-                "1:\n"
-                ".rept 32\n"
-                "add %0, %0, #1\n"
-                ".endr\n"
-                "subs %1, %1, #1\n"
-                "b.ne 1b\n"
-                : "+r" (x), "+r" (loops) : : "cc");
-	took = mach_absolute_time() - began;
-	(void)ml_set_interrupts_enabled(enabled);
-	(void)thread_bind(NULL);
-	absolutetime_to_nanoseconds(took, &ns);
-	return ns != 0 && x == 32ull * SPIN_LOOPS ? (uint32_t)(32ull * SPIN_LOOPS * 1000 / ns) : 0;
+	return core_mhz(cpu);
 }
 
 /* the cluster's busiest core's load over the window, and how many of its cores run */

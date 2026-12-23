@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The scion CPU governor: the control law, apart from any kernel or SoC (hakios.exynos_cpufreq.c measures and acts on it,
- * gov_policy=3; tools/gov-replay runs this file on a host).
+ * gov_policy=3, and the Pixel 10's lga/hakios.lga_cpufreq.c on scion_rate(); tools/gov-replay runs this file on a host).
  *
  *   rate    the level at which the busiest core would be 60% busy. Up at once; down after 300 ms, to the most any of those
  *           windows wanted. Never under the floor the input events ask for, never over the ceiling.
@@ -18,7 +18,7 @@
  * It never asks for a rate outside the APM's table or above the SoC's limits, and sends no voltage. The TMU driver's stop and
  * the caller's thermal ceiling (a level a second from the control point, the lowest at 96 C) stand above everything here.
  */
-#include <sys/hakios.scion_gov.h>
+#include "hakios.scion_gov.h"
 
 #define TARGET_PCT      60
 #define DOWN_MS         300
