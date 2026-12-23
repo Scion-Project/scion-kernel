@@ -111,7 +111,7 @@ mistake service phone_service.c '(is & s->may[client]) == 0' 'false' 'a program 
 mistake service phone_service.c 'memset(copy, 0, strlen(line)); ' '' 'a PIN left in memory by the daemon'
 mistake service phone_service.c 'now - s->alone >= ALONE_MS' 'false' 'a call nobody shows any more that goes on'
 mistake service phone_service.c 'c->state != PHONE_CALL_INCOMING &&' 'true ||' 'a call that rings, refused because a program crashed'
-mistake service phone_service.c 's->host.notice(s->host.arg, PHONE_SAY_NO_EMERGENCY, 0);' ';' 'an emergency number not dialled and nothing said'
+mistake service phone_service.c 'if (r == PHONE_EMERGENCY) {' 'if (false) {' 'an emergency number not dialled and nothing said'
 mistake service phone_service.c 'p->pin_tries < s->was_tries' 'true' 'the PIN asked for again and again'
 mistake service phone_texts.c 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0) {' 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0 && (id = 999) == 0) {' 'a text acknowledged that is not on the storage'
 mistake service phone_texts.c 'if (s->taken[i] == look) {' 'if (false) {' 'a text shown twice'
