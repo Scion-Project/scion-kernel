@@ -154,6 +154,7 @@ has_rom(bool ended)
 	CHECK(ended && seen.starts == 1 && link_ups == 1 && seen.downloads == 0 && is_off(), "power, its ROM's link, and off");
 	CHECK(said("the link is up") && le32(bootinfo + 0x10) == 0, "no code given to it");
 	CHECK(seen.block_right && block_wiped(), "the block handed over unchanged, and wiped");
+	CHECK(s5400_ring(S5400_BELL_MESSAGE) != NULL, "no doorbell without a link");
 }
 
 static void
@@ -182,11 +183,15 @@ stops(bool ended)
 static void
 serves(bool ended)
 {
+	struct cell_view v;
+
+	view_now(&v);
 	CHECK(!ended && seen.onlines == 1 && seen.block_right && link_up, "it stays online");
 	CHECK(seen.nv_read_right && seen.nv_written && seen.protected_refused && seen.protected_written, "its NV files read and written");
 	CHECK(seen.other_file && seen.stranger_refused, "a file of its own, and none of Android's");
 	CHECK(seen.radio_off_asked && !seen.radio_on_asked && !seen.radio_on, "the radio off");
 	CHECK(seen.oem > 5 && seen.gps_loads == 0, "what nobody here knows is taken from its queue; the GPS chip left alone");
+	CHECK(v.phone == 1, "and not taken for telephony");
 	CHECK(said("for nobody here"), "counted once a minute");
 }
 
@@ -239,6 +244,18 @@ data(bool ended)
 	CHECK(v.budget == 64 * 1024, "the owner's budget");
 	CHECK(seen.up_packets == 1 && seen.up_right, "a packet up");
 	CHECK(came_count == 1 && came_length == 28 && came[27] == 72 && came[0] == 0x45, "and one down");
+}
+
+static void
+another_address(bool ended)
+{
+	CHECK(!ended && interface_up && interface_address[3] == 8, "a context that ends takes its address with it");
+}
+
+static void
+packet_wakes(bool ended)
+{
+	CHECK(!ended && link_ups > 3 && seen.up_packets == 1 && seen.up_right && came_count == 1, "a packet wakes the link, and is told of");
 }
 
 static void
@@ -332,11 +349,14 @@ main(void)
 	RUN("other-sim", ALL " s5400_sim=2", other_sim, .ms = 30000);
 	stack_sends(packet, sizeof(packet));
 	RUN("data", ALL " s5400_apn=made.up.example s5400_kb=64", data, .ms = 30000);
+	RUN("context-ends", ALL " s5400_apn=made.up.example", another_address, .ms = 30000, .context_ends = true);
+	RUN("packet-asleep", ALL " s5400_apn=made.up.example s5400_sleep=1", packet_wakes, .ms = 30000, .sleeps = true, .packet_asleep = true);
 	RUN("no-card", ALL " s5400_apn=made.up.example", no_card, .ms = 30000, .card = 1);
 	RUN("locked", ALL " s5400_apn=made.up.example", no_card, .ms = 30000, .card = 2);
 	RUN("gps", "s5400=7 s5400_power=1", gps, .ms = 30000);
 	RUN("gps-already", "s5400=7 s5400_power=1", gps, .ms = 30000, .gps_runs = true);
 	RUN("gps-refuses", "s5400=7 s5400_power=1", gps_no, .ms = 30000, .gps_refuses = true);
+	RUN("gps-silent", "s5400=7 s5400_power=1", gps_no, .ms = 30000, .gps_silent = true);
 	RUN("sleep", "s5400=7 s5400_power=1 s5400_sleep=1", sleeps, .sleeps = true);
 	RUN("no-sleep", "s5400=6 s5400_power=1", stays_up, .sleeps = true);
 	RUN("wild", ALL " s5400_apn=made.up.example", survives, .wild = true, .ms = 60000);

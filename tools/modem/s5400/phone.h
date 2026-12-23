@@ -25,7 +25,9 @@ struct setting {
 	uint8_t crash_by;                       /* 0 its line, 1 its word */
 	uint8_t card;                           /* 0 ready, 1 none, 2 locked */
 	bool sleeps;                            /* it lets go of its line while nothing happens */
-	bool gps_refuses, gps_runs;
+	bool gps_refuses, gps_runs, gps_silent;
+	bool context_ends;                      /* ten seconds in, once; the next one has another address */
+	bool packet_asleep;                     /* the stack's packet comes while the link sleeps, not before */
 };
 extern struct setting set;
 

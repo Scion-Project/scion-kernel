@@ -656,7 +656,7 @@ hakios_cell_pdp_detach(struct cell_pdp *pdp)
 void
 hakios_cell_pdp_drain(struct cell_pdp *pdp)
 {
-	if (goes_length != 0) {
+	if (goes_length != 0 && (!set.packet_asleep || !link_up)) {
 		pdp->out += pdp->send(goes, goes_length);
 		goes_length = 0;
 	}

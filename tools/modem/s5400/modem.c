@@ -153,7 +153,7 @@ loads(const uint8_t *m, uint32_t n)
 static struct {
 	uint64_t next_oem, up_since, last;
 	uint32_t file_step, transaction, gps_step;
-	bool ready_said, context, context_said;
+	bool ready_said, context_ended;
 } on;
 
 static void
@@ -193,7 +193,7 @@ context(uint8_t *item)
 	item[2] = 1;
 	item[3] = 2;
 	item[4] = 1;
-	memcpy(item + 5, (const uint8_t[]){ 192, 0, 2, 7 }, 4);
+	memcpy(item + 5, (const uint8_t[]){ 192, 0, 2, on.context_ended ? 8 : 7 }, 4);
 	memcpy(item + 26, (const uint8_t[]){ 198, 51, 100, 1 }, 4);
 	memcpy(item + 46, (const uint8_t[]){ 198, 51, 100, 2 }, 4);
 	put32(item + 127, 1400);
@@ -263,7 +263,6 @@ asked(const uint8_t *m, uint32_t n)
 		memcpy(seen.apn, m + 16, 100);
 		context(a);
 		tells(1, what, m + 6, 0, a, 0x84);
-		on.context = true;
 		break;
 	default:
 		wrong("a question nobody described");
@@ -368,6 +367,9 @@ gps(const uint8_t *m, uint32_t n)
 		put32(a + 3, !seen.gps_runs);
 	} else {
 		wrong("a word for the GPS chip nobody described");
+	}
+	if (set.gps_silent && m[0] != 1) {
+		return;
 	}
 	says(0xf0, a, a[1]);
 }
@@ -504,12 +506,17 @@ lives(void)
 		files(NULL, 0);
 	}
 	if (now_ms >= on.next_oem && age > 300) {
-		uint8_t noise[3000];
+		/* the second one, read as telephony by mistake, would be news of a radio that is on */
+		static const uint8_t noise[3000] = { 0x11 }, news[12] = { 2, 0, 0x02, 0x08, 12, 0, 0, 0, 2 };
 
-		memset(noise, 0x11, sizeof(noise));
 		says(0x81, noise, sizeof(noise));
+		says(0x81, news, sizeof(news));
 		seen.oem++;
 		on.next_oem = now_ms + 5000;
+	}
+	if (set.context_ends && !on.context_ended && age > 10000) {
+		on.context_ended = true;
+		tells(2, 0x0604, NULL, 0, "", 1);
 	}
 	if (set.wild) {
 		/* anything at all where it may write */
