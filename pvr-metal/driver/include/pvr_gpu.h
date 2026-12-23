@@ -14,6 +14,8 @@ struct pvr_gpu_ops {
 	bool (*heap_new)(void *impl, enum pvr_user_heap heap, uint64_t size, const char *name, struct mm_bo *out);
 	/* the jobs that are through, without a call into the kernel */
 	uint64_t (*over)(void *impl, enum pvr_user_queue queue);
+	void (*stats)(void *impl, struct mm_gpu_stats *out);
+	void (*close)(void *impl);
 };
 
 struct pvr_gpu {
