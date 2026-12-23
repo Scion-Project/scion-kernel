@@ -49,6 +49,8 @@ pipelines_make(void)
 		f->early = i == 4;
 		f->gives_depth = i == 5;
 		f->through = i == 8;
+		vertices[i].program.atomics = i == 6;
+		fragments[i].program.atomics = i == 3;
 		if (i == 9) {
 			f->input[f->n_inputs++] = (struct pvr_input){ .kind = PVR_INPUT_PRIMITIVE, .parts = 1, .at = (uint8_t)f->coefficients++ };
 		}
@@ -388,7 +390,23 @@ test_short(void)
 	e.changed = PVR_CHANGED_ALL;
 	e.scissor = (struct pvr_rectangle){ .x1 = WIDTH, .y1 = HEIGHT };
 	e.viewport = (struct pvr_viewport){ .width = WIDTH, .height = HEIGHT, .far = 1 };
+	/* a vertex shader's atomics are nothing to the kernel, a fragment shader's are, whatever is drawn behind it */
 	pvr_list_begin(&list, &rooms, WIDTH, HEIGHT, 0);
+	e.pipeline = &pipeline[6];
+	e.vertex.scratch = 0xba00000000ull;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	CHECK(result == PVR_OK && !list.fragment_atomics);
+	e.pipeline = &pipeline[3];
+	e.changed = PVR_CHANGED_ALL;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	e.pipeline = &pipeline[6];
+	e.changed = PVR_CHANGED_ALL;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	CHECK(result == PVR_OK && list.fragment_atomics);
+	e.pipeline = &pipeline[3];
+	e.changed = PVR_CHANGED_ALL;
+	pvr_list_begin(&list, &rooms, WIDTH, HEIGHT, 0);
+	CHECK(!list.fragment_atomics);
 	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
 	first = list.at;
 	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));

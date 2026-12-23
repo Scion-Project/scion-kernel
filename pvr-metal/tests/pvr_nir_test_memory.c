@@ -62,6 +62,7 @@ memory_kinds(void)
 	if (!test_run(&b, &run)) {
 		return;
 	}
+	test_check(!run.program.atomics, "kinds: no atomics", 1, 0);
 	for (unsigned i = 0; i < 4; i++) {
 		test_check(out[8 * i] == in[2 * i + 1], "kinds: a constant", out[8 * i], in[2 * i + 1]);
 		test_check(out[8 * i + 1] == 0, "kinds: the hole", out[8 * i + 1], 0);
@@ -213,6 +214,7 @@ memory_atomic(nir_atomic_op op, bool of_group)
 	if (!test_run(&b, &run)) {
 		return;
 	}
+	test_check(run.program.atomics, "atomic: the program says so", 0, 1);
 	for (unsigned i = 0; i < 64; i++) {
 		test_check(out[i] == now[i % 4], "atomic: what was there", out[i], now[i % 4]);
 		now[i % 4] = memory_atom(op, now[i % 4], in[2 * i], in[2 * i + 1]);

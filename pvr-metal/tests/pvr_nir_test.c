@@ -63,6 +63,18 @@ test_shader(const char *name, unsigned x, unsigned y, unsigned z)
 	return b;
 }
 
+void
+test_words_done(struct run *run)
+{
+	struct pvr_program about = run->program;
+
+	pvr_program_end(&run->program);
+	about.words = NULL;
+	about.shared = NULL;
+	about.tables = NULL;
+	run->program = about;
+}
+
 bool
 test_run(nir_builder *b, struct run *run)
 {
@@ -89,7 +101,7 @@ test_run(nir_builder *b, struct run *run)
 		fprintf(stderr, "%s: %s\n", b->shader->info.name, run->wrong);
 	}
 	test_check(good, "it runs", good, true);
-	pvr_program_end(&run->program);
+	test_words_done(run);
 	ralloc_free(b->shader);
 	return good;
 }
