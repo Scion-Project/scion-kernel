@@ -89,6 +89,7 @@ void s5400_tell(uint32_t word);                 /* the control word (hakios.sipc
 void s5400_link_say(void);                      /* counts for the log */
 
 /* ---- hakios.s5400_radio.c ---- */
+void s5400_radio_device(void);                  /* /dev/scion-modem, if it is asked for: once, before the first start */
 void s5400_radio_start(void);                   /* what the boot arguments allow it; the conversation anew */
 void s5400_radio_stop(void);                    /* the modem is gone: nothing is registered, no context, pdp_ip0 without an address */
 uint8_t s5400_radio_channel(void);              /* of the SIM's half this phone uses (s5400_sim=) */

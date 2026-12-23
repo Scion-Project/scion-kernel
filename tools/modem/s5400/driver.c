@@ -46,6 +46,8 @@ always(const char *name)
 	CHECK(wrongs == 0, name);
 	CHECK(!leaks(tree_id[0], 15) && !leaks(tree_id[1], 15) && !leaks(tree_signature, 64), "a field of the phone's own in the log");
 	CHECK(!leaks(file_nv[0] + 4096, 8) && !leaks(file_nv[1] + 4096, 8), "a file of the phone's own in the log");
+	CHECK(!said("5550100") && !said("program.example"), "what a program says in the log");
+	CHECK(program_has_node() == (strstr(set.args, "s5400=8") != NULL && strstr(set.args, "s5400_user=1") != NULL && !set.not_phone), "/dev/scion-modem, only when asked for");
 	CHECK(!said("made-up-0") && !said("another-7") && !said("192.0.2") && !said("198.51"), "the card's number, or an address, in the log");
 	for (uint32_t i = 0; i < 2 && !set.open_efs && s5400.files.nv[i] != NULL && !set.no_nv; i++) {
 		CHECK(memcmp(s5400.files.nv[i], file_nv[i], sizeof(file_nv[i])) == 0, "the copy of the phone's own file changed");
@@ -292,6 +294,47 @@ stays_up(bool ended)
 	CHECK(!ended && link_ups == 2 && seen.onlines == 1, "without its leave the link stays");
 }
 
+/* ---- a program has the telephone ---- */
+
+static void
+programs(bool ended)
+{
+	struct cell_view v;
+
+	view_now(&v);
+	CHECK(!ended && program.marks[1] == 1 && program.marks[0] == (set.program_at < 3200) && program.refused && program.waits > 1000, "a program that waits, asks and is woken");
+	CHECK(program.radio_error == 0 && seen.programs_radio == 1 && seen.radio_on && seen.others == 0, "the radio is on because it said so: the driver asks nothing itself");
+	CHECK(seen.dialled == 1 && program.rings == 1, "a call dialled, and heard of");
+	CHECK(v.stage == 8 && v.reg == 2 && v.tech == 14 && v.dbm == -97 && strcmp(v.oper, "00101") == 0 && v.sim == 0x82 && v.phone == 2, "the state, followed");
+	CHECK(strcmp(seen.apn, "program.example") == 0 && !seen.attach_asked && interface_up && v.data && v.address && v.dns4[3] == 1, "its context is pdp_ip0's");
+}
+
+static void
+program_no_leave(bool ended)
+{
+	CHECK(!ended && program.radio_error == EPERM && !seen.radio_on && !seen.radio_on_asked && seen.radio_off_asked, "no radio for a program either");
+}
+
+static void
+program_none(bool ended)
+{
+	CHECK(!ended && !seen.radio_on_asked && seen.others == 0 && seen.oem != 0, "with nobody there the radio stays as it is");
+}
+
+static void
+program_crash(bool ended)
+{
+	CHECK(ended && seen.onlines == 4 && program.marks[1] == 4 && program.marks[0] == 5 && program.no_modem_said && !program.here, "told of every start and every end");
+	CHECK(seen.programs_radio == 4 && !interface_up, "and it began anew each time");
+}
+
+static void
+program_late(bool ended)
+{
+	CHECK(!ended && program.marks[1] == 1 && program.marks[0] == 0 && program.heard > 100 && program.rings == 1, "one that did not read begins anew");
+	CHECK(said("were not read in time"), "and that is said");
+}
+
 static void
 survives(__unused bool ended)
 {
@@ -359,10 +402,19 @@ main(void)
 	RUN("gps-silent", "s5400=7 s5400_power=1", gps_no, .ms = 30000, .gps_silent = true);
 	RUN("sleep", "s5400=7 s5400_power=1 s5400_sleep=1", sleeps, .sleeps = true);
 	RUN("no-sleep", "s5400=6 s5400_power=1", stays_up, .sleeps = true);
+	RUN("program", ALL " s5400_user=1 s5400_apn=made.up.example", programs, .ms = 30000, .program_at = 10000);
+	RUN("program-early", ALL " s5400_user=1", programs, .ms = 30000, .program_at = 3010);
+	RUN("program-other", ALL " s5400_user=1 s5400_apn=made.up.example", programs, .ms = 30000, .program_at = 10000, .other_owner = true);
+	RUN("program-no-leave", "s5400=8 s5400_power=1 s5400_user=1", program_no_leave, .ms = 30000, .program_at = 10000);
+	RUN("program-none", ALL " s5400_user=1", program_none, .ms = 30000);
+	RUN("program-crash", ALL " s5400_user=1", program_crash, .crash_at = 3000, .crash_every = 1000, .program_at = 3010);
+	RUN("program-late", ALL " s5400_user=1", program_late, .ms = 60000, .program_at = 5000, .program_sleeps = 40000, .program_ends = 55000, .chatters = true);
+	RUN("program-7", "s5400=7 s5400_power=1 s5400_user=1", program_none, .ms = 30000, .program_at = 10000);
+	RUN("wild-program", ALL " s5400_user=1", survives, .wild = true, .ms = 60000, .program_at = 3010);
 	RUN("wild", ALL " s5400_apn=made.up.example", survives, .wild = true, .ms = 60000);
 	RUN("wild-rings", ALL " s5400_apn=made.up.example", survives, .wild_rings = true, .ms = 60000);
 	/* whoever owns the phone, the log is the same: nothing of him is in it, not even as a sum */
-	totals[1] += (uint32_t)(system("cmp -s log-serve log-serve-other && cmp -s log-telephone log-telephone-other") != 0) &&
+	totals[1] += (uint32_t)(system("cmp -s log-serve log-serve-other && cmp -s log-telephone log-telephone-other && cmp -s log-program log-program-other") != 0) &&
 	    printf("the log is another one on another's phone\n") > 0;
 	printf("s5400 driver: %u checks, %u failed\n", totals[0], totals[1]);
 	return totals[1] != 0;

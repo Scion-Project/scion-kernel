@@ -14,6 +14,9 @@
  * WHAT IS NOT DONE. No PIN is ever sent (a wrong one counts). Texts and calls are not taken: a text the modem announces is not
  * acknowledged, so the network keeps it. NO EMERGENCY CALL CAN BE MADE with this.
  *
+ * WHEN A PROGRAM HAS THE TELEPHONE (`follows`: hakios.s5400_user.h) only the version and "radio off" are asked here; the program's
+ * questions have numbers from S5400_RIL_THEIRS on, and the answers to them are read here too, for the state.
+ *
  * The facts are from a separate reader's page on the phone's own files (docs/pixel10-modem.md).
  */
 #ifndef HAKIOS_S5400_RIL_H
@@ -30,6 +33,7 @@
 #define S5400_RIL_TRIES         5u              /* ... this often */
 #define S5400_RIL_CONTEXT       1u              /* its number: it has the first of the packet channels */
 #define S5400_RIL_APN           101u
+#define S5400_RIL_THEIRS        0x40000000u     /* questions' numbers from here on are a program's; those here count from 1 */
 
 /* what is still to be asked, in this order */
 enum {
@@ -52,6 +56,7 @@ enum s5400_sim { S5400_SIM_UNKNOWN, S5400_SIM_NONE, S5400_SIM_BROKEN, S5400_SIM_
 struct s5400_ril {
 	/* the driver's */
 	bool may_radio;                         /* the radio may be switched on */
+	bool follows;                           /* a program of user space asks; this listens */
 	char apn[S5400_RIL_APN];                /* empty: no data context */
 	/* the conversation */
 	uint32_t want, token;
@@ -76,7 +81,7 @@ struct s5400_ril {
 static inline void
 s5400_ril_restart(struct s5400_ril *r)
 {
-	struct s5400_ril kept = { .may_radio = r->may_radio, .moves = r->moves + 1, .token = r->token };
+	struct s5400_ril kept = { .may_radio = r->may_radio, .follows = r->follows, .moves = r->moves + 1, .token = r->token };
 
 	memcpy(kept.apn, r->apn, sizeof(kept.apn));
 	*r = kept;
@@ -125,7 +130,8 @@ s5400_ril_say(struct s5400_ril *r, uint64_t now, uint8_t out[S5400_RIL_MOST])
 	}
 	for (uint32_t i = 0; i < sizeof(say) / sizeof(say[0]); i++) {
 		if ((r->want & say[i].want) == 0 || (say[i].want == S5400_WANT_CONTEXT && now < r->again) ||
-		    (say[i].want == S5400_WANT_RADIO && !r->may_radio)) {
+		    (say[i].want == S5400_WANT_RADIO && !r->may_radio) ||
+		    (r->follows && (say[i].want & (S5400_WANT_RADIO_OFF | S5400_WANT_VERSION)) == 0)) {
 			continue;
 		}
 		r->want &= ~say[i].want;
@@ -291,10 +297,12 @@ s5400_ril_heard(struct s5400_ril *r, const uint8_t *m, uint32_t n, uint64_t now)
 	n = length;
 	what = (uint16_t)(m[2] | m[3] << 8);
 	if (m[0] == S5400_RIL_ANSWERED) {
-		if (n < 12 || r->waiting != what || s5400_ril_word(m + 6) != r->token) {
+		bool ours = n >= 12 && r->waiting == what && s5400_ril_word(m + 6) == r->token;
+
+		if (!ours && (n < 12 || !r->follows || s5400_ril_word(m + 6) < S5400_RIL_THEIRS)) {
 			return false;
 		}
-		r->waiting = 0;
+		r->waiting = ours ? 0 : r->waiting;
 		if (m[10] != 0) {
 			r->refused++;
 			r->last_error = (uint32_t)what << 8 | m[10];

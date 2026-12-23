@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
-# The Pixel 10's modem driver, whole, on this machine (drivers/modem/s5400: its seven files as they stand): built with a made-up
+# The Pixel 10's modem driver, whole, on this machine (drivers/modem/s5400: its seven files as they stand, and /dev/scion-modem): built with a made-up
 # phone (tools/modem/s5400/phone.c: pads, power, the PCIe port, storage with real file systems) and a made-up modem
 # (tools/modem/s5400/modem.c: its ROM, boot loader and main image as docs/pixel10-modem.md describes them) under the address and
 # undefined-behaviour sanitizers, and run from every s5400=N to a modem that is served, through every refusal and a crash
-# (tools/modem/s5400/driver.c). Then the same with one mistake in each copy: every one has to fail, or the test would not have
+# (tools/modem/s5400/driver.c), with a program that has the telephone too (tools/modem/s5400/program.c). Then the same with one mistake in each copy: every one has to fail, or the test would not have
 # caught that mistake. Every byte of the "phone's own" is made up. It proves the driver's order, bounds and refusals; whether a
 # real modem answers like this one, only a phone can say.
 # usage: tools/modem/s5400-test.sh [right]
@@ -16,12 +16,12 @@ trap 'rm -rf "$tmp"' EXIT
 command -v mkfs.ext4 >/dev/null || PATH=$PATH:/sbin:/usr/sbin
 (cd "$tmp" && python3 "$top/tools/modem/s5400/phone.py" "$top/tools/modem/f2fsro.xz.b64" && mkfs.ext4 -q -F -b 4096 -O ^has_journal -d tree modem.img 4M)
 for h in kern/clock.h kern/kalloc.h kern/startup.h kern/thread.h kern/thread_call.h libkern/zlib.h mach/vm_param.h machine/machine_routines.h \
-    net/kpi_interface.h pexpert/pexpert.h sys/errno.h sys/hakios.log.h sys/hakios.physmap.h sys/hakios.xnu.h sys/systm.h hakios.lga_board.h; do
+    net/kpi_interface.h kern/locks.h miscfs/devfs/devfs.h sys/conf.h sys/filio.h sys/param.h sys/proc.h sys/select.h sys/uio.h sys/vnode.h pexpert/pexpert.h sys/errno.h sys/hakios.log.h sys/hakios.physmap.h sys/hakios.xnu.h sys/systm.h hakios.lga_board.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "kernel.h"' > "$tmp/kernel/$h"
 done
 mkdir "$tmp/right"
-cp drivers/modem/s5400/* drivers/modem/sipc/*.h drivers/modem/hakios.ext4ro.h drivers/modem/hakios.f2fsro.h "$tmp/right/"
+cp drivers/modem/s5400/* drivers/modem/sipc/*.h drivers/modem/sipc/hakios.cell_dev.c drivers/modem/hakios.ext4ro.h drivers/modem/hakios.f2fsro.h "$tmp/right/"
 SEARCH="-I drivers/soc/lga/cpm -I drivers/soc/lga/gpio -I drivers/soc/lga/board -I drivers/soc/lga/pcie -I drivers/soc/pci -I drivers/storage/super"
 export ASAN_OPTIONS=detect_leaks=0
 compile() {     # compile <directory of the files> <object> <file> <more>
@@ -32,7 +32,7 @@ link() {        # link <objects> <output>
 	cc -fsanitize=address,undefined "$1"/*.o -lz -o "$2"
 }
 mkdir "$tmp/objects"
-for f in "$tmp"/right/*.c tools/modem/s5400/driver.c tools/modem/s5400/phone.c tools/modem/s5400/modem.c; do
+for f in "$tmp"/right/*.c tools/modem/s5400/driver.c tools/modem/s5400/phone.c tools/modem/s5400/modem.c tools/modem/s5400/program.c; do
 	compile "$tmp/right" "$tmp/objects/$(basename "$f" .c).o" "$f"
 done
 link "$tmp/objects" "$tmp/test"
@@ -142,4 +142,37 @@ mistake $R 'if (pdp.addressed && (!ril.context ||' 'if (0 && (!ril.context ||' '
 mistake $R '&pdp.budget_kb, sizeof(pdp.budget_kb)' '&sim, 0' "the owner's budget not read"
 mistake $G 'memcpy(s5400.shared + S5400_GNSS, s5400.files.gnss, s5400.files.gnss_size);' ';' 'the GPS chip started without its firmware'
 mistake $G 'now - asked >= S5400_GNSS_ANSWER_MS' 'false' 'waited for without end'
+# a program's
+D=hakios.cell_dev.c
+mistake $R 's5400.plan.radio && user == 1 &&' 'user == 1 &&' 'a device at a step before the telephone'
+mistake $R 'user == 1 && hakios_cell' 'user != 7 && hakios_cell' 'a device nobody asked for'
+mistake $R 'return s5400_user_may(m, n, ril.may_radio);' 'return true;' 'anything let through to the modem'
+mistake $R 'return s5400_user_may(m, n, ril.may_radio);' 'return s5400_user_may(m, n, true);' 'the radio on without leave, for a program'
+mistake $R '&& !ril.follows && PE_parse' '&& PE_parse' 'two data contexts asked for'
+mistake $R '	if (ril.follows) {
+		hakios_cell_dev_here(false);
+	}' '' 'a program not told that the modem is gone'
+mistake $R '(answer && s5400_ril_word(m + 6) >= S5400_RIL_THEIRS)' 'answer' "the driver's answers given to a program"
+mistake $R 'hakios_cell_dev_here(true);' 'hakios_cell_dev_heard(m, length);' 'a start that is not said as one'
+mistake $R 'hakios_cell_dev_next(question, sizeof(question))' 'hakios_cell_dev_next(question, 256)' 'a long question never sent'
+mistake $D '(void)cdevsw_setkqueueok(major, &cell_dev_cdevsw, 0);' ';' 'a device poll() refuses'
+mistake $D 'GID_WHEEL, 0600' 'GID_WHEEL, 0666' 'a device for everybody'
+mistake $D 'selwakeup(&readers);' ';' 'a program that waits and is not woken'
+mistake $D 'selrecord(p, &readers, wql);' ';' 'a wait nobody knows of'
+mistake $D 'if (error == 0 && uio_resid(uio) <' 'if (false && uio_resid(uio) <' 'a message cut to the reader'
+mistake $D '!talk.here ? ENOTCONN :' '' 'a question for a modem that is gone'
+mistake $D 'n > (user_ssize_t)CELL_TALK_MOST' 'n > 2 * (user_ssize_t)CELL_TALK_MOST' 'a message past its place'
+mistake $D 'command == FIONBIO ||' '' 'one that has to wait where it must not'
+mistake $D 'return opened ? 0 : EBUSY;' 'return opened ? 0 : 0;' 'opened twice'
+mistake $D '	bzero(m, CELL_TALK_MOST);
+	kfree_data(m, CELL_TALK_MOST);
+	return error;
+}
+
+static int
+cell_dev_write' '	return error;
+}
+
+static int
+cell_dev_write' 'memory never given back'
 echo "s5400-test: all $n mistakes were caught"

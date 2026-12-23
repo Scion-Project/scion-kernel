@@ -588,7 +588,8 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 ## The modem
 
 [pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
-`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. With `s5400_user=1` a program has the telephone
+through `/dev/scion-modem`. No emergency calls.
 
 ## GPS
 
