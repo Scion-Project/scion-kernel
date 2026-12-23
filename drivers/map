@@ -190,6 +190,10 @@ gpu/mali iokit/Kernel/hakios.mali.cpp
 camera   bsd/dev/hakios.camera.c
 camera   bsd/dev/hakios.torch.c
 camera/exynos bsd/dev/hakios.s2mpb02_torch.c
+camera/core bsd/dev/hakios.camera_core.h
+camera/core bsd/dev/hakios.camera_frame.h
+camera/core bsd/dev/hakios.camera_ring.c
+camera/core bsd/dev/hakios.camera_node.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera_pmic.c
 camera/exynos/starlte bsd/dev/hakios.exynos_camera_sensor.c

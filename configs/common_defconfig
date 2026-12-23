@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1180 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1181 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (97)
+# Drivers built in (98)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -76,7 +76,10 @@ CONFIG_HAKIOS_S2MPB02_TORCH=y
 # the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look, nothing ... [hakios.lga_flash.c; requires CONFIG_HAKIOS_LGA_I2C]
 # CONFIG_HAKIOS_LGA_FLASH is not set
 
-# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
+# what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of frames ... [hakios.camera_ring.c, hakios.camera_node.c]
+CONFIG_HAKIOS_CAMERA_CORE=y
+
+# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_CAMERA_CORE]
 # CONFIG_HAKIOS_EXYNOS_CAMERA is not set
 
 # the Galaxy S9's iris camera (iris_s9=N): the S5K5F1 infrared sensor on CSIS3, its supplies (the S2MPS18's LDO39-41 ... [hakios.exynos_iris.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
