@@ -180,6 +180,8 @@ jobs:
           sh tools/mali-metal-test.sh
       - name: "pvr-metal, the shader compiler for the Pixel 10's GPU (compiler/nir, graphics, ir, back): every operation, random programs with branches and loops, memory, atomics, barriers, textures, vertices, fragments and blending in every format, and Metal functions of all three kinds compiled and run on the simulated core, and more than a hundred mistakes each caught (sanitizers; skips, saying so, without the step above's Mesa)"
         run: sh pvr-metal/tests/pvr-nir-test.sh
+      - name: "pvr-metal/driver, the Metal driver for the Pixel 10's GPU below native-metal's object layer, on a GPU of the test's own memory: memory only used again when no pass can know it, texels of every kind of texture against the measured places, states, pipelines from Metal functions on several threads, shaders kept on the disk, and thirty-six mistakes each caught (sanitizers; skips, saying so, without mali-metal's Mesa)"
+        run: sh pvr-metal/tests/pvr-driver-test.sh
 
       - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"
         run: sh tools/mali-metal-tables-test.sh

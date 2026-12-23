@@ -21,13 +21,16 @@ pvr_picture_words(const struct pvr_picture_state *state, uint8_t at[PVR_STORES_M
 }
 
 static enum pvr_result
-pvr_picture_place(const struct pvr_target_place *place, struct pvr_say *say)
+pvr_picture_place(const struct pvr_target_place *place, uint32_t width, uint32_t height, struct pvr_say *say)
 {
 	if (place->address == 0) {
 		return pvr_no(say, "a target without memory");
 	}
-	if ((place->address & 255) != 0 || (place->stride & 1) != 0) {
+	if ((place->address & (place->stride != 0 ? 255 : 3)) != 0 || (place->stride & 1) != 0) {
 		return pvr_no(say, "a target that is not aligned");
+	}
+	if ((place->width != 0 && place->width < width) || (place->height != 0 && place->height < height)) {
+		return pvr_no(say, "a target smaller than the picture");
 	}
 	return PVR_OK;
 }
@@ -55,8 +58,8 @@ pvr_picture_look(const struct pvr_picture_state *s, struct pvr_say *say)
 		if (pvr_pixel_store(t->pixel, &store) == 0) {
 			return pvr_no(say, "a target of a format that is not drawn to");
 		}
-		if ((result = pvr_picture_place(&t->image, say)) != PVR_OK ||
-		    (t->resolved.address != 0 && (result = pvr_picture_place(&t->resolved, say)) != PVR_OK)) {
+		if ((result = pvr_picture_place(&t->image, s->width, s->height, say)) != PVR_OK ||
+		    (t->resolved.address != 0 && (result = pvr_picture_place(&t->resolved, s->width, s->height, say)) != PVR_OK)) {
 			return result;
 		}
 		if (t->resolved.address != 0 && s->samples_log2 == 0) {
@@ -70,6 +73,9 @@ pvr_picture_look(const struct pvr_picture_state *s, struct pvr_say *say)
 	if ((s->start.shader != NULL && s->start.shader->scratch != 0) || (s->again.shader != NULL && s->again.shader->scratch != 0)) {
 		return pvr_no(say, "a shader for the start of a tile that needs scratch");
 	}
+	if ((s->depth_width != 0 && s->depth_width < s->width) || (s->depth_height != 0 && s->depth_height < s->height)) {
+		return pvr_no(say, "a depth or stencil smaller than the picture");
+	}
 	if ((s->depth.here && s->depth_address == 0) || (s->stencil.here && s->stencil_address == 0)) {
 		return pvr_no(say, "a depth or stencil without memory");
 	}
@@ -77,6 +83,15 @@ pvr_picture_look(const struct pvr_picture_state *s, struct pvr_say *say)
 }
 
 /* -- the end of a tile -- */
+
+static void
+pvr_picture_put_place(struct pvr_store *store, const struct pvr_target_place *place)
+{
+	store->va = place->address;
+	store->stride = place->stride;
+	store->width = place->width;
+	store->height = place->height;
+}
 
 /* all: every target as it is, to go on with later */
 static uint32_t
@@ -95,13 +110,11 @@ pvr_picture_stores(struct pvr_store store[PVR_STORES_MOST], const struct pvr_pic
 		}
 		pvr_pixel_store(t->pixel, &one);
 		if (all || t->stores) {
-			one.va = t->image.address;
-			one.stride = t->image.stride;
+			pvr_picture_put_place(&one, &t->image);
 			store[n++] = one;
 		}
 		if (!all && t->resolved.address != 0) {
-			one.va = t->resolved.address;
-			one.stride = t->resolved.stride;
+			pvr_picture_put_place(&one, &t->resolved);
 			one.averages = true;
 			store[n++] = one;
 		}
@@ -212,6 +225,7 @@ pvr_picture_begin(struct pvr_picture *picture, const struct pvr_picture_state *s
 	pvr_picture_start_put(&pass->again, &s->again, pass->pixel_words, many, rooms);
 	pass->depth = (struct pvr_pass_depth){ .kind = s->depth_kind, .depth = pvr_picture_plane(&s->depth),
 		.stencil = pvr_picture_plane(&s->stencil), .va = s->depth_address, .stencil_va = s->stencil_address, .bytes = s->depth_bytes,
+		.width = s->depth_width, .height = s->depth_height,
 		.clear = pvr_picture_depth_bits(s->depth_kind, s->clear_depth), .clear_stencil = s->clear_stencil };
 
 	/* tiles nothing is drawn in: only what was cleared has to get to memory from there, or into the image of one sample */
@@ -279,6 +293,8 @@ pvr_picture_end(struct pvr_picture *picture, struct pvr_user_job *job, struct pv
 	u->depth_clear = p->depth.clear;
 	u->stencil_clear = p->depth.clear_stencil;
 	u->depth_bytes = p->depth.bytes;
+	u->depth_width = p->depth.width;
+	u->depth_height = p->depth.height;
 	u->depth = p->depth.va;
 	u->stencil = p->depth.stencil_va;
 	return PVR_OK;

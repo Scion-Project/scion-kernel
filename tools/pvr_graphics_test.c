@@ -308,6 +308,22 @@ test_spills(void)
 	}
 }
 
+/* a picture on the corner of images that are larger, measured with one of 512 x 256: the order of the pixels is the
+ * image's, how much is stored the picture's */
+static void
+test_corners(void)
+{
+	const struct pvr_store store = { .swizzle = { 0, 1, 2, 3 }, .width = 512, .height = 256 };
+	struct pvr_pass p = { .width = 128, .height = 96, .pixel_words = 1, .end.images = 1, .depth = { .depth = { true, false, true },
+		.va = 0x9000000000ull, .width = 512, .height = 256 } };
+	uint32_t w[PVR_FRAGMENT_WORDS];
+
+	pvr_target_image(p.end.image[0], &store, 128, 96);
+	pvr_pass_fragment(w, &p);
+	CHECK(w[0x3e] == 0x95a2100 && w[0x3f] == 1 && w[0x40] == 0x5f && w[0x41] == 0x7f && w[0x43] == 0x1ff);
+	CHECK(w[0x38] == 0x9400000 && w[0x39] == 1 && w[0x3a] == 0x5f && w[0x3b] == 0x7f);
+}
+
 /* what shaders with memory of their own were measured to get: two sizes, each of them for either half of the picture */
 static void
 test_scratch(void)
@@ -374,6 +390,7 @@ main(void)
 	test_tile_ends();
 	test_passes();
 	test_spills();
+	test_corners();
 	test_scratch();
 	test_floats();
 	test_refusals();
