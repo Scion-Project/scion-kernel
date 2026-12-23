@@ -42,7 +42,7 @@ struct phone {
 	void *ctx;
 	/* the repeater */
 	bool rail33, rail12, rail_known, rail_refused, repeater_off, i2c_ready;
-	unsigned rail_asks;             /* to turn one on */
+	unsigned rail_asks;             /* to turn them on */
 	uint32_t powered_at;            /* the last one came on */
 	unsigned i2c_asked;
 	/* the USB link, after hakios.dwc3_link.c */

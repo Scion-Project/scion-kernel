@@ -238,15 +238,15 @@ hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on)
 }
 
 const char *
-hakios_lga_cpm_rail_turn_on(uint16_t rail)
+hakios_lga_cpm_usb_rails_on(void)
 {
-	CHECK((rail == 31 && !ph.rail33) || (rail == 23 && !ph.rail12 && ph.rail33), "3.3 V, and the reset's 1.2 V after it");
+	CHECK(!ph.rail33 || !ph.rail12, "only when one is off");
 	CHECK(args.usbc >= 3 && ph.rail_known && ph.vbus, "from step 3 on, known to be off, with a cable in");
 	ph.rail_asks++;
 	if (ph.rail_refused) {
-		return "the supply does not stand at its stock voltage: left off";
+		return "a supply is off and does not stand at its stock voltage: none is turned on";
 	}
-	*(rail == 31 ? &ph.rail33 : &ph.rail12) = true;
+	ph.rail33 = ph.rail12 = true;
 	ph.powered_at = ph.ms;
 	return NULL;
 }

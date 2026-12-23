@@ -42,8 +42,9 @@ struct cpm {
 	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[64], pad_value[64];
 	unsigned pmic_sets;                     /* anything asked of the PMIC that is not one of the three questions */
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
-	uint32_t rail_step[CPM_PMIC_RAILS];
-	unsigned rail_switches;                 /* a supply turned on */
+	uint32_t selector[CPM_PMIC_RAILS];
+	unsigned rail_switches;                 /* a supply turned on or off ... */
+	uint16_t switched[8];                   /* ... which, in order */
 	bool rail_stays_off, rail_refused;
 	/* what it saw */
 	uint8_t want_seq;
@@ -130,15 +131,19 @@ cpm_take(struct cpm *k)
 		uint32_t nr = m[1] & 0xffff, v = 0;
 		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
 		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
-		case 0x0103: v = k->rail_step[nr % CPM_PMIC_RAILS]; break;
+		case 0x0103: v = k->selector[nr % CPM_PMIC_RAILS]; break;
 		case 0x0102:
-			k->rail_switches++;
-			k->pmic_sets += m[2] != 1 || m[3] != 0;         /* off, or something else: never asked for */
+			k->switched[k->rail_switches++ % 8] = (uint16_t)nr;
+			if (m[2] != 1 || m[3] != 0) {
+				k->pmic_sets++;         /* off, or something else: never asked for */
+			}
 			if (k->rail_refused) {
 				put(k, hdr, 5u << 24 | (m[1] & 0xffffff), 0, 0);
 				return;
 			}
-			k->rail_on[nr % CPM_PMIC_RAILS] = !k->rail_stays_off;
+			if (k->pmic_status == 0 && !k->rail_stays_off) {
+				k->rail_on[nr % CPM_PMIC_RAILS] = m[2];
+			}
 			break;
 		case 0x0301: v = k->pad_direction[nr % 64]; break;
 		case 0x0303: v = k->pad_value[nr % 64]; break;
@@ -459,50 +464,103 @@ bt_pad_tests(void)
 	CHECK(cpm_bt_pad_set(&c, 38, true, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
-/* a supply turned on when it is off and stands at its stock voltage: two of them, and nothing else */
+/* supplies turned on when off and standing at their stock voltage, and nothing else: the USB repeater's two ... */
 static void
-rail_on_tests(void)
+usb_rail_tests(void)
 {
 	enum { LDO19M = 31, LDO11M = 23 };              /* by hand: 13 + n - 1 */
 	struct cpm k;
 	struct cpm_client c;
 
 	make(&k, &c);
-	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing before the start");
+	CHECK(IS(cpm_rails_on(&c, cpm_usb_rails, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing before the start");
 	CHECK(cpm_start(&c, POLLS) == NULL, "started");
-	k.rail_step[LDO19M] = 210;                      /* 1.2 V + 210 x 10 mV */
-	k.rail_step[LDO11M] = 160;                      /* 0.4 V + 160 x 5 mV */
-	unsigned before = k.requests;
-	for (unsigned rail = 0; rail < 0x10000; rail += rail < 128 ? 1 : 251) {
-		if (rail != LDO19M && rail != LDO11M) {
-			CHECK(IS(cpm_rail_turn_on(&c, (uint16_t)rail, POLLS), "not one of the supplies this kernel may turn on: not sent"), "any other supply");
-		}
-	}
-	CHECK(k.requests == before, "not even asked about");
-	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) == NULL && k.rail_on[LDO19M] == 1 && k.rail_on[LDO11M] == 0 && k.rail_switches == 1, "3.3 V");
-	CHECK(cpm_rail_turn_on(&c, LDO11M, POLLS) == NULL && k.rail_on[LDO11M] == 1 && k.rail_switches == 2, "1.2 V");
-	k.rail_step[LDO19M] = 1;
-	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) == NULL && k.rail_switches == 2, "on already: left alone, whatever it stands at");
+	k.selector[LDO19M] = 210;                       /* 1.2 V + 210 x 10 mV */
+	k.selector[LDO11M] = 160;                       /* 0.4 V + 160 x 5 mV */
+	CHECK(cpm_rails_on(&c, cpm_usb_rails, POLLS) == NULL && k.rail_on[LDO19M] == 1 && k.rail_on[LDO11M] == 1, "both on");
+	CHECK(k.rail_switches == 2 && k.switched[0] == LDO19M && k.switched[1] == LDO11M, "3.3 V, and the reset's 1.2 V after it");
+	k.selector[LDO19M] = 1;
+	CHECK(cpm_rails_on(&c, cpm_usb_rails, POLLS) == NULL && k.rail_switches == 2, "on already: left alone, whatever they stand at");
 	k.rail_on[LDO19M] = k.rail_on[LDO11M] = 0;
-	k.rail_step[LDO19M] = 211;
-	k.rail_step[LDO11M] = 159;
-	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the supply does not stand at its stock voltage: left off"), "3.31 V is not 3.3 V");
-	CHECK(cpm_rail_turn_on(&c, LDO11M, POLLS) != NULL && k.rail_switches == 2, "nor is 1.195 V 1.2 V");
-	k.rail_step[LDO19M] = 210;
+	k.selector[LDO19M] = 211;
+	CHECK(IS(cpm_rails_on(&c, cpm_usb_rails, POLLS), "a supply is off and does not stand at its stock voltage: none is turned on"), "3.31 V is not 3.3 V");
+	k.selector[LDO19M] = 210;
+	k.selector[LDO11M] = 159;
+	CHECK(cpm_rails_on(&c, cpm_usb_rails, POLLS) != NULL && k.rail_switches == 2, "nor is 1.195 V 1.2 V, and 3.3 V is not turned on alone");
+	k.selector[LDO11M] = 160;
 	k.rail_stays_off = true;
-	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the supply was turned on and still reads off") && k.rail_switches == 3, "read back");
+	CHECK(IS(cpm_rails_on(&c, cpm_usb_rails, POLLS), "a supply was turned on and still reads off") && k.rail_switches == 3, "read back, and the second left off");
 	k.rail_stays_off = false;
 	k.rail_refused = true;
-	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 4, "a refusal said");
-	k.rail_step[7] = 9;
+	CHECK(IS(cpm_rails_on(&c, cpm_usb_rails, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 4, "a refusal said");
+	CHECK(k.pmic_sets == 0, "never off, never a voltage, never a pad");
+	k.no_response = true;
+	CHECK(cpm_rails_on(&c, cpm_usb_rails, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
+}
+
+/* the voltage of a supply, and what it says about the two counts of the second chip's supplies */
+static void
+rail_step_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
 	uint32_t step = 0;
-	CHECK(cpm_pmic_rail_step(&c, 7, &step, POLLS) == NULL && step == 9 && k.rail_switches == 4, "a voltage read");
+
+	make(&k, &c);
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.selector[7] = 9;
+	CHECK(cpm_pmic_rail_step(&c, 7, &step, POLLS) == NULL && step == 9 && k.rail_switches == 0 && k.pmic_sets == 0, "a voltage read");
 	CHECK(IS(cpm_pmic_rail_step(&c, 83, &step, POLLS), "no such supply"), "past the last supply");
 	CHECK(strstr(cpm_pmic_count_text(70), "and here") && strstr(cpm_pmic_count_text(105), "wrong") && strstr(cpm_pmic_count_text(0), "neither"), "the two counts");
 	CHECK(CPM_PMIC_LDO_S(1) == CPM_PMIC_COUNT_RAIL && CPM_PMIC_BUCK_S(12) + 3 == CPM_PMIC_COUNT_RAIL, "number 55 in one count and the other");
-	CHECK(k.pmic_sets == 0, "never off, never a voltage, never a pad");
+}
+
+/* ... and the sensors' two */
+static void
+sensor_rail_tests(void)
+{
+	enum { LDO5S = 0x3b, LDO7S = 0x3d };            /* by hand: 13 + 28 + 13 + 1 + n - 1 */
+	struct cpm k;
+	struct cpm_client c;
+	bool on[CPM_RAILS_A_USER];
+	make(&k, &c);
+	CHECK(IS(cpm_rails_on(&c, cpm_sensor_rails, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	for (unsigned i = 0; i < CPM_PMIC_RAILS; i++) {
+		k.selector[i] = 7;                      /* any other supply's */
+	}
+	k.selector[LDO7S] = 60;
+	k.selector[LDO5S] = 210;
+	k.rail_on[LDO5S] = 1;
+	CHECK(cpm_rails_read(&c, cpm_sensor_rails, on, POLLS) == NULL && !on[0] && on[1] && k.rail_switches == 0, "read: 1.8 V off, 3.3 V on");
+	k.rail_on[LDO5S] = 0;
+	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) == NULL && k.rail_on[LDO7S] == 1 && k.rail_on[LDO5S] == 1, "both on");
+	CHECK(k.rail_switches == 2 && k.switched[0] == LDO7S && k.switched[1] == LDO5S && k.pmic_sets == 0, "1.8 V first, nothing else written");
+	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) == NULL && k.rail_switches == 2, "both on already: nothing written");
+	k.rail_on[LDO7S] = 0;
+	k.selector[LDO5S] = 0;
+	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) == NULL && k.rail_switches == 3 && k.switched[2] == LDO7S, "one on already: left as it is, whatever it is set to");
+	k.rail_on[LDO7S] = k.rail_on[LDO5S] = 0;
+	CHECK(IS(cpm_rails_on(&c, cpm_sensor_rails, POLLS), "a supply is off and does not stand at its stock voltage: none is turned on") &&
+	    k.rail_switches == 3, "3.3 V set to something else: neither turned on");
+	k.selector[LDO5S] = 210;
+	k.selector[LDO7S] = 61;
+	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) != NULL && k.rail_switches == 3, "1.81 V is not 1.8 V");
+	k.selector[LDO7S] = 60;
+	k.rail_stays_off = true;
+	CHECK(IS(cpm_rails_on(&c, cpm_sensor_rails, POLLS), "a supply was turned on and still reads off") && k.rail_switches == 4, "read back, and 3.3 V left off");
+	k.rail_stays_off = false;
+	k.rail_refused = true;
+	CHECK(IS(cpm_rails_on(&c, cpm_sensor_rails, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 5, "may read, may not turn on: said");
+	k.rail_refused = false;
+	k.pmic_status = 5;
+	CHECK(IS(cpm_rails_on(&c, cpm_sensor_rails, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 5, "not permitted: said");
+	k.pmic_status = 0;
+	for (unsigned i = 0; i < CPM_PMIC_RAILS; i++) {
+		CHECK(k.rail_on[i] == 0, "no other supply was ever turned on");
+	}
 	k.no_response = true;
-	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
+	CHECK(cpm_rails_on(&c, cpm_sensor_rails, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
 int
@@ -512,7 +570,9 @@ main(void)
 	call_tests();
 	pmic_tests();
 	bt_pad_tests();
-	rail_on_tests();
+	usb_rail_tests();
+	rail_step_tests();
+	sensor_rail_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

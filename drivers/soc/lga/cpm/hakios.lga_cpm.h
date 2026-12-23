@@ -25,10 +25,17 @@ const char *hakios_lga_cpm_clock_auto(uint8_t block, uint8_t id, bool allowed);
 /* the power-management chips, reading only (hakios.cpm_pmic.h): is a supply on, how is one of their pads */
 const char *hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on);
 const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
-/* a supply turned on if it is off and stands at its stock voltage: only those of hakios.cpm_rail_on.h, for the driver whose
- * own argument asks for it */
-const char *hakios_lga_cpm_rail_turn_on(uint16_t rail);
 /* ... and the only two pads that may be set, Bluetooth's (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
 const char *hakios_lga_cpm_bt_pad(uint16_t pad, bool high);
+/* the USB repeater's two supplies (hakios.cpm_rail_on.h) turned on, if they are off and set to their stock voltage. A write to
+ * the PMIC: the caller has an argument of its own for it (lga_usbc=3) */
+const char *hakios_lga_cpm_usb_rails_on(void);
+/* the sensors' two supplies (the same file), reading only */
+const char *hakios_lga_cpm_sensor_rails(bool *on_1v8, bool *on_3v3);
+/*
+ * ... and turned on, if they are off and set to their stock voltage. A write to the PMIC: a caller has an argument of its
+ * own on the command line for it (lga_sensors_power=1). There is no way to turn them off: they have two users
+ */
+const char *hakios_lga_cpm_sensor_rails_on(void);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */

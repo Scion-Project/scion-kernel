@@ -538,13 +538,13 @@ powered(void)
 	run(10000);
 	CHECK(ph.rail_asks == 0, "nothing turned on for nobody");
 	phone_plug(FAR_COMPUTER, false, 1);
-	CHECK(session_within(8000) != ~0u && ph.rail_asks == 2 && ph.rail33 && ph.rail12, "two supplies, and there is data");
-	CHECK(said("LDO 19 (3.3 V) was off, turned on: done") == 1 && said("LDO 11 (1.2 V, its reset) was off, turned on: done") == 1, "said");
+	CHECK(session_within(8000) != ~0u && ph.rail_asks == 1 && ph.rail33 && ph.rail12, "two supplies, and there is data");
+	CHECK(said("supplies, LDO 19 (3.3 V) and what else was off, turned on: done") == 1, "said");
 	CHECK(said("supplies: on; repeater: answers") == 1 && said("open all the way") == 1, "and the way looked at after it");
 	phone_plug(FAR_NOTHING, false, 0);
 	run(3000);
 	phone_plug(FAR_COMPUTER, true, 1);
-	CHECK(session_within(3000) != ~0u && ph.rail_asks == 2, "on already for the next plug: left alone");
+	CHECK(session_within(3000) != ~0u && ph.rail_asks == 1, "on already for the next plug: left alone");
 	nothing_written();
 }
 
@@ -573,7 +573,7 @@ not_powered(void)
 	phone_plug(FAR_COMPUTER, false, 1);
 	start(3, 2, 0);
 	run(120000);
-	CHECK(ph.rail_asks == 3 && said("was off, turned on: the supply does not stand") == 3, "refused: three tries, and the second supply left off");
+	CHECK(ph.rail_asks == 3 && said("was off, turned on: a supply is off and does not stand") == 3, "refused: three tries and no more");
 	ph.rail_refused = false;
 	ph.rail_known = false;
 	phone_plug(FAR_NOTHING, false, 0);

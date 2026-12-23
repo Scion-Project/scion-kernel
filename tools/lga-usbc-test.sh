@@ -101,15 +101,12 @@ mistake $D '	if (rail_why != NULL || rep_why != NULL) {
 mistake $D 'u->step < LGA_USBC_POWER || u->port.state != TYPEC_ATTACHED || ' 'u->step < LGA_USBC_TELL || u->port.state != TYPEC_ATTACHED || ' 'the supplies turned on a step too early'
 mistake $D 'u->step < LGA_USBC_POWER || u->port.state != TYPEC_ATTACHED || ' 'u->step < LGA_USBC_POWER || ' 'the supplies turned on with no cable in'
 mistake $D ' || u->power_tries >= LGA_USBC_TRIES' '' 'a supply that does not come on tried for ever'
-mistake $D '		if (why != NULL) {
-			break;
-		}
-		u->powered++;' '		u->powered++;' 'a refused supply asked for again at once'
+mistake $D '	if (lga_usbc_supply_off(u, &off) == NULL && off != NULL) {' '	if (lga_usbc_supply_off(u, &off), off = lga_usbc_supplies, true) {' 'supplies that are on, or not known, turned on'
 mistake $D '	return now >= u->ramped_at;' '	return true;' 'the repeater asked before its supplies are up'
 mistake $D '	{ 31, "LDO 19 (3.3 V)" },' '	{ 32, "LDO 19 (3.3 V)" },' 'another supply'
 mistake $D '	{ 31, "LDO 19 (3.3 V)" },
 	{ 23, "LDO 11 (1.2 V, its reset)" },' '	{ 23, "LDO 11 (1.2 V, its reset)" },
-	{ 31, "LDO 19 (3.3 V)" },' 'the reset let go before the 3.3 V'
+	{ 31, "LDO 19 (3.3 V)" },' 'the 3.3 V not named first'
 mistake $D 'u->step < LGA_USBC_JOIN ||' 'u->step < LGA_USBC_POWER ||' 'the switch closed a step too early'
 mistake $D '(u->detail.bc_status1 & MAX77779_BC_RUNNING) ||' '' 'the switch closed under the charger detection'
 mistake $D '(max77779_tcpc_bc12(&u->detail) == TYPEC_BC12_DCP && !u->no_host)' 'max77779_tcpc_bc12(&u->detail) == TYPEC_BC12_DCP' 'a computer taken for a charger left without data'

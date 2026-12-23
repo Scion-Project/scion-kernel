@@ -16,7 +16,8 @@
  *                                       select 53)
  *   aoc_pinctrl    0x0b400000  91 pads  in the AoC's subsystem, and the second page of its 18 shared pads at 0x052b9000,
  *                                       always powered: the speaker amplifiers' SPI bus (43 to 45, selects 41 and 42),
- *                                       the touch chip's (71 to 73, select 74) and its interrupt (65)
+ *                                       the touch chip's (71 to 73, select 74) and its interrupt (65), the
+ *                                       sensors' three I2C buses (33 to 36, 67 and 68)
  *
  *   lga_gpio=1   pads may be read; the three keys are read once and said
  *   lga_gpio=2   ... and the kernel's other drivers may drive pads and have their interrupts (hakios.lga_gpio.h)
@@ -164,6 +165,32 @@ hakios_lga_gpio_release(enum lga_gpio_bank bank, uint32_t pad)
 	const char *why = reach(bank, pad, 2, &b);
 	if (why == NULL && !lga_pad_release(&b, pad)) {
 		why = "no such pad";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_open_drain(enum lga_gpio_bank bank, uint32_t pad, bool high)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_open_drain(&b, pad, high)) {
+		why = "no such pad";
+	}
+	lck_mtx_unlock(&gpio_lock);
+	return why;
+}
+
+const char *
+hakios_lga_gpio_pull(enum lga_gpio_bank bank, uint32_t pad, uint8_t pull)
+{
+	struct lga_pads b;
+	lck_mtx_lock(&gpio_lock);
+	const char *why = reach(bank, pad, 2, &b);
+	if (why == NULL && !lga_pad_pull(&b, pad, pull)) {
+		why = "no such pad or pull";
 	}
 	lck_mtx_unlock(&gpio_lock);
 	return why;

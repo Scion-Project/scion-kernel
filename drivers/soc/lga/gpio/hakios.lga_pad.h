@@ -42,6 +42,8 @@
 #define LGA_PAD_TXDATA          0x08
 #define LGA_PAD_RXDATA          0x10
 #define LGA_PAD_TX_PULL_MASK    0x3u
+#define LGA_PAD_PULL_NONE       0
+#define LGA_PAD_PULL_UP         2
 #define LGA_PAD_TX_DOUT         (1u << 2)
 #define LGA_PAD_TX_OE           (1u << 3)
 #define LGA_PAD_RX_LEVEL        (1u << 0)
@@ -182,6 +184,33 @@ lga_pad_release(const struct lga_pads *b, uint32_t pad)
 	}
 	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
 	b->wr32(b->ctx, off, b->rd32(b->ctx, off) & (LGA_PAD_TX_PULL_MASK | LGA_PAD_TX_DOUT));
+	return true;
+}
+
+/*
+ * A wire that several chips share and nobody drives high (I2C's two): low is driven, high is letting go, and the pull
+ * brings it up. One write, the pull kept, and the level to drive is always low, so that no chip is ever driven against
+ */
+static inline bool
+lga_pad_open_drain(const struct lga_pads *b, uint32_t pad, bool high)
+{
+	if (!lga_pad_ok(b, pad)) {
+		return false;
+	}
+	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA;
+	b->wr32(b->ctx, off, (b->rd32(b->ctx, off) & LGA_PAD_TX_PULL_MASK) | (high ? 0 : LGA_PAD_TX_OE));
+	return true;
+}
+
+/* the pad's own pull: LGA_PAD_PULL_*; nothing else of the pad changes */
+static inline bool
+lga_pad_pull(const struct lga_pads *b, uint32_t pad, uint8_t pull)
+{
+	if (!lga_pad_ok(b, pad) || pull > LGA_PAD_TX_PULL_MASK) {
+		return false;
+	}
+	uint32_t off = pad * LGA_PAD_STRIDE + LGA_PAD_TXDATA, tx = b->rd32(b->ctx, off);
+	b->wr32(b->ctx, off, (tx & (LGA_PAD_TX_DOUT | LGA_PAD_TX_OE)) | pull);
 	return true;
 }
 

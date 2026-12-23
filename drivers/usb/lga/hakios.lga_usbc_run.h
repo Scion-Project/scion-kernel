@@ -71,7 +71,7 @@ struct lga_usbc_ops {
 	struct max77779_tcpc_io tcpc;
 	struct tusb2e11_io repeater;
 	const char *(*rail_on)(uint16_t rail, bool *on);        /* NULL, or why not */
-	const char *(*rail_turn_on)(uint16_t rail);             /* ... only if off and at its stock voltage */
+	const char *(*supplies_on)(void);                       /* those of the list that are off, if at their stock voltage */
 	const char *(*charger_sees_vbus)(bool *there);          /* the charger's word, for a port controller that is not looking */
 	bool (*host)(void);                                     /* a computer has configured the USB link */
 	void (*link)(bool there);                               /* the USB link's cable */
@@ -99,7 +99,6 @@ struct lga_usbc {
 	uint64_t wakes_at;
 	bool offered;
 	struct typec_offer offer;
-	uint32_t powered, joins, sinks, resets;
 };
 
 static inline void
@@ -263,6 +262,7 @@ static inline bool
 lga_usbc_power(struct lga_usbc *u, uint64_t now)
 {
 	const struct lga_usbc_supply *off;
+	const char *why;
 
 	if (now < u->ramped_at) {
 		return false;
@@ -271,15 +271,12 @@ lga_usbc_power(struct lga_usbc *u, uint64_t now)
 		return true;
 	}
 	u->power_tries++;
-	for (size_t i = 0; i < LGA_USBC_SUPPLIES && lga_usbc_supply_off(u, &off) == NULL && off != NULL; i++) {
-		const char *why = u->ops->rail_turn_on(off->rail);
-
-		u->ops->say("lga_usbc: the repeater's %s was off, turned on: %s\n", off->name, why != NULL ? why : "done");
-		if (why != NULL) {
-			break;
+	if (lga_usbc_supply_off(u, &off) == NULL && off != NULL) {
+		why = u->ops->supplies_on();
+		u->ops->say("lga_usbc: the repeater's supplies, %s and what else was off, turned on: %s\n", off->name, why != NULL ? why : "done");
+		if (why == NULL) {
+			u->ramped_at = now + LGA_USBC_RAMP_MS;
 		}
-		u->powered++;
-		u->ramped_at = now + LGA_USBC_RAMP_MS;
 	}
 	return now >= u->ramped_at;
 }
@@ -300,7 +297,6 @@ lga_usbc_join(struct lga_usbc *u)
 	why = max77779_tcpc_join(&u->ops->tcpc);
 	u->ops->say("lga_usbc: D+ and D- joined to the connector (the switch was %x): %s\n", u->detail.usbsw, why != NULL ? why : "done");
 	if (why == NULL) {
-		u->joins++;
 		u->detail.usbsw = MAX77779_USBSW_JOINED;
 	}
 }
@@ -330,9 +326,6 @@ lga_usbc_sink(struct lga_usbc *u, uint64_t now)
 	why = max77779_tcpc_be_sink(&u->ops->tcpc);
 	u->ops->say("lga_usbc: a sink on both CC lines (ROLE_CONTROL was %x, CC_STATUS %x): %s\n", u->look.role_control,
 	    u->look.cc_status, why != NULL ? why : "done");
-	if (why == NULL) {
-		u->sinks++;
-	}
 }
 
 /*
@@ -358,7 +351,6 @@ lga_usbc_listen(struct lga_usbc *u)
 			return why;
 		}
 		u->ops->say("lga_usbc: the port controller lost its interrupt masks: it was reset\n");
-		u->resets++;
 		u->listening = false;
 		u->listen_tries = 0;
 	}

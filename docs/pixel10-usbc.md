@@ -90,7 +90,7 @@ Each step includes the ones before it.
 | 0 | nothing runs | – | – | – |
 | 1 | reads the port, says every change and the way of the data | none | `lga_spmi=2`; `lga_cpm=3` and `lga_i2c=3` to see the repeater | – |
 | **2** (default) | tells the USB link when the cable goes and comes, and the battery's driver what is on it | none | the same | – |
-| 3 | with a cable in: LDO 19 and then LDO 11 turned on if off, and only if the supply already stands at its stock voltage (3.3 V, 1.2 V) | "on" for those two supplies, to the CPM | `lga_cpm=3` | power off; a restart alone may leave them on, as `fastboot` does |
+| 3 | with a cable in: LDO 19 and then LDO 11 turned on if off, and only if each that is off already stands at its stock voltage (3.3 V, 1.2 V) | "on" for those two supplies, to the CPM | `lga_cpm=3` | power off; a restart alone may leave them on, as `fastboot` does |
 | 4 | with a cable in and the charger detection done: the switch closed if open | 0x93 = 9 | `lga_spmi=3` | pull the cable, or power off |
 | 5 | with nothing plugged in for 2 s and no sink shown: a sink on both CC lines | 0x1a = 0x0a | `lga_spmi=3` | what the boot loader writes itself at the next start |
 | 6 | the chip's interrupt used; the port looked at every 2 s instead of 2 to 4 times a second | 0x12 = 3, 0x14 = 4, bits 0 and 1 of 0x10 cleared | `lga_spmi=3 lga_gpio=2` | the next start |
@@ -117,15 +117,17 @@ Always with `fastboot boot`, the cable straight to a computer. `B` stands for th
 4. A wall charger instead of the computer: `a source`, its current, and `charger detection` ending in 3.
 5. Only if step 1 names a part that is not open: `lga_usbc=3` for a supply, `lga_usbc=4 lga_spmi=3` for the switch.
 6. **From flash**, once all of the above holds: first `lga_usbc=1` with some other way to read the log, which should say `supplies: off: LDO 19
-   (3.3 V)`; then `lga_usbc=3`. If it answers `the supply does not stand at its stock voltage: left off`, stop there: setting a voltage is not written.
+   (3.3 V)`; then `lga_usbc=3`. If it answers `a supply is off and does not stand at its stock voltage: none is turned on`, stop there: setting a voltage is not written.
 7. `lga_usbc=6 lga_spmi=3 lga_gpio=2`, last: it saves battery and brings nothing else.
 
 On the USB console, `usb` prints the link's state and the port's at any time.
 
 `lga_cpm=2` prints one more line that others need: `the second power chip's supplies: number 55 at step …`. The boot loader numbers the
 supplies of the second power chip 3 higher than Android's kernel does, to the same service. Step 70 (0.75 V) means Android's count, which this
-kernel uses; step 105 (1.85 V) means the boot loader's. **Until it has been read, no supply of the second chip should be turned on or off.**
-LDO 19 and 11 are on the first chip, where both counts agree.
+kernel uses; step 105 (1.85 V) means the boot loader's. On a Pixel 10
+Pro it is Android's: there the sensors' two supplies on that chip answered to Android's numbers with their own voltages, and the sensors woke
+(Anders Madsen's port, from its logs). On this phone it has not been read, so whatever turns on a supply of the second chip checks its voltage
+first, as `hakios.cpm_rail_on.h` does. LDO 19 and 11 are on the first chip, where both counts agree.
 
 ## What iOS is told
 
@@ -160,7 +162,7 @@ Faults (`FAULT_STATUS` 0x1f) are read and said when they change. They are not cl
 | `drivers/usb/typec/core/` | the port's rules for any phone: `typec_port.h` (attach, side, current, a source's restart), `typec_offer.h` (what the battery is told) |
 | `drivers/usb/typec/tcpci/`, `max77779/`, `tusb2e11/` | the standard's registers, the chip's own with its list of writes, the repeater's |
 | `drivers/usb/lga/hakios.lga_usbc_run.h`, `hakios.lga_usbc.c` | what one look at the port leads to on this phone; the thread, the interrupt and the way to the other drivers |
-| `drivers/soc/lga/cpm/hakios.cpm_rail_on.h` | the two supplies |
+| `drivers/soc/lga/cpm/hakios.cpm_rail_on.h` | the two supplies (and the sensors' two) |
 
 All but `hakios.lga_usbc.c` is plain C. Tests: `tools/typec-port-test.sh`, `tools/lga-usbc-test.sh` (the driver itself with a made-up phone, cable,
 computer and charger), `tools/lga-cpm-test.sh`, `tools/lga-usb-test.sh`, each with planted mistakes that have to be caught. The model answers as the

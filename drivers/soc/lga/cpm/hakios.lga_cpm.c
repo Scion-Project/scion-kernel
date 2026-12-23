@@ -19,11 +19,11 @@
  *   lga_cpm=3   ... and the kernel's other drivers may switch power, resets and clocks through it
  *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say. The power-
  *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command),
- *               but for two pads and two supplies:
- *   lga_usbc=3   with lga_cpm=3, the USB-C driver may turn on two of the USB repeater's supplies if they are off
- *               (hakios.cpm_rail_on.h: never off, never a voltage)
+ *               but for two pads and four supplies:
  *   lga_bt_power=1   with lga_cpm=3, the Bluetooth driver may set its chip's power switch and the line of its low-energy half
  *               (hakios.cpm_bt_pad.h). Without it those are read only too
+ * The USB repeater's two supplies and the sensors' two can be turned on, at the voltage they are already set to and never off
+ * (hakios.cpm_rail_on.h): the drivers that ask for it have an argument of their own for it, off by default.
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
  * and nothing is written. A failure of the transport is said once and stops everything until the next boot.
  *
@@ -199,13 +199,13 @@ hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on)
 }
 
 const char *
-hakios_lga_cpm_rail_turn_on(uint16_t rail)
+hakios_lga_cpm_usb_rails_on(void)
 {
 	const char *why;
 	lck_mtx_lock(&cpm_lock);
 	why = refusal();
 	if (why == NULL) {
-		why = done("a supply", cpm_rail_turn_on(&client, rail, CPM_POLLS));
+		why = done("the USB repeater's supplies on", cpm_rails_on(&client, cpm_usb_rails, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;
@@ -236,6 +236,35 @@ hakios_lga_cpm_bt_pad(uint16_t pad, bool high)
 	why = refusal();
 	if (why == NULL) {
 		why = done("one of Bluetooth's lines", cpm_bt_pad_set(&client, pad, high, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_sensor_rails(bool *on_1v8, bool *on_3v3)
+{
+	bool on[CPM_RAILS_A_USER] = { false };
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the sensors' supplies", cpm_rails_read(&client, cpm_sensor_rails, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	*on_1v8 = on[0];
+	*on_3v3 = on[1];
+	return why;
+}
+
+const char *
+hakios_lga_cpm_sensor_rails_on(void)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the sensors' supplies on", cpm_rails_on(&client, cpm_sensor_rails, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;
