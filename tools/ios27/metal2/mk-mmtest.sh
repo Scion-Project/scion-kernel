@@ -27,28 +27,10 @@ python3 "$NM/tools/gen-stubs.py" tools/ios27/metal2/bridge/NativeMetalObjects.h 
 
 # Mesa's include paths and definitions for Panfrost v6, from the compile command of pan_desc.c in the v6 library (as
 # mali-metal/tools/mesa-host.sh takes them for the host).
-python3 - "$MB" "$O/mesa.cflags" <<'EOF'
-import json, os, shlex, sys
-build, out = sys.argv[1], sys.argv[2]
-for e in json.load(open(os.path.join(build, "compile_commands.json"))):
-    if e["file"].endswith("src/panfrost/lib/pan_desc.c") and "libpan-arch-v6" in e.get("command", e.get("output", "")):
-        args = shlex.split(e["command"])
-        break
-else:
-    sys.exit("mk-mmtest: no compile command for the v6 descriptor library in " + build)
-keep = []
-for a in args:
-    if a.startswith("-I"):
-        keep.append("-I" + os.path.normpath(os.path.join(e["directory"], a[2:])))
-    elif a.startswith("-D") and not a.startswith("-DPAN_ARCH") and shlex.quote(a) == a:
-        # (the string-valued definitions, PACKAGE_VERSION and the like, are only for Mesa's own .c files; they would
-        # need a second round of shell quoting through $(cat ...), so they are left out)
-        keep.append(a)
-keep.append("-I" + os.path.join(build, "src/panfrost/lib"))
-open(out, "w").write(" ".join(keep) + "\n")
-EOF
+python3 tools/ios27/metal2/mesa-cflags.py "$MB" "$O/mesa.cflags"
 MESA_CFLAGS=$(cat "$O/mesa.cflags")
 AIR=$SB/tools/mesa/air
+. tools/ios27/metal2/native-lib.sh
 FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$NM/include -I$NM/src -I$MM/tables/include -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
 # The test frame's Metal shaders (mali-metal/shaders/mm_tri_*.ll, AIR written by hand) as bitcode arrays. Xcode has no
 # llvm-as: LLVM_AS names one (Homebrew's LLVM by default).
@@ -65,14 +47,6 @@ python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri
 	mm_scratch_cs_bc="$O/gen/mm_scratch_cs.bc" mm_sample1d_cs_bc="$O/gen/mm_sample1d_cs.bc" \
 	mm_vid_vs_bc="$O/gen/mm_vid_vs.bc" mm_np_fs_bc="$O/gen/mm_np_fs.bc" mm_sm_fs_bc="$O/gen/mm_sm_fs.bc" mm_fcfold_fs_bc="$O/gen/mm_fcfold_fs.bc" mm_devbuf_vs_bc="$O/gen/mm_devbuf_vs.bc" mm_devbuf_fs_bc="$O/gen/mm_devbuf_fs.bc" mm_devbuf_unused_fs_bc="$O/gen/mm_devbuf_unused_fs.bc" mm_fcscratch_fs_bc="$O/gen/mm_fcscratch_fs.bc" \
 	mm_ahole_vs_bc="$O/gen/mm_ahole_vs.bc"
-# compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
-compile() {
-	src=$1; obj=$2; shift 2
-	# shellcheck disable=SC2086
-	if [ -n "${SYNTAX_ONLY:-}" ]; then $CC "$@" -fsyntax-only "$src"; else $CC "$@" -c "$src" -o "$obj"; fi
-	objs="$objs $obj"
-}
-
 TARGETS=${TARGETS:-mmtest}
 objs=""
 for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.c" "$NM"/src/*/*.c "$MM/src/states.c" "$MM/src/gpu.c" "$MM/src/pass_report.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
@@ -81,14 +55,7 @@ for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS $MESA_CFLAGS
 done
-# The AIR front end (tools/mesa/air: its meson.build's libair list; the bundle's Mesa build does not have it), with
-# Mesa's own warning set rather than -Werror.
-for f in air_atomics air_groups air_bitcode air_fc air_layout air_metallib air_module air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
-	# shellcheck disable=SC2086
-	compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option -I$AIR $MESA_CFLAGS
-done
-# shellcheck disable=SC2086
-compile "$O/gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror -I$MM/include -I$NM/include -Itools/ios27/metal2/bridge -I$O/gen
+native_front_end "$O/gen" -I$MM/include
 for f in starbite_drm starbite_diag; do
 	# shellcheck disable=SC2086
 	compile "$DRM/$f.c" "$O/$f.o" -O2 -g -Wall -I$DRM $MESA_CFLAGS
@@ -123,13 +90,7 @@ case " $TARGETS " in *" mmtest "*)
 	ls -la $W/stage/mmtest ;;
 esac
 case " $TARGETS " in *" dylib "*)
-	# Every symbol the frontend dlsyms (gen-native-dispatch.py); native-dispatch-test.sh checks this line against it.
-	printf '_mmd_abi\n_mmd_abi_count\n_mm_set_refusal_hook\n_mm_set_log_hook\n_mm_texture_swizzle\n' > "$O/exports"
 	# shellcheck disable=SC2086
-	$CC -dynamiclib -install_name @loader_path/libmali_metal.dylib -o $W/sym/libmali_metal.dylib $drv_objs $libs \
-		-exported_symbols_list "$O/exports" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
-	cp $W/sym/libmali_metal.dylib $W/stage/libmali_metal.dylib
-	xcrun strip -x $W/stage/libmali_metal.dylib && codesign -f -s - $W/stage/libmali_metal.dylib
-	ls -la $W/stage/libmali_metal.dylib ;;
+	native_dylib libmali_metal $drv_objs $libs ;;
 esac
 rm -rf "$O"

@@ -24,6 +24,11 @@ What there is:
 
 Nothing here has run on a phone.
 
+`NATIVE_DRIVER=pvr tools/ios27/metal/mk-bundle27.sh` makes the Metal bundle of a Pixel 10: Apple's frontend and
+`libpvr_metal.dylib` (`tools/ios27/metal2/mk-pvr-metal.sh`: this, native-metal and Mesa's NIR). Without that switch the bundle is
+the Galaxy S9's, and there is no other way in. There is no driver to fall back to: a process that is not listed in
+`/var/local/mtl2-native`, or whose driver is refused, has no Metal device.
+
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
 `sh pvr-metal/tests/pvr-sim-test.sh` the simulator and `sh pvr-metal/tests/pvr-stream-test.sh` pictures and compute, on any machine with a C compiler and Python.
 `sh pvr-metal/tests/pvr-driver-test.sh` looks at the driver, `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
@@ -55,7 +60,8 @@ between 0 and 1. How it rounds nobody has measured.
 - `drivers/gpu/pvr/user/hakios.pvr_user.h`: what a program asks the kernel's driver for. Memory comes from one of six
   heaps, each for one use, and a job is a structure `stream/` has filled in. `driver/include/pvr_gpu.h` is that service as
   the driver sees it: `driver/kernel/pvr_kernel.h` over a connection to the kernel (`pvr_service.h`, IOKit's on the phone),
-  or `driver/gpu/pvr_fake.h` in tests. A device opened without a name is over the first, one called "fake" over the second.
+  or `driver/gpu/pvr_fake.h` in tests. A device opened without a name, or as the frontend calls it on
+  every phone ("starbite"), is over the first, one called "fake" over the second.
 
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and
