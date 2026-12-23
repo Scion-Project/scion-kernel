@@ -420,7 +420,10 @@ LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chi
 LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsystem and the chip's two power lines, read
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
-LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_cpufreq.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+LGA_CPUFREQ	arg	lga_cpufreq	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
+LGA_CPUFREQ_LOG	arg	lga_cpufreq_log	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
+LGA_CPUFREQ_MAX	arg	lga_cpufreq_max	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	no cluster over N MHz; it can only lower a limit
 LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors

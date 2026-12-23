@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1081 arguments**: 969 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1084 arguments**: 972 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -556,12 +556,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
-## Chip, thermal and PMIC (26)
+## Chip, thermal and PMIC (29)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `halt_off` | K | `(patch)`, `hakios.exynos_poweroff.c` | `CONFIG_HALT_OFF` |  |
-| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_cpufreq.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cpufreq` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ` |  |
+| `lga_cpufreq_log` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_LOG` |  |
+| `lga_cpufreq_max` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_MAX` |  |
 | `lga_thermal` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL` |  |
 | `lga_thermal_cut` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_CUT` |  |
 | `lga_thermal_park` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_PARK` |  |

@@ -438,6 +438,9 @@ lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
 lga_cpm	k
+lga_cpufreq	k
+lga_cpufreq_log	k
+lga_cpufreq_max	k
 lga_display	k
 lga_dpu	k
 lga_fb_dump	k

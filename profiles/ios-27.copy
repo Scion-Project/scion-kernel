@@ -107,7 +107,8 @@ drivers/power/exynos/thermal/hakios.exynos_tmu.h bsd/sys/hakios.exynos_tmu.h
 drivers/power/exynos/thermal/hakios.thermal_gov.h bsd/sys/hakios.thermal_gov.h
 drivers/power/thermal/hakios.thermal_ladder.h bsd/sys/hakios.thermal_ladder.h
 drivers/power/thermal/hakios.thermal_reading.h bsd/sys/hakios.thermal_reading.h
-drivers/power/exynos/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
+drivers/power/cpufreq/hakios.scion_gov.c bsd/dev/hakios.scion_gov.c
+drivers/power/cpufreq/hakios.scion_gov.h bsd/dev/hakios.scion_gov.h
 drivers/power/exynos/suspend/hakios.exynos_mct.h bsd/dev/hakios.exynos_mct.h
 drivers/power/exynos/suspend/hakios.sweet_suspend.h osfmk/arm64/hakios.sweet_suspend.h
 drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h osfmk/arm64/hakios.sweet_suspend_hw.h
@@ -223,6 +224,7 @@ drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
 drivers/soc/lga/cpm/hakios.cpm_thermal.h bsd/dev/hakios.cpm_thermal.h
 drivers/soc/lga/cpm/hakios.cpm_thermal_set.h bsd/dev/hakios.cpm_thermal_set.h
 drivers/soc/lga/cpm/hakios.cpm_thermal_stock.h bsd/dev/hakios.cpm_thermal_stock.h
+drivers/soc/lga/cpm/hakios.cpm_speed.h bsd/dev/hakios.cpm_speed.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys alone
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -350,6 +352,11 @@ drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
 drivers/power/thermal/hakios.thermal_say.h bsd/dev/hakios.thermal_say.h
 drivers/power/thermal/hakios.thermal_provider.c bsd/dev/hakios.thermal_provider.c optional scion_frankel
 drivers/power/thermal/hakios.thermal_provider.h bsd/dev/hakios.thermal_provider.h
+# the Pixel 10's CPU speed (lga_cpufreq=), under a ceiling made of those temperatures; its law is hakios.scion_gov.c above
+drivers/power/cpufreq/lga/hakios.lga_cpufreq.c bsd/dev/hakios.lga_cpufreq.c optional scion_frankel
+drivers/power/cpufreq/lga/hakios.lga_speed_ceiling.h bsd/dev/hakios.lga_speed_ceiling.h
+drivers/power/cpufreq/lga/hakios.lga_speed_table.h bsd/dev/hakios.lga_speed_table.h
+drivers/power/cpufreq/hakios.core_mhz.h bsd/dev/hakios.core_mhz.h
 # what every PCIe root complex shares (drivers/soc/pci): headers, for the Pixel 10's ports
 drivers/soc/pci/hakios.pci_cfg.h bsd/dev/hakios.pci_cfg.h
 drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h

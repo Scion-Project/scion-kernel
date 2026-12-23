@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1178 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1182 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (98)
+# Drivers built in (99)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -178,8 +178,11 @@ CONFIG_HAKIOS_PMIC=y
 # the run handed back to the loader before the battery is flat (battery_stop=<percent>) [hakios.battguard.c]
 CONFIG_HAKIOS_BATTGUARD=y
 
-# the Galaxy S9's CPU frequency governor (cpufreq_gov=1): both clusters' rates moved with the load through ACPM's ... [hakios.exynos_cpufreq.c, hakios.scion_gov.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's CPU frequency governor (cpufreq_gov=1): both clusters' rates moved with the load through ACPM's ... [hakios.exynos_cpufreq.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_CPUFREQ is not set
+
+# the Pixel 10's CPU speed: each cluster's level in the chip's own table (lga_cpm=3), under a ceiling that falls with ... [hakios.lga_cpufreq.c; requires CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_CPUFREQ is not set
 
 # the Galaxy S9's battery: the fuel gauge and charger of its MAX77705, read over CMGP's HSI2C and handed to ... [hakios.max77705.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BATTERY]
 CONFIG_HAKIOS_MAX77705=y
@@ -2207,7 +2210,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (26)
+# Chip, thermal and PMIC (29)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2230,6 +2233,15 @@ CONFIG_MODEM_AGAIN=y
 
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 # CONFIG_LGA_CPM is not set
+
+# a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
+# CONFIG_LGA_CPUFREQ is not set
+
+# a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
+# CONFIG_LGA_CPUFREQ_LOG is not set
+
+# no cluster over N MHz; it can only lower a limit
+# CONFIG_LGA_CPUFREQ_MAX is not set
 
 # one look: every sensor and what the CPM answers, in the log
 # CONFIG_LGA_THERMAL is not set
