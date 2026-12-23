@@ -424,6 +424,7 @@ soc/lga/spmi bsd/dev/hakios.lga_spmi.c
 soc/lga/spmi bsd/dev/hakios.lga_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi.h
 soc/spmi bsd/dev/hakios.smartdv_spmi_regs.h
+soc/spmi bsd/dev/hakios.smartdv_spmi_write.h
 power/max77779 bsd/dev/hakios.max77779.c
 power/max77779 bsd/dev/hakios.max77779_fg.h
 power/battery    bsd/dev/hakios.battery_latest.c
@@ -452,6 +453,17 @@ usb/exynos   bsd/dev/hakios.exynos_usb_tune.h
 usb/lga      bsd/dev/hakios.lga_usb.c
 usb/lga      bsd/dev/hakios.lga_usb_port.h
 usb/lga      bsd/dev/hakios.lga_usb_seq.h
+usb/lga      bsd/dev/hakios.lga_usbc.c
+usb/lga      bsd/dev/hakios.lga_usbc.h
+usb/lga      bsd/dev/hakios.lga_usbc_run.h
+usb/typec/core bsd/dev/hakios.typec_offer.h
+usb/typec/core bsd/dev/hakios.typec_port.h
+usb/typec/tcpci bsd/dev/hakios.tcpci.h
+usb/typec/tcpci bsd/dev/hakios.tcpci_regs.h
+usb/typec/max77779 bsd/dev/hakios.max77779_tcpc.h
+usb/typec/max77779 bsd/dev/hakios.max77779_tcpc_gate.h
+usb/typec/max77779 bsd/dev/hakios.max77779_tcpc_regs.h
+usb/typec/tusb2e11 bsd/dev/hakios.tusb2e11.h
 core     iokit/Kernel/hakios.stubs.cpp
 core     iokit/Kernel/hakios.physmap.cpp
 core    bsd/dev/hakios.socinfo.c
