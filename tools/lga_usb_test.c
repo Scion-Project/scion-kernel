@@ -78,8 +78,10 @@ wr(void *ctx, enum lga_usb_space space, uint32_t off, uint32_t v)
 	} else if (space == LGA_USB_CFG && off == 0x1c && (changed & 1u << 12)) {
 		/* enabled only once clocked and out of reset, and in no write that changes something else as well */
 		m->unsafe += (v & 1u << 12) && (!m->clk[CLK_PHY2] || !m->out[RST_PHY2] || changed != 1u << 12);
+	} else if (space == LGA_USB_DP) {
+		m->unsafe += (v & 1u << 17) && (!m->clk[CLK_PHY2] || !m->out[RST_PHY2]);        /* VBUS: told to a PHY that is there */
 	} else {
-		m->unsafe += changed != 0 && m->out[RST_PHY2];  /* a setting of a running PHY */
+		m->unsafe += changed != 0 && (m->out[RST_PHY2] || !m->clk[CLK_PHY2]);   /* a setting of a running PHY, or without its clock */
 	}
 	*r = v;
 }
@@ -240,7 +242,7 @@ refused(bool warm)
 	power_requests = m.asked;
 	CHECK(lga_usb_phy_on(&hw, &lga_usb_port) == NULL);
 	phy_requests = m.asked - power_requests;
-	CHECK(power_requests == 4 + 3 + 4 && phy_requests == 4);
+	CHECK(power_requests == 4 + 3 + 4 && phy_requests == 3);
 	for (int n = 1; n <= power_requests; n++) {
 		start(&m, warm);
 		m.refuse_at = n;
@@ -261,7 +263,7 @@ refused(bool warm)
 		CHECK(lga_usb_phy_on(&hw, &lga_usb_port) != NULL);
 		clean(&m);
 		CHECK(!(m.cfg[LGA_USB_CFG21 / 4] & 1u << 12));
-		if (n > 2) {
+		if (n == phy_requests) {
 			CHECK(!m.clk[CLK_PHY2] && !m.out[RST_PHY2]);
 		}
 		m.refuse_at = 0;
