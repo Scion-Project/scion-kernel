@@ -77,13 +77,13 @@ A cell that is nearly empty, old or cold gives way under a sudden load, and the 
 the battery's gauge says it can carry more** ([`hakios.lga_speed_battery.h`](../drivers/power/cpufreq/lga/hakios.lga_speed_battery.h)). Without
 the gauge's driver (`lga_spmi=2 max77779=2`) that is for ever. The gauge is asked once a second, through the call iOS's own power source uses.
 
-| | To get Android's limits: all of it, for a minute on end | Lost at once |
+| | To get Android's limits: all of it, for a minute on end | Lost with the first report of |
 |---|---|---|
 | Charge | 50% or more | under 40% |
 | Voltage | 3.8 V or more | under 3.6 V |
 | Battery's temperature | 10 °C or more | under 5 °C |
 | Current drawn from it | less than 5.2 A | 5.2 A or more |
-| The gauge | answers | does not |
+| The gauge | answers | has given nothing for two minutes |
 
 **Only the 5.2 A is stock's. The other numbers and the minute are our choice**, meant to be careful, and measured by nobody.
 
