@@ -18,14 +18,14 @@ pvr_open_fake(void)
 	return fake != NULL ? &fake->gpu.gpu : NULL;
 }
 
-/* NULL is the phone's, "fake" the tests' */
+/* NULL is the phone's, which the frontend calls "starbite" on every phone; "fake" is the tests' */
 struct mm_gpu *
 mm_gpu_open(const char *loader)
 {
 	struct pvr_service service;
 
 	mm_set_call("device_open");
-	if (loader == NULL) {
+	if (loader == NULL || strcmp(loader, "starbite") == 0) {
 		return pvr_service_open(&service) ? pvr_kernel_open(service) : NULL;
 	}
 	if (strcmp(loader, "fake") == 0) {

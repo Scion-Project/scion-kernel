@@ -194,6 +194,7 @@ mistake("kernel/pvr_kernel.c", "info.version != PVR_USER_VERSION ||", "", "anoth
 mistake("kernel/pvr_kernel.c", "(info.page & (info.page - 1)) != 0", "false", "pages of no power of two")
 mistake("kernel/pvr_kernel.c", "\tif (!pvr_kernel_known(k)) {\n\t\tpvr_kernel_close(k);\n", "\tif (!pvr_kernel_known(k)) {\n", "a refused connection left open")
 mistake("kernel/pvr_kernel.c", "\twhile (k->n != 0) {\n\t\tpvr_kernel_give_back(k, &k->memory[--k->n]);\n\t}\n", "", "memory that stays when the GPU is closed")
+mistake("gpu/pvr_open.c", " || strcmp(loader, \"starbite\") == 0", "", "the phone's GPU not known by the frontend's name")
 mistake("kernel/pvr_kernel.c", "->status->over[queue]", "->status->over[0]", "one queue taken for the other")
 mistake("kernel/pvr_kernel.c", "\t*state = wait.state;\n", "", "a wait that says nothing")
 plain = ["-O1", "-w"]

@@ -232,6 +232,7 @@ test_strangers(void)
 	k.refuses = PVR_USER_INFO;
 	test_refused(k, "0xe00002bc", 0);
 	test_check(mm_gpu_open(NULL) == NULL && mm_last_error() != NULL, "no phone here", 0);
+	test_check(mm_gpu_open("starbite") == NULL && strstr(mm_last_error(), "starbite") == NULL, "the phone's GPU as the frontend calls it", 0);
 	test_check(mm_gpu_open("vulkan") == NULL && strstr(mm_last_error(), "\"vulkan\"") != NULL, "another GPU by name", 0);
 }
 
