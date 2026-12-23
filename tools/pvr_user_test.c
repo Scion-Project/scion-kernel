@@ -280,6 +280,27 @@ test_again_and_again(void)
 	CHECK(open_client(1, true, false) == 0 && pvr_client_add(&c[1], 0, 0x4000, false, a_piece(1, 0x4000, 0x4000), &h) == 0);
 }
 
+/* a job that was done while the cache was written back for the one before it: that did not write back what this one left */
+static void
+test_done_since(void)
+{
+	struct pvr_user_job k = a_grid();
+	fresh(true);
+	fw.compute = core_grid;
+	fw.hold_write_back = true;
+	CHECK(submit(0, &k) == 0 && k.number == G(1));
+	step();
+	CHECK(c[0].compute.writing == 1 && submit(0, &k) == 0 && k.number == G(2));
+	fw.hold_write_back = false;
+	fw_run(&share);
+	look();
+	CHECK(c[0].compute.queue.done == 2 && pvr_client_job(&c[0], G(1)) == PVR_USER_DONE && pvr_client_job(&c[0], G(2)) == PVR_USER_NOT_YET);
+	step();
+	CHECK(pvr_client_job(&c[0], G(2)) == PVR_USER_DONE);
+	(void)end(0);
+	all_gone();
+}
+
 /* a job sent behind the program's "I need it no more" can name the memory all the same, for as long as that is mapped */
 static void
 test_named_late(void)
@@ -659,7 +680,8 @@ main(void)
 	for (shift = 12; shift <= 14; shift += 2) {
 		test_memory();
 		test_again_and_again();
-		test_named_late();
+		test_done_since();
+	test_named_late();
 		test_jobs();
 		test_hang();
 		test_end();
