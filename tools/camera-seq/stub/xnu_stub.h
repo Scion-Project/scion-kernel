@@ -17,7 +17,10 @@ typedef uint32_t ppnum_t;
 typedef int boolean_t;
 typedef int kern_return_t;
 typedef int errno_t;
-typedef int32_t dev_t;
+/* XNU's own size: the build machine's C library may have another (glibc's is 64 bits) */
+#include <sys/types.h>
+typedef int32_t xnu_dev_t;
+#define dev_t xnu_dev_t
 typedef int64_t off_t_;
 typedef void *thread_t;
 typedef void (*thread_continue_t)(void *, int);

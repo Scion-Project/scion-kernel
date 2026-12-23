@@ -5,6 +5,10 @@
 # and the ones the series carried copies of (hakios.dwc3.c, hakios.exynos_tmu.h, hakios.scion_gov.c; docs/xnu-fork.md).
 # hakios.s6e3ha8.c is not here: the fork's branch changes it for this tree (patch 0428), so the branch keeps its copy.
 drivers/soc/exynos/hakios.exynos_hsi2c.c bsd/dev/hakios.exynos_hsi2c.c
+drivers/camera/core/hakios.camera_core.h bsd/dev/hakios.camera_core.h
+drivers/camera/core/hakios.camera_frame.h bsd/dev/hakios.camera_frame.h
+drivers/camera/core/hakios.camera_ring.c bsd/dev/hakios.camera_ring.c optional scion_generic_arm64
+drivers/camera/core/hakios.camera_node.c bsd/dev/hakios.camera_node.c optional scion_generic_arm64
 drivers/camera/exynos/starlte/hakios.exynos_camera.c bsd/dev/hakios.exynos_camera.c
 drivers/camera/exynos/starlte/hakios.exynos_camera_pmic.c bsd/dev/hakios.exynos_camera_pmic.c optional scion_generic_arm64
 drivers/camera/exynos/starlte/hakios.exynos_camera_sensor.c bsd/dev/hakios.exynos_camera_sensor.c optional scion_generic_arm64

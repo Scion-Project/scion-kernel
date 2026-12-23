@@ -453,6 +453,8 @@ jobs:
         run: sh tools/dw-uart-test.sh
       - name: The Pixel 10's Bluetooth from lga_bt=N to a chip iOS may have (hakios.lga_bt_plan.h and drivers/bluetooth/lga's files as they stand, with the shared half) on a made-up phone, every step and every failure on the way, no part of an address in the log, and thirty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-bt-test.sh
+      - name: The camera core behind every phone's camera driver (drivers/camera/core - the ring of frames, /dev/hakios-camera) against a back end that ends frames while a reader waits and copies, and thirty mistakes each caught (sanitizers)
+        run: sh tools/camera-core-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/lm3644-test.sh
       - name: The CS35L43 speaker amplifier as the Pixel 10's (hakios.cs35l43.h) against a model that works out how loud the chip could be after every message, every gain, volume and block setting tried against the caps, and fifty-three mistakes each caught (sanitizers)

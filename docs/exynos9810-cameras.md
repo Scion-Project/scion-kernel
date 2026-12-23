@@ -18,6 +18,9 @@ phone's kernel. They cannot both claim the hardware.
 | the lens, AK737x at 0x0C | `cam_af=N` in `hakios.ak737x.c`: the module's EEPROM, a held position, autofocus by contrast | written by user space as a position; the telephoto's own AK737x at 0x0F |
 | aperture, stabiliser | `cam_rear_ap=N`, `cam_rear_ois=N` | not driven |
 
+Since 23 December 2026 the two share the part above the hardware, `drivers/camera/core/`: the node, the ring of frames, RAW10 and
+the manual exposure ([camera-core.md](camera-core.md)). What is left in each is its own hardware.
+
 ## Where the two agree (checked when they were put side by side)
 
 - The lens: address 0x0C, mode register 0x02 (0 active), first position 120, held 10 ms before active mode.
