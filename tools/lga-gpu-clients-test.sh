@@ -54,7 +54,7 @@ mistake $C '	if (why == 0) {
 		c->next' '	if (1) {
 		c->next' 'a connection that was never made in the list'
 mistake $C 'w->guarded, &w->lists' 'true, &w->lists' 'a second catalogue the firmware does not know'
-mistake $C '(int32_t)(c->vm.holds_after - w->forget.sent) > 0' '(int32_t)(c->vm.holds_after - w->forget.sent) > 1' 'nobody told to forget'
+mistake $C 'while (pvr_forget_wanted(&w->forget, c->vm.holds_after)) {' 'while (0) {' 'nobody told to forget'
 mistake $C '	if (!pvr_recovery_may_send(&w->recovery)) {
 		return PVR_CLIENT_ENDED;
 	}

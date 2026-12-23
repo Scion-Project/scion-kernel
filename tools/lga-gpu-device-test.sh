@@ -65,8 +65,8 @@ mistake $D 'written->surface);
 			tell_shown();' 'written->surface);' 'a surface being drawn not counted'
 mistake $D '		tell_shown();
 		lck_mtx_unlock(&shown_lock);
-		*out = c;' '		lck_mtx_unlock(&shown_lock);
-		*out = c;' 'a new connection told that nothing is being drawn'
+		os_atomic_store(&used' '		lck_mtx_unlock(&shown_lock);
+		os_atomic_store(&used' 'a new connection told that nothing is being drawn'
 mistake $D '!has_surface(c, written->surface) ? PVR_CLIENT_BAD :' '' 'any surface held back from the display'
 mistake $D ' && left != 0 && surface != 0; i++' ' && left != 0; i++' 'memory that is no surface taken for one'
 mistake $D 'if (c->memory[i].state == PVR_MEMORY_HELD) {
@@ -106,7 +106,9 @@ mistake $D '	if (c->gone) {
 	}' '	connection_free(c);' 'a connection freed that the GPU still has'
 mistake $D 'why = c->closed ? PVR_CLIENT_ENDED : lga_gpu_clients_submit(' 'why = lga_gpu_clients_submit(' 'work for a connection that is closed'
 mistake $D 'state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, wait->job);' 'state = pvr_client_job(&c->client, wait->job);' 'waits on a connection that is closed'
-mistake $D 'state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, written->job);' 'state = PVR_USER_NOT_YET;' 'surfaces of jobs that are not'
+mistake $D ' :
+		    pvr_client_job(&c->client, written->job);' ' :
+		    PVR_USER_NOT_YET;' 'surfaces of jobs that are not'
 mistake $D '	if (*handle == 0) {
 		memory_back(NULL, m);
 	} else' '	if (*handle == 0) {
