@@ -320,7 +320,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (177)
+# CPU, memory and boot (178)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -448,6 +448,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_KTRACE_BG is not set
+
+# off (the default), as any number not here: nothing read
+# CONFIG_LGA_SUSPEND is not set
 
 # read by the patch to Apple's files, inject_sb.c, loader.c (kernel and loader and user space)
 # CONFIG_LOADER_PLATFORM is not set
@@ -2380,7 +2383,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (379)
+# User space (378)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3012,9 +3015,6 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
-
-# off (the default), as any number not here: nothing read
-# CONFIG_LGA_SUSPEND is not set
 
 # a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
 # CONFIG_LGA_TOUCH is not set

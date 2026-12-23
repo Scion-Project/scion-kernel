@@ -581,7 +581,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (179)
+## CPU, memory and boot (180)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -628,6 +628,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ids-compat` | K | `(patch)` | `CONFIG_IDS_COMPAT` |  |
 | `ios-auth-compat` | K | `(patch)` | `CONFIG_IOS_AUTH_COMPAT` |  |
 | `ktrace-bg` | K | `(patch)` | `CONFIG_KTRACE_BG` |  |
+| `lga_suspend` | K | `hakios.lga_suspend.c` | `CONFIG_LGA_SUSPEND` |  |
 | `loader_platform` | KLU | `(patch)`, `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `lowmem` | K | `(patch)` | `CONFIG_LOWMEM` |  |
@@ -795,7 +796,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (378)
+## User space (377)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1007,7 +1008,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_sensors_vsync` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_VSYNC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
-| `lga_suspend` | K | `hakios.lga_suspend.c` | `CONFIG_LGA_SUSPEND` |  |
 | `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
 | `lga_touch_trace` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH_TRACE` |  |
 | `lga_vpu` | K | `hakios.lga_vpu.c` | `CONFIG_LGA_VPU` |  |

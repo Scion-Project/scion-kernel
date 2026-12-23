@@ -88,7 +88,7 @@ GROUPS = [
     ("Haptics and torch", r"hakios\.(haptic|lga_haptic|torch|s2mpb02_torch)\."),
     ("Chip, thermal and PMIC", r"hakios\.(socinfo|thermal|pmic|exynos_tmu|exynos_poweroff)\."),
     ("Version", r"hakios\.version\."),
-    ("CPU, memory and boot", r"hakios\.cpufreq\.|GenericARMPE|loader_return|\(patch\)"),
+    ("CPU, memory and boot", r"hakios\.(cpufreq|lga_suspend)\.|GenericARMPE|loader_return|\(patch\)"),
     ("Debugging", r"user_exception_trace"),
     ("Loader", r"loader\.c"),
     ("User space", r"."),
