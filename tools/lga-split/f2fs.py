@@ -95,6 +95,14 @@ def read_super(disk):
     return Super(disk.read(0))
 
 
+def one_device(sb):
+    """Android's /data with the AI partition in it is a volume of two devices. Asked to shrink such a one, the kernel refuses, or stops
+    the whole filesystem (EIO), or leaves errors in it (lab/README.md): nobody may ask it, and its end does not move here either."""
+    if sb.devices:
+        raise Refused('the volume is made of more than one device (the AI partition is part of it): its size cannot change without a wipe')
+    return sb
+
+
 def checkpoints(disk, sb):
     """The packs that count, the current one first."""
     c = [Checkpoint(disk, sb.cp_at + i * SEG) for i in (0, 1)]
@@ -136,11 +144,9 @@ def most(disk):
 
 def grow(disk, blocks, wrote=lambda lba, why: None):
     """Give the unmounted volume `blocks` blocks. Safe to call again after a cut, and with the same size any number of times."""
-    sb = read_super(disk)
+    sb = one_device(read_super(disk))
     cps = checkpoints(disk, sb)
     cp = cps[0]
-    if sb.devices:
-        raise Refused('the volume is made of more than one device')
     if not cp.flags & UMOUNT:
         raise Refused('the volume was not unmounted cleanly: let Android start and shut down once')
     if cp.flags & (FSCK | ERROR | DISABLED):

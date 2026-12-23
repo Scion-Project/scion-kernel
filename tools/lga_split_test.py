@@ -138,7 +138,26 @@ def every_cut(m, new, what):
 
 
 def tables():
+    # Google's AI partition stays, every bit of its entry: Android's /data is made again at every change
     k = dict(least_user=layout.GIB, least_ios=layout.GIB)
+    for tail in (True, False):
+        m = disk(tail=tail)
+        t = gpt.read(m)
+        need(refused(layout.split, t, 2.5, **k) and refused(layout.split, t, 0.5, **k), 'a split too large or too small')
+        t1, size, wipe = layout.split(t, 1, **k)
+        ai, u, s = t1.parts[-3:]
+        need(ai.raw == t.find('userdata_exp.ai').raw and [p.raw for p in t1.parts[:-2]] == [p.raw for p in t.parts[:-1]], 'the AI partition\'s entry')
+        need([u.name, s.name] == ['userdata', 'ios'] and wipe, 'the first split')
+        need(u.start == t.find('userdata').start == ai.end + 1 and u.blocks == size and u.end + 1 == s.start and s.start % 256 == 0 and
+             s.end == t.header.last and s.blocks >= layout.GIB, 'the sizes of a split')
+        need(u.guid == t.find('userdata').guid != s.guid, 'the numbers of the partitions')
+        c = every_cut(m, t1, 'the first split')
+        t2, _, wipe = layout.split(gpt.read(c), 1.125, **k)
+        need(wipe and t2.find('userdata_exp.ai').raw == ai.raw, 'a later change that says it needs no wipe')
+        need(len(layout.changed(t, t1)) == 2, 'what changed')
+        need(refused(layout.changed, t, t.but([*t.parts[:-2], t.parts[-2].but(end=t.parts[-2].end - 1), t.parts[-1]])), 'another AI partition let through')
+    # and dropped, when that is asked for: then only the border moves later
+    k = dict(k, drop_ai=True)
     for tail in (True, False):
         m = disk(tail=tail)
         t = gpt.read(m)

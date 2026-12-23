@@ -13,6 +13,7 @@ import sys
 
 import f2fs
 import gpt
+import layout
 
 AT = '/mnt/a'
 KEY = '11' * 32 + '22' * 32
@@ -91,10 +92,24 @@ def mark():
     d.f.close()
 
 
+def android_data(t, key=KEY, make=False):
+    """/data as Android opens it on the table t: userdata, and with an AI partition that one too, each encrypted; with `make` a new volume,
+    the AI partition a file in it (AOSP, system/vold/MetadataCrypt.cpp and fs/F2fs.cpp)."""
+    dev, more = data(DISK, t.find(layout.USER), key=key), ()
+    if t.find(layout.AI):
+        more = ('-c', '%s@%s' % (data(DISK, t.find(layout.AI), 'ai', key), layout.AI))
+    if make:
+        said = run('/system/bin/make_f2fs', *MAKE, *more, dev, android=True).stdout
+        if more:
+            print('make_f2fs:', [x for x in said.splitlines() if 'liased' in x])
+    return dev
+
+
 def close_data():
     if os.path.ismount(AT):
         run('umount', AT)
-    run('dmsetup', 'remove', 'ud', ok=True)
+    for n in ('ud', 'ai'):
+        run('dmsetup', 'remove', n, ok=True)
 
 
 def mount(dev):
@@ -120,7 +135,20 @@ def size(dev):
     return n
 
 
-def shrink(blocks):
+def shrink(dev, blocks):
+    """Asked of a volume of one device only."""
+    forget(dev)
+    d = Disk(dev)
+    try:
+        f2fs.one_device(f2fs.read_super(d))
+    finally:
+        d.f.close()
+    ask(blocks)
+
+
+def ask(blocks):
+    """The kernel's own shrink, whatever the volume is. A size that is no whole number of segments it refuses at once, so it never gets one."""
+    blocks = blocks // layout.SEGMENT * layout.SEGMENT
     f = os.open(AT, os.O_RDONLY)
     try:
         fcntl.ioctl(f, RESIZE, struct.pack('<Q', blocks))
@@ -185,7 +213,8 @@ if __name__ == '__main__':
         if ' lab=' not in cmdline.read():
             sys.exit('this writes to %s: it runs in the virtual machine of vm.sh only' % DISK)
     import first
+    import kept
     import tests
     nodes()
     test, *numbers = sys.argv[1].split(':')
-    dict(tests.TESTS, first=first.first, firstcuts=first.firstcuts, android=first.android, still=first.still)[test](*map(int, numbers))
+    dict(tests.TESTS, first=first.first, firstcuts=first.firstcuts, android=first.android, still=first.still, kept=kept.kept)[test](*map(int, numbers))
