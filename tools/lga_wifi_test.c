@@ -181,6 +181,17 @@ main(void)
 	CHECK(slot("") == 0 && slot("androidboot.slot_suffix=") == 0 && slot("androidboot.slot_suffix=_") == 0 && slot("androidboot.slot_suffix=_c") == 0 &&
 	    slot("androidboot.slot_suffix=_ab") == 0 && slot("xandroidboot.slot_suffix=_a") == 0 && slot("androidboot.slot=_a") == 0, "none");
 	CHECK(lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 26) == 'a' && lga_abl_slot_of((const uint8_t *)"androidboot.slot_suffix=_a", 25) == 0, "a line that just ends");
+	/* any other word of that line */
+	{
+		static const char line[] = "quiet androidboot.x_hwid=no androidboot.hwid=0x12 last=";
+		const uint8_t *at;
+		size_t n;
+
+		CHECK(lga_abl_word((const uint8_t *)line, sizeof(line), "androidboot.hwid=", &at, &n) && n == 4 && memcmp(at, "0x12", 4) == 0, "a word");
+		CHECK(lga_abl_word((const uint8_t *)line, sizeof(line), "last=", &at, &n) && n == 0, "a word that says nothing");
+		CHECK(!lga_abl_word((const uint8_t *)line, sizeof(line), "hwid=", &at, &n), "a word's end is not a word");
+		CHECK(!lga_abl_word((const uint8_t *)line, 30, "androidboot.hwid=", &at, &n), "a word past the line's end");
+	}
 
 	/* the tree */
 	size = make_tree();

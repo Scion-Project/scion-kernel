@@ -66,8 +66,8 @@ mistake $A '(uint8_t)(bytes[i] << 4 | v)' '(uint8_t)(v << 4 | bytes[i])' 'the di
 mistake $A "if (step == 3 && i < 5 && text[i * 3 + 2] != ':') {" 'if (step == 3 && i > 5) {' 'anything for a colon'
 mistake $A 'while (length > 0 && text[length - 1] == 0) {' 'while (length > 18 && text[length - 1] == 0) {' 'the zero byte at its end counted'
 mistake $A "if (at != 0 && line[at - 1] != ' ') {" "if (at != 0 && line[at - 1] == 'q') {" 'the end of another word taken for the slot'
-mistake $A "(line[at + n] == 'a' || line[at + n] == 'b') &&" "line[at + n] != 0 &&" 'a third slot'
-mistake $A 'at + n < length && line[at] != 0' 'at + n <= length && line[at] != 0' 'the byte after the line read'
+mistake $A "(value[0] == 'a' || value[0] == 'b')" "value[0] != 0" 'a third slot'
+mistake $A 'for (end = at + i; end < length && line[end] != 0' 'for (end = at + i; end <= length && line[end] != 0' 'the byte after the line read'
 mistake $F 'if (depth == parts + 1 && matched == depth &&' 'if (depth == parts + 1 &&' 'a property of any node as deep'
 mistake $F 'if (depth == parts + 1 && matched == depth &&' 'if (matched == parts + 1 &&' "a child's property taken for the node's"
 mistake $F 'depth == 0 || (matched == depth && depth <= parts &&' 'depth == 0 || (depth <= parts &&' 'a path found below another node'
