@@ -305,6 +305,26 @@ modem/sipc bsd/dev/hakios.cell_pdp.c
 modem/sipc bsd/dev/hakios.cell_pdp.h
 modem/sipc bsd/dev/hakios.cell_info.c
 modem/sipc bsd/dev/hakios.cell_info.h
+modem/sipc bsd/dev/hakios.sit.h
+modem/sipc bsd/dev/hakios.pktproc.h
+modem/sipc bsd/dev/hakios.modem_store.h
+modem/s5400 bsd/dev/hakios.s5400.c
+modem/s5400 bsd/dev/hakios.s5400_hw.c
+modem/s5400 bsd/dev/hakios.s5400_files.c
+modem/s5400 bsd/dev/hakios.s5400_start.c
+modem/s5400 bsd/dev/hakios.s5400_link.c
+modem/s5400 bsd/dev/hakios.s5400_radio.c
+modem/s5400 bsd/dev/hakios.s5400_gnss.c
+modem/s5400 bsd/dev/hakios.s5400_map.h
+modem/s5400 bsd/dev/hakios.s5400_plan.h
+modem/s5400 bsd/dev/hakios.s5400_image.h
+modem/s5400 bsd/dev/hakios.s5400_board.h
+modem/s5400 bsd/dev/hakios.s5400_row.h
+modem/s5400 bsd/dev/hakios.s5400_rfs.h
+modem/s5400 bsd/dev/hakios.s5400_ril.h
+modem/s5400 bsd/dev/hakios.s5400_gnss.h
+modem/s5400 bsd/dev/hakios.s5400_wake.h
+modem/s5400 bsd/dev/hakios.s5400_internal.h
 modem/shannon bsd/dev/hakios.shannon_toc.h
 modem/shannon bsd/dev/hakios.shannon_inet.h
 modem/shannon bsd/dev/hakios.shannon_internal.h
@@ -317,6 +337,7 @@ modem/shannon bsd/dev/hakios.shannon_rfs.c
 modem/shannon bsd/dev/hakios.shannon_data.c
 modem/shannon bsd/dev/hakios.shannon_sysctl.c
 modem    bsd/dev/hakios.ext4ro.h
+modem    bsd/dev/hakios.f2fsro.h
 
 net      bsd/dev/hakios.net.c
 virtio   bsd/dev/hakios.virtio_net.c

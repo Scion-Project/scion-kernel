@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1171 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1182 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (96)
+# Drivers built in (98)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -148,8 +148,14 @@ CONFIG_HAKIOS_QMI=y
 # the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1, the SIM and the ... [hakios.mpss.c, hakios.cell.c, hakios.nas.c, hakios.ipa.c; requires CONFIG_HAKIOS_QMI, CONFIG_HAKIOS_UFS]
 CONFIG_HAKIOS_MODEM=y
 
-# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c]
+# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c]
+# CONFIG_HAKIOS_CELL is not set
+
+# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
 # CONFIG_HAKIOS_SHANNON is not set
+
+# the Pixel 10's modem, Samsung's S5400 on PCIe port 0. s5400=1 a look at its lines; 2 its files, read only, from the ... [hakios.s5400.c, hakios.s5400_hw.c, hakios.s5400_files.c, hakios.s5400_start.c, hakios.s5400_link.c, hakios.s5400_radio.c, hakios.s5400_gnss.c; requires CONFIG_HAKIOS_CELL, CONFIG_HAKIOS_UFS, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_PCIE]
+# CONFIG_HAKIOS_S5400 is not set
 
 # the battery: kern.hakios.battery_*, and HakiosBattery, the IOPMPowerSource Darwin reads the charge from (the state ... [hakios.battery.c, hakios.battery.cpp]
 CONFIG_HAKIOS_BATTERY=y
@@ -1865,7 +1871,7 @@ CONFIG_WIFI=y
 # CONFIG_WIFI_WIDE is not set
 
 #
-# Cellular (53)
+# Cellular (62)
 #
 
 # the modem beside the system: its firmware, file systems, IPA, SIM, NAS [needs fw-modem/ from the phone] [requires CONFIG_UFS=2]
@@ -1993,6 +1999,33 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.mpss.c (kernel)
 # CONFIG_MODEM_WDA_OFF is not set
+
+# a look: the power states of the parts its lines are in, and what it says on its lines
+# CONFIG_S5400 is not set
+
+# a data context with this access point, at home only
+# CONFIG_S5400_APN is not set
+
+# the phone's hardware number (ro.boot.cdt_hwid: which parts it has, the same for every phone of a build)
+# CONFIG_S5400_HWID is not set
+
+# kilobytes both ways for this boot, 2048 without it: the owner pays for them
+# CONFIG_S5400_KB is not set
+
+# without it steps 3 to 8 end where 2 does: they switch the modem on
+# CONFIG_S5400_POWER is not set
+
+# with s5400=8: the radio may be switched on
+# CONFIG_S5400_RADIO is not set
+
+# a default route through it, if there is none
+# CONFIG_S5400_ROUTE is not set
+
+# the second half's SIM, on a Pixel the eSIM (1, or nothing: the tray's)
+# CONFIG_S5400_SIM is not set
+
+# the link goes down while the modem's line is low, as on Android
+# CONFIG_S5400_SLEEP is not set
 
 # read by hakios.mpss.c (kernel)
 # CONFIG_SOC_CMD_DB is not set

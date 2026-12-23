@@ -197,6 +197,13 @@ In the repository:
   MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen) on its own phone; no code of it is here. The registers, pads,
   clock and file names are facts read in Google's published kernel (GPL-2.0), the stock device tree and a public copy of the
   phone's Android (docs/pixel10-bluetooth.md); no code and no firmware of theirs is here.
+- the Pixel 10's modem driver (drivers/modem/s5400/): that the modem's ROM shows itself as 144d:a5a5 behind the first port is a
+  finding of the same Pixel 10 Pro port (Scion-Project/scion-blazer, research/ios26-modem-r1, MIT, "Copyright (c) 2026 hackios
+  contributors", Anders Madsen). That a modem of this kind starts on a Pixel 10a without a word to its power chip, on one lane, and
+  only with its interrupts switched on, is a finding of omamobile (github.com/omamobile): facts from its notes, no code. The order of
+  the lines, the frames and the packet rings are facts read in Google's published modules (GPL-2.0) and the stock device tree; the
+  boot program's, file service's and telephony's messages come from a separate reader's description (docs/pixel10-modem.md). No
+  code and no firmware of theirs is here.
 
 - the community Galaxy S9+ port (danstronics/ios-s9plus-exynos, a Scion-based port; its LICENSE: MIT for its own layer, "the HakiOS
   authors"): scion/xnu-8796:bsd/sys/hakios.touch_queue.h and tools/touch-queue-test.c are from its core/drivers/input, and the

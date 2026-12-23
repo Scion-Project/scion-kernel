@@ -585,10 +585,15 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 [pixel10-bluetooth.md](pixel10-bluetooth.md): the other half of the same chip, on a serial port of the main processor (`lga_bt=1` to `7`, off by default; from 4 on also
 `lga_bt_power=1`, because it sets two pads of the main power chip). Written, built and host-tested, not run on a phone.
 
+## The modem
+
+[pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+
 ## GPS
 
 [pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
-daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
+daemon are written and host-tested; the chip's firmware comes through the modem (`s5400=7`, [pixel10-modem.md](pixel10-modem.md)), not run on a phone either.
 
 ## The speakers and microphones
 

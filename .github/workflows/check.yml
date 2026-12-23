@@ -345,8 +345,18 @@ jobs:
         run: sh tools/modem/shannon-test.sh
       - name: The Galaxy S9's modem driver's codecs - the ring layout, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text - and 13 wrong copies of them that must fail
         run: sh tools/modem/shannon-codec-test.sh
-      - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and sixteen mistakes each caught (sanitizers)
+      - name: What the S9's and the Pixel 10's modem drivers share (hakios.sipc5.h a SIPC5 frame, hakios.sipc_mem.h the shared memory's byte queues) - frames by hand, the queues against a plain copy with the other side's words bent, and eighteen mistakes each caught (sanitizers)
         run: sh tools/modem/sipc-test.sh
+      - name: The readers a modem driver takes the phone's own files with, ext4 (hakios.ext4ro.h) and f2fs (hakios.f2fsro.h) - images their own tools made, whole, cut and bent, one that was not closed refused, nothing that writes - and seventeen mistakes each caught (sanitizers)
+        run: |
+          sh tools/modem/ext4ro-test.sh
+          sh tools/modem/f2fsro-test.sh
+      - name: The Pixel 10's modem as plain C (drivers/modem/s5400's headers, hakios.sit.h, hakios.pktproc.h) - its image's table and download, the block it is handed, its radio's row, its file requests, telephony, the GPS chip's firmware, the link's sleep, frames and packet rings - and fifty-one mistakes each caught (sanitizers)
+        run: sh tools/modem/s5400-codec-test.sh
+      - name: The Pixel 10's modem driver, whole, on a made-up phone with a made-up modem - every step and refusal, crashes, a modem that writes anything; no power or radio without leave, no partition written, nothing of the owner's in the log - and forty-four mistakes each caught (sanitizers)
+        run: |
+          [ -f /usr/include/zlib.h ] || { sudo apt-get update -qq && sudo apt-get install -y -qq zlib1g-dev; }
+          sh tools/modem/s5400-test.sh
       - name: "The stepped drivers' switch (hakios.bringup_arg.h): mali=on, shub=on and their _stop=N, every old number (mali=9, shub=6) what it was; nine broken variants must fail (sanitizers)"
         run: sh tools/bringup-arg-test.sh
       - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)

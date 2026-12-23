@@ -627,6 +627,15 @@ ROOT_APFS	arg	root_apfs	User space	u	init.c	the root is to be the Darwin root vo
 ROOTRW	arg	rootrw	Storage and APFS	k	(patch),hakios.ufs_dev.c	
 RTC_PMIC	arg	rtc_pmic	User space	k	hakios.s2mps18_rtc.c,starlte_rtc.c	read the clock at start-up (the kernel's first ask for the time of day), log it, use it when valid
 RTC_PMIC_SET	arg	rtc_pmic_set	CPU, memory and boot	k	(patch)	
+S5400	arg	s5400	Cellular	k	hakios.s5400.c	a look: the power states of the parts its lines are in, and what it says on its lines
+S5400_APN	arg	s5400_apn	Cellular	k	hakios.s5400_radio.c	a data context with this access point, at home only
+S5400_HWID	arg	s5400_hwid	Cellular	k	hakios.s5400_files.c	the phone's hardware number (ro.boot.cdt_hwid: which parts it has, the same for every phone of a build)
+S5400_KB	arg	s5400_kb	Cellular	k	hakios.s5400_radio.c	kilobytes both ways for this boot, 2048 without it: the owner pays for them
+S5400_POWER	arg	s5400_power	Cellular	k	hakios.s5400.c	without it steps 3 to 8 end where 2 does: they switch the modem on
+S5400_RADIO	arg	s5400_radio	Cellular	k	hakios.s5400_radio.c	with s5400=8: the radio may be switched on
+S5400_ROUTE	arg	s5400_route	Cellular	k	hakios.s5400_radio.c	a default route through it, if there is none
+S5400_SIM	arg	s5400_sim	Cellular	k	hakios.s5400_radio.c	the second half's SIM, on a Pixel the eSIM (1, or nothing: the tray's)
+S5400_SLEEP	arg	s5400_sleep	Cellular	k	hakios.s5400_link.c	the link goes down while the modem's line is low, as on Android
 S6SY761	arg	s6sy761	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_IPCLK	arg	s6sy761_ipclk	Touch and buttons	k	hakios.s6sy761.c	
 S6SY761_LDO	arg	s6sy761_ldo	Touch and buttons	k	hakios.s6sy761.c	

@@ -16,7 +16,7 @@
  *   s5400_radio=1   without it step 8 is step 7: the radio may transmit
  *   others: hakios.s5400_radio.c (s5400_sim, s5400_apn, s5400_kb, s5400_route), hakios.s5400_link.c (s5400_sleep),
  *   hakios.s5400_files.c (s5400_hwid)
- * Off by default. It needs lga_cpm=3, lga_gpio=2 and lga_pcie=1 (its port's own steps are not needed), and the phone's storage.
+ * Off by default. It needs lga_cpm=3 and lga_gpio=2, and the phone's storage. Its PCIe port it asks for itself (not lga_pcie=).
  *
  * NOTHING OF THE PHONE'S IS CHANGED. Its partitions are only read (hakios.s5400_files.c), and what the modem writes to its files
  * stays in memory (hakios.modem_store.h). What tells one phone from another is passed from where the boot loader has it to

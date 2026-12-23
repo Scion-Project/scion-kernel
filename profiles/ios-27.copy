@@ -147,6 +147,7 @@ drivers/modem/shannon/hakios.shannon_rfs.c bsd/dev/hakios.shannon_rfs.c optional
 drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
+drivers/modem/hakios.f2fsro.h bsd/dev/hakios.f2fsro.h
 # renamex_np(RENAME_SWAP) on the HFS+ root: the plan that bsd/sweet_hfs/core/hfs_vnops.c includes as <dev/hakios.sweet_hfs_swap.h>
 drivers/storage/hfs/hakios.sweet_hfs_swap.h bsd/dev/hakios.sweet_hfs_swap.h
 # FRANKEL (the Pixel 10, Scion-Project/xnu p10/frankel-ios27): Scion's own UFS driver for Google's host (read only but for ufs_native_allow='s partitions; the lga
@@ -433,3 +434,24 @@ drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
 # the Pixel 10's GNSS receiver (lga_gnss=): a pipe over SPI bus 6
 drivers/gnss/kepler/hakios.lga_gnss.c bsd/dev/hakios.lga_gnss.c optional scion_frankel
 drivers/gnss/kepler/hakios.kepler_link.h bsd/dev/hakios.kepler_link.h
+# the Pixel 10's modem (s5400=): Samsung's S5400 behind a PCIe port
+drivers/modem/s5400/hakios.s5400.c bsd/dev/hakios.s5400.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_hw.c bsd/dev/hakios.s5400_hw.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_files.c bsd/dev/hakios.s5400_files.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_start.c bsd/dev/hakios.s5400_start.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_link.c bsd/dev/hakios.s5400_link.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_radio.c bsd/dev/hakios.s5400_radio.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_gnss.c bsd/dev/hakios.s5400_gnss.c optional scion_frankel
+drivers/modem/s5400/hakios.s5400_map.h bsd/dev/hakios.s5400_map.h
+drivers/modem/s5400/hakios.s5400_plan.h bsd/dev/hakios.s5400_plan.h
+drivers/modem/s5400/hakios.s5400_image.h bsd/dev/hakios.s5400_image.h
+drivers/modem/s5400/hakios.s5400_board.h bsd/dev/hakios.s5400_board.h
+drivers/modem/s5400/hakios.s5400_row.h bsd/dev/hakios.s5400_row.h
+drivers/modem/s5400/hakios.s5400_rfs.h bsd/dev/hakios.s5400_rfs.h
+drivers/modem/s5400/hakios.s5400_ril.h bsd/dev/hakios.s5400_ril.h
+drivers/modem/s5400/hakios.s5400_gnss.h bsd/dev/hakios.s5400_gnss.h
+drivers/modem/s5400/hakios.s5400_wake.h bsd/dev/hakios.s5400_wake.h
+drivers/modem/s5400/hakios.s5400_internal.h bsd/dev/hakios.s5400_internal.h
+drivers/modem/sipc/hakios.sit.h bsd/dev/hakios.sit.h
+drivers/modem/sipc/hakios.pktproc.h bsd/dev/hakios.pktproc.h
+drivers/modem/sipc/hakios.modem_store.h bsd/dev/hakios.modem_store.h
