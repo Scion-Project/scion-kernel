@@ -159,6 +159,7 @@ CAM_AF_WIN	arg	cam_af_win	User space	k	hakios.ak737x.c	the window's side in pixe
 CAM_AF_X	arg	cam_af_x	User space	k	hakios.ak737x.c	
 CAM_AF_Y	arg	cam_af_y	User space	k	hakios.ak737x.c	
 CAM_AFTER	arg	cam_after	Cameras	k	hakios.camera.c	
+CAM_CLEAN	arg	cam_clean	User space	u	camera_tuning.c	the pictures with their noise and as soft as they come; 1: camera_clean.c's; 2: only the noise out
 CAM_COLOUR	arg	cam_colour	User space	u	camera_tuning.c	
 CAM_COLOUR_ANY	arg	cam_colour_any	User space	u	camera_colour.c	
 CAM_FAKE	arg	cam_fake	Cameras	k	hakios.camera.c	

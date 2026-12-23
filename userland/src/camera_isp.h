@@ -104,6 +104,8 @@ struct isp {
 	uint32_t        max_frame_lines;        /* the longest frame AE may ask for (0: twice the shortest) */
 	struct isp_tuning *tuning;              /* isp_load_tuning()'s, or none */
 	isp_draw        *fast;          /* the pictures made by this where it can (camera_fast.h), or NULL */
+	const float     *noise;         /* ... the sensor's two numbers of it (camera_sensor.h), to be taken out of them, or NULL */
+	bool            soft;           /* ... and their edges as they are */
 };
 
 void isp_init(struct isp *isp);

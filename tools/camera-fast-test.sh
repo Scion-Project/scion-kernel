@@ -11,22 +11,23 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good"
-cp userland/src/camera_fast.[ch] userland/src/camera_isp.[ch] userland/src/hakios.camera.h "$tmp/good/"
+cp userland/src/camera_fast.[ch] userland/src/camera_clean.[ch] userland/src/camera_isp.[ch] userland/src/hakios.camera.h "$tmp/good/"
 F="-g -Wall -Wextra -Werror -ffp-contract=off"
 case $(uname -m) in
 arm64 | aarch64) ;;
 *) F="$F -DCAMERA_FAST_NEON -I tools/neon" ;;
 esac
 if [ "$1" = bench ]; then
-	cc -O2 $F -I "$tmp/good" tools/camera_fast_test.c "$tmp/good/camera_fast.c" "$tmp/good/camera_isp.c" -lm -o "$tmp/bench"
+	cc -O2 $F -I "$tmp/good" tools/camera_fast_test.c "$tmp/good/camera_fast.c" "$tmp/good/camera_clean.c" "$tmp/good/camera_isp.c" -lm -o "$tmp/bench"
 	"$tmp/bench" bench
 	exit 0
 fi
 F="-O1 $F -fsanitize=address,undefined -fno-sanitize-recover=all"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_isp.c" -o "$tmp/isp.o"
+cc $F -I "$tmp/good" -c "$tmp/good/camera_clean.c" -o "$tmp/clean.o"
 cc $F -I "$tmp/good" -O2 -c tools/camera_fast_test.c -o "$tmp/test.o"
 build() {       # build <folder> <output>
-	cc $F -I "$1" "$tmp/test.o" "$1/camera_fast.c" "$tmp/isp.o" -lm -o "$2"
+	cc $F -I "$1" "$tmp/test.o" "$1/camera_fast.c" "$tmp/clean.o" "$tmp/isp.o" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test"

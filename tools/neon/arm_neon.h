@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * The few of Arm's NEON functions userland/src/camera_fast.c uses, a lane at a time in plain C, so that a computer without them
+ * The few of Arm's NEON functions userland/src/camera_fast.c and camera_clean.c use, a lane at a time in plain C, so that a computer without them
  * can test it, with sanitizers (tools/camera-fast-test.sh). From the descriptions in Arm's published architecture manual. That
  * they are what the real ones do is checked where both can be had: the test's pictures have one checksum, here and on Arm.
  */
@@ -12,6 +12,7 @@
 
 #define LANES(type, element, n) typedef struct { element l[n]; } type
 LANES(int8x16_t, int8_t, 16);
+LANES(int8x8_t, int8_t, 8);
 LANES(uint8x8_t, uint8_t, 8);
 LANES(uint8x16_t, uint8_t, 16);
 LANES(int16x4_t, int16_t, 4);
@@ -22,6 +23,7 @@ LANES(int32x4_t, int32_t, 4);
 LANES(uint32x4_t, uint32_t, 4);
 typedef struct { uint8x8_t val[2]; } uint8x8x2_t;
 typedef struct { uint8x16_t val[2]; } uint8x16x2_t;
+typedef struct { uint8x16_t val[4]; } uint8x16x4_t;
 typedef struct { int16x8_t val[2]; } int16x8x2_t;
 
 /* a function of n lanes, each as `is' says of its number i */
@@ -47,6 +49,7 @@ STORE(uint16x8_t, vst1q_u16, uint16_t)
 SAME(int16x8_t, vreinterpretq_s16_u16, uint16x8_t)
 SAME(uint8x16_t, vreinterpretq_u8_s16, int16x8_t)
 SAME(int16x8_t, vreinterpretq_s16_u8, uint8x16_t)
+SAME(int8x16_t, vreinterpretq_s8_u8, uint8x16_t)
 
 static inline int16x8x2_t
 vld2q_s16(const int16_t *p)
@@ -116,6 +119,30 @@ EACH(uint8x8_t, vmovn_u16, (uint16x8_t a), 8, a.l[i])
 EACH(uint8x8_t, vqmovn_u16, (uint16x8_t a), 8, neon_within(a.l[i], 0, UINT8_MAX))
 EACH(uint16x8_t, vpaddlq_u8, (uint8x16_t a), 8, a.l[2 * i] + a.l[2 * i + 1])
 EACH(uint16x8_t, vpadalq_u8, (uint16x8_t s, uint8x16_t a), 8, s.l[i] + a.l[2 * i] + a.l[2 * i + 1])
+
+/* camera_clean.c's */
+EACH(int8x8_t, vget_low_s8, (int8x16_t v), 8, v.l[i])
+EACH(int8x8_t, vget_high_s8, (int8x16_t v), 8, v.l[i + 8])
+EACH(uint8x16_t, vqtbl4q_u8, (uint8x16x4_t t, uint8x16_t at), 16, at.l[i] < 64 ? t.val[at.l[i] / 16].l[at.l[i] % 16] : 0)
+EACH(uint8x16_t, vtrn1q_u8, (uint8x16_t a, uint8x16_t b), 16, i & 1 ? b.l[i - 1] : a.l[i])
+EACH(uint8x16_t, vrev16q_u8, (uint8x16_t a), 16, a.l[i ^ 1])
+EACH(uint8x16_t, vminq_u8, (uint8x16_t a, uint8x16_t b), 16, a.l[i] < b.l[i] ? a.l[i] : b.l[i])
+EACH(uint8x16_t, vmaxq_u8, (uint8x16_t a, uint8x16_t b), 16, a.l[i] > b.l[i] ? a.l[i] : b.l[i])
+EACH(uint8x16_t, vqaddq_u8, (uint8x16_t a, uint8x16_t b), 16, neon_within(a.l[i] + b.l[i], 0, UINT8_MAX))
+EACH(uint8x16_t, vqsubq_u8, (uint8x16_t a, uint8x16_t b), 16, neon_within(a.l[i] - b.l[i], 0, UINT8_MAX))
+EACH(uint8x16_t, vsubq_u8, (uint8x16_t a, uint8x16_t b), 16, a.l[i] - b.l[i])
+EACH(uint8x16_t, vabdq_u8, (uint8x16_t a, uint8x16_t b), 16, a.l[i] > b.l[i] ? a.l[i] - b.l[i] : b.l[i] - a.l[i])
+EACH(uint8x16_t, vcleq_u8, (uint8x16_t a, uint8x16_t b), 16, a.l[i] <= b.l[i] ? 0xff : 0)
+EACH(uint8x16_t, vshrq_n_u8, (uint8x16_t a, int by), 16, a.l[i] >> by)
+EACH(uint16x8_t, vmull_u8, (uint8x8_t a, uint8x8_t b), 8, a.l[i] * b.l[i])
+EACH(uint16x8_t, vaddl_u8, (uint8x8_t a, uint8x8_t b), 8, a.l[i] + b.l[i])
+EACH(uint16x8_t, vaddq_u16, (uint16x8_t a, uint16x8_t b), 8, a.l[i] + b.l[i])
+EACH(int16x8_t, vaddw_s8, (int16x8_t a, int8x8_t b), 8, a.l[i] + b.l[i])
+EACH(int16x8_t, vmaxq_s16, (int16x8_t a, int16x8_t b), 8, a.l[i] > b.l[i] ? a.l[i] : b.l[i])
+EACH(int16x8_t, vnegq_s16, (int16x8_t a), 8, -a.l[i])
+EACH(int16x8_t, vshrq_n_s16, (int16x8_t a, int by), 8, a.l[i] >> by)
+EACH(uint8x8_t, vqshrn_n_u16, (uint16x8_t a, int by), 8, neon_within(a.l[i] >> by, 0, UINT8_MAX))
+EACH(uint8x8_t, vqrshrun_n_s16, (int16x8_t a, int by), 8, neon_within((a.l[i] + (1 << (by - 1))) >> by, 0, UINT8_MAX))
 
 #undef LANES
 #undef EACH

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* What camera_fast.h says. Tested against camera_isp.c's own pictures by tools/camera-fast-test.sh, which also measures it. */
+#include "camera_clean.h"
 #include "camera_fast.h"
 
 #if defined(__ARM_NEON) || defined(CAMERA_FAST_NEON)    /* (the latter: tools/neon/, NEON's functions in plain C for a test) */
@@ -45,7 +46,18 @@ struct fast {
 	uint16_t        *bent;          /* a line's colours before the curve, one after the other */
 	uint8_t         *rgb[2][3], *out[3];
 	int16_t         m[3][3], cut;
+	float           down;           /* the line drawn last: how far it is from the first of the two lines of gains to the second */
 	void            *memory;
+};
+
+/* what camera_clean.c needs at once: eight pairs of lines, pair n in place n % 8, of which it wants five */
+#define PAIRS           8
+struct kept {
+	struct isp_clean clean;
+	int32_t         at[PAIRS];
+	uint8_t         *line[PAIRS][3];        /* two of Y, one of Cb and Cr */
+	uint8_t         *share[PAIRS];          /* each block's noise by the shading there, 16 where it is 1 */
+	uint8_t         *out;
 };
 
 static void
@@ -222,6 +234,7 @@ draw_line(struct fast *w, uint32_t line, uint8_t *const rgb[3])
 	const uint16x8_t most = vdupq_n_u16(4095);
 	uint16_t *bent = w->bent;
 
+	w->down = down - grid;
 	if (a != b) {
 		const int16x8_t share = vdupq_n_s16((int16_t)fminf(part * 32768 + 0.5f, 32767));
 
@@ -413,6 +426,115 @@ prepare(struct fast *w)
 	return true;
 }
 
+/* two lines of the picture, a pair, into w->out */
+static void
+draw_pair(struct fast *w, uint32_t pair, bool video_range)
+{
+	draw_line(w, 2 * pair, w->rgb[0]);
+	draw_line(w, 2 * pair + 1 < w->height ? 2 * pair + 1 : 2 * pair, w->rgb[1]);
+	to_nv12(w, video_range ? video : full, video_range);
+}
+
+/* how much of its noise's square a pixel keeps that is taken from between two, PART off the first of them */
+static float
+noise_between(float part)
+{
+	return (1 - part) * (1 - part) + part * part;
+}
+
+static struct kept *
+keep(struct fast *w, bool video_range)
+{
+	const size_t line = w->width + 2 * PAD, blocks = w->width / CLEAN_BLOCK + 1;
+	struct kept *k = calloc(1, sizeof(*k) + (3 * PAIRS + 3) * line + PAIRS * blocks);
+	float across = 0, along = 0;
+
+	if (k == NULL) {
+		return NULL;
+	}
+	uint8_t *at = (uint8_t *)(k + 1) + PAD;
+
+	for (int i = 0; i < 3 * PAIRS; i++, at += line) {
+		k->line[i / 3][i % 3] = at;
+	}
+	k->out = at;
+	at += 3 * line - PAD;
+	for (int i = 0; i < PAIRS; i++, at += blocks) {
+		k->share[i] = at;
+		k->at[i] = -1;
+	}
+	for (uint32_t x = 0; x < w->width; x++) {
+		across += noise_between(w->eights[x / 8].part[x % 8] / 32768.0f) / w->width;
+	}
+	for (int i = 0; i < 64; i++) {
+		const float place = w->top + (i + 0.5f) * w->step - 0.5f;
+
+		along += noise_between(place - floorf(place)) / 64;
+	}
+	isp_clean_plan(&k->clean, w->isp, w->f, (w->level < 0 ? 1 : (float)(1 << (2 * w->level))) / (across * along), video_range);
+	return k;
+}
+
+/* a pair as it was drawn, one of those kept or made now: the place it is in. Past the picture's ends, the outermost */
+static int
+kept_pair(struct fast *w, struct kept *k, int32_t pair, bool video_range)
+{
+	const int32_t last = (int32_t)(w->height + 1) / 2 - 1;
+	const float all = w->isp->wb[1] * w->isp->digital * 256;
+	const uint32_t wide = (w->width + 1) & ~1u;
+
+	pair = pair < 0 ? 0 : pair > last ? last : pair;
+	const int in = pair % PAIRS;
+
+	if (k->at[in] == pair) {
+		return in;
+	}
+	k->at[in] = pair;
+	memcpy(w->out, k->line[in], sizeof(w->out));
+	draw_pair(w, (uint32_t)pair, video_range);
+	for (uint32_t b = 0; b * CLEAN_BLOCK < w->width; b++) {
+		const uint32_t middle = b * CLEAN_BLOCK + CLEAN_BLOCK / 2, x = middle < w->width ? middle : w->width - 1;
+		const float above = w->gain[0][1][x], below = w->gain[1][1][x];
+
+		/* (what is raised to the same brightness has more noise than its gain's root and less than its gain: between the two) */
+		k->share[in][b] = (uint8_t)fminf(8 + 8 * (above + (below - above) * w->down) / all + 0.5f, 255);
+	}
+	for (int i = 0; i < CLEAN_BESIDE; i++) {
+		w->out[0][-1 - i] = w->out[0][0];
+		w->out[1][-1 - i] = w->out[1][0];
+		w->out[0][w->width + i] = w->out[0][w->width - 1];
+		w->out[1][w->width + i] = w->out[1][w->width - 1];
+		w->out[2][-1 - i] = w->out[2][1 - i % 2];
+		w->out[2][wide + i] = w->out[2][wide - 2 + i % 2];
+	}
+	return in;
+}
+
+/* a pair with its noise out and its edges clearer, into w->out */
+static void
+clean_pair(struct fast *w, struct kept *k, uint32_t pair, bool video_range)
+{
+	const size_t line = w->width + 2 * PAD;
+	const uint8_t *y[4], *uv[5];
+	int in[5];
+
+	for (int i = 0; i < 5; i++) {
+		in[i] = kept_pair(w, k, (int32_t)pair - 2 + i, video_range);
+		uv[i] = k->line[in[i]][2];
+	}
+	/* (above the first line and below the last are those themselves; of an odd height, the last pair's two are one) */
+	y[1] = k->line[in[2]][0];
+	y[2] = k->line[in[2]][1];
+	y[0] = pair > 0 ? k->line[in[1]][1] : y[1];
+	y[3] = 2 * pair + 2 < w->height ? k->line[in[3]][0] : y[2];
+	for (int i = 0; i < 3; i++) {
+		w->out[i] = k->out + (size_t)i * line;
+	}
+	isp_clean_y(&k->clean, y, k->share[in[2]], w->out[0], w->width);
+	isp_clean_y(&k->clean, y + 1, k->share[in[2]], w->out[1], w->width);
+	isp_clean_uv(&k->clean, uv, y[1], k->share[in[2]], w->out[2], (w->width + 1) & ~1u);
+}
+
 bool
 isp_fast_nv12(const struct isp *isp, const struct hakios_camera_frame *f, const uint8_t *raw, uint8_t *y, size_t y_stride,
     uint8_t *uv, size_t uv_stride, uint32_t width, uint32_t height, uint32_t first_row, uint32_t end_row, bool video_range)
@@ -431,18 +553,22 @@ isp_fast_nv12(const struct isp *isp, const struct hakios_camera_frame *f, const 
 
 		w.m[i / 3][i % 3] = (int16_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : lrintf(v));
 	}
-	for (uint32_t row = first_row & ~1u; row < end_row && row < height; row += 2) {
-		const bool second = row + 1 < height;
+	/* (without the memory for it, the picture as it is) */
+	struct kept *kept = isp->noise != NULL ? keep(&w, video_range) : NULL;
 
-		draw_line(&w, row, w.rgb[0]);
-		draw_line(&w, second ? row + 1 : row, w.rgb[1]);
-		to_nv12(&w, video_range ? video : full, video_range);
+	for (uint32_t row = first_row & ~1u; row < end_row && row < height; row += 2) {
+		if (kept != NULL) {
+			clean_pair(&w, kept, row / 2, video_range);
+		} else {
+			draw_pair(&w, row / 2, video_range);
+		}
 		memcpy(y + (size_t)row * y_stride, w.out[0], width);
-		if (second) {
+		if (row + 1 < height) {
 			memcpy(y + (size_t)(row + 1) * y_stride, w.out[1], width);
 		}
 		memcpy(uv + (size_t)(row / 2) * uv_stride, w.out[2], (width + 1) & ~1u);
 	}
+	free(kept);
 	free(w.memory);
 	return true;
 }
