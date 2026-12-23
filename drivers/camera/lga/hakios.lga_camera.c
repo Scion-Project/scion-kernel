@@ -23,7 +23,10 @@
  * (hakios.cpm_cam.h: which, and at which voltages), and lga_cpm=3, lga_gpio=2 and lga_i2c=3; 5 and 6 need lga_cpm=3.
  * Whatever fails, everything that is on goes off, and the run ends there.
  *
- * Not done: the calibration memories are neither read nor written; the lens chips are not spoken to.
+ * lga_lens=1 or 2 with a step that switches a camera on: its lens looked at, or driven (lens/hakios.lga_cam_lens.c); with
+ * steps 3 and 4 once from infinity to the closest and back.
+ *
+ * Not done: the modules' calibration memories are never written, and only the lens's two ends are read from them.
  *
  * Sources: hakios.lga_cam_parts.h says where each fact is from. Not run on a phone.
  */
@@ -38,6 +41,7 @@
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cam_board.h"
 #include "hakios.lga_cam_capture.h"
+#include "hakios.lga_cam_lens.h"
 #include "hakios.lga_cam_live.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_i2c.h"
@@ -140,8 +144,14 @@ identify(struct lga_cam_board *board, unsigned cam, const char *(*use)(struct lg
 	}
 	say("lga_camera: %s (%s), bus %u at %x: number %x, expected %x: %s\n", part->name, part->sensor, part->bus, part->addr, id,
 	    part->id, why != NULL ? why : "it is there");
-	if (why == NULL && use != NULL) {
-		why = use(board, cam);
+	if (why == NULL) {
+		hakios_lga_cam_lens_begin(board, cam);
+		if (use != NULL) {
+			why = use(board, cam);
+		} else {
+			hakios_lga_cam_lens_walk(board);
+		}
+		hakios_lga_cam_lens_end(board);
 	}
 	down = lga_cam_down(board, part, &state);
 	if (down != NULL) {

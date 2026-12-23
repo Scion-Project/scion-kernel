@@ -448,6 +448,7 @@ LGA_HAPTIC_WAVE	arg	lga_haptic_wave	Haptics and torch	k	hakios.lga_haptic.c
 LGA_I2C	arg	lga_i2c	User space	k	hakios.lga_i2c.c	NULL with the bus powered, on I2C, its lines high and the block found
 LGA_KEYS	arg	lga_keys	Touch and buttons	k	hakios.lga_keys.c	off, as any number not here: no pad read
 LGA_KICK	arg	lga_kick	User space	k	hakios.lga_dpu.c	the plain way: a frame every 1/HZ s by a timer alone, the pulse not looked for (1-120)
+LGA_LENS	arg	lga_lens	User space	k	hakios.lga_cam_lens.c	(also without the argument) no message to a lens chip or to a module's factory memory
 LGA_PANEL	arg	lga_panel	User space	k	hakios.lga_panel.c	off: the DSI host is not mapped
 LGA_PANEL_BRIGHTNESS	arg	lga_panel_brightness	User space	k	hakios.lga_panel.c	the level set once the panel has answered
 LGA_PANEL_DSI	arg	lga_panel_dsi	User space	k	hakios.lga_panel.c	the DSI host elsewhere (a QEMU test with RAM there)

@@ -29,6 +29,7 @@
 #include "hakios.camera_core.h"
 #include "hakios.lga_cam_board.h"
 #include "hakios.lga_cam_hw.h"
+#include "hakios.lga_cam_lens.h"
 #include "hakios.lga_cam_live.h"
 #include "hakios.lga_cam_shoot.h"
 #include "hakios.lga_cam_view.h"
@@ -96,7 +97,7 @@ live_look(int32_t slot, struct hakios_camera_frame *f, struct cam_pixels *px)
 	f->frame_lines_max = m->frame_lines * 2;
 	f->margin = m->margin;
 	f->sensor = shot->sensor;
-	f->focus = HAKIOS_CAMERA_NO_FOCUS;
+	f->focus = hakios_lga_cam_lens_place();
 }
 
 static bool
@@ -115,8 +116,9 @@ live_sensor(uint32_t which)
 }
 
 static void
-live_focus(const struct hakios_camera_command *c __unused)
+live_focus(const struct hakios_camera_command *c)
 {
+	hakios_lga_cam_lens_ask(c->a);
 }
 
 static const char *const programs[] = { "/usr/libexec/cameracaptured", NULL };
@@ -207,6 +209,7 @@ serve(struct lga_cam_shoot *s, unsigned cam)
 			lga_cam_asked(&exposure, &e, number);
 			learned[cam].last = e;
 		}
+		hakios_lga_cam_lens_step(s->board);
 		to = (to + 1) % CAM_RING_SLOTS;
 		count = number + 1;
 	}
@@ -237,6 +240,7 @@ stream(struct lga_cam_board *board, unsigned cam)
 	lga_cam_shape(&receiver, mode, (uint16_t)v.taken_width, (uint16_t)v.taken_height);
 	why = hakios_lga_cam_memory(&receiver, PLACES, receiver.out.stride * receiver.out.height);
 	if (why == NULL) {
+		hakios_lga_cam_lens_begin(board, cam);
 		why = lga_cam_start(&s, table, &learned[cam].last);
 	}
 	if (why == NULL) {
@@ -253,6 +257,7 @@ stream(struct lga_cam_board *board, unsigned cam)
 		off = lga_cam_stop(&s);
 		why = why != NULL ? why : off;
 	}
+	hakios_lga_cam_lens_end(board);
 	off = hakios_lga_cam_fe_off();
 	if (off != NULL) {
 		over = true;

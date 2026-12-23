@@ -465,6 +465,7 @@ lga_haptic_wave	k
 lga_i2c	k
 lga_keys	k
 lga_kick	k
+lga_lens	k
 lga_panel	k
 lga_panel_brightness	k
 lga_panel_dsi	k
