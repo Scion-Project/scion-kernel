@@ -158,6 +158,7 @@ CAM_AF_WIN	arg	cam_af_win	User space	k	hakios.ak737x.c	the window's side in pixe
 CAM_AF_X	arg	cam_af_x	User space	k	hakios.ak737x.c	
 CAM_AF_Y	arg	cam_af_y	User space	k	hakios.ak737x.c	
 CAM_AFTER	arg	cam_after	Cameras	k	hakios.camera.c	
+CAM_COLOUR	arg	cam_colour	User space	u	camera_tuning.c	
 CAM_COLOUR_ANY	arg	cam_colour_any	User space	u	camera_colour.c	
 CAM_FAKE	arg	cam_fake	Cameras	k	hakios.camera.c	
 CAM_FAKE_FPS	arg	cam_fake_fps	Cameras	k	hakios.camera.c	
