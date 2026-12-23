@@ -21,6 +21,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <mach/vm_param.h>
@@ -32,13 +33,31 @@ void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);      /* osfmk/arm64/c
 vm_offset_t phystokv(uint64_t pa);                              /* the kernel's alias of memory */
 boolean_t pmap_valid_address(uint64_t addr);                    /* memory the kernel manages, which has that alias */
 void pmap_set_cache_attributes(ppnum_t page, unsigned int attributes);
-extern uint64_t max_mem;
 void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_t height, uint32_t rowBytes);
 }
 
 #include "hakios.gpu_client.h"          /* the client's own pages: as with the Adreno and the Mali */
 #include "hakios.pvr_device.h"
 #include "hakios.pvr_surface.h"
+
+#if __has_include("SweetSurface.h")     /* the iOS 27 fork: small daemons that draw get more memory before they are killed */
+extern "C" void sweet_memstat_gpu_client(struct proc * p);      /* bsd/kern/kern_memorystatus.c */
+extern "C" void * get_bsdtask_info(task_t task);
+static void
+pvr_client_limits(task_t task)
+{
+	struct proc * p = static_cast<struct proc *>(get_bsdtask_info(task));
+
+	if (p != NULL) {
+		sweet_memstat_gpu_client(p);
+	}
+}
+#else
+static void
+pvr_client_limits(task_t task __unused)
+{
+}
+#endif
 
 #define PVR_ONE_MOST    (1ull << 30)    /* bytes of one piece of memory; all of a connection's are the device's to count */
 
@@ -316,6 +335,7 @@ HakiosPVRUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 t
 		return false;
 	}
 	bzero(fStatus->getBytesNoCopy(), PAGE_SIZE);
+	pvr_client_limits(owningTask);
 	return hakios_pvr_open(static_cast<struct pvr_user_status *>(fStatus->getBytesNoCopy()), &fConnection) == 0;
 }
 

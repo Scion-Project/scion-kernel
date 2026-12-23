@@ -37,7 +37,7 @@
 #define PVR_STORE_LIST_BYTES    0x2000u         /* of the general heap, with everything beside the list */
 
 /* a piece of memory both sides see: at `off` in the reserved range, at `va` for the GPU */
-struct pvr_seen {
+struct pvr_store_seen {
 	uint32_t off;
 	uint64_t va;
 };
@@ -80,7 +80,7 @@ pvr_store_pds(uint32_t data[12], uint32_t code[6], uint32_t usc, uint64_t target
  * in its heap. The job's payload in `body`. 0, or -1 with nothing written: a piece in the wrong place
  */
 static inline int
-pvr_store_job(const struct pvr_share_io *io, const struct pvr_seen *usc, const struct pvr_seen *pds, const struct pvr_seen *list,
+pvr_store_job(const struct pvr_share_io *io, const struct pvr_store_seen *usc, const struct pvr_store_seen *pds, const struct pvr_store_seen *list,
     uint64_t target, uint64_t value, uint32_t bytes, uint32_t body[PVR71_CJ_WORDS])
 {
 	const uint32_t code_at = (uint32_t)(usc->va - PVR_HEAP_USC_BASE), pds_at = (uint32_t)(pds->va - PVR_HEAP_PDS_BASE);

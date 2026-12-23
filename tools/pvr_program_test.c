@@ -200,7 +200,7 @@ map(uint64_t va, uint32_t off)
 #define MC      0x1131000u
 #define BODY    0x1132000u
 
-static struct pvr_seen usc = { SHADERS, PVR_HEAP_USC_BASE + 0x8000 }, pds = { PROGRAMS, PVR_HEAP_PDS_BASE + 0x4000 }, list = { LIST, 0x8000200000ull };
+static struct pvr_store_seen usc = { SHADERS, PVR_HEAP_USC_BASE + 0x8000 }, pds = { PROGRAMS, PVR_HEAP_PDS_BASE + 0x4000 }, list = { LIST, 0x8000200000ull };
 
 static int
 run(uint64_t target, uint64_t value, uint32_t bytes)
@@ -238,7 +238,7 @@ test_job(void)
 	CHECK(run(TARGET_VA + 0x23a, 0x99, 4) == -1 && run(TARGET_VA, 0x99, 16) == -1 && run(TARGET_VA, 0x99, 0) == -1);
 	/* a piece outside its heap, or at its very end */
 	{
-		const struct pvr_seen u = usc, p = pds, l = list;
+		const struct pvr_store_seen u = usc, p = pds, l = list;
 		usc.va = PVR_HEAP_USC_BASE - 0x4000; CHECK(run(TARGET_VA, 1, 4) == -1);
 		usc.va = PVR_HEAP_USC_BASE + PVR_HEAP_USC_SIZE - 0x40; CHECK(run(TARGET_VA, 1, 4) == -1);
 		usc = u; usc.va += 8; CHECK(run(TARGET_VA, 1, 4) == -1);
