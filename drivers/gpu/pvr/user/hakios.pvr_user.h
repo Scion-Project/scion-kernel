@@ -143,6 +143,7 @@ struct pvr_user_pass {
 	struct pvr_user_stores end, spill;
 	struct pvr_user_background background, again;
 	uint32_t depth_kind, depth_clear, stencil_clear, depth_bytes;
+	uint32_t depth_width, depth_height;     /* of the image's level; 0: the picture's */
 	uint64_t depth, stencil;
 };
 
