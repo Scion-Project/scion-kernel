@@ -54,6 +54,14 @@ driver UFS
 	help    And a file of one of its ext4 partitions, read only (hakios.ext4.c: the S9's
 	help    VENDOR, where its Wi-Fi and Bluetooth firmware is, read at run time; tools/ext4-test.py)
 
+driver RAM_ROOT
+	file    bsd/dev/hakios.overlay_dev.c
+	requires UFS
+	default n
+	help    a root file system that is only read, its writes kept in memory and gone at the next start, for runs that may write
+	help    nothing to the phone's storage: ufs_root=ram:NAME over a partition, or over a computer's image (USB_DISK). With
+	help    rootrw=1; cow_mb=N is the memory the writes may take (1024)
+
 driver UFS_ENCRYPT_GSA
 	file    bsd/dev/hakios.ufs_encrypt_gsa.c
 	requires UFS LGA_GSA

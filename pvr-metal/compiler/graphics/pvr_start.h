@@ -23,6 +23,7 @@ struct pvr_start_state {
 		uint8_t at;                     /* as in struct pvr_target */
 		enum pvr_begins begins;
 	} target[PVR_TARGETS_MOST];
+	uint8_t samples_log2;           /* of every target and its image. More than one: the shader runs once for each */
 };
 
 /* false: program->wrong. Nothing to give is wrong as well: such a pass has no such shader */

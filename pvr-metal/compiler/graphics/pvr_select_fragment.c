@@ -21,10 +21,14 @@ pvr_select_order(struct pvr_nir *c, enum pvr_order what)
 static void
 pvr_select_varying(struct pvr_nir *c, nir_intrinsic_instr *in)
 {
-	bool over = nir_intrinsic_interp_mode(nir_def_as_intrinsic(in->src[0].ssa)) != INTERP_MODE_NOPERSPECTIVE;
+	nir_intrinsic_instr *where = nir_def_as_intrinsic(in->src[0].ssa);
+	bool over = nir_intrinsic_interp_mode(where) != INTERP_MODE_NOPERSPECTIVE;
+	struct pvr_instruction varying = pvr_make_varying(in->def.num_components, pvr_nir_make(c, &in->def), (uint32_t)nir_intrinsic_base(in),
+	    over ? PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE, 0);
 
-	pvr_ir_put(&c->ir, pvr_make_varying(in->def.num_components, pvr_nir_make(c, &in->def), (uint32_t)nir_intrinsic_base(in),
-	    over ? PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE, 0));
+	varying.field[PVR_PLACE] = where->intrinsic == nir_intrinsic_load_barycentric_sample ? PVR_PLACE_SAMPLE :
+	    where->intrinsic == nir_intrinsic_load_barycentric_centroid ? PVR_PLACE_CENTROID : PVR_PLACE_MIDDLE;
+	pvr_ir_put(&c->ir, varying);
 }
 
 static void
@@ -158,7 +162,9 @@ bool
 pvr_select_fragment(struct pvr_nir *c, nir_intrinsic_instr *in)
 {
 	switch (in->intrinsic) {
-	case nir_intrinsic_load_barycentric_pixel: return true;         /* the inputs say it themselves */
+	case nir_intrinsic_load_barycentric_pixel:
+	case nir_intrinsic_load_barycentric_sample:
+	case nir_intrinsic_load_barycentric_centroid: return true;      /* the inputs say it themselves */
 	case nir_intrinsic_load_interpolated_input: pvr_select_varying(c, in); return true;
 	case nir_intrinsic_load_input: pvr_select_plane(c, in); return true;
 	case nir_intrinsic_load_fs_input_interp_deltas: pvr_select_slopes(c, in); return true;
@@ -166,6 +172,7 @@ pvr_select_fragment(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_load_front_face: pvr_select_is_zero(c, &in->def, PVR_SPECIAL_FRONT, true); return true;
 	case nir_intrinsic_load_helper_invocation: pvr_select_is_zero(c, &in->def, PVR_SPECIAL_SAMPLES, false); return true;
 	case nir_intrinsic_load_sample_mask_in: pvr_select_special(c, &in->def, PVR_SPECIAL_SAMPLES); return true;
+	case nir_intrinsic_load_sample_id: pvr_select_special(c, &in->def, PVR_SPECIAL_SAMPLE); return true;
 	case nir_intrinsic_load_layer_id: pvr_select_special(c, &in->def, PVR_SPECIAL_LAYER); return true;
 	case nir_intrinsic_load_blend_const_color_rgba: pvr_nir_from_shared(c, &in->def, PVR_SHARED_BLEND_COLOR, 0); return true;
 	case nir_intrinsic_ddx:

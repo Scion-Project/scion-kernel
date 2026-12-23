@@ -69,6 +69,7 @@ struct dwc3_link dwc3 = {
 	.say_resets = 16,
 	.say_setups = 64,
 	.state = "off",
+	.npeps = NPEPS_PLAIN,
 };
 
 static uint32_t poll_ms = 2, drain_ms = 1000;
@@ -188,6 +189,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	if (!dwc3.link_stopped) {
 		dwc3_events();
 		usb_acm_pump();
+		usb_disk_pump();
 	}
 	if (!dwc3.connected && !dwc3.link_stopped && dwc3.glue->phy_state != NULL) {
 		uint64_t now = mach_absolute_time(), ns;
@@ -206,6 +208,21 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 again:
 	clock_interval_to_deadline(dwc3.connected ? poll_ms : 20, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(call, deadline);
+}
+
+/* the disk's thread, which cannot wait for the next tick for every question */
+bool
+dwc3_poll_now(void)
+{
+	if (stage < 5 || !os_atomic_cmpxchg(&busy, 0, 1, acquire)) {
+		return false;
+	}
+	if (stage >= 5 && !dwc3.link_stopped) {
+		usb_disk_pump();
+		dwc3_events();
+	}
+	os_atomic_store(&busy, 0, release);
+	return true;
 }
 
 /*
@@ -248,6 +265,7 @@ link_args(void)
 {
 	uint32_t value = 0;
 
+	dwc3.npeps = usb_disk_on() ? NPEPS : NPEPS_PLAIN;
 	(void)PE_parse_boot_argn("usb_gadget_fs", &dwc3.full_speed, sizeof(dwc3.full_speed));
 	(void)PE_parse_boot_argn("usb_gadget_susphy", &dwc3.susphy, sizeof(dwc3.susphy));
 	(void)PE_parse_boot_argn("usb_gadget_crlf", &usb_fn.crlf, sizeof(usb_fn.crlf));

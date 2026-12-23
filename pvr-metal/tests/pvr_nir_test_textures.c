@@ -41,6 +41,21 @@ test_texel(struct run *r, unsigned n, uint32_t level, uint32_t x, uint32_t y, ui
 	return r->texels[n] + layer * l.layer + pvr_layout_texel(&l, level, x, y, z);
 }
 
+uint8_t *
+test_sample(struct run *r, unsigned n, uint32_t x, uint32_t y, uint32_t sample)
+{
+	const struct pvr_image *i = &r->image[n];
+	struct pvr_layout l;
+
+	if (i->samples_log2 == 0) {
+		return test_texel(r, n, 0, x, y, 0, 0);
+	}
+	if (!pvr_layout_make(&l, i->pixel, (struct pvr_size){ i->width * 2u, i->height << (i->samples_log2 - 1u), 1 }, false, 1)) {
+		abort();
+	}
+	return r->texels[n] + pvr_layout_texel(&l, 0, 2u * x + (sample & 1u), (y << (i->samples_log2 - 1u)) + (sample >> 1), 0);
+}
+
 void
 test_image(struct run *r, unsigned n, enum glsl_sampler_dim dim, bool array, enum pvr_pixel pixel, uint32_t levels)
 {

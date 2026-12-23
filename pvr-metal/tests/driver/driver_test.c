@@ -99,6 +99,7 @@ main(int argc, char **argv)
 	test_states();
 	test_pipelines(argv[2]);
 	test_pictures_drawn();
+	test_samples();
 	test_passes_in_order();
 	test_builtins(argv[2]);
 	test_metal();

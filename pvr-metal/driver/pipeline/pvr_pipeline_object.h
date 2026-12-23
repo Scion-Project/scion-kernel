@@ -37,6 +37,7 @@ struct mm_pipeline {
 	uint16_t formats[MM_MAX_COLORS];
 	uint8_t at[MM_MAX_COLORS];              /* the first word of each in that storage */
 	uint16_t depth_format, stencil_format;
+	uint8_t samples_log2;
 };
 
 struct mm_kernel {

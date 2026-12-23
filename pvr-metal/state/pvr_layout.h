@@ -41,6 +41,11 @@ uint64_t pvr_layout_texel(const struct pvr_layout *l, uint32_t level, uint32_t x
 /* how many bytes a level has, padding and all */
 uint64_t pvr_layout_level_bytes(const struct pvr_layout *l, uint32_t level);
 
+/* How many bytes an image of 1 << samples_log2 samples a texel needs. Where each of them is in there the core knows: nothing
+ * else reads them. A colour's sides are counted in samples and then made multiples of 32, a depth's the other way round,
+ * which is never less */
+uint64_t pvr_layout_samples_bytes(enum pvr_pixel pixel, uint32_t width, uint32_t height, uint32_t samples_log2);
+
 /* how large one side is in a level: half of the one before, rounded down, 1 at least */
 static inline uint32_t
 pvr_level_side(uint32_t side, uint32_t level)

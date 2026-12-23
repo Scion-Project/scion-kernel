@@ -19,6 +19,8 @@ extern const unsigned test_formats_n;
 void test_image(struct run *r, unsigned n, enum glsl_sampler_dim dim, bool array, enum pvr_pixel pixel, uint32_t levels);
 /* where a texel of it is */
 uint8_t *test_texel(struct run *r, unsigned n, uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t layer);
+/* where a sample is, of one that has several: as the simulated core has them */
+uint8_t *test_sample(struct run *r, unsigned n, uint32_t x, uint32_t y, uint32_t sample);
 struct pvr_sampler test_sampler(bool linear);
 
 /* an instruction with room for `sources`, each put in the next free place, and then the whole of it */

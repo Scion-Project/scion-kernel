@@ -116,9 +116,9 @@ phones_text_taken(struct phone_service *s, uint32_t id)
 }
 
 static struct phone_waiting *
-free_place(struct phone_service *s, uint32_t n)
+free_place(struct phone_service *s)
 {
-	for (uint32_t i = 0; n != 0 && n <= sizeof(s->waiting[0].pdu) && i < PHONE_WAITING; i++) {
+	for (uint32_t i = 0; i < PHONE_WAITING; i++) {
 		if (s->waiting[i].id == 0) {
 			return &s->waiting[i];
 		}
@@ -164,9 +164,9 @@ say_waiting(struct phone_service *s)
 void
 phone_service_kept(struct phone_service *s, uint32_t id, const uint8_t *pdu, uint32_t n, int64_t arrived)
 {
-	struct phone_waiting *w = free_place(s, n);
+	struct phone_waiting *w = free_place(s);
 
-	if (w != NULL && id != 0) {
+	if (w != NULL && id != 0 && n != 0 && n <= sizeof(w->pdu)) {
 		*w = (struct phone_waiting){ .id = id, .n = n, .arrived = arrived };
 		memcpy(w->pdu, pdu, n);
 		s->taken[s->taken_at++ % 16] = look_of(pdu, n);
@@ -223,9 +223,12 @@ phones_text_came(void *arg, const uint8_t *pdu, uint32_t n)
 	struct phone_service *s = arg;
 	struct phone_waiting *w;
 	struct sms_in in;
-	uint64_t look = look_of(pdu, n);
+	uint64_t look;
 	uint32_t id;
 
+	/* more than a text can have: refused, the network would say it for ever. What is over is left, and the rest is a text like any other */
+	n = n < sizeof(w->pdu) ? n : sizeof(w->pdu);
+	look = look_of(pdu, n);
 	sms_read(pdu, n, &in);
 	if (in.kind == SMS_A_REPORT) {
 		report_came(s, &in);
@@ -241,7 +244,7 @@ phones_text_came(void *arg, const uint8_t *pdu, uint32_t n)
 			return true;
 		}
 	}
-	if ((w = free_place(s, n)) == NULL) {
+	if ((w = free_place(s)) == NULL) {
 		phones_say(s, "%u texts wait and nobody takes them: no more until then", PHONE_WAITING);
 		make_room(s);
 		return false;

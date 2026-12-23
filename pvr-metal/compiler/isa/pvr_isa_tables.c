@@ -428,6 +428,8 @@ static const struct pvr_isa_number texture_numbers[] = {
 	{ PVR_LAYER, 1, { 65 } },
 	{ PVR_FETCH, 1, { 59 } },
 	{ PVR_COMPARES, 1, { 71 } },
+	{ PVR_SAMPLE_NUMBER, 1, { 92 } },
+	{ PVR_OF_FRAGMENT, 1, { 35 } },
 	{ PVR_AXES, 2, { 54, 55 } },
 	{ PVR_MORE, 1, { 17 } },
 	{ PVR_COHERENT, 1, { 56 } },
@@ -632,7 +634,9 @@ const struct pvr_isa_kind pvr_isa_kinds[PVR_KINDS] = {
 	},
 	[PVR_TEXTURE] = {
 		.words = 3, .fixed = { 0x0000803e, 0, 0 },
-		.left_out = { 0, 0, 0x000c0100 },
+		/* the stock driver leaves the second word out too, in fragment shaders; what that says nobody has found out, so
+		 * these are bits no second word has, and one is always there */
+		.left_out = { 0, 0xffffffff, 0x000c0100 },
 		.numbers = texture_numbers, .n_numbers = sizeof(texture_numbers) / sizeof(texture_numbers[0]),
 		.values = texture_values, .n_values = sizeof(texture_values) / sizeof(texture_values[0]),
 	},

@@ -14,18 +14,22 @@
 
 #include "hakios.dwc3_internal.h"
 
+static inline int
+trb_slot(int p)
+{
+	return p >= PEP_NOTIFY ? p - 1 : p;
+}
+
 volatile struct dwc3_trb *
 dwc3_trb_of(int p)
 {
-	int slot = p == PEP_NOTIFY ? 4 : p;
-
-	return (volatile struct dwc3_trb *)(dwc3.dma + TRB_OFF(slot));
+	return (volatile struct dwc3_trb *)(dwc3.dma + TRB_OFF(trb_slot(p)));
 }
 
 static inline uint64_t
 trb_pa(int p)
 {
-	return dwc3.dma_pa + TRB_OFF(p == PEP_NOTIFY ? 4 : p);
+	return dwc3.dma_pa + TRB_OFF(trb_slot(p));
 }
 
 int

@@ -28,7 +28,7 @@ on_reset(void)
 		say("usb: bus reset %llu\n", dwc3.n_resets);
 	}
 	usb_acm_down();
-	for (int p = 2; p < NPEPS; p++) {
+	for (int p = 2; p < dwc3.npeps; p++) {
 		if (p != 4) {
 			(void)dwc3_depcmd(p, CMD_CLEARSTALL, 0, 0, 0, NULL);
 		}
@@ -73,10 +73,12 @@ dwc3_events(void)
 			int p = (int)((ev >> 1) & 0x1f);
 			uint32_t type = (ev >> 6) & 0xf, status = (ev >> 12) & 0xf;
 
-			if (p < NPEPS && type == DEPEVT_XFERCOMPLETE) {
+			if (p < dwc3.npeps && type == DEPEVT_XFERCOMPLETE) {
 				dwc3.pep[p].active = false;
 				if (p <= 1) {
 					dwc3_ep0_complete(p);
+				} else if (p >= PEP_DISK_OUT) {
+					usb_disk_complete(p);
 				} else {
 					usb_acm_complete(p);
 				}
