@@ -101,7 +101,7 @@ That is why it is off by default, and separate.
 | `disp_scanout=1` | dry run: surfaces are made in one piece, looked at, the first answer is logged, and everything is copied |
 | `disp_scanout=2` | shown as they are where possible |
 | `sweetfb_damage=1` | for copied frames: rows that a buffer already holds are not written again, and a frame that is the same as the one shown is not sent |
-| `sweetfb_prof=1` | not new: how long the copy of a frame takes on this phone |
+| `sweetfb_prof=1` | how long the copy of a frame takes on this phone, every 600 frames; `disp_scanout=` and `sweetfb_damage=1` print it too |
 | `disp_idle_hz=60` | the panel at 60 Hz while nothing moves; `disp_idle_ms=N` after so long (1000) |
 
 First look: `disp_scanout=1`, and read the lines `lga_dpu: its SMMU:` and `disp: lga-dc9x00: the first surface offered`. If that says "could be shown as it
@@ -109,7 +109,14 @@ is", `disp_scanout=2`.
 
 ## What the copy costs
 
-**Not known for the phone.** `sweetfb_prof=1` prints it there. A frame of this size on an Apple M1 (a Mac mini that was busy with
+**Not measured on this phone.** The line `SWEET FB: … frames copied, each in … us` says it there.
+
+The nearest there is, on a Pixel 10 Pro, by its port's author: 1.5 to 2.1 ms for a frame of 11.3 MB, from cached memory into
+write-combined memory as here, and about 5 ms before he made the copy faster (Scion-Project/scion-blazer,
+`research/ios26-phaseb-r1/display/`: FB120.md, PLAN.md). His conclusion: with a copy of 2 ms, 120 Hz fits, as 2.9 ms are left between
+the end of a transfer and the next pulse. So the copy alone need not be what keeps a home screen from 120.
+
+A frame of this phone's size on an Apple M1 (a Mac mini that was busy with
 other builds; 400 frames, two sources and two buffers in turn, ordinary cached memory; the middle value, in ms):
 
 | | fast cores | slow cores (`taskpolicy -b`) |
