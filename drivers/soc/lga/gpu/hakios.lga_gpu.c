@@ -46,8 +46,9 @@
 #define CLOCK_GAP_US            1000
 #define CONTROL_SIZE            0x1000
 #define PFSM_SIZE               0x1000
+#define SLC_SIZE                (LGA_GPU_SLC_ENTRIES * LGA_GPU_SLC_STRIDE)
 
-static vm_offset_t spaces[3];                   /* by enum lga_gpu_space */
+static vm_offset_t spaces[LGA_GPU_SPACES];      /* by enum lga_gpu_space */
 static thread_call_t start_call;
 static uint32_t mode;
 
@@ -169,17 +170,18 @@ __startup_func
 static void
 lga_gpu_init(void)
 {
-	static const struct { uint64_t pa; uint32_t size; } map[3] = {
+	static const struct { uint64_t pa; uint32_t size; } map[LGA_GPU_SPACES] = {
 		[LGA_GPU_CONTROL] = { LGA_GPU_CONTROL_PA, CONTROL_SIZE },
 		[LGA_GPU_PFSM] = { LGA_GPU_PFSM_PA, PFSM_SIZE },
 		[LGA_GPU_RGX] = { LGA_GPU_RGX_PA, PVR_SURVEY_BYTES },
+		[LGA_GPU_SLC] = { LGA_GPU_SLC_PA, SLC_SIZE },
 	};
 	uint64_t deadline;
 	if (!PE_parse_boot_argn("lga_gpu", &mode, sizeof(mode)) || mode == 0) {
 		return;
 	}
 	start_call = thread_call_allocate(start, NULL);
-	for (unsigned i = 0; i < 3; i++) {
+	for (unsigned i = 0; i < LGA_GPU_SPACES; i++) {
 		spaces[i] = ml_io_map((vm_offset_t)map[i].pa, map[i].size);        /* mapped, not touched */
 		if (spaces[i] == 0 || start_call == NULL) {
 			say("lga_gpu: no mapping of the GPU's registers, or no call to start from: nothing started\n");

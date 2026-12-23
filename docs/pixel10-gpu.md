@@ -87,6 +87,7 @@ kernel's tables are not counted against the program that caused them.
 ## Where the facts are from
 
 The stock device tree and Google's published kernel module (dual MIT/GPL, used as MIT) for layouts and orders; Mesa's descriptions of older cores (MIT);
-Anders Madsen's Pixel 10 Pro port (MIT); the FreePVR project's findings about this core (MIT, Apache-2.0); omamobile's Linux for this chip (GPL-2.0: facts only).
+Anders Madsen's Pixel 10 Pro port (MIT); the FreePVR project's findings about this core (MIT, Apache-2.0); omamobile's Linux for this chip (GPL-2.0:
+facts only), which drew 3D on it: the firmware's settings and the cleared table of the shared cache are what it runs with.
 The values of lists and states were **measured**: the stock user-space driver was given shaders and pictures of this project's own on a computer, and what it
 would have told the GPU was compared. [NOTICE](../NOTICE) says it file by file.

@@ -143,6 +143,8 @@ main(void)
 	mem[s.osdata / 4] = 0;
 	CHECK(block_ok(os + PVR71_OI_OSDATA, s.osdata, PVR71_SZ_OSDATA));
 	CHECK(block_ok(si + PVR71_SI_TRACEBUF, s.tracebuf, PVR71_SZ_TRACEBUF));
+	CHECK(m(s.sysdata) == 0x20450);          /* and the one here */
+	mem[s.sysdata / 4] = 0;
 	CHECK(block_ok(si + PVR71_SI_SYSDATA, s.sysdata, PVR71_SZ_SYSDATA));
 	CHECK(m(os + PVR71_OI_KCCB_CTL) == (PVR71_VA_UNCACHED | s.kccb_ctl) && m(os + PVR71_OI_FWCCB_CTL) == (PVR71_VA_UNCACHED | s.fwccb_ctl));
 	CHECK(m(s.kccb_ctl + PVR71_CCB_WRITE) == 0 && m(s.kccb_ctl + PVR71_CCB_READ) == 0 && m(s.kccb_ctl + PVR71_CCB_MASK) == 1023u);

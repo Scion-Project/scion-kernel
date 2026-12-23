@@ -151,6 +151,7 @@ pvr_share_build(const struct pvr_share_io *io, const struct pvr_share_cfg *cfg, 
 	if (!s->tracebuf || !s->sysdata || !align || !s->runtime_cfg) {
 		return PVR_SHARE_FULL;
 	}
+	io->wr32(io->ctx, s->sysdata + PVR71_SD_CONFIG, PVR71_SD_SETTINGS);
 	io->wr32(io->ctx, align, PVR71_ALIGN_KM_N);
 	for (uint32_t i = 0; i < PVR71_ALIGN_KM_N; i++) {
 		io->wr32(io->ctx, align + 4 + i * 4, km[i]);

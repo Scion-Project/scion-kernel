@@ -119,4 +119,15 @@
 #define PVR71_OD_FIRMWARE       0x18u
 #define PVR71_OD_FW_TWO         1u              /* the firmware: it uses that */
 
+/*
+ * What the system's own settings say to the firmware (struct pvr_share's sysdata). The bits are the published kernel
+ * module's; which of them this chip runs with is what drew 3D on one (omamobile's Linux: GPL-2.0, facts only).
+ */
+#define PVR71_SD_CONFIG         0x0u
+#define PVR71_SD_POWER_ISLANDS  (1u << 4)       /* shader units with nothing to do switched off */
+#define PVR71_SD_FBCDC_31       (1u << 6)       /* the compressed pictures' layout */
+#define PVR71_SD_ROADBLOCKS     (1u << 10)      /* a kind of work waits for the one before it: this core cannot overlap them */
+#define PVR71_SD_PROFILE_MEDIUM (2u << 16)      /* how readily one kind of work makes way for another */
+#define PVR71_SD_SETTINGS       (PVR71_SD_POWER_ISLANDS | PVR71_SD_FBCDC_31 | PVR71_SD_ROADBLOCKS | PVR71_SD_PROFILE_MEDIUM)
+
 #endif /* _HAKIOS_PVR_FWIF_71_H_ */
