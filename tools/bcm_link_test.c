@@ -129,6 +129,9 @@ static const struct bcm_link_ops ops = {
 #include "hakios.bcm_bt_scan.c"
 
 void bt_tty_publish(void) { ttys++; }
+/* the layer for bluetoothd has a test of its own (tools/bt-host-test.sh) */
+bool bt_layer_ask(void) { return true; }
+void bt_layer_start(const uint8_t a[6]) { (void)a; }
 void
 HakiosBTNodeStart(const uint8_t *hci_address, uint32_t speed, bool say_address)
 {
