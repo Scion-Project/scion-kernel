@@ -128,8 +128,8 @@ test_tables(unsigned shift)
 	uint64_t e = 0, root;
 	uint32_t taken;
 	fresh();
-	CHECK(pvr_mmu_init(&t, &pool, PA + 8, watch_flush) == PVR_MMU_BAD && pvr_mmu_init(&t, &pool, (1ull << 40) - 0x1000, watch_flush) == PVR_MMU_BAD);
-	CHECK(pvr_mmu_init(&t, &pool, PA, watch_flush) == PVR_MMU_OK && fw.unflushed == 0);
+	CHECK(pvr_mmu_init(&t, &pool, PA + 8, false, watch_flush) == PVR_MMU_BAD && pvr_mmu_init(&t, &pool, (1ull << 40) - 0x1000, false, watch_flush) == PVR_MMU_BAD);
+	CHECK(pvr_mmu_init(&t, &pool, PA, false, watch_flush) == PVR_MMU_OK && fw.unflushed == 0);
 	root = PA + t.root;
 	vm_root_end = t.root + 0x1000;
 	CHECK(gpu(root, 0xb800000000, shift, &e) == ~0ull && pvr_mmu_walk(&t, 0xb800000000, shift) == 0);
@@ -245,9 +245,9 @@ test_vm(const uint64_t *ranges, unsigned shift)
 	int slot;
 	memset(&b, 0, sizeof(b)); memset(&c, 0, sizeof(c)); memset(&d, 0, sizeof(d));
 	fresh();
-	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, mixed, watch_flush) == PVR_MMU_BAD && pvr_vm_init(&vm, &pool, &forget, PA, huge, watch_flush) == PVR_MMU_BAD);
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, mixed, false, watch_flush) == PVR_MMU_BAD && pvr_vm_init(&vm, &pool, &forget, PA, huge, false, watch_flush) == PVR_MMU_BAD);
 	before = pool.taken;
-	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, watch_flush) == PVR_MMU_OK && fw.unflushed == 0);
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, false, watch_flush) == PVR_MMU_OK && fw.unflushed == 0);
 	root = m64(vm.memctx);
 	CHECK(root == PA + vm.mmu.root && m(vm.memctx + 8) == 0xffffffffu && vm.shift[PVR_HEAP_USC] == shift && pvr_vm_settled(&vm));
 	CHECK(pvr_vm_reserve(&vm, &b, PVR_HEAP_GENERAL, 0x9000, 0) == PVR_MMU_OK && b.range.va == 0xb800000000 && b.range.size == 0xc000);
@@ -312,10 +312,56 @@ test_vm(const uint64_t *ranges, unsigned shift)
 	CHECK(pvr_vm_destroy(&vm) && pool.taken == before && fw.wrong == 0);
 	/* no page for the block: the tables are not left behind */
 	while (pvr_pool_take(&pool, 1) != 0) { }
-	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, watch_flush) == PVR_MMU_FULL);
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, false, watch_flush) == PVR_MMU_FULL);
 	CHECK(pvr_pool_give(&pool, share.end + 0x3000, 1) == 0);
 	before = pool.taken;
-	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, watch_flush) == PVR_MMU_FULL && pool.taken == before);
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, ranges, false, watch_flush) == PVR_MMU_FULL && pool.taken == before);
+}
+
+/* the sorting unit's lists: found through the second catalogue and by nobody else, what it keeps of a picture in both */
+static void
+test_guarded(void)
+{
+	static const uint64_t none[4] = { 0 }, odd[4] = { RANGE(0xeb00000000, 0xebffffffff, 2), 0, 0, 0 };
+	struct pvr_buffer pages, keeps, other;
+	uint64_t e = 0, f = 0, first, second;
+	uint32_t before;
+
+	for (uint32_t two = 0; two < 2; two++) {
+		memset(&pages, 0, sizeof(pages)); memset(&keeps, 0, sizeof(keeps)); memset(&other, 0, sizeof(other));
+		fresh();
+		before = pool.taken;
+		CHECK(pvr_vm_init(&vm, &pool, &forget, PA, none, two, watch_flush) == PVR_MMU_OK && fw.unflushed == 0);
+		first = m64(vm.memctx); second = m64(vm.memctx + 0x38);
+		CHECK(two ? second != 0 && second != first && (second & 0xfff) == 0 : second == 0);
+		CHECK(pvr_vm_reserve(&vm, &keeps, PVR_HEAP_KEEPS, 0x4000, 0) == 0 && keeps.range.va == 0xfa00000000ull);
+		CHECK(pvr_vm_reserve(&vm, &pages, PVR_HEAP_PAGES, 0x4000, 0) == 0 && pages.range.va == 0xfa40000000ull);
+		CHECK(pvr_vm_reserve(&vm, &other, PVR_HEAP_STATES, 0x4000, 0) == 0 && other.range.va == 0xf000000000ull);
+		CHECK(pvr_vm_back(&vm, &pages, 0, 0x71000000, 0x4000, 0) == 0 && pvr_vm_back(&vm, &keeps, 0, 0x72000000, 0x4000, 0) == 0);
+		CHECK(pvr_vm_back(&vm, &other, 0, 0x73000000, 0x4000, 0) == 0 && fw.unflushed == 0);
+		CHECK(gpu(first, 0xfa40000123ull, 12, &e) == (two ? ~0ull : 0x71000123ull));
+		CHECK(!two || (gpu(second, 0xfa40000123ull, 12, &e) == 0x71000123ull && gpu(second, 0xfa00000123ull, 12, &f) == 0x72000123ull && (f >> 58) == 0x1f));
+		CHECK((e >> 58) == 0x1f && gpu(first, 0xfa00000123ull, 12, &f) == 0x72000123ull && (f >> 58) == 0x1f && (f & 2) == 0);
+		CHECK(gpu(first, 0xf000000000ull, 12, &f) == 0x73000000ull && (f >> 58) == 0xf && (!two || gpu(second, 0xf000000000ull, 12, &f) == ~0ull));
+		CHECK(pvr_mmu_walk(&vm.mmu, 0xfa40002004ull, 12) == 0x71002004ull);
+		pvr_vm_unmap(&vm, &pages); pvr_vm_unmap(&vm, &keeps); pvr_vm_unmap(&vm, &other);
+		CHECK(pvr_forget_send(&forget, &share, watch_flush) >= 0);
+		fw_run(&share);
+		CHECK(pvr_vm_release(&vm, &pages) && pvr_vm_release(&vm, &keeps) && pvr_vm_release(&vm, &other));
+		CHECK(pvr_vm_destroy(&vm) && pool.taken == before);
+	}
+	/* a heap of a size there are no tables for is not there, and nothing else is the worse for it */
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, odd, true, watch_flush) == PVR_MMU_OK);
+	CHECK(pvr_vm_reserve(&vm, &other, PVR_HEAP_LISTS, 0x4000, 0) == PVR_MMU_BAD && pvr_vm_reserve(&vm, &other, PVR_HEAP_RECORDS, 0x4000, 0) == 0);
+	/* no page for the second catalogue */
+	while (pvr_pool_take(&pool, 1) != 0) { }
+	CHECK(pvr_pool_give(&pool, share.end + 0x3000, 1) == 0);
+	before = pool.taken;
+	CHECK(pvr_vm_init(&vm, &pool, &forget, PA, none, true, watch_flush) == PVR_MMU_FULL && pool.taken == before);
+	fresh();
+	/* a start at a multiple in memory, not in the range */
+	CHECK((before = pvr_pool_take_at(&pool, 5, 4, PA + 0x2000)) != 0 && (PA + 0x2000 + before) % 0x4000 == 0);
+	CHECK(pvr_pool_take_at(&pool, 1, 4, PA + 0x2000) > before + 0x4000);
 }
 
 int
@@ -329,6 +375,7 @@ main(void)
 	test_heap();
 	test_vm(small, 12);
 	test_vm(big, 14);
+	test_guarded();
 	free(mem);
 	printf("pvr_mmu_test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;

@@ -52,6 +52,7 @@ struct lga_gpu_work {
 	struct pvr_queue queue[LGA_GPU_QUEUES];
 	struct pvr_recovery recovery;
 	uint64_t ranges[PVR_MMU_RANGES];
+	bool guarded;                           /* the firmware takes a second catalogue */
 	uint32_t heard, failed;                 /* messages, and jobs given up on */
 	uint32_t forget_ms, jobs_ms;            /* how long the last of each took */
 	const char *why;                        /* the last restart that failed, in words */
@@ -195,7 +196,8 @@ lga_gpu_work_memory(struct lga_gpu_work *w, const struct lga_gpu_work_hw *hw, st
 	if (pvr_pool_init(&w->pool, &hw->boot->share, boot->share.end) != 0 || pvr_forget_init(&w->forget, &w->pool) != 0) {
 		return "nothing left of the GPU's reserved memory for page tables";
 	}
-	switch (pvr_vm_init(&w->vm, &w->pool, &w->forget, LGA_GPU_FW_PA, w->ranges, hw->boot->flush)) {
+	w->guarded = (hw->boot->share.rd32(hw->boot->share.ctx, boot->share.osdata + PVR71_OD_FIRMWARE) & PVR71_OD_FW_TWO) != 0;
+	switch (pvr_vm_init(&w->vm, &w->pool, &w->forget, LGA_GPU_FW_PA, w->ranges, w->guarded, hw->boot->flush)) {
 	case PVR_MMU_OK:
 		break;
 	case PVR_MMU_BAD:

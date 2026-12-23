@@ -30,6 +30,7 @@
 #define PVR_HEAP_RECORDS_SIZE   0x1000000ull
 #define PVR_HEAP_STATES_BASE    0xf000000000ull
 #define PVR_HEAP_STATES_SIZE    0x100000000ull
+/* the core's own: PVR_MMU_KEEPS_BASE and PVR_MMU_PAGES_BASE (hakios.pvr_mmu.h) */
 
 struct pvr_range {
 	struct pvr_range *next;

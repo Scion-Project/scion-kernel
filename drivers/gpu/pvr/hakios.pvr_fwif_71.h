@@ -113,4 +113,10 @@
 #define PVR71_ALIGN_KM_N        28u
 #define PVR71_ALIGN_UM_MAX      128u            /* room for the user side's list, left empty */
 
+/* what the operating system and the firmware tell each other they can do (struct pvr_share's osdata) */
+#define PVR71_OD_CONFIG         0x0u
+#define PVR71_OD_TWO_CATALOGUES (1u << 18)      /* this side: a second catalogue is in each address space's block */
+#define PVR71_OD_FIRMWARE       0x18u
+#define PVR71_OD_FW_TWO         1u              /* the firmware: it uses that */
+
 #endif /* _HAKIOS_PVR_FWIF_71_H_ */

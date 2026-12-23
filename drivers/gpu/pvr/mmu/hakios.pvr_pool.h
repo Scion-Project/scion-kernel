@@ -45,9 +45,10 @@ pvr_pool_is_used(const struct pvr_pool *p, uint32_t page)
 	return (int)((p->used[page / 32] >> (page % 32)) & 1u);
 }
 
-/* `pages` zeroed pages in a row; their offset, or 0: there are not that many */
+/* `pages` zeroed pages in a row, the first at a multiple of `every` pages in memory whose address is `pa` (the reserved
+ * range's); their offset, or 0: there are not that many */
 static inline uint32_t
-pvr_pool_take(struct pvr_pool *p, uint32_t pages)
+pvr_pool_take_at(struct pvr_pool *p, uint32_t pages, uint32_t every, uint64_t pa)
 {
 	uint32_t run = 0;
 
@@ -55,6 +56,9 @@ pvr_pool_take(struct pvr_pool *p, uint32_t pages)
 		return 0;
 	}
 	for (uint32_t page = p->first; page < p->end; page++) {
+		if (run == 0 && (pa / PVR_POOL_PAGE + page) % every != 0) {
+			continue;
+		}
 		run = pvr_pool_is_used(p, page) ? 0 : run + 1;
 		if (run == pages) {
 			const uint32_t start = page + 1 - pages;
@@ -67,6 +71,12 @@ pvr_pool_take(struct pvr_pool *p, uint32_t pages)
 		}
 	}
 	return 0;
+}
+
+static inline uint32_t
+pvr_pool_take(struct pvr_pool *p, uint32_t pages)
+{
+	return pvr_pool_take_at(p, pages, 1, 0);
 }
 
 /* 0, or -1 with nothing changed: not pages of this pool, or not all given out */

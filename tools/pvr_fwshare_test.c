@@ -139,6 +139,8 @@ main(void)
 	CHECK(block_ok(os + PVR71_OI_KCCB, s.kccb, 1024u * 0x70u));
 	CHECK(block_ok(os + PVR71_OI_KCCB_RTN, s.kccb_rtn, 1024u * 4u));
 	CHECK(block_ok(os + PVR71_OI_FWCCB, s.fwccb, 32u * 0x70u));
+	CHECK(m(s.osdata) == 0x40000);           /* the one thing said there */
+	mem[s.osdata / 4] = 0;
 	CHECK(block_ok(os + PVR71_OI_OSDATA, s.osdata, PVR71_SZ_OSDATA));
 	CHECK(block_ok(si + PVR71_SI_TRACEBUF, s.tracebuf, PVR71_SZ_TRACEBUF));
 	CHECK(block_ok(si + PVR71_SI_SYSDATA, s.sysdata, PVR71_SZ_SYSDATA));

@@ -67,7 +67,7 @@ mistake pvr_mmu '	if ((off = pvr_mmu_child(m, (uint64_t)(pc >> 4) << 12)) == 0) 
 		return PVR_MMU_BROKEN;' '	if ((off = pvr_mmu_child(m, (uint64_t)(pc >> 4) << 12)) == 0) {
 		return PVR_MMU_OK;' 'an entry this did not write taken for an empty one'
 mistake pvr_mmu '	return pt + (uint32_t)((va >> shift) & ((1u << (PVR_MMU_PD_SHIFT - shift)) - 1)) * 8u;' '	return pt + (uint32_t)((va >> 12) & 511u) * 8u;' '16 KiB pages looked up as if they were 4'
-mistake pvr_mmu '(read_only ? PVR_MMU_READ_ONLY : 0)' '(read_only ? 0 : PVR_MMU_READ_ONLY)' 'read only the wrong way round'
+mistake pvr_mmu '(use == PVR_MMU_READS ? PVR_MMU_READ_ONLY : 0)' '(use == PVR_MMU_READS ? 0 : PVR_MMU_READ_ONLY)' 'read only the wrong way round'
 mistake pvr_mmu '	if ((shift != 12 && shift != 14) || ((va | pa) & ((1ull << shift) - 1)) != 0 || pa == 0 ||' '	if ((shift != 12 && shift != 14) || ((va | pa) & ((1ull << shift) - 1)) != 0 ||' 'memory at address 0 mapped'
 mistake pvr_mmu '			return PVR_MMU_TAKEN;' '			return PVR_MMU_OK;' 'something mapped over called done'
 mistake pvr_mmu '		pvr_mmu_set(m, at, entry);
@@ -83,9 +83,7 @@ mistake pvr_mmu '	pvr_mmu_set(m, pvr_mmu_pt_at(pt, va, shift), entry);
 	m->flush(ctx);
 	pvr_mmu_set(m, pvr_mmu_pd_at(pd, va), (m->reserved_pa + pt) | PVR_MMU_VALID);
 ' 'a catalogue entry before what it leads to is out'
-mistake pvr_mmu '	if ((pc & PVR_MMU_VALID) == 0) {
-		m->pool->io->wr32(ctx, pvr_mmu_pc_at(m, va), (uint32_t)((m->reserved_pa + pd) >> 12) << 4' '	if ((pc & PVR_MMU_VALID) == 0) {
-		m->pool->io->wr32(ctx, pvr_mmu_pc_at(m, va), (uint32_t)((m->reserved_pa + pd) >> 12) << 5' 'a directory'\''s address a bit off'
+mistake pvr_mmu '(uint32_t)((m->reserved_pa + pd) >> 12) << 4 |' '(uint32_t)((m->reserved_pa + pd) >> 12) << 5 |' 'a directory'\''s address a bit off'
 mistake pvr_mmu '	for (uint64_t off = 0; off < len; off += 1ull << shift) {
 		if (pvr_mmu_find' '	for (uint64_t off = 1ull << shift; off < len; off += 1ull << shift) {
 		if (pvr_mmu_find' 'the first page left mapped'
@@ -96,6 +94,15 @@ mistake pvr_mmu '			(void)pvr_mmu_unmap(m, va, off, shift);
 mistake pvr_mmu 'len > (1ull << PVR_MMU_VA_BITS) - va ||' '0 ||' 'addresses past the last one'
 mistake pvr_mmu '	    pa >= PVR_MMU_PA_LIMIT || len > PVR_MMU_PA_LIMIT - pa) {' '	    pa >= PVR_MMU_PA_LIMIT) {' 'memory past the last address'
 mistake pvr_mmu '				(void)pvr_pool_give(m->pool, pt, 1);' '				;' 'tables not given back at the end'
+mistake pvr_mmu '(use == PVR_MMU_CORE ? PVR_MMU_CORE_ONLY : 0)' '0' 'the core'\''s lists open to shaders'
+mistake pvr_mmu 'va - PVR_MMU_PAGES_BASE < PVR_MMU_PM_SIZE ? m->guarded : m->root;' '0 ? m->guarded : m->root;' '... found through the first catalogue'
+mistake pvr_mmu 'if (m->guarded != 0 && va - PVR_MMU_KEEPS_BASE < PVR_MMU_PM_SIZE) {' 'if (0) {' 'what is kept of a picture missing in the second catalogue'
+mistake pvr_mmu 'if (m->guarded != 0 && va - PVR_MMU_KEEPS_BASE < PVR_MMU_PM_SIZE) {' 'if (m->guarded != 0) {' 'everything in the second catalogue'
+mistake pvr_mmu '		(void)pvr_pool_give(m->pool, m->guarded, 1);' '' 'the second catalogue lost'
+mistake pvr_vm 'b->kind >= PVR_HEAP_KEEPS ? PVR_MMU_CORE :' 'b->kind >= PVR_HEAP_PAGES ? PVR_MMU_CORE :' 'a heap of the core'\''s own forgotten'
+mistake pvr_vm 'pool->io, vm->memctx + PVR71_MC_ROOT_PAGES_PA, reserved_pa + vm->mmu.guarded' 'pool->io, vm->memctx + PVR71_MC_ROOT_PAGES_PA, reserved_pa + vm->mmu.root' 'the first catalogue told as the second'
+mistake pvr_vm ' || vm->shift[kind] == 0) {' ') {' 'an address in a heap that is not there'
+mistake pvr_pool 'if (run == 0 && (pa / PVR_POOL_PAGE + page) % every != 0) {' 'if (run == 0 && page % every != 0) {' 'a start aligned in the range and not in memory'
 mistake pvr_heap '	uint64_t va = (from + align - 1) & ~(align - 1);' '	uint64_t va = from;' 'an address not aligned as asked'
 mistake pvr_heap 'va = pvr_heap_gap(h, h->after, size + h->page, align, &link);' 'va = pvr_heap_gap(h, h->after, size, align, &link);' 'no room kept for the empty page behind a buffer'
 mistake pvr_heap 'h->size - (va - h->base) >= need ? va : 0;' 'h->size - (va - h->base) + h->page >= need ? va : 0;' 'a buffer over the heap'\''s end'
