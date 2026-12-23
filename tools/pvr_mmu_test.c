@@ -243,6 +243,10 @@ test_heap(void)
 		}
 	}
 	(void)bytes;
+	/* a heap that does not begin at such a multiple itself */
+	pvr_heap_init(&h, 0x10004000, 0x100000, 0x4000);
+	memset(&r[0], 0, sizeof(r[0]));
+	CHECK(pvr_heap_take(&h, &r[0], 0x4000, 0x10000) == 0 && r[0].va == 0x10010000);
 }
 
 static void

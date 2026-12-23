@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1214 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1218 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (105)
+# Drivers built in (106)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -55,7 +55,7 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
 
-# Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised, ... [hakios.bcm_bt.c, hakios.bcm_bt_scan.c, hakios.bcm_bt_tty.c, hakios.bcm_bt_kctl.c, hakios.bcm_bt_trace.c, hakios.bt_node.cpp]
+# Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised, ... [hakios.bcm_bt.c, hakios.bcm_bt_scan.c, hakios.bcm_bt_tty.c, hakios.bcm_bt_kctl.c, hakios.bcm_bt_host.c, hakios.bcm_bt_trace.c, hakios.bt_node.cpp]
 CONFIG_HAKIOS_BCM_BT=y
 
 # the Galaxy S9's Bluetooth: the BCM4361's Bluetooth half on UART_BT (out of its USI reset), powered by BT_EN on the ... [hakios.bcm4361_bt.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BCM_BT]
@@ -249,6 +249,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 
 # the Pixel 10's ways out of a run, for a kernel that has none of its own on this board (the ios-27 tree's): restart ... [hakios.lga_restart.c]
 # CONFIG_HAKIOS_LGA_RESTART is not set
+
+# the Pixel 10's hardware watchdog, so that a kernel that hangs restarts the phone by itself: lga_wdt=N arms it for N ... [hakios.lga_wdt.c]
+# CONFIG_HAKIOS_LGA_WDT is not set
 
 # the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers ("hakios.lga_i2c.h"): ... [hakios.lga_i2c.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_I2C is not set
@@ -2452,7 +2455,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (385)
+# User space (388)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2569,6 +2572,9 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.bcm_bt.c (kernel)
 # CONFIG_BT_SCAN is not set
 
+# read by hakios.bcm_bt.c (kernel)
+# CONFIG_BT_SCO is not set
+
 # read by hakios.bcm_bt_trace.c (kernel)
 # CONFIG_BT_TRACE is not set
 
@@ -2584,7 +2590,7 @@ CONFIG_MODEM_AGAIN=y
 # the partition the patch is read from (default VENDOR)
 # CONFIG_BT_VENDOR_PART is not set
 
-# a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
+# all of it (the Pixel 10 has it without asking)
 # CONFIG_BT_VSC is not set
 
 # read by hakios.bcm_bt_kctl.c (kernel)
@@ -3114,6 +3120,12 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_vpu.c (kernel)
 # CONFIG_LGA_VPU is not set
+
+# armed for N seconds (10 to 100) before the drivers that start in EARLY_BOOT, and fed every N/4
+# CONFIG_LGA_WDT is not set
+
+# read by hakios.lga_wdt.c (kernel)
+# CONFIG_LGA_WDT_TEST is not set
 
 # a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 # CONFIG_LGA_WIFI is not set

@@ -14,6 +14,7 @@
 #include "hakios.bcm_link.h"
 
 struct hakios_bcm_bt_port {
+	bool whole_layer;                       /* bluetoothd goes through all of hakios.bt_host.h without being asked to (bt_vsc=) */
 	struct bcm_link link;                   /* ops, chip, clock48_above, the two address rules; baud: the controller's first */
 	bool (*power_on)(void);
 	void (*power_off)(const char *why);

@@ -128,12 +128,13 @@ BT_KEEP	arg	bt_keep	User space	k	hakios.bcm4361_bt.c	leave the chip powered at t
 BT_MODULE	arg	bt_module	User space	k	hakios.bcm4361_bt.c	murata or semco: which patch (bcm4361B2_<m>.hcd; default: the module Wi-Fi read in OTP, else a guess)
 BT_OTP_WAIT	arg	bt_otp_wait	User space	k	hakios.bcm4361_bt.c	seconds to wait for Wi-Fi's reading of the module in OTP when both patches are on the root (120)
 BT_SCAN	arg	bt_scan	User space	k	hakios.bcm_bt.c	
+BT_SCO	arg	bt_sco	User space	k	hakios.bcm_bt.c	
 BT_TRACE	arg	bt_trace	User space	k	hakios.bcm_bt_trace.c	
 BT_TTY	arg	bt_tty	User space	k	hakios.bcm_bt.c	at step 7, without the ttys, the kernel control and the registry entry
 BT_UART_MHZ	arg	bt_uart_mhz	User space	k	hakios.bcm4361_bt.c	UART_BT's clock in MHz, if bt=1 shows the divider or mux not as Android leaves them (default 200)
 BT_VENDOR	arg	bt_vendor	User space	k	hakios.bcm4361_bt.c	never read the patch from the phone's VENDOR partition (default: read it there with ufs=2)
 BT_VENDOR_PART	arg	bt_vendor_part	User space	k	hakios.bcm4361_bt.c	the partition the patch is read from (default VENDOR)
-BT_VSC	arg	bt_vsc	User space	k	hakios.bcm_bt_kctl.c	a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
+BT_VSC	arg	bt_vsc	User space	k	hakios.bcm_bt_host.c,hakios.bcm_bt_kctl.c	all of it (the Pixel 10 has it without asking)
 BT_VSC_OK	arg	bt_vsc_ok	User space	k	hakios.bcm_bt_kctl.c	
 BUS_LOG	arg	bus_log	User space	k	hakios.exynos_acpm.c	do not log the APM's tables at boot (default: one line per domain, read only)
 BUS_MASK	arg	bus_mask	User space	k	hakios.exynos_acpm.c	
@@ -480,6 +481,8 @@ LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	
 LGA_USBC	arg	lga_usbc	USB	k	hakios.lga_usbc.c	a look: the port read and every change said
 LGA_VPU	arg	lga_vpu	User space	k	hakios.lga_vpu.c	
+LGA_WDT	arg	lga_wdt	User space	k	hakios.lga_wdt.c	armed for N seconds (10 to 100) before the drivers that start in EARLY_BOOT, and fed every N/4
+LGA_WDT_TEST	arg	lga_wdt_test	User space	k	hakios.lga_wdt.c	
 LGA_WIFI	arg	lga_wifi	User space	k	hakios.lga_bt.c,hakios.lga_wifi.c	a look: the port's facts and its subsystem's state, and the IOMMU in front of it, read
 LGA_WIFI_COHERENT	arg	lga_wifi_coherent	User space	k	hakios.lga_wifi.c	
 LGA_WIFI_PHY	arg	lga_wifi_phy	User space	k	hakios.lga_wifi_phone.c	without the PHY's corrections: its ROM's firmware alone

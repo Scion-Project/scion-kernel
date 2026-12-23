@@ -437,6 +437,8 @@ soc/lga/i2c bsd/dev/hakios.lga_i2c.c
 soc/lga/i2c bsd/dev/hakios.lga_i2c.h
 soc/lga/restart bsd/dev/hakios.lga_restart.c
 soc/lga/restart bsd/dev/hakios.lga_restart.h
+soc/lga/watchdog bsd/dev/hakios.google_wdt.h
+soc/lga/watchdog bsd/dev/hakios.lga_wdt.c
 soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
@@ -619,12 +621,17 @@ bluetooth/bcm bsd/dev/hakios.bcm_bt.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_scan.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_tty.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_kctl.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_host.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_trace.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt.h
 bluetooth/bcm bsd/dev/hakios.bcm_bt_internal.h
 bluetooth/bcm bsd/dev/hakios.bcm_link.h
 bluetooth/bcm bsd/dev/hakios.bcm_hci.h
+bluetooth/bcm bsd/dev/hakios.bcm_sco.h
 bluetooth/bcm bsd/dev/hakios.bt_vsc.h
+bluetooth/bcm bsd/dev/hakios.bt_host.h
+bluetooth/bcm bsd/dev/hakios.bt_host_rules.h
+bluetooth/bcm bsd/dev/hakios.bt_scan_cmd.h
 bluetooth/bcm bsd/dev/hakios.bt_census.h
 bluetooth/lga bsd/dev/hakios.lga_bt.c
 bluetooth/lga bsd/dev/hakios.lga_bt_hw.c
