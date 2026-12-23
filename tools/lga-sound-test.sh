@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 FILES="hakios.lga_sound.c hakios.lga_sound_ctl.c hakios.lga_sound_play.c hakios.lga_sound_mic.c hakios.lga_amp.c"
 SEARCH="-I drivers/soc/lga/aoc -I drivers/soc/lga/gpio -I drivers/soc/lga/spi -I drivers/soc/spi"
 # the kernel's headers those files name: all of them tools/lga_sound_kernel.h
-for h in kern/clock.h kern/startup.h kern/thread.h kern/thread_call.h machine/atomic.h machine/machine_routines.h \
+for h in kern/clock.h kern/sched_prim.h kern/startup.h kern/thread.h kern/thread_call.h machine/atomic.h machine/machine_routines.h \
     mach/mach_time.h mach/mach_types.h pexpert/pexpert.h sys/hakios.log.h sys/hakios.xnu.h hakios.lga_board.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_sound_kernel.h"' > "$tmp/kernel/$h"
@@ -224,7 +224,26 @@ mistake $A '	if (why != NULL && mode == 0) {
 		hakios_lga_amps_off();
 	}
 ' '' 'amplifiers left as they are after a failure'
-mistake $A '	const char *why = mode != 0 ? "lga_amp= is on the command line: the amplifiers are its own" : wake();' '	const char *why = wake();' 'two drivers for the same amplifiers'
+mistake $A '	return mode != 0 ? taken : hold();' '	return hold();' 'two drivers for the same amplifiers'
+mistake $A '	if (why == NULL) {
+		why = reset_low();
+	}
+	if (why == NULL) {
+		why = hakios_lga_gpio_input' '	if (why == NULL) {
+		why = hakios_lga_gpio_input' 'the reset as the boot loader left it'
+mistake $A '	if (why == NULL && (!pad.driven || pad.out_level || pad.level)) {' '	why = NULL;
+	if (false) {' 'a reset nobody can reach taken for done'
+mistake $A 'pad.out_level || pad.level)' 'pad.out_level)' 'a reset that something else holds up taken for low'
+mistake $A '		why = hakios_lga_gpio_input(RESET_BANK, RESET_PAD);
+' '' 'the reset read at a pad that lets nothing in'
+mistake $S '		why = hakios_lga_amps_hold();   /*' '		/*' 'the port run with the amplifiers as they were left'
+mistake $S 'now > last ? now - last : 0;' '(uint32_t)(now - last) > INT32_MAX ? 0 : (uint32_t)(now - last);' 'a sound of weeks ago taken for one of now'
+mistake $S '#define IDLE_MS         100u' '#define IDLE_MS         5u' 'two hundred looks a second while nothing plays'
+mistake $S '		os_atomic_store(&sounded_ms, hakios_lga_sound_ms(), release);
+		thread_wakeup((event_t)&sounded_ms);
+' '		os_atomic_store(&sounded_ms, hakios_lga_sound_ms(), release);
+' 'iOS'\''s sound waited for'
+mistake $S '		thread_wakeup((event_t)&sounded_ms);    /*' '		/*' 'a sound between the look and the wait slept over'
 mistake $A '	/* whatever the chips said: nothing plays with the reset low */
 	if ((why = reset_low()) != NULL) {' '	if ((why = NULL) != NULL) {' 'the reset left high'
 mistake $A '		why = cs35l43_check(&amp);

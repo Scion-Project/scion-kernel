@@ -7,6 +7,11 @@
 #define _HAKIOS_LGA_AMP_H_
 
 /*
+ * Both in reset, whatever the boot loader left them in, and seen to be so at the pad: to be asked before the port runs for the first time, also by who does
+ * not want them on. NULL, or why that is not known to be so. Refused while lga_amp= has the chips.
+ */
+const char *hakios_lga_amps_hold(void);
+/*
  * Both out of reset, set up, locked to the port's bit clock, and only then both outputs open, at a volume in eighths of a dB:
  * CS35L43_VOLUME_MIN to CS35L43_VOLUME_MAX, or CS35L43_MUTE. The port's clock has to run by then. NULL, or why not with both off.
  * Refused while lga_amp= has the chips.
