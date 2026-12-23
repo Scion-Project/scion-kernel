@@ -23,6 +23,11 @@ native_front_end() {
 	compile "$gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror "$@" "-I$NM/include" -Itools/ios27/metal2/bridge "-I$gen"
 }
 
+# sign FILE...: ad hoc, for pages of SCION_PAGE_SIZE bytes where that is said (a kernel with 16 KiB pages looks at each whole one)
+sign() {
+	codesign -f -s - ${SCION_PAGE_SIZE:+--pagesize "$SCION_PAGE_SIZE"} "$@"
+}
+
 # native_dylib NAME OBJECTS LIBRARIES...: $W/stage/NAME.dylib, ad hoc signed (unstripped in $W/sym)
 native_dylib() {
 	name=$1; shift
@@ -32,6 +37,6 @@ native_dylib() {
 	$CC -dynamiclib -install_name "@loader_path/$name.dylib" -o "$W/sym/$name.dylib" "$@" \
 		-exported_symbols_list "$O/exports" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
 	cp "$W/sym/$name.dylib" "$W/stage/$name.dylib"
-	xcrun strip -x "$W/stage/$name.dylib" && codesign -f -s - "$W/stage/$name.dylib"
+	xcrun strip -x "$W/stage/$name.dylib" && sign "$W/stage/$name.dylib"
 	ls -la "$W/stage/$name.dylib"
 }
