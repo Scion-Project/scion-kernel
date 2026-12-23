@@ -1,0 +1,5 @@
+# BlueTool's "boot" for the Pixel 10 (steps.d/92-bt.sh; D73AP is the HW model of the iPhone 14 Pro, whose identity its iOS 27 root
+# has). The kernel has powered, patched and raised the chip already (lga_bt=7), so: open it through the kernel's
+# com.apple.uart.bluetooth at the rate the "bluetooth" registry entry gives, and ask its version.
+device -D -S
+hci info

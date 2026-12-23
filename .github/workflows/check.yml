@@ -315,6 +315,10 @@ jobs:
         run: sh tools/ssp-lcd-test.sh
       - name: The vendor-command table of the Galaxy S9's Bluetooth (bt_vsc) answers whole replies and touches nothing else (sanitizers)
         run: sh tools/bt-vsc-test.sh
+      - name: Between iOS's bluetoothd and a Broadcom controller that is not Apple's (hakios.bt_host.h, and the kernel's files around it), against a simulated controller as strict as a real one and the order of bluetoothd's start; with the Galaxy S9's setting every byte as before; forty-six mistakes each caught (sanitizers)
+        run: sh tools/bt-host-test.sh
+      - name: iOS's Bluetooth on the Pixel 10's root (steps.d/92-bt.sh) is off until asked, puts its jobs and scripts on a made-up root and takes them off again
+        run: bash tools/ios27/audio-bt/bt-step-test.sh
       - name: The Galaxy S9's Bluetooth census (bt_census) counts discovery, pairing and SMP and says no address, name or key (sanitizers)
         run: sh tools/bt-census-test.sh
       - name: bluetoothd's log summary (bt-log-summary) drops key lines and keeps no neighbour's address, name or class
@@ -477,7 +481,7 @@ jobs:
         run: sh tools/dw-i2c-test.sh
       - name: The DesignWare serial port as this kernel drives it (hakios.dw_uart.h, hakios.dw_uart_regs.h) against a model of the block, and twenty-eight mistakes each caught (sanitizers)
         run: sh tools/dw-uart-test.sh
-      - name: The Pixel 10's Bluetooth from lga_bt=N to a chip iOS may have (hakios.lga_bt_plan.h and drivers/bluetooth/lga's files as they stand, with the shared half) on a made-up phone, every step and every failure on the way, no part of an address in the log, and thirty-seven mistakes each caught (sanitizers)
+      - name: The Pixel 10's Bluetooth from lga_bt=N to a chip iOS may have (hakios.lga_bt_plan.h and drivers/bluetooth/lga's files as they stand, with the shared half) on a made-up phone, every step and every failure on the way, no part of an address in the log, and thirty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-bt-test.sh
       - name: The camera core behind every phone's camera driver (drivers/camera/core - the ring of frames, /dev/hakios-camera) against a back end that ends frames while a reader waits and copies, and thirty mistakes each caught (sanitizers)
         run: sh tools/camera-core-test.sh
@@ -501,6 +505,8 @@ jobs:
         run: sh tools/pstore-ram-test.sh
       - name: How the Pixel 10's kernel leaves a run (hakios.lga_restart.h) - which PSCI call for power-off, restart and a panic, the timed restart's bounds - and sixteen mistakes each caught (sanitizers)
         run: sh tools/lga-restart-test.sh
+      - name: Google's watchdog block as the Pixel 10's kernel uses it (hakios.google_wdt.h) against a model that counts down, refuses writes without the key and ends in a restart or an interrupt, and twenty-one mistakes each caught (sanitizers)
+        run: sh tools/google-wdt-test.sh
       - name: One polled key (hakios.key_state.h), shared by the Galaxy S9's and the Pixel 10's - debounce, a key held at the start, two at once - against the lines the S9 ran before they were shared, a million looks, and thirteen mistakes each caught (sanitizers)
         run: sh tools/key-state-test.sh
       - name: The Pixel 10's power and volume keys (hakios.lga_keys.h) against a made-up pin controller - alone, together, held at the start, stuck, noisy, on a pad that changes or a controller that goes away, never a register written - and forty mistakes each caught (sanitizers)
