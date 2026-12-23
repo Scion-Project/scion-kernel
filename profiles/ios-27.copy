@@ -151,6 +151,7 @@ drivers/modem/shannon/hakios.shannon_boot.c bsd/dev/hakios.shannon_boot.c option
 drivers/modem/shannon/hakios.shannon_link.c bsd/dev/hakios.shannon_link.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_fmt.c bsd/dev/hakios.shannon_fmt.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_rfs.c bsd/dev/hakios.shannon_rfs.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_pdp.c bsd/dev/hakios.shannon_pdp.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h

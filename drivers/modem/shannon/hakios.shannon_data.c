@@ -24,20 +24,6 @@
 #include <net/kpi_interface.h>
 #include "hakios.shannon_internal.h"
 
-/* cp_if=1: one packet of pdp_ip0's into the data ring of context DATA_CID */
-static bool
-pdp_send(const uint8_t *packet, uint32_t n)
-{
-	if (!ring_send(RING_DATA, packet, n, true, (CH_PDP0 + DATA_CID - 1u) << 16)) {
-		return false;
-	}
-	cp.data_up++;
-	cp.data_up_bytes += n;
-	return true;
-}
-
-struct cell_pdp pdp = { .who = "cp", .budget_arg = "cp_if_kb", .context = DATA_CID, .send = pdp_send };
-
 /* a packet from the CP (a copy, n >= 1 bytes of it): checked, counted, never passed on; the answers to our two */
 void
 data_received(uint8_t ch, const uint8_t *p, uint32_t n)
