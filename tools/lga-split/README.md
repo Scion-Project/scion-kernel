@@ -19,7 +19,9 @@ Status: **works on disk images; never used on a phone.** The design is in scion-
 ## The layout
 
     Google's:  ... userdata_exp.ai (8 GiB) | userdata ...............................
-    ours:      ... userdata ............................. | ios_system | ios_data
+    ours:      ... userdata ................................... | ios (32 GiB)
+
+iOS gets one partition, because its kernel mounts one HFS volume with the root and all of its data (`ufs_root=ios ufs_native_allow=ios`).
 
 Android's `/data` is one f2fs volume over *two* partitions: `userdata`, and `userdata_exp.ai` as a file in it (f2fs calls it device
 aliasing). A volume like that gives nothing up: the kernel's shrink stops the whole filesystem (EIO), or, with the file deleted,

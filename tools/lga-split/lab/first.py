@@ -2,6 +2,7 @@
 """The first split as on the phone: split.py as it is, on a UFS disk of the phone's size, Android's shell doing the writing."""
 import errno
 import fcntl
+import json
 import os
 import re
 import stat
@@ -14,6 +15,7 @@ import lab
 import layout
 
 SAVE, BLKDISCARD = '/tmp/save', 0x1277
+NEW = '33' * 32 + '44' * 32
 MARK = b'iOS, not Android\'s business. '
 STUBS = {
     'su': 'shift\nexec sh -c "$1"', 'id': 'echo "uid=0(root)"', 'dumpsys': 'echo "  level: 80"', 'snapshotctl': 'echo "Update state: none"',
@@ -112,7 +114,7 @@ def first_start():
         if any(f.read(4096)):
             raise RuntimeError('userdata does not look erased')
     part = table().find(layout.USER)
-    dev = lab.data(lab.DISK, part, key='33' * 32 + '44' * 32)
+    dev = lab.data(lab.DISK, part, key=NEW)
     lab.run('/system/bin/make_f2fs', *lab.MAKE, dev, android=True)
     if not lab.mount(dev):
         raise RuntimeError('the new /data does not mount')
@@ -123,6 +125,8 @@ def first_start():
     v = os.statvfs(lab.AT)
     print('/data: mounts %s, mended %s, wrong files %d, volume %d blocks, partition %d, %.1f GiB for Android' % (
         ok, mended, n, blocks, part.blocks, v.f_blocks * v.f_frsize / (1 << 30)))
+    with open(lab.AT + '/SUMS', 'w') as f:
+        json.dump(files, f)
     lab.run('umount', lab.AT)
     if not ok or n or blocks != part.blocks or not lab.check(dev):
         raise RuntimeError('the new /data is not right')
@@ -130,10 +134,10 @@ def first_start():
 
 
 def marks(t, write):
-    """iOS's partitions, their first and last MB: Android never writes there."""
+    """iOS's partition, its first and last MB: Android never writes there."""
     f = os.open(lab.DISK, os.O_RDWR)
     b = (MARK * 40000)[:1 << 20]
-    for n in (layout.SYSTEM, layout.DATA):
+    for n in (layout.IOS,):
         p = t.find(n)
         for at in (p.start * 4096, (p.end + 1) * 4096 - len(b)):
             if write:
@@ -192,7 +196,7 @@ def first():
     erase()
     first_start()
     marks(new, False)
-    print('nothing of Android\'s in iOS\'s partitions')
+    print('nothing of Android\'s in iOS\'s partition')
     split('split', fails=True)
     split('restore', real=True)
     same(restart(), t)
@@ -201,6 +205,33 @@ def first():
     print('all the way back: Google\'s /data mounts:', lab.mount(dev))
     close_stock()
     print('first: RIGHT')
+
+
+def android():
+    """An empty phone split, and Android started on it: the disk another system is then put on (README.md)."""
+    phone()
+    split('save')
+    split('split', real=True)
+    restart()
+    erase()
+    first_start()
+    print('android: RIGHT')
+
+
+def still():
+    """Android's side of that disk after the other system ran: the table, /data and every file."""
+    t, stock = table(), dict((n, (a, b)) for n, a, b in layout.STOCK)
+    if any((p.start, p.end) != stock[p.name] for p in t.parts if p.name not in layout.OURS):
+        raise RuntimeError('the table')
+    dev = lab.data(lab.DISK, t.find(layout.USER), key=NEW)
+    ok, mended = lab.start(dev)
+    print('/data: mounts %s, mended %s, wrong files %d of %d' % (ok, mended, lab.wrong(lab.sums()), len(lab.sums())))
+    if not ok or mended or lab.wrong(lab.sums()):
+        raise RuntimeError('/data')
+    lab.run('umount', lab.AT)
+    if not lab.check(dev):
+        raise RuntimeError('Android\'s check')
+    print('still: RIGHT')
 
 
 def firstcuts():
@@ -212,13 +243,13 @@ def firstcuts():
     split('split')
     for cmd in ('split', 'restore'):
         c = gpt.Copy(d.blocks, states[-1])
-        gpt.change(c, layout.split(t, layout.IOS)[0] if cmd == 'split' else t)
+        gpt.change(c, layout.split(t, layout.ROOM)[0] if cmd == 'split' else t)
         x = gpt.Copy(d.blocks, states[-1])
         for lba, b in c.log:
             x.write(lba, b)
             states.append(x.ends())
         turn = len(states) - 1 if cmd == 'split' else turn
-    old, new = ({p.name: (p.start, p.blocks) for p in q.parts} for q in (t, layout.split(t, layout.IOS)[0]))
+    old, new = ({p.name: (p.start, p.blocks) for p in q.parts} for q in (t, layout.split(t, layout.ROOM)[0]))
     for i, s in enumerate(states):
         for on in ('split', 'restore'):
             for k in range(11):

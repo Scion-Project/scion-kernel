@@ -14,7 +14,7 @@ import lab
 import layout
 
 HAS, TAKE = 0.2, 0.59           # GiB for iOS on the small disk: when /data is made, and after more is taken
-SMALL = dict(system=0.1, least_user=1, least_ios=1)
+SMALL = dict(least_user=1, least_ios=1)
 
 
 def make_data(t):
@@ -158,7 +158,7 @@ def after(others, sums, supers, back, full):
         if p is None:
             return 'no whole primary table', False
         t = gpt.Table(*p)
-        if [q.raw for q in t.parts if q.name not in (layout.USER, layout.SYSTEM)] != others:
+        if [q.raw for q in t.parts if q.name not in (layout.USER, layout.IOS)] != others:
             return 'another partition changed', False
         new = t.find(layout.USER).blocks < full
         said.append('new table' if new else 'old table')
@@ -203,7 +203,7 @@ def after(others, sums, supers, back, full):
 def cuts(first=0, last=1 << 30):
     r, base, bad, tested, rnd = Record(lab.SECOND), lab.Disk(lab.DISK), 0, 0, random.Random(1)
     t = gpt.read(base)
-    others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.SYSTEM)]
+    others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.IOS)]
     full = t.find(layout.USER).blocks
     supers = [base.read(t.find(layout.USER).start + i) for i in (0, 1)]
     lab.run('mount', '-t', 'f2fs', '-o', 'ro', lab.data(lab.DISK, t.find(layout.USER)), lab.AT)     # the record begins from this disk
@@ -249,12 +249,12 @@ def cuts(first=0, last=1 << 30):
 def whole(gib=16):
     """On a disk as large as the phone's: gib GiB more taken for iOS after the first split, once, without cuts, and given back."""
     d = lab.Disk(lab.DISK)
-    gpt.change(d, layout.split(gpt.read(d), layout.IOS)[0])
+    gpt.change(d, layout.split(gpt.read(d), layout.ROOM)[0])
     t = gpt.read(d)
     dev = make_data(t)
     lab.mount(dev)
     files = lab.fill(300, 7)
-    new, size, _ = layout.split(t, layout.IOS + gib)
+    new, size, _ = layout.split(t, layout.ROOM + gib)
     at = time.monotonic()
     lab.shrink(size - layout.SEGMENT)
     print('shrunk in %.1f s to %d, with %d for Android' % (time.monotonic() - at, lab.size(dev), size))
@@ -266,7 +266,7 @@ def whole(gib=16):
     lab.run('umount', lab.AT)
     print('nothing to mend:', lab.check(dev))
     lab.close_data()
-    dev, n = give_back(d, lab.DISK, layout.IOS)
+    dev, n = give_back(d, lab.DISK, layout.ROOM)
     print('given back; mounts:', lab.start(dev)[0], 'wrong files:', lab.wrong(files), lab.size(dev), n)
     lab.close_data()
 

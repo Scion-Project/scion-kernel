@@ -188,4 +188,4 @@ if __name__ == '__main__':
     import tests
     nodes()
     test, *numbers = sys.argv[1].split(':')
-    dict(tests.TESTS, first=first.first, firstcuts=first.firstcuts)[test](*map(int, numbers))
+    dict(tests.TESTS, first=first.first, firstcuts=first.firstcuts, android=first.android, still=first.still)[test](*map(int, numbers))

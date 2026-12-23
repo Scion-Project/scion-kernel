@@ -142,30 +142,22 @@ def tables():
     for tail in (True, False):
         m = disk(tail=tail)
         t = gpt.read(m)
-        need(refused(layout.split, t, 2.5, 1, **k) and refused(layout.split, t, 0.5, .1, **k) and refused(layout.split, t, 0, **k) and
-             refused(layout.split, t, 1, 1, **k), 'a split too large or too small')
-        t1, size, wipe = layout.split(t, 1, .25, **k)
-        u, s, d = t1.parts[-3:]
-        need([u.name, s.name, d.name] == ['userdata', 'ios_system', 'ios_data'] and not t1.find('userdata_exp.ai') and wipe, 'the first split')
+        need(refused(layout.split, t, 2.5, **k) and refused(layout.split, t, 0.5, **k) and refused(layout.split, t, 0, **k), 'a split too large or too small')
+        t1, size, wipe = layout.split(t, 1, **k)
+        u, s = t1.parts[-2:]
+        need([u.name, s.name] == ['userdata', 'ios'] and not t1.find('userdata_exp.ai') and wipe, 'the first split')
         need(u.start == t.find('userdata_exp.ai').start and u.blocks == size and size % 512 == 0 and u.end + 1 == s.start and
-             s.blocks == layout.GIB // 4 and s.end + 1 == d.start and d.end == t.header.last and s.blocks + d.blocks >= layout.GIB,
-             'the sizes of a split')
-        need(u.guid == t.find('userdata').guid and len({s.guid, d.guid, u.guid}) == 3, 'the numbers of the partitions')
-        need(layout.split(t, 1, .25, **k)[0].array() == t1.array(), 'the same plan twice is not the same')
-        need([p.raw for p in t1.parts[:-3]] == [p.raw for p in t.parts[:-2]], 'another partition changed')
+             s.end == t.header.last and s.blocks >= layout.GIB, 'the sizes of a split')
+        need(u.guid == t.find('userdata').guid != s.guid, 'the numbers of the partitions')
+        need(layout.split(t, 1, **k)[0].array() == t1.array(), 'the same plan twice is not the same')
+        need([p.raw for p in t1.parts[:-2]] == [p.raw for p in t.parts[:-2]], 'another partition changed')
         c = every_cut(m, t1, 'the first split')
         t2, size2, wipe = layout.split(gpt.read(c), 1.125, **k)
-        need(t2.parts[-1].raw == d.raw and t2.parts[-2].end == s.end and t2.parts[-2].guid == s.guid and size2 < size and not wipe,
-             'more for iOS moves more than the border')
+        need(t2.parts[-1].end == s.end and t2.parts[-1].guid == s.guid and size2 < size and not wipe, 'more for iOS moves more than the border')
         c2 = every_cut(c, t2, 'more for iOS')
         c3 = every_cut(c2, layout.split(gpt.read(c2), 1, **k)[0], 'less for iOS')
         need(linux(c3) == linux(c), 'there and back')
-        need(refused(layout.split, gpt.read(c), 1.75, **dict(k, least_user=1)) is False, 'a border before ios_system')
-        t4, _, _ = layout.split(gpt.read(c3), 0, **k)
-        need(t4.parts[-1].name == 'userdata' and t4.parts[-1].end == t.header.last, 'userdata back to its end')
-        every_cut(c3, t4, 'iOS gone')
-        need(refused(layout.split, gpt.read(c), .7, **dict(k, least_ios=1)), 'the border behind ios_system')
-        need(len(layout.changed(t, t1)) == 4, 'what changed')
+        need(len(layout.changed(t, t1)) == 3, 'what changed')
         need(refused(layout.changed, t, t.but([t.parts[0].but(end=t.parts[0].end - 1)] + t.parts[1:])), 'a change to another partition let through')
         need(refused(layout.changed, t, t.but(t.parts[1:])), 'a partition that goes let through')
         need(refused(layout.changed, t, t.but(t.parts[:-1] + [t.parts[-1].but(guid=b'another number..')])), 'another userdata let through')
@@ -220,7 +212,7 @@ def odd_disks():
         'space left after userdata': lambda e: e[:-1] + [entry('userdata', last.start, last.end - 10)],
         'room before userdata': lambda e: e[:-1] + [entry('userdata', last.start + 10, last.end)],
         'no AI partition': lambda e: e[:-2] + [entry('else', gpt.read(disk()).parts[-2].start, gpt.read(disk()).parts[-2].end)] + e[-1:],
-        'an iOS partition of another tool': lambda e: [entry('ios_other', 6, 15)] + e[1:]}
+        'an iOS partition of another tool': lambda e: [entry('ios', 6, 15)] + e[1:]}
     for why, f in e.items():
         need(refused(layout.known, gpt.read(disk(change=f))), 'taken: ' + why)
     m = disk()

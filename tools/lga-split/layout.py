@@ -2,11 +2,12 @@
 """What the Pixel 10's biggest unit (LUN 0) looks like, and the changes to it this tool knows.
 
     stock:  ... userdata_exp.ai (8 GiB) | userdata ..............................
-    ours:   ... userdata ............................ | ios_system | ios_data
+    ours:   ... userdata .................................. | ios
 
 The first change needs a wipe of Android: its data was made of two partitions, and userdata begins 8 GiB earlier. After that only
-the border between userdata and ios_system moves. Everything of iOS's lies together at the end, so how it is divided between
-ios_system and ios_data is never Android's business. Everything before userdata_exp.ai stays as it is, bit for bit.
+the border between userdata and ios moves. One partition, because the kernel mounts one HFS volume with the root and all of iOS's data
+(ufs_root=ios ufs_native_allow=ios); it writes only where the name begins with ios, scion or darwin. Everything before userdata_exp.ai
+stays as it is, bit for bit.
 """
 import uuid
 
@@ -14,12 +15,12 @@ from gpt import BS, Refused, Table
 
 GIB = (1 << 30) // BS
 SEGMENT = 512                   # blocks of an f2fs segment (2 MiB): the borders lie on one, counted from userdata's start
-AI, SYSTEM, DATA, USER = 'userdata_exp.ai', 'ios_system', 'ios_data', 'userdata'
-OURS = (AI, USER, SYSTEM, DATA)
+AI, USER, IOS = 'userdata_exp.ai', 'userdata', 'ios'
+OURS = (AI, USER, IOS)
 LEAST_USER = 32 * GIB           # below this Android has no room to live and to take an update
-LEAST_IOS = 32 * GIB            # in all: iOS 27.3's root holds 21 GB of files
-IOS, SYSTEM_SIZE = 40, 8        # GiB unless told otherwise: all of iOS's, and ios_system's part of it; Android keeps 69 of a 128 GB phone
-APFS = uuid.UUID('7c3457ef-0000-11aa-aa11-00306543ecac').bytes_le     # Apple's type for an APFS container (TN2166, diskutil)
+LEAST_IOS = 32 * GIB            # the root's volume as it is built today, with 21 GB of files in it
+ROOM = 32                       # GiB for iOS unless told otherwise; Android keeps 77 of a 128 GB phone
+HFS = uuid.UUID('48465300-0000-11aa-aa11-00306543ecac').bytes_le      # Apple's type for an HFS Plus volume (TN2166)
 BASIC = uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').bytes_le    # "basic data", what Google gives every entry but bl_data
 
 # LUN 0 of a 128 GB phone as Google ships it: name, first and last block. The names, their order and sizes are the same in the
@@ -51,20 +52,20 @@ def stock(t, blocks):
 
 
 def known(t):
-    """(userdata, ios_system, ios_data), the last two None on Google's table; an end that is neither of the two above is refused."""
+    """(userdata, ios), the second None on Google's table; an end that is neither of the two above is refused."""
     names = [p.name for p in t.parts]
-    ours = names[-3:] == [USER, SYSTEM, DATA] and AI not in names
+    ours = names[-2:] == [USER, IOS] and AI not in names
     if not ours and names[-2:] != [AI, USER]:
-        raise Refused('the table ends neither in %s, %s nor in %s, %s, %s' % (AI, USER, USER, SYSTEM, DATA))
-    end = t.parts[-3:] if ours else t.parts[-2:]
-    if end[-1].end != t.header.last:
-        raise Refused('%s does not end at the last usable block' % end[-1].name)
-    if any(a.end + 1 != b.start for a, b in zip(end, end[1:])):
+        raise Refused('the table ends neither in %s, %s nor in %s, %s' % (AI, USER, USER, IOS))
+    a, b = t.parts[-2:]
+    if b.end != t.header.last:
+        raise Refused('%s does not end at the last usable block' % b.name)
+    if a.end + 1 != b.start:
         raise Refused('there is room between the last partitions')
-    for n in names[:-len(end)]:
+    for n in names[:-2]:
         if n.lower().startswith(('ios', 'darwin', 'scion', USER)):
             raise Refused('a partition this tool did not make: ' + n)
-    return tuple(end) if ours else (end[1], None, None)
+    return (a, b) if ours else (b, None)
 
 
 def number(t, name):
@@ -72,31 +73,18 @@ def number(t, name):
     return uuid.uuid5(uuid.UUID(bytes_le=t.header.guid), 'scion ' + name).bytes_le
 
 
-def split(t, gib, system=SYSTEM_SIZE, least_user=LEAST_USER, least_ios=LEAST_IOS):
-    """(the table with gib GiB for iOS in all, userdata's length in blocks, whether Android's data has to be made again).
-
-    system is ios_system's part of it, of use the first time only: later the border to Android alone moves."""
-    u, s, d = known(t)
-    begin = u.start if s else t.find(AI).start
-    want, sys_ = int(gib * GIB), int(system * GIB)
-    if want == 0 and s:
-        return t.but([*t.parts[:-3], u.but(end=t.header.last)]), t.header.last + 1 - begin, False
+def split(t, gib, least_user=LEAST_USER, least_ios=LEAST_IOS):
+    """(the table with gib GiB for iOS, userdata's length in blocks, whether Android's data has to be made again)."""
+    u, i = known(t)
+    begin, want = u.start if i else t.find(AI).start, int(gib * GIB)
     if want < least_ios:
         raise Refused('less than %d GiB for iOS' % (least_ios // GIB))
     size = (t.header.last + 1 - want - begin) // SEGMENT * SEGMENT
     if size < least_user:
         raise Refused('less than %d GiB would be left to Android' % (least_user // GIB))
-    at = begin + size
-    if s:
-        if at > s.end:
-            raise Refused('the border would lie behind ios_system: its owner has to divide iOS\'s room again first')
-        return t.but([*t.parts[:-3], u.but(end=at - 1), s.but(start=at), d]), size, False
-    if not 0 < sys_ < want:
-        raise Refused('ios_system does not fit in iOS\'s room')
-    new = [u.but(start=begin, end=at - 1),
-           u.but(name=SYSTEM, type=APFS, guid=number(t, SYSTEM), start=at, end=at + sys_ - 1),
-           u.but(name=DATA, type=APFS, guid=number(t, DATA), start=at + sys_, end=t.header.last)]
-    return t.but([*t.parts[:-2], *new]), size, True
+    user = u.but(start=begin, end=begin + size - 1)
+    new = i.but(start=begin + size) if i else u.but(name=IOS, type=HFS, guid=number(t, IOS), start=begin + size, end=t.header.last)
+    return t.but([*t.parts[:-2], user, new]), size, not i
 
 
 def changed(old, new):

@@ -4,15 +4,14 @@
 
     split.py save DIR                                   read only: the table and the first MB of userdata, to this computer
     split.py rehearse DIR [--yes PLAN]                  the same table written over itself: nothing changes
-    split.py split DIR [--ios GIB] [--system GIB] [--yes PLAN]
+    split.py split DIR [--ios GIB] [--yes PLAN]
     split.py restore DIR [--yes PLAN]                   Google's table back, from DIR
 
 Without --yes nothing is written: the change is shown, with its number. The same command with --yes and that number writes, and only
 if the phone, the save and the change are still the very same. After `split` Android's data has to be made again (docs/dual-boot-order.md
 in scion-frankel says how). A table that is already split is refused; after a cut the same command goes on.
 
-  --ios GIB     all of iOS's room, at the end of the storage (40)
-  --system GIB  ios_system's part of it (8); the rest is ios_data
+  --ios GIB     iOS's partition, at the end of the storage (32)
   --build ID    another build of Android than the ones this was made for, once its table was looked at
   --image FILE  a disk image instead of the phone
 """
@@ -102,7 +101,7 @@ def ways(cmd, a, place, where):
         for lba, b, _ in gpt.restore_primary(disk):
             disk.write(lba, b)
         now = gpt.read_copy(disk, 1)
-    split = layout.split(old, a.ios, a.system)[0] if cmd == 'split' else None
+    split = layout.split(old, a.ios)[0] if cmd == 'split' else None
     have = gpt.Table(*now)
     if split and have.array() not in (old.array(), split.array()):
         raise Refused('the storage is already divided, in another way: ' + '; '.join(layout.changed(old, have)))
@@ -141,16 +140,15 @@ def act(cmd, a, place):
     print('Done: written, and read back from the storage; both copies are whole.')
     if cmd == 'split':
         print('After a restart fastbootd has to say:')
-        for n in (layout.USER, layout.SYSTEM, layout.DATA):
-            print('  fastboot getvar partition-size:%-12s 0x%X' % (n, gpt.read(disk).find(n).blocks * BS))
+        for n in (layout.USER, layout.IOS):
+            print('  fastboot getvar partition-size:%-8s 0x%X' % (n, gpt.read(disk).find(n).blocks * BS))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('cmd', choices=('save', 'rehearse', 'split', 'restore'))
     p.add_argument('dir')
-    p.add_argument('--ios', type=float, default=layout.IOS)
-    p.add_argument('--system', type=float, default=layout.SYSTEM_SIZE)
+    p.add_argument('--ios', type=float, default=layout.ROOM)
     p.add_argument('--yes', metavar='PLAN')
     p.add_argument('--build')
     p.add_argument('--image')
