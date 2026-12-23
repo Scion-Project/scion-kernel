@@ -10,7 +10,7 @@
  *   lga_sound=4   the same three seconds with the amplifiers on, muted. With lga_sound_tone=1 as well: the first sound, one second
  *                 of a very quiet tone in the middle of it
  *   lga_sound=5   instead of the three seconds: what iOS plays, whenever it plays
- * Nothing is done without lga_sound=. It needs lga_aoc=5 and, from step 4 on, what the amplifiers' driver needs (lga_cpm=3,
+ * Nothing is done without lga_sound=. It needs lga_aoc=5 and, from step 3 on, what the amplifiers' driver needs (lga_cpm=3,
  * lga_gpio=2, lga_spi=3) and no lga_amp=.
  *
  *   lga_sound_below=N   step 5: how far the amplifiers' volume stays under their cap, in eighths of a dB; 96 (12 dB) if not given.
@@ -66,6 +66,7 @@
 #define VOLUME_MS       100u
 #define CHECK_MS        1000u
 #define REPORT_MS       5000u
+#define IDLE_MS         100u            /* a turn while nothing plays: the sink's ring must not fill up with silence in it */
 #define FAILURES_MOST   3u              /* in a row */
 
 static uint32_t step, tone_wanted, below = BELOW_USUAL, mics;
@@ -96,8 +97,8 @@ play_tone(int16_t *frames, uint32_t count)
 
 static int16_t sink_ring[SINK_FRAMES * 2];
 static struct sound_feed sink = { .ring = sink_ring, .size = SINK_FRAMES };
-static uint32_t sounded_ms, sink_peak;  /* when the last sound was written (0: never); written by iOS's thread */
-static uint64_t sink_lost;
+static uint64_t sounded_ms, sink_lost;  /* when the last sound was written (0: never); written by iOS's thread */
+static uint32_t sink_peak;
 static uint32_t ios_below, sink_short;  /* the speakers' thread's own */
 
 /* iOS's thread: it must not wait */
@@ -109,7 +110,8 @@ sink_takes(const int16_t *frames, uint32_t count)
 	sink_lost += count - taken;
 	if (peak > SILENT_PEAK) {
 		sink_peak = peak > sink_peak ? peak : sink_peak;
-		os_atomic_store(&sounded_ms, (uint32_t)hakios_lga_sound_ms() | 1u, release);
+		os_atomic_store(&sounded_ms, hakios_lga_sound_ms(), release);
+		thread_wakeup((event_t)&sounded_ms);
 	}
 	return taken;
 }
@@ -220,6 +222,7 @@ static struct {
 	bool playing, muted;
 	unsigned failures;
 	uint64_t volume_ms, checked_ms, said_ms;
+	uint64_t sounded_ms;                    /* the last sound, as the turn saw it */
 } now_;
 
 static void
@@ -302,10 +305,10 @@ begin(uint64_t now)
 static void
 serve_turn(uint64_t now)
 {
-	uint32_t last = os_atomic_load(&sounded_ms, acquire), since = (uint32_t)now - last;
+	uint64_t last = os_atomic_load(&sounded_ms, acquire), since = now > last ? now - last : 0;
 	const char *why = NULL;
 
-	since = since > INT32_MAX ? 0 : since;  /* (written since `now' was looked at) */
+	now_.sounded_ms = last;
 	follow_volume(now);
 	if (!now_.playing) {
 		catch_up(BACKLOG_KEEP);         /* a ring that is full takes nothing, and so would not say that iOS plays */
@@ -341,13 +344,28 @@ serve_turn(uint64_t now)
 	}
 }
 
+/* until the next turn: a sound of iOS's ends the wait while nothing plays */
+static void
+wait_turn(void)
+{
+	if (now_.playing) {
+		delay_for_interval(TURN_MS, NSEC_PER_MSEC);
+		return;
+	}
+	assert_wait_timeout((event_t)&sounded_ms, THREAD_UNINT, IDLE_MS, NSEC_PER_MSEC);
+	if (os_atomic_load(&sounded_ms, acquire) != now_.sounded_ms) {
+		thread_wakeup((event_t)&sounded_ms);    /* it was written between the turn's look and the wait */
+	}
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
 static void
 serve(void)
 {
 	hakios_audio_set_sink("the Pixel 10's speakers, through its always-on core", sink_takes);
 	while (now_.failures < FAILURES_MOST) {
 		serve_turn(hakios_lga_sound_ms());
-		delay_for_interval(TURN_MS, NSEC_PER_MSEC);
+		wait_turn();
 	}
 	hakios_audio_set_sink("nothing (the Pixel 10's speakers failed)", NULL);
 	say("lga_sound: failed %u times in a row: no more sound until the next start\n", FAILURES_MOST);
@@ -366,6 +384,9 @@ service(void *arg __unused, wait_result_t result __unused)
 	why = look();
 	if (why == NULL && step >= LGA_SOUND_ASK) {
 		why = ask();
+	}
+	if (why == NULL && step >= LGA_SOUND_SILENCE) {
+		why = hakios_lga_amps_hold();   /* the port is about to run, and nobody knows how the boot loader left them */
 	}
 	if (why == NULL && step >= LGA_SOUND_SERVE) {
 		serve();

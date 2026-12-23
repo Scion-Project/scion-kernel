@@ -224,7 +224,18 @@ mistake $A '	if (why != NULL && mode == 0) {
 		hakios_lga_amps_off();
 	}
 ' '' 'amplifiers left as they are after a failure'
-mistake $A '	const char *why = mode != 0 ? "lga_amp= is on the command line: the amplifiers are its own" : wake();' '	const char *why = wake();' 'two drivers for the same amplifiers'
+mistake $A '	return mode != 0 ? taken : hold();' '	return hold();' 'two drivers for the same amplifiers'
+mistake $A '	return why != NULL ? why : reset_low();' '	return why;' 'the reset as the boot loader left it'
+mistake $A '	return why != NULL ? why : reset_low();' '	(void)reset_low();
+	return NULL;' 'a reset nobody can reach taken for done'
+mistake $S '		why = hakios_lga_amps_hold();   /*' '		/*' 'the port run with the amplifiers as they were left'
+mistake $S 'now > last ? now - last : 0;' '(uint32_t)(now - last) > INT32_MAX ? 0 : (uint32_t)(now - last);' 'a sound of weeks ago taken for one of now'
+mistake $S '#define IDLE_MS         100u' '#define IDLE_MS         5u' 'two hundred looks a second while nothing plays'
+mistake $S '		os_atomic_store(&sounded_ms, hakios_lga_sound_ms(), release);
+		thread_wakeup((event_t)&sounded_ms);
+' '		os_atomic_store(&sounded_ms, hakios_lga_sound_ms(), release);
+' 'iOS'\''s sound waited for'
+mistake $S '		thread_wakeup((event_t)&sounded_ms);    /*' '		/*' 'a sound between the look and the wait slept over'
 mistake $A '	/* whatever the chips said: nothing plays with the reset low */
 	if ((why = reset_low()) != NULL) {' '	if ((why = NULL) != NULL) {' 'the reset left high'
 mistake $A '		why = cs35l43_check(&amp);

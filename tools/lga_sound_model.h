@@ -36,6 +36,7 @@ struct chip { uint32_t regs[0x10020 / 4]; bool was_locked; };
 static struct {
 	uint64_t now;                           /* ns */
 	void (*tick)(void);                     /* the scenario's own, every millisecond */
+	void (*meanwhile)(void);                /* and between a thread's last look and its wait */
 	unsigned bad;
 	const char *bad_what;
 	bool is_phone;
@@ -69,7 +70,7 @@ static struct {
 	uint32_t listen_waiting;
 	/* the amplifiers */
 	struct chip chip[2];
-	bool reset_high, spi_open;
+	bool reset_high, spi_open, no_bus;
 	unsigned spi, resets;
 	uint32_t trip;                          /* an event raised once an output is open */
 	bool no_lock[2];
@@ -153,6 +154,8 @@ static struct runs {
 	void (*thread)(void *, wait_result_t);
 	void (*call)(thread_call_param_t, thread_call_param_t);
 	uint64_t wake;
+	event_t event;                          /* what ends its wait early */
+	unsigned turns;
 	bool over;
 } runs_[8];
 static unsigned runs_n;
@@ -214,6 +217,31 @@ delay_for_interval(uint32_t n, uint64_t unit)
 	runs_[me].wake = M.now + n * unit;
 	give_turn(-1, true);
 }
+void
+assert_wait_timeout(event_t event, __unused int how, uint32_t n, uint64_t unit)
+{
+	if (M.meanwhile != NULL) {
+		M.meanwhile();
+	}
+	runs_[me].event = event;
+	runs_[me].wake = M.now + n * unit;
+}
+void
+thread_wakeup(event_t event)
+{
+	for (unsigned i = 0; i < runs_n; i++) {
+		if (runs_[i].event == event) {
+			runs_[i].event = NULL;
+			runs_[i].wake = M.now;
+		}
+	}
+}
+void
+thread_block(__unused int continuation)
+{
+	give_turn(-1, true);
+	runs_[me].event = NULL;
+}
 static void a_millisecond(void);
 /* so many milliseconds of the phone's life */
 static void
@@ -224,6 +252,7 @@ passes(uint32_t ms)
 		a_millisecond();
 		for (unsigned i = 0; i < runs_n; i++) {
 			if (!runs_[i].over && runs_[i].wake <= M.now) {
+				runs_[i].turns++;
 				give_turn((int)i, true);
 			}
 		}
@@ -256,8 +285,8 @@ chips_reset(void)
 const char *
 hakios_lga_spi_open(unsigned bus)
 {
-	M.spi_open = bus == 18;
-	return NULL;
+	M.spi_open = bus == 18 && !M.no_bus;
+	return M.no_bus ? "lga_spi=3 is not on the command line" : NULL;
 }
 const char *
 hakios_lga_spi_transfer_to(unsigned bus, unsigned select, __unused const struct dw_ssi_mode *mode, const uint8_t *tx, uint8_t *rx, size_t n)
@@ -363,6 +392,7 @@ output_command(uint16_t id, const uint8_t *m, uint32_t n)
 	case 201:
 		WANT("the source", 1, m[9] == 1);
 		if (m[9] == 1 && (!M.tied || !M.volume || M.play_waiting < 3840)) { bad("the source on before all is ready"); }
+		if (m[9] == 1 && M.reset_high) { bad("the port started with amplifiers that are not in reset"); }
 		if (m[9] == 0 && (open_(0) || open_(1) || M.reset_high)) { bad("the bit clock taken from amplifiers that are on"); }
 		if (m[9] == 0 && M.play_waiting != 0 && !M.stuck) { bad("old samples left for the next playback"); }
 		M.source = m[9] == 1;

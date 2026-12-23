@@ -47,6 +47,13 @@ static inline void test_nothing(__unused thread_t t) {}
 #define thread_deallocate               test_nothing
 #define thread_set_thread_name(t, n)    test_nothing(t)
 
+typedef const void *event_t;
+#define THREAD_UNINT            0
+#define THREAD_CONTINUE_NULL    0
+void assert_wait_timeout(event_t event, int how, uint32_t n, uint64_t unit);
+void thread_wakeup(event_t event);
+void thread_block(int continuation);
+
 uint64_t mach_absolute_time(void);
 void delay_for_interval(uint32_t n, uint64_t unit);
 static inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) { *ns = t; }

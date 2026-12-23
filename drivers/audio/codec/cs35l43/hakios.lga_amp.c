@@ -87,17 +87,22 @@ reset_low(void)
 	return hakios_lga_gpio_drive(RESET_BANK, RESET_PAD, false);
 }
 
-/* the bus, and both chips through their reset and out of it */
+/* the bus started, which also sees to the power of the subsystem the reset's pad is in, and both chips in reset */
 static const char *
-wake(void)
+hold(void)
 {
 	const char *why = hakios_lga_spi_open(AMP_BUS);
 	if (why == NULL) {
 		why = hakios_lga_gpio_function(RESET_BANK, RESET_PAD, LGA_PAD_PLAIN);
 	}
-	if (why == NULL) {
-		why = reset_low();
-	}
+	return why != NULL ? why : reset_low();
+}
+
+/* both chips through their reset and out of it */
+static const char *
+wake(void)
+{
+	const char *why = hold();
 	if (why == NULL) {
 		delay_for_interval(RESET_MS, NSEC_PER_MSEC);
 		why = hakios_lga_gpio_drive(RESET_BANK, RESET_PAD, true);
@@ -145,6 +150,13 @@ visit(const struct side *side)
 }
 
 /* ---- for whoever makes the port run (hakios.lga_amp.h) ---- */
+static const char taken[] = "lga_amp= is on the command line: the amplifiers are its own";
+
+const char *
+hakios_lga_amps_hold(void)
+{
+	return mode != 0 ? taken : hold();
+}
 
 /* one step of turning on, for one side */
 static const char *
@@ -168,7 +180,7 @@ one_step(const struct side *side, unsigned step, int eighths)
 const char *
 hakios_lga_amps_on(int eighths)
 {
-	const char *why = mode != 0 ? "lga_amp= is on the command line: the amplifiers are its own" : wake();
+	const char *why = mode != 0 ? taken : wake();
 
 	/* each step is made on both before the next: neither output opens before both chips are known to be well */
 	for (unsigned step = 0; why == NULL && step < 4; step++) {
