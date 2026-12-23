@@ -443,6 +443,8 @@ jobs:
         run: sh tools/lga-wifi-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usb-test.sh
+      - name: Dual boot on the Pixel 10 (tools/lga-split) - the partition table's change and Android's data volume grown back, on made-up disks, cut after every write, gone on with and taken back, and forty mistakes each caught
+        run: sh tools/lga-split-test.sh
       - name: The DesignWare SPI master as this kernel drives it (hakios.dw_ssi.h) against a model of the block with FIFOs of five depths that shifts when it likes, in front of a device, and fifteen mistakes each caught (sanitizers)
         run: sh tools/dw-ssi-test.sh
       - name: The Pixel 10's GNSS chip on the wire (hakios.kepler_link.h) - its two lines, both directions, the byte order, a chip that never answers, a bus that reads nothing - against a made-up chip, and twenty-four mistakes each caught (sanitizers)

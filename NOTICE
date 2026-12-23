@@ -53,6 +53,10 @@ In the repository:
   author's own, MIT by their headers ("Copyright (c) 2026 hackios contributors" as the source states it), used in Scion with
   the author's permission and his credit kept. Its third-party parts (ios-tegu-derived code, which has no licence; GPL-2.0-only
   UFS link code; GPL-derived panel tables) are not in this repository: docs/two-bases.md.
+- Dual boot on the Pixel 10 (tools/lga-split): the size of LUN 0 on a 128 GB phone, that its backup table's header block repeats the
+  beginning of the entries, and that a phone of the family starts Android with userdata made shorter and partitions after it, are the
+  Pixel 10 Pro port's findings (TheAndersMadsen/ios-on-pixel-10: GOAL.md, docs/DUALBOOT.md, tools/gpt_plan.py, MIT, "Copyright (c)
+  2026 hackios contributors", Anders Madsen). None of its code is here.
 - The Pixel 10's GPU bring-up: the order of the power-up steps, the registers surveyed and the timer check in
   drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h follow the Pixel 10 Pro port's stage that
   passed on a phone (Scion-Project/scion-blazer research/ios26-gpu-r1/src/blazer_gpu.c, MIT, "Copyright (c) 2026 hackios
