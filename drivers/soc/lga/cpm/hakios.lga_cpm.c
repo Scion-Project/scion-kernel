@@ -236,9 +236,15 @@ hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off)
 	if (why == NULL) {
 		why = done("a temperature", cpm_thermal_zone(&client, zone, celsius, CPM_POLLS));
 	}
-	*off = why == cpm_thermal_is_off;       /* here and not in the caller: each file has its own copy of the sentence */
+	*off = cpm_thermal_nothing_now(why);    /* here and not in the caller: each file has its own copy of the sentence */
 	lck_mtx_unlock(&cpm_lock);
 	return why;
+}
+
+uint32_t
+hakios_lga_cpm_caps(void)
+{
+	return client.caps;             /* one word, and only shown: no lock */
 }
 
 const char *

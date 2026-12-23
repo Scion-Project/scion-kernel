@@ -73,6 +73,15 @@ mistake $T '#define CPM_SVC_THERMAL                 0x15' '#define CPM_SVC_THERM
 mistake $T '#define CPM_THERMAL_NTC_READ            9' '#define CPM_THERMAL_NTC_READ            16' "a thermistor's average read"
 mistake $T '(uint32_t)which << 16 | (uint32_t)what << 8 | cmd' '(uint32_t)which << 8 | (uint32_t)what << 16 | cmd' 'the zone where the parameter is'
 mistake $T 'switch ((int8_t)(word >> 24)) {' 'switch ((int8_t)(word >> 8)) {' 'the status looked for in another byte'
+mistake hakios.cpm_call.h 'c->caps += (msg[1] & 0xff) == CPM_THERMAL_NOTICE_CPU;' 'c->caps++;' 'every notice taken for one about the CPU'
+mistake hakios.cpm_call.h '		if (cpm_thermal_notice(c, msg)) {
+			continue;
+		}' '' 'notices kept in the place of the end of a power-up'
+mistake hakios.cpm_call.h '|| CPM_HDR_DST(msg[0]) != CPM_AP_THERMAL) {' ') {' 'the end of a power-up taken for a notice'
+mistake hakios.cpm_call.h '		if (cpm_thermal_notice(c, msg)) {
+			continue;               /*' '		if (0) {
+			continue;               /*' 'a caller kept waiting for as long as there are notices'
+mistake $T 'why == cpm_thermal_is_off || why == cpm_thermal_not_ready ||' 'why == cpm_thermal_is_off ||' 'an idle GPU taken for a broken sensor'
 mistake $T 'why = cpm_thermal_status(r[0]);' '(void)cpm_thermal_status;' 'a refusal taken for a temperature'
 mistake $T '*value = (uint16_t)r[1];' '*value = (uint16_t)(r[1] >> 16);' 'the other half of the word'
 mistake $T 'zone < CPM_THERMAL_ZONES ?' 'zone <= CPM_THERMAL_ZONES ?' 'a zone there is not'

@@ -52,6 +52,8 @@
  * the CPM sends the end of a power-up or power-down to (payload 0 the subsystem, payload 1: 0 it is on, 1 it is off) */
 #define CPM_AP_NONE             0x0
 #define CPM_AP_POWER            0x7
+#define CPM_AP_THERMAL          0x6f            /* temperatures: requests, and the CPM's notices when it is hot */
+#define CPM_THERMAL_NOTICE_CPU  3               /* in payload 0, 7:0 of a notice */
 #define CPM_LPB_EVENT_ON        0
 #define CPM_LPB_EVENT_OFF       1
 

@@ -22,23 +22,34 @@
 #include "hakios.cpm_thermal_stock.h"
 
 #define CPM_SVC_THERMAL                 0x15
-#define CPM_AP_THERMAL                  0x6f    /* this side's number in Google's modules */
 #define CPM_THERMAL_GET_TEMP            1
 #define CPM_THERMAL_NTC_READ            9
 #define CPM_THERMAL_NTCS                8
 
-/* a block that is off has no temperature: not a failure. hakios.lga_cpm.c tells it from the others by its address. */
+/*
+ * Three answers of a block that has no temperature now, which is no failure: it is off, or its sensor sleeps. The GPU's gave the
+ * other two on a Tensor G5 phone for as long as nothing was drawn, and after the phone had slept (omamobile's kernel, facts only).
+ * A later question may be answered again. hakios.lga_cpm.c tells them from the others by their address.
+ */
 static const char cpm_thermal_is_off[] = "that part of the chip is off";
+static const char cpm_thermal_not_ready[] = "the sensor is not ready";
+static const char cpm_thermal_no_state[] = "the sensor is in no state to be read";
+
+static inline bool
+cpm_thermal_nothing_now(const char *why)
+{
+	return why == cpm_thermal_is_off || why == cpm_thermal_not_ready || why == cpm_thermal_no_state;
+}
 
 static inline const char *
 cpm_thermal_status(uint32_t word)
 {
 	switch ((int8_t)(word >> 24)) {
 	case 0:   return NULL;
-	case -3:  return "the sensor is not ready";
+	case -3:  return cpm_thermal_not_ready;
 	case -16: return cpm_thermal_is_off;
 	case -17: return "the CPM wants something else done first";
-	case -31: return "the sensor is in no state to be read";
+	case -31: return cpm_thermal_no_state;
 	default:  return "the CPM refused the request about a temperature";
 	}
 }

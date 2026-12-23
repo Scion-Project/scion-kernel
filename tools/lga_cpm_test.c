@@ -44,6 +44,8 @@ struct cpm {
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
 	uint16_t zone_c[16], ntc_share[16];
 	int8_t thermal_status;
+	int notice_waits;                       /* a notice at every wait */
+	int notices;                            /* thermal notices of its own put in before each response, and at each wait */
 	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
 	/* what it saw */
 	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
@@ -104,6 +106,9 @@ cpm_take(struct cpm *k)
 		return;
 	}
 	uint8_t svc = CPM_HDR_DST(m[0]), ap = CPM_HDR_SRC(m[0]), token = CPM_HDR_TOKEN(m[0]);
+	for (int i = 0; i < k->notices; i++) {          /* type 3, and one of another kind; by hand from the source */
+		put(k, 0x8000156fu, i == 1 ? 1 : 3, 0, 0);
+	}
 	if (k->event_first) {
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), CPM_SS_GPU, CPM_LPB_EVENT_OFF, 0);
 	}
@@ -214,6 +219,9 @@ wait_us(void *ctx, uint32_t us)
 	struct cpm *k = ctx;
 	(void)us;
 	k->waits++;
+	if (k->notice_waits && k->resp.waiting == 0) {
+		put(k, 0x8000156fu, 3, 0, 0);
+	}
 	if (k->end_in > 0 && --k->end_in == 0) {
 		k->lpb_state[k->end_ss % CPM_LPB_SUBSYSTEMS] = k->end_event == CPM_LPB_EVENT_ON ? 3 : 0;
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), k->end_ss, k->end_event, 1234);
@@ -466,6 +474,34 @@ bt_pad_tests(void)
 	CHECK(cpm_bt_pad_set(&c, 38, true, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
+/* the CPM's own notices when it is hot: counted, never in the way of the end of a power-up, however many come */
+static void
+notice_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	uint32_t state = 0, msg[CPM_MSG_WORDS];
+	uint16_t v = 0;
+	make(&k, &c);
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.notices = 3;
+	k.zone_c[2] = 88;
+	for (int i = 0; i < 5; i++) {
+		CHECK(cpm_thermal_zone(&c, 2, &v, POLLS) == NULL && v == 88 && c.nkept == 0 && c.dropped == 0, "a response behind three notices");
+	}
+	CHECK(c.caps == 10, "two of the three are about the CPU's clocks");
+	k.notices = 2;
+	k.event_first = true;                   /* another subsystem's end, which has to be kept */
+	CHECK(cpm_power_get(&c, CPM_SS_AOC, &state, POLLS) == NULL && c.nkept == 1 && cpm_event(&c, msg, POLLS) && msg[1] == CPM_SS_GPU, "the CPM's other messages still are");
+	k.event_first = false;
+	k.power_lag = 7;
+	k.notice_waits = 1;
+	CHECK(cpm_power_set(&c, CPM_SS_HSIO_N, true, POLLS, POLLS) == NULL, "a power-up while notices pour in: its end is found");
+	k.power_lag = 0;
+	unsigned waits = k.waits;
+	CHECK(!cpm_event(&c, msg, 50) && k.waits <= waits + 50, "nothing but notices: the polls run out all the same");
+}
+
 static void
 thermal_read_tests(void)
 {
@@ -494,7 +530,10 @@ thermal_read_tests(void)
 	for (unsigned i = 0; i < sizeof(refusals) / sizeof(refusals[0]); i++) {
 		k.thermal_status = refusals[i].status;
 		v = 99;
-		CHECK(IS(cpm_thermal_zone(&c, 3, &v, POLLS), refusals[i].why) && v == 99 && c.started, "a refusal named, no temperature made up");
+		const char *why = cpm_thermal_zone(&c, 3, &v, POLLS);
+		CHECK(IS(why, refusals[i].why) && v == 99 && c.started, "a refusal named, no temperature made up");
+		CHECK(cpm_thermal_nothing_now(why) == (refusals[i].status == -3 || refusals[i].status == -16 || refusals[i].status == -31),
+		    "off, not ready and asleep are no failure, the others are");
 	}
 	k.thermal_status = 0;
 	CHECK(k.ntold == 0, "reading tells the CPM nothing");
@@ -562,6 +601,7 @@ main(void)
 	call_tests();
 	pmic_tests();
 	bt_pad_tests();
+	notice_tests();
 	thermal_read_tests();
 	thermal_set_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
