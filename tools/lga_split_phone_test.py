@@ -40,7 +40,7 @@ STUBS = {
     'getprop': 'cat "$FAKE/prop/$1" 2>/dev/null || :',
     'dumpsys': 'cat "$FAKE/battery"',
     'snapshotctl': 'cat "$FAKE/update"',
-    'blockdev': 'case $1 in --getsz) echo $(($(stat -c %s "$2") / 512)) ;; esac',
+    'blockdev': r'''case $1 in --getsz) ls -ln "$2" | awk '{ printf "%d\n", $5 / 512 }' ;; esac''',
     # the power: $FAKE/cut holds how many writes still reach the storage, and whether the cut comes before the next one or after it
     'dd': r'''for a; do case $a in of=*) out=1 ;; esac; done
 [ -z "$out" ] || [ ! -e "$FAKE/cut" ] || {

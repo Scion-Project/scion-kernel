@@ -508,7 +508,7 @@ jobs:
         run: sh tools/lga-wifi-test.sh
       - name: The Pixel 10's USB port as this kernel drives it (hakios.lga_usb_seq.h, hakios.lga_usb_port.h) against a model of the port, cold and left running, every request to the CPM refused in turn, and twenty-seven mistakes each caught (sanitizers)
         run: sh tools/lga-usb-test.sh
-      - name: Dual boot on the Pixel 10 (tools/lga-split) - the partition table's change and Android's data volume grown back, on made-up disks, and split.py as the owner runs it against a made-up phone: the power cut before and after every write, gone on with and taken back, every refusal, and seventy-six mistakes each caught
+      - name: Dual boot on the Pixel 10 (tools/lga-split) - the partition table's change and Android's data volume grown back, on made-up disks, and split.py as the owner runs it against a made-up phone, the power cut before and after every write, gone on with and taken back, every refusal, and seventy-six mistakes each caught
         run: sh tools/lga-split-test.sh
       - name: A USB-C port's rules (drivers/usb/typec/core) and the standard port controller's registers (tcpci) with a made-up cable, both ways round, pulled, turned, shaken and half dead, and thirty-nine mistakes each caught (sanitizers)
         run: sh tools/typec-port-test.sh
