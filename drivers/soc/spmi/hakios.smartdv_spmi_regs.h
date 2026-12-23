@@ -1,7 +1,7 @@
 /*
  * The registers of SmartDV's SPMI master (the block behind "smartdv,spmi" in a device tree; the Tensor G5 has one
  * for its power chips). Only what hakios.smartdv_spmi.h uses: one command at a time, polled, and of the bus's
- * commands only the two extended reads. No command that writes to a device is named here.
+ * commands only the two extended reads. The one that writes to a device is named in hakios.smartdv_spmi_write.h alone.
  *
  * Sources: the offsets, the fields and the two opcodes are facts read from Google's GPL-2.0 kernel module for the
  * block; none of its code is here. The prescaler's and the read latency's fields overlap as that module gives them
@@ -40,11 +40,11 @@
 #define   SDV_SPMI_CMD_DEVICE(x)        (((x) & 0xfu) << 7)
 #define   SDV_SPMI_CMD_COUNT(n)         ((((n) - 1u) & 0xfu) << 11)
 #define   SDV_SPMI_CMD_ADDRESS(x)       (((x) & 0xffffu) << 15)
-#define SDV_SPMI_REQ_DATA0              0x14            /* four words: the bytes of a read, the first in bits 7:0 */
+#define SDV_SPMI_REQ_DATA0              0x14            /* four words: a command's bytes, the first in bits 7:0 */
 #define SDV_SPMI_REQ_DATA_WORDS         4
 #define SDV_SPMI_REQ_RD_STATUS          0x24
 
-/* the bus's commands as the block numbers them: the two this kernel sends */
+/* the bus's commands as the block numbers them: the two that read */
 #define SDV_SPMI_OP_EXT_READ            3u      /* an 8-bit address, 1 to 16 bytes */
 #define SDV_SPMI_OP_EXT_READ_LONG       5u      /* a 16-bit address, 1 to 8 bytes */
 

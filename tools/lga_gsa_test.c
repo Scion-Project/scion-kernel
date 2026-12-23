@@ -2,8 +2,9 @@
 /*
  * drivers/soc/lga/gsa/hakios.gsa_msg.h and hakios.gsa_call.h on a computer (tools/lga-gsa-test.sh, under the sanitizers):
  * a model of the Tensor G5's security processor behind its mailbox block, with 16 key slots, which writes down every
- * message it is sent. Whatever is asked of the client, the model may only ever have seen the commands 70, 71 and 73, and
- * only slot 14 may ever have changed. The script then builds this against copies of the headers with one mistake in
+ * message it is sent. Whatever is asked of the client about a key, the model may only ever have seen the commands 70, 71 and
+ * 73, and only slot 14 may ever have changed; and the always-on core's firmware is the only other thing it is ever asked
+ * about, at the one place in memory. The script then builds this against copies of the headers with one mistake in
  * each, and each must make it fail.
  */
 #include <stdio.h>
@@ -35,6 +36,8 @@ struct gsa {
 	/* what it saw */
 	unsigned sent, foreign, slot_foreign, waits, unsynced, open_writes;
 	uint32_t commands[128];
+	unsigned loads;
+	uint32_t load[GSA_MSG_WORDS];
 	uint8_t slot[SLOTS][WRAPPED_LENGTH];
 	bool filled[SLOTS];
 	uint32_t answer[GSA_MSG_WORDS];
@@ -62,6 +65,17 @@ gsa_take(struct gsa *k)
 	}
 	k->outstanding = 0;
 	k->status |= MBA_STATUS_ACK;
+	if (cmd == 90 || cmd == 0x1a7d0010) {
+		memcpy(k->load, m, sizeof(k->load));
+		k->loads++;
+		memset(k->answer, 0, sizeof(k->answer));
+		k->answer[0] = (k->wrong_command ? 34 : cmd) | 1u << 31;
+		k->answer[1] = k->error;
+		if (!k->no_answer) {
+			gsa_answer(k);
+		}
+		return;
+	}
 	k->foreign += cmd != 70 && cmd != 71 && cmd != 73;
 	k->unsynced += memcmp(k->cache, k->memory, GSA_BUFFER) != 0;
 	if (m[1] != 5 || (((uint64_t)m[3] << 32) | m[2]) != BUFFER_PA || m[4] > GSA_BUFFER || length > m[4]) {
@@ -416,12 +430,65 @@ start_tests(void)
 	CHECK(gsa_start(&c) != NULL && k.open_writes == 0, "a mailbox of two messages");
 }
 
+/* the always-on core's firmware: another gate, two commands, one place */
+static void
+aoc_tests(void)
+{
+	static struct gsa k;
+	struct gsa_client c;
+	uint8_t key[256];
+	uint32_t n;
+	const struct gsa_aoc good = { 0x1c00000, 0x1000, 0x17a7ac0, 0x2000000 }, pq = { 0x1c00000, 0x5000, 0x17a7ac0, 0x2000000 };
+	const uint32_t want[GSA_MSG_WORDS] = { 90, 4, 0x8ee00000u, 0, 0x8d200000u, 0 };
+	const uint32_t want_pq[GSA_MSG_WORDS] = { 0x1a7d0010u, 6, 0x8ee00000u, 0, 0x8d200000u, 0, 0x17a7ac0, 0x5000 };
+
+	make(&k, &c);
+	CHECK(gsa_aoc_load(&c, &good, POLLS) != NULL && k.sent == 0, "nothing before the start");
+	(void)gsa_start(&c);
+	CHECK(gsa_aoc_load(&c, &good, POLLS) == NULL && k.loads == 1 && memcmp(k.load, want, sizeof(want)) == 0, "an image, word for word");
+	CHECK(gsa_aoc_load(&c, &pq, POLLS) == NULL && k.loads == 2 && memcmp(k.load, want_pq, sizeof(want_pq)) == 0, "and one with the long header");
+	k.error = 2;
+	CHECK(IS(gsa_aoc_load(&c, &good, POLLS), "the security processor: authentication failed"), "an image it does not take");
+	k.error = 77;
+	CHECK(gsa_aoc_load(&c, &good, POLLS) != NULL, "an error without a name is one");
+	k.error = 0;
+	CHECK(gsa_key_make(&c, key, sizeof(key), &n, POLLS) == NULL && n == LONG_LENGTH, "keys after it as before");
+	harmless(&k, "an image touches no key");
+	k.wrong_command = true;
+	CHECK(IS(gsa_aoc_load(&c, &good, POLLS), "an answer to something else"), "an answer to another command");
+	k.wrong_command = false;
+
+	/* what is never sent */
+	k.loads = 0;
+	const struct gsa_aoc bad[] = {
+		{ 0x1c00000, 0x2000, 0x17a7ac0, 0x2000000 }, { 0x1c00000, 0, 0x17a7ac0, 0x2000000 },
+		{ 0x1c00010, 0x1000, 0x17a7ac0, 0x2000000 }, { 0x1c00000, 0x1000, 0, 0x2000000 },
+		{ 0x1c00000, 0x1000, 0x1c00001, 0x2000000 }, { 0x2000000, 0x1000, 0x17a7ac0, 0x2000000 },
+		{ 0x2001000, 0x1000, 0x17a7ac0, 0x2000000 }, { 0x1ffc000, 0x5000, 0x17a7ac0, 0x2000000 },
+		{ 0x3000000, 0x1000, 0x17a7ac0, 0x3001000 }, { 0xfffff000, 0x1000, 0x17a7ac0, 0x2000000 },
+	};
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		CHECK(gsa_aoc_load(&c, &bad[i], POLLS) != NULL, "an image that is not one");
+	}
+	CHECK(k.loads == 0, "is never sent");
+	const struct gsa_aoc edge = { 0x1fff000, 0x1000, 0x1fff000, 0x2000000 };
+	CHECK(gsa_aoc_load(&c, &edge, POLLS) == NULL && k.loads == 1, "one that just fits");
+	/* the keys' gate does not know these commands */
+	CHECK(gsa_command(&c, 90, key, 16, key, sizeof(key), &n, POLLS) != NULL &&
+	    gsa_command(&c, 0x1a7d0010, key, 16, key, sizeof(key), &n, POLLS) != NULL && k.loads == 1, "and not by the keys' way");
+	k.no_answer = true;
+	CHECK(IS(gsa_aoc_load(&c, &good, POLLS), "the security processor took the message and did not answer"), "silence");
+	k.no_answer = false;
+	CHECK(gsa_aoc_load(&c, &good, POLLS) != NULL && k.loads == 2, "and never asked again");
+}
+
 int
 main(void)
 {
 	msg_tests();
 	call_tests();
 	start_tests();
+	aoc_tests();
 	printf("lga_gsa_test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;
 }
