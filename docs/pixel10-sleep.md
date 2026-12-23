@@ -116,7 +116,11 @@ first core's own timer ends the sleep, which is exact and costs its 20 looks a s
 
 ## Tested
 
-TESTED
+- On a computer, `tools/s2idle-test.sh`: 3735 checks of whole sleeps with the Pixel's five lines, 35 planted mistakes, all caught.
+- In QEMU: the FRANKEL gate passed with the driver in and off. With `lga_suspend=1` and neither `lga_gpio=` nor `lga_cpm=` it said that both
+  are missing and stopped, and the run went on. QEMU has no such pads, so no rehearsal ran.
+
+**Not tested: any phone.**
 
 ## Only the phone can say
 
