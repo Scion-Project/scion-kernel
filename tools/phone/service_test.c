@@ -516,16 +516,19 @@ static void
 test_flood(void)
 {
 	char hex[100], line[40];
+	uint32_t before;
 
 	start();
 	comes(1, PHONE_FOR_TEXTS, "H texts");
+	before = store.last;
 	for (unsigned i = 0; i < PHONE_WAITING; i++) {
 		snprintf(hex, sizeof(hex), "0040048121430008629022214365000a050003%02x030100410042", i);
 		CHECK(text_in(hex));
 	}
 	quiet();
 	CHECK(!text_in(HELLO) && files() == PHONE_WAITING);
-	snprintf(line, sizeof(line), "K %u", number_heard());
+	CHECK(number_heard() == before + 1);            /* (the oldest) */
+	snprintf(line, sizeof(line), "K %u", before + 1);
 	says(1, line);
 	quiet();
 	CHECK(text_in(HELLO) && files() == PHONE_WAITING && strstr(heard[1], " 68656c6c6f") != NULL);

@@ -296,7 +296,7 @@ check_number(struct modem *m, uint32_t what, const uint8_t *p, uint32_t n)
 	}
 	memcpy(m->last_number, p, n);
 	m->last_number[n] = 0;
-	for (unsigned i = 0; i < 10; i++) {
+	for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
 		if (strcmp(m->last_number, never[i]) == 0) {
 			wrong(m, what, "AN EMERGENCY NUMBER WAS DIALLED");
 		}
