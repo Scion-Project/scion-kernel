@@ -109,7 +109,7 @@ device sheng
 | Command | Does |
 |---|---|
 | `tools/hakios-device.py list` (`make devices`) | every device and SoC, where it is, how much of it works |
-| `tools/hakios-device.py check [NAME...]` | a repository holds together: its conf reads, its defconfig includes the common kernel and its SoC's fragment and passes `hakios-config.py check`, its drivers' files are there, no two repositories have a configuration of the same name |
+| `tools/hakios-device.py check [NAME...]` | a repository holds together: its conf reads, its defconfig includes the common kernel and its SoC's fragment, `make` accepts it and every other defconfig the device has, its drivers' files are there, no two repositories have a configuration of the same name |
 | `tools/hakios-device.py new NAME --soc SOC --title ... [--fdt FILE] [--repo]` | a whole new device repository, its SoC layer with it; `--repo` makes it a git repository ready to push ([Port a device](index.md)) |
 | `tools/hakios-device.py sync [NAME...]` | clone or update the repositories that live elsewhere, at their revisions |
 | `tools/hakios-device.py lock NAME` | write the revision checked out into the manifest |
