@@ -23,6 +23,8 @@
  *               (hakios.cpm_bt_pad.h). Without it those are read only too
  *   lga_thermal=3, 4   with lga_cpm=3, the temperature driver may have the board's thermistors measured, and at 4 give the CPM
  *               its own thermal governor's stock settings (hakios.cpm_thermal_set.h). Under 3 temperatures are only read
+ * The sensors' two supplies can be turned on, at the voltage they are already set to and never off
+ * (hakios.cpm_sensor_rail.h): the drivers that ask for it have an argument of their own for it, off by default.
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
  * and nothing is written. A failure of the transport is said once and stops everything until the next boot.
  *
@@ -43,6 +45,7 @@
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_thermal_set.h"
+#include "hakios.cpm_sensor_rail.h"
 #include "hakios.lga_cpm.h"
 
 #define LGA_CPM_GLOBAL_PA       0x05250000ULL
@@ -222,6 +225,35 @@ hakios_lga_cpm_bt_pad(uint16_t pad, bool high)
 	why = refusal();
 	if (why == NULL) {
 		why = done("one of Bluetooth's lines", cpm_bt_pad_set(&client, pad, high, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
+hakios_lga_cpm_sensor_rails(bool *on_1v8, bool *on_3v3)
+{
+	bool on[CPM_SENSOR_RAILS] = { false };
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the sensors' supplies", cpm_sensor_rails_read(&client, on, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	*on_1v8 = on[0];
+	*on_3v3 = on[1];
+	return why;
+}
+
+const char *
+hakios_lga_cpm_sensor_rails_on(void)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the sensors' supplies on", cpm_sensor_rails_on(&client, CPM_POLLS));
 	}
 	lck_mtx_unlock(&cpm_lock);
 	return why;

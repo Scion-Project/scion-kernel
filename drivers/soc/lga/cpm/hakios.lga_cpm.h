@@ -27,6 +27,13 @@ const char *hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on);
 const char *hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state);
 /* ... and the only two of them that may be set, Bluetooth's (hakios.cpm_bt_pad.h's CPM_BT_PAD_*), with lga_bt_power=1 besides */
 const char *hakios_lga_cpm_bt_pad(uint16_t pad, bool high);
+/* the sensors' two supplies (hakios.cpm_sensor_rail.h), reading only */
+const char *hakios_lga_cpm_sensor_rails(bool *on_1v8, bool *on_3v3);
+/*
+ * ... and turned on, if they are off and set to their stock voltage. A write to the PMIC: a caller has an argument of its
+ * own on the command line for it (lga_sensors_power=1). There is no way to turn them off: they have two users
+ */
+const char *hakios_lga_cpm_sensor_rails_on(void);
 
 /* temperatures, reading only (hakios.cpm_thermal.h): a zone of the chip in whole degrees (*off: refused because that part
  * of the chip is off or its sensor sleeps, which is no failure), a thermistor of the board as a share of 65536; how often the CPM

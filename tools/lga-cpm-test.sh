@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
-# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it, hakios.cpm_thermal.h
+# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it,
+# hakios.cpm_sensor_rail.h the sensors' two supplies, hakios.cpm_thermal.h
 # temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
@@ -67,6 +68,19 @@ mistake hakios.cpm_bt_pad.h '#define CPM_BT_PAD_POWER        38' '#define CPM_BT
 mistake hakios.cpm_bt_pad.h '#define CPM_PMIC_PAD_SET_VALUE  4' '#define CPM_PMIC_PAD_SET_VALUE  2' 'its direction set'
 mistake hakios.cpm_bt_pad.h '| pad, high, 0 }' '| pad, high | 1, 0 }' 'the power switch never off'
 mistake hakios.cpm_bt_pad.h 'return why != NULL ? why : cpm_pmic_status(r[0] >> 24);' 'return why;' 'a refusal taken for done'
+R=hakios.cpm_sensor_rail.h
+mistake $R '{ CPM_PMIC_LDO_S(7), (1800 - 1200) / 10 }, { CPM_PMIC_LDO_S(5), (3300 - 1200) / 10 }' '{ CPM_PMIC_LDO_S(5), (3300 - 1200) / 10 }, { CPM_PMIC_LDO_S(7), (1800 - 1200) / 10 }' '3.3 V before 1.8 V'
+mistake $R 'CPM_PMIC_LDO_S(5), (3300' 'CPM_PMIC_LDO_S(10), (3300' 'another supply turned on'
+mistake $R '(1800 - 1200) / 10' '(1810 - 1200) / 10' 'another voltage taken for the stock one'
+mistake $R 'if (why == NULL && selector != cpm_sensor_rails[i].selector) {' 'if (0) {' 'a supply turned on at whatever it is set to'
+mistake $R '#define CPM_PMIC_RAIL_SWITCH    2' '#define CPM_PMIC_RAIL_SWITCH    4' 'a voltage set'
+mistake $R 'cpm_sensor_rails[i].rail, 1, 0 };' 'cpm_sensor_rails[i].rail, 0, 0 };' 'turned off'
+mistake $R '		if (on[i]) {
+			continue;
+		}
+		why = cpm_call' '		why = cpm_call' 'a supply that is on written to'
+mistake $R 'if (why == NULL && !on[i]) {' 'if (0) {' 'a supply that stays off taken for on'
+mistake $R 'why = cpm_pmic_status(r[0] >> 24);' '(void)r;' 'a refusal taken for done'
 T=hakios.cpm_thermal.h
 S=hakios.cpm_thermal_set.h
 mistake $T '#define CPM_SVC_THERMAL                 0x15' '#define CPM_SVC_THERMAL                 0x16' 'temperatures asked of another service'

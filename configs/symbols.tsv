@@ -449,6 +449,14 @@ LGA_PCIE_PORT	arg	lga_pcie_port	User space	k	hakios.lga_pcie.c	which port, 0 (th
 LGA_RESTART	arg	lga_restart	User space	k	hakios.lga_restart.c	
 LGA_RESTART_AFTER	arg	lga_restart_after	User space	k	hakios.lga_restart.c	
 LGA_RESTART_PANIC	arg	lga_restart_panic	User space	k	hakios.lga_restart.c	a panic does not restart the phone: its text stays on the screen (hold Power to leave)
+LGA_SENSORS	arg	lga_sensors	User space	k	hakios.lga_sensors.c	a look: the two supplies, the wires' pads, and who answers on them
+LGA_SENSORS_AXES	arg	lga_sensors_axes	User space	k	hakios.lga_sensors.c	how the IMU sits (../hakios.sensor_poll.h); lga_sensors_mag_axes=a,b,c the magnetometer
+LGA_SENSORS_CHIPS	arg	lga_sensors_chips	User space	k	hakios.lga_sensors.c	
+LGA_SENSORS_MAG_AXES	arg	lga_sensors_mag_axes	User space	k	hakios.lga_sensors.c	
+LGA_SENSORS_MS	arg	lga_sensors_ms	User space	k	hakios.lga_sensors.c	how often the IMU is read (50)
+LGA_SENSORS_POWER	arg	lga_sensors_power	User space	k	hakios.lga_sensors.c	may turn the two supplies on. A write to the power-management chip, and after a cold start needed: the boot
+LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so many samples to the log (120 with step 2, none with 3) Nothing is touched without lga_sensors=.
+LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
 LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	one look: every sensor and what the CPM answers, in the log
@@ -706,7 +714,7 @@ SHUB_CHUB_ON	arg	shub_chub_on	Sensors	k	hakios.ssp.c	when powering up, power the
 SHUB_COLD	arg	shub_cold	Sensors	k	hakios.ssp.c	
 SHUB_GNSS_PROBE	arg	shub_gnss_probe	Sensors	k	hakios.ssp.c	with shub=6: a minute after the hub runs, ask the chip's GNSS engine for its state, once, and say
 SHUB_GYRO_CAL	arg	shub_gyro_cal	Sensors	k	hakios.ssp.c	the same for the gyroscope (gyro_lsm6dsl.c set_gyro_cal(): SSP 0xCD, s32 x, y, z), the three
-SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp	
+SHUB_HID	arg	shub_hid	User space	k	SweetHIDSensors.cpp,hakios.lga_sensors.c	
 SHUB_LCD	arg	shub_lcd	Sensors	k	hakios.ssp.c	tell the hub when the screen goes off and comes on (hakios_ssp_screen(), the fork's starlte_display_power.c; hakios.ssp_lcd.h has the rules): 1 its
 SHUB_LOG	arg	shub_log	Sensors	k	hakios.ssp.c	log the first bytes of every SPI frame (very loud)
 SHUB_LOGTEXT	arg	shub_logtext	Sensors	k	hakios.ssp.c	
