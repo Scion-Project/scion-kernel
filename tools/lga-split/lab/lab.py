@@ -2,6 +2,7 @@
 """Inside the virtual machine: what every test needs. Runs the test named by its argument (README.md)."""
 import errno
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -12,13 +13,27 @@ import sys
 
 import f2fs
 import gpt
+import layout
 
-DISK, AT = '/dev/nvme0n1', '/mnt/a'
+AT = '/mnt/a'
 KEY = '11' * 32 + '22' * 32
 # Android's own options for /data, less the ones that need its keys (inlinecrypt) or name a file of its own
 OPTIONS = ('noatime,nosuid,nodev,discard,reserve_root=32768,reserve_node=8192,resgid=1065,fsync_mode=nobarrier,atgc,'
            'checkpoint_merge,compress_cache')
+# vold's own for /data (AOSP, system/vold/fs/F2fs.cpp, android17-qpr2)
+MAKE = ('-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8', '-b', '4096')
 RESIZE, BLKFLSBUF, FIEMAP = 0x4008f510, 0x1261, 0xC020660B
+
+
+def unit(n):
+    """A UFS device's unit by its number: the letters are given out in the order of finding, which is not always the same."""
+    for d in glob.glob('/sys/class/block/sd?'):
+        if os.path.realpath(d + '/device').endswith(':0:0:%d' % n):
+            return '/dev/' + os.path.basename(d)
+    return '/dev/nvme%dn1' % n
+
+
+DISK, SECOND = unit(0), unit(1)
 
 
 def run(*a, ok=False, android=False):
@@ -64,16 +79,37 @@ def forget(path):
     os.close(f)
 
 
-def data(disk, part):
+def data(disk, part, name='ud', key=KEY):
     """userdata as Android opens it: encrypted below the filesystem, the counter starting at the partition's own first block."""
-    return mapping('ud', '0 %d default-key aes-xts-plain64 %s 0 %s %d 3 allow_discards sector_size:4096 iv_large_sectors' % (
-        part.blocks * 8, KEY, disk, part.start * 8))
+    return mapping(name, '0 %d default-key aes-xts-plain64 %s 0 %s %d 3 allow_discards sector_size:4096 iv_large_sectors' % (
+        part.blocks * 8, key, disk, part.start * 8))
+
+
+def mark():
+    """A mark in the record of writes: the first block, which no change of a table touches, written with what it holds."""
+    d = Disk(DISK)
+    d.write(0, d.read(0))
+    d.f.close()
+
+
+def android_data(t, key=KEY, make=False):
+    """/data as Android opens it on the table t: userdata, and with an AI partition that one too, each encrypted; with `make` a new volume,
+    the AI partition a file in it (AOSP, system/vold/MetadataCrypt.cpp and fs/F2fs.cpp)."""
+    dev, more = data(DISK, t.find(layout.USER), key=key), ()
+    if t.find(layout.AI):
+        more = ('-c', '%s@%s' % (data(DISK, t.find(layout.AI), 'ai', key), layout.AI))
+    if make:
+        said = run('/system/bin/make_f2fs', *MAKE, *more, dev, android=True).stdout
+        if more:
+            print('make_f2fs:', [x for x in said.splitlines() if 'liased' in x])
+    return dev
 
 
 def close_data():
     if os.path.ismount(AT):
         run('umount', AT)
-    run('dmsetup', 'remove', 'ud', ok=True)
+    for n in ('ud', 'ai'):
+        run('dmsetup', 'remove', n, ok=True)
 
 
 def mount(dev):
@@ -99,7 +135,20 @@ def size(dev):
     return n
 
 
-def shrink(blocks):
+def shrink(dev, blocks):
+    """Asked of a volume of one device only."""
+    forget(dev)
+    d = Disk(dev)
+    try:
+        f2fs.one_device(f2fs.read_super(d))
+    finally:
+        d.f.close()
+    ask(blocks)
+
+
+def ask(blocks):
+    """The kernel's own shrink, whatever the volume is. A size that is no whole number of segments it refuses at once, so it never gets one."""
+    blocks = blocks // layout.SEGMENT * layout.SEGMENT
     f = os.open(AT, os.O_RDONLY)
     try:
         fcntl.ioctl(f, RESIZE, struct.pack('<Q', blocks))
@@ -163,7 +212,9 @@ if __name__ == '__main__':
     with open('/proc/cmdline') as cmdline:
         if ' lab=' not in cmdline.read():
             sys.exit('this writes to %s: it runs in the virtual machine of vm.sh only' % DISK)
+    import first
+    import kept
     import tests
     nodes()
     test, *numbers = sys.argv[1].split(':')
-    tests.TESTS[test](*map(int, numbers))
+    dict(tests.TESTS, first=first.first, firstcuts=first.firstcuts, android=first.android, still=first.still, kept=kept.kept)[test](*map(int, numbers))
