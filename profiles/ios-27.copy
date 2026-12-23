@@ -266,6 +266,10 @@ drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h
 drivers/input/hakios.key_state.h bsd/dev/hakios.key_state.h
 drivers/input/hakios.key_post.h bsd/dev/hakios.key_post.h
+# the Pixel 10's sleep, rehearsed and never entered (lga_suspend=1; docs/pixel10-sleep.md)
+drivers/power/suspend/lga/hakios.lga_suspend.c bsd/dev/hakios.lga_suspend.c optional scion_frankel
+drivers/power/suspend/lga/hakios.lga_wake.h bsd/dev/hakios.lga_wake.h
+drivers/power/suspend/hakios.s2idle.h bsd/dev/hakios.s2idle.h
 # the Pixel 10's vibration motor (on unless lga_haptic=0): the CS40L27 on I2C bus 10, /dev/hakios-haptic for iOS
 drivers/haptic/cs40l27/hakios.lga_haptic.c bsd/dev/hakios.lga_haptic.c optional scion_frankel
 drivers/haptic/cs40l27/hakios.cs40l27.h bsd/dev/hakios.cs40l27.h

@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1181 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1183 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (98)
+# Drivers built in (99)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -189,6 +189,9 @@ CONFIG_HAKIOS_MAX77705=y
 
 # the Pixel 10's battery: the fuel gauge and the charger's state of its MAX77779, read over the SPMI bus (lga_spmi=2) ... [hakios.max77779.c; requires CONFIG_HAKIOS_LGA_SPMI, CONFIG_HAKIOS_BATTERY]
 # CONFIG_HAKIOS_MAX77779 is not set
+
+# the Pixel 10's sleep, rehearsed (lga_suspend=1, with lga_gpio=1 and lga_cpm=3): which parts of the SoC have power, ... [hakios.lga_suspend.c; requires CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_SUSPEND is not set
 
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
@@ -2377,7 +2380,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (378)
+# User space (379)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3009,6 +3012,9 @@ CONFIG_MODEM_AGAIN=y
 
 # a look: the block's CONTROL word as the boot loader left it, said
 # CONFIG_LGA_SPMI is not set
+
+# off (the default), as any number not here: nothing read
+# CONFIG_LGA_SUSPEND is not set
 
 # a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
 # CONFIG_LGA_TOUCH is not set

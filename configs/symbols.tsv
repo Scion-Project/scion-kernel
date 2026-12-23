@@ -459,6 +459,7 @@ LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so man
 LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_SUSPEND	arg	lga_suspend	User space	k	hakios.lga_suspend.c	off (the default), as any number not here: nothing read
 LGA_TOUCH	arg	lga_touch	User space	k	hakios.lga_touch.c	a look: its two supplies and its reset as the PMIC has them, then its ID, firmware and mode
 LGA_TOUCH_TRACE	arg	lga_touch_trace	User space	k	hakios.lga_touch.c	
 LGA_USB	arg	lga_usb	USB	k	hakios.lga_usb.c	

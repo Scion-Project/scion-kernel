@@ -90,7 +90,8 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | GPS | the S5540 on SPI bus 6 as a pipe (`lga_gnss=`), its protocol and a back end of `scion-gnssd` ([pixel10-gnss.md](../pixel10-gnss.md)) | stock device tree, AOSP's CHPP, gpsd (facts) | written and host-tested, not run on a phone; **no position until the modem's driver gives the chip its firmware** |
 | Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
 | Sensors | the ICM-45631, MMC5616WA, SPL07-003 and TMD3743 read by the main CPU over their pads (`lga_sensors=`, with `lga_sensors_power=1`), and the S9's HID services and rotation behind them ([pixel10-sensors.md](../pixel10-sensors.md)); not together with the AoC | the phone's sensor settings and firmware through a separate reader, public data sheets, MIT, Anders Madsen (facts) | written and host-tested, not run on a phone |
-| Thermal, sleep | none | | missing |
+| Sleep | a rehearsal that stays awake and says what would have woken the phone (`lga_suspend=`, [pixel10-sleep.md](../pixel10-sleep.md)) | stock device tree, Google's GPL-2.0 modules (facts) | the rule host-tested, not run on a phone; the sleep itself is missing |
+| Thermal | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel

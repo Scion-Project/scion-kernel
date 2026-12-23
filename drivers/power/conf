@@ -77,6 +77,14 @@ driver MAX77779
 	help    reading every max77779_s seconds (5). Read only: nothing of the gauge or the charger is written. Not run on
 	help    a phone
 
+driver LGA_SUSPEND
+	file    bsd/dev/hakios.lga_suspend.c
+	requires LGA_GPIO LGA_CPM
+	default n
+	help    the Pixel 10's sleep, rehearsed (lga_suspend=1, with lga_gpio=1 and lga_cpm=3): which parts of the SoC have
+	help    power, and ten times what would have woken the phone within a minute, in the log. The kernel stays awake and
+	help    no register is written. Not run on a phone
+
 driver EXYNOS_TMU
 	file    bsd/dev/hakios.exynos_tmu.c
 	requires EXYNOS_POWEROFF
