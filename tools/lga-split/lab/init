@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# The virtual machine's first process: devices, Android's tools in /android, then the test named on the command line.
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t tmpfs -o size=75% tmpfs /tmp; mount -t tmpfs tmpfs /dev
+mknod /dev/null c 1 3; mknod /dev/zero c 1 5; mknod /dev/urandom c 1 9; mknod /dev/console c 5 1; mknod /dev/kmsg c 1 11
+exec >/dev/console 2>&1 </dev/null
+mkdir -p /dev/mapper /android/dev /android/proc /mnt/a
+mknod /dev/mapper/control c 10 "$(awk '/device-mapper/{print $1}' /proc/misc)"
+mount -o bind /dev /android/dev; mount -o bind /proc /android/proc
+python3 -u /lab/lab.py "$(sed 's/.*lab=\([a-z]*\).*/\1/' /proc/cmdline)"; echo "LAB-EXIT $?"
+sync; poweroff -f

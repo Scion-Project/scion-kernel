@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: MIT-0
+"""The tests of README.md's table."""
+import fcntl
+import hashlib
+import json
+import os
+import random
+import struct
+
+import f2fs
+import gpt
+import lab
+import layout
+
+TAKE = 0.39                     # GiB for iOS on the small disk
+SMALL = dict(least_user=1, least_ios=1)
+
+
+def prepare():
+    d = lab.Disk(lab.DISK)
+    gpt.change(d, layout.claim(gpt.read(d)))
+    dev = lab.data(lab.DISK, gpt.read(d).find('userdata'))
+    lab.run('/system/bin/make_f2fs', '-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8',
+            '-b', '4096', dev, android=True)
+    lab.mount(dev)
+    sums, files = lab.fill(40, 5), []
+    while True:                 # full to the end, then all but a few files at the end deleted
+        p, x = '%s/x%d' % (lab.AT, len(files)), os.urandom(1 << 20) * 2
+        try:
+            f = os.open(p, os.O_CREAT | os.O_WRONLY)
+            os.write(f, x)
+            os.fsync(f)
+            os.close(f)
+        except OSError:
+            break
+        files.append((p, hashlib.sha256(x).hexdigest()))
+    end, far = lab.size(dev) - int(TAKE * layout.GIB), []
+    for p, h in files:
+        f = os.open(p, os.O_RDONLY)
+        r = fcntl.ioctl(f, lab.FIEMAP, struct.pack('<QQIIII', 0, 1 << 40, 0, 0, 4, 0) + bytes(224))
+        os.close(f)
+        if struct.unpack_from('<I', r, 20)[0] and struct.unpack_from('<Q', r, 40)[0] // 4096 >= end and len(far) < 3:
+            far.append(p)
+            sums[os.path.basename(p)] = h
+    for p, _ in files:
+        if p not in far:
+            os.unlink(p)
+    os.sync()
+    with open(lab.AT + '/SUMS', 'w') as f:
+        json.dump(sums, f)
+    print('files at the end:', far)
+    lab.close_data()
+
+
+def take_from(d, dev, t):
+    """On the mounted volume; the table after it."""
+    new, size = layout.split(t, TAKE, **SMALL)
+    if lab.size(dev) > size:
+        lab.shrink(size - layout.SEGMENT)       # the kernel keeps what the volume had past its last whole segment
+    lab.settle(dev)
+    if lab.size(dev) > size:
+        raise RuntimeError('the volume is still too large')
+    gpt.change(d, new)
+
+
+def give_back(d, path):
+    """With nothing mounted: the table, then the volume."""
+    now = gpt.Table(*gpt.read_copy(d, 1))
+    gpt.change(d, layout.split(now, 0)[0])
+    part = gpt.read(d).find('userdata')
+    dev = lab.data(path, part)
+    v = lab.Disk(dev)
+    f2fs.grow(v, part.blocks)
+    v.f.close()
+    lab.forget(dev)
+    if not lab.check(dev):
+        raise RuntimeError('fsck.f2fs after growing')
+    return dev, part.blocks
+
+
+def take():
+    d = lab.Disk(lab.DISK)
+    t = gpt.read(d)
+    dev = lab.data(lab.DISK, t.find('userdata'))
+    lab.mount(dev)
+    d.write(0, d.read(0))       # a mark in the record: from here on the change is running
+    take_from(d, dev, t)
+    print('wrong files:', lab.wrong(lab.sums()), lab.size(dev), gpt.read(d).find('userdata').blocks)
+    lab.close_data()
+
+
+def give():
+    d = lab.Disk(lab.DISK)
+    dev, n = give_back(d, lab.DISK)
+    print('mounts:', lab.start(dev)[0], 'wrong files:', lab.wrong(lab.sums()), lab.size(dev), n)
+    lab.close_data()
+
+
+class Record:
+    """What QEMU's blklogwrites wrote: a block of facts, then for each operation its header and its data."""
+
+    def __init__(self, path):
+        self.f = open(path, 'rb')
+        magic, _, n, self.unit = struct.unpack('<QQQI', self.f.read(28))
+        if magic != 0x6a736677736872:
+            raise RuntimeError('not a record')
+        self.ops, at = [], self.unit
+        for _ in range(n):
+            self.f.seek(at)
+            where, count, flags, _ = struct.unpack('<QQQQ', self.f.read(32))
+            at += self.unit
+            self.ops.append((where * self.unit, count * self.unit, flags, at))
+            at += 0 if flags & 4 else count * self.unit
+
+    def bytes(self, op):
+        self.f.seek(op[3])
+        return bytes(op[1]) if op[2] & 4 else self.f.read(op[1])
+
+
+class Cut:
+    """The disk as a cut left it, with later writes kept apart from it."""
+
+    def __init__(self):
+        with open('/tmp/cow', 'wb') as f:
+            f.truncate(3 << 30)
+        self.loop = lab.run('losetup', '-f').stdout.strip()
+        lab.nodes()
+        lab.run('losetup', self.loop, '/tmp/cow')
+        with open('/sys/class/block/nvme0n1/size') as f:
+            self.dev = lab.mapping('cut', '0 %s snapshot %s %s N 8' % (f.read().strip(), lab.DISK, self.loop))
+        self.disk = lab.Disk(self.dev)
+
+    def close(self):
+        lab.close_data()
+        self.disk.f.close()
+        lab.run('dmsetup', 'remove', 'cut')
+        lab.run('losetup', '-d', self.loop)
+        os.unlink('/tmp/cow')
+
+
+def after(others, sums, back):
+    """One cut: (what was found, whether all is right)."""
+    c, said = Cut(), []
+    try:
+        p = gpt.read_copy(c.disk, 1)
+        if p is None:
+            return 'no whole primary table', False
+        t = gpt.Table(*p)
+        if [q.raw for q in t.parts if q.name not in (layout.USER, layout.DATA)] != others:
+            return 'another partition changed', False
+        said.append('new table' if t.find(layout.DATA) else 'old table')
+        dev = lab.data(c.dev, t.find(layout.USER))
+        ok, mended = lab.start(dev)
+        said += ['mended by Android\'s check'] if mended else []
+        if not ok:
+            return ', '.join(said + ['DOES NOT MOUNT']), False
+        n, blocks = lab.wrong(sums), lab.size(dev)
+        said.append('%d wrong files, %d blocks' % (n, blocks))
+        if n or blocks > t.find(layout.USER).blocks:
+            return ', '.join(said), False
+        if back:
+            lab.settle(dev)
+            lab.close_data()
+            dev, want = give_back(c.disk, c.dev)
+        else:
+            if not t.find(layout.DATA):
+                take_from(c.disk, dev, t)
+            else:
+                gpt.change(c.disk, t)
+            lab.close_data()
+            want = gpt.read(c.disk).find(layout.USER).blocks
+            dev = lab.data(c.dev, gpt.read(c.disk).find(layout.USER))
+        ok = lab.start(dev)[0] and lab.wrong(sums) == 0 and lab.size(dev) <= want
+        return ', '.join(said + ['taken back' if back else 'finished', 'right' if ok else 'WRONG']), ok
+    except (RuntimeError, gpt.Refused) as e:
+        return ', '.join(said + ['FAILED: %s' % e]), False
+    finally:
+        c.close()
+
+
+def cuts():
+    r, base, bad, tested, rnd = Record('/dev/nvme1n1'), lab.Disk(lab.DISK), 0, 0, random.Random(1)
+    t = gpt.read(base)
+    others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.DATA)]
+    lab.run('mount', '-t', 'f2fs', '-o', 'ro', lab.data(lab.DISK, t.find(layout.USER)), lab.AT)     # the record begins from this disk
+    sums = lab.sums()
+    lab.close_data()
+    out = os.open(lab.DISK, os.O_RDWR)
+    since = []                  # (operation, what was there before it) since the last flush
+
+    def one(i, what):          # every second cut is taken back, the others are finished
+        nonlocal bad, tested
+        lab.forget(lab.DISK)
+        words, ok = after(others, sums, tested % 2)
+        tested, bad = tested + 1, bad + (not ok)
+        print(i, what, 'ok:' if ok else 'BAD:', words)
+    for i, op in enumerate(r.ops):
+        if op[2] & 1:
+            since = []
+        if not op[1]:
+            continue
+        since.append((op, os.pread(out, op[1], op[0])))
+        os.pwrite(out, r.bytes(op), op[0])
+        one(i, 'cut')
+        loose = [k for k, (q, _) in enumerate(since) if not q[2] & 2]
+        lost = {k for k in loose if rnd.random() < .5}
+        if len(since) > 1 and lost:
+            for q, was in reversed(since):
+                os.pwrite(out, was, q[0])
+            for k, (q, _) in enumerate(since):
+                if k not in lost:
+                    os.pwrite(out, r.bytes(q), q[0])
+            one(i, 'cut, %d of %d writes lost' % (len(lost), len(since)))
+            for q, _ in since:
+                os.pwrite(out, r.bytes(q), q[0])
+    print('cuts: %d, bad: %d' % (tested, bad))
+
+
+TESTS = {'prepare': prepare, 'take': take, 'give': give, 'cuts': cuts}
