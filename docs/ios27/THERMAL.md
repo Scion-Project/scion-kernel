@@ -7,6 +7,8 @@ numbers. It also lists its boot arguments, sysctls and log lines, and what it co
 The rule is the plain C header [`drivers/power/exynos/thermal/hakios.thermal_gov.h`](../../drivers/power/exynos/thermal/hakios.thermal_gov.h),
 which `profiles/ios-27.copy` copies to `bsd/sys/`. It is tested on the host by
 [`tools/thermal_gov_test.c`](../../tools/thermal_gov_test.c) (`sh tools/thermal-gov-test.sh`, a step of `check.yml`). The
+parts that any phone can use, the ladder of levels and the test of a reading, are in `drivers/power/thermal` and shared with the
+[Pixel 10](../pixel10-thermal.md); the test holds the S9's results to what they were before. The
 fork's `bsd/dev/hakios.exynos_tmu.c` steps the rule with every TMU reading. `hakios.exynos_cpufreq.c` applies the CPU caps
 and `starlte_gpu.c` applies the GPU cap.
 

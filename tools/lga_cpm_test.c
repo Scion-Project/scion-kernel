@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h
- * hakios.cpm_rail_on.h and hakios.cpm_cam.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h,
+ * hakios.cpm_rail_on.h, hakios.cpm_cam.h and hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -15,6 +15,7 @@
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
 #include "hakios.cpm_rail_on.h"
+#include "hakios.cpm_thermal_set.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -47,11 +48,18 @@ struct cpm {
 	bool clock_on;
 	unsigned cam_sets, cam_wrong;           /* sets of the cameras', and those that are not on this file's own list */
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
+	uint16_t zone_c[16], ntc_share[16];
+	int8_t thermal_status;
+	int notice_waits;                       /* a notice at every wait */
+	int notices;                            /* thermal notices of its own put in before each response, and at each wait */
+	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
 	uint32_t selector[CPM_PMIC_RAILS];
 	unsigned rail_switches;                 /* a supply turned on or off ... */
 	uint16_t switched[8];                   /* ... which, in order */
 	bool rail_stays_off, rail_refused;
 	/* what it saw */
+	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
+	unsigned ntold;
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
 	uint32_t last[CPM_MSG_WORDS];
@@ -108,6 +116,9 @@ cpm_take(struct cpm *k)
 		return;
 	}
 	uint8_t svc = CPM_HDR_DST(m[0]), ap = CPM_HDR_SRC(m[0]), token = CPM_HDR_TOKEN(m[0]);
+	for (int i = 0; i < k->notices; i++) {          /* type 3, and one of another kind; by hand from the source */
+		put(k, 0x8000156fu, i == 1 ? 1 : 3, 0, 0);
+	}
 	if (k->event_first) {
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), CPM_SS_GPU, CPM_LPB_EVENT_OFF, 0);
 	}
@@ -188,6 +199,20 @@ cpm_take(struct cpm *k)
 		default: k->pmic_sets++;
 		}
 		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
+	} else if (svc == 0x15 && ap == 0x6f) {         /* the thermal service, by hand from the sources */
+		uint32_t cmd = m[1] & 0xff, which = m[1] >> 16 & 0xff, v = 0;
+		int8_t stat = k->thermal_status;
+		if (cmd == 1) {
+			v = 0xabcd0000u | k->zone_c[which % 16];
+		} else if (cmd == 9) {
+			v = 0xabcd0000u | k->ntc_share[which % 16];
+		} else {
+			if (k->thermal_refuses >= 0 && (int)k->ntold == k->thermal_refuses) {
+				stat = -17;
+			}
+			memcpy(k->told[k->ntold++ % 256], &m[1], 3 * sizeof(uint32_t));
+		}
+		put(k, hdr, (uint32_t)(uint8_t)stat << 24 | (which & 0xff) << 16 | cmd, v, 0);
 	} else {
 		put(k, hdr, CPM_LPB_FAIL, 0, 0);
 	}
@@ -244,6 +269,9 @@ wait_us(void *ctx, uint32_t us)
 	struct cpm *k = ctx;
 	(void)us;
 	k->waits++;
+	if (k->notice_waits && k->resp.waiting == 0) {
+		put(k, 0x8000156fu, 3, 0, 0);
+	}
 	if (k->end_in > 0 && --k->end_in == 0) {
 		k->lpb_state[k->end_ss % CPM_LPB_SUBSYSTEMS] = k->end_event == CPM_LPB_EVENT_ON ? 3 : 0;
 		put(k, cpm_hdr(CPM_SVC_LPB, CPM_AP_POWER, 0, 0, CPM_TYPE_ONEWAY), k->end_ss, k->end_event, 1234);
@@ -262,6 +290,7 @@ make(struct cpm *k, struct cpm_client *c)
 	k->resp.next = 2;
 	k->req.msg[5 * CPM_MSG_WORDS] = 0xdeadbeef;
 	k->want_seq = 9;
+	k->thermal_refuses = -1;
 	c->req = (struct mba_q){ blk_rd, blk_wr, &k->req, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(32, CPM_MSG_WORDS), 0 };
 	c->resp = (struct mba_q){ blk_rd, blk_wr, &k->resp, MBA_MSG_V2, CPM_MSG_WORDS, mba_q_slots(16, CPM_MSG_WORDS), 0 };
 	c->wait_us = wait_us;
@@ -665,6 +694,126 @@ cam_tests(void)
 	CHECK(IS(cpm_cam_pad(&c, 8, true, POLLS), "the CPM does not allow this kernel that of the PMIC") && c.started, "not permitted: said");
 }
 
+/* the CPM's own notices when it is hot: counted, never in the way of the end of a power-up, however many come */
+static void
+notice_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	uint32_t state = 0, msg[CPM_MSG_WORDS];
+	uint16_t v = 0;
+	make(&k, &c);
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.notices = 3;
+	k.zone_c[2] = 88;
+	for (int i = 0; i < 5; i++) {
+		CHECK(cpm_thermal_zone(&c, 2, &v, POLLS) == NULL && v == 88 && c.nkept == 0 && c.dropped == 0, "a response behind three notices");
+	}
+	CHECK(c.caps == 10, "two of the three are about the CPU's clocks");
+	k.notices = 2;
+	k.event_first = true;                   /* another subsystem's end, which has to be kept */
+	CHECK(cpm_power_get(&c, CPM_SS_AOC, &state, POLLS) == NULL && c.nkept == 1 && cpm_event(&c, msg, POLLS) && msg[1] == CPM_SS_GPU, "the CPM's other messages still are");
+	k.event_first = false;
+	k.power_lag = 7;
+	k.notice_waits = 1;
+	CHECK(cpm_power_set(&c, CPM_SS_HSIO_N, true, POLLS, POLLS) == NULL, "a power-up while notices pour in: its end is found");
+	k.power_lag = 0;
+	unsigned waits = k.waits;
+	CHECK(!cpm_event(&c, msg, 50) && k.waits <= waits + 50, "nothing but notices: the polls run out all the same");
+}
+
+static void
+thermal_read_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	uint16_t v = 7;
+	make(&k, &c);
+	CHECK(IS(cpm_thermal_zone(&c, 0, &v, POLLS), "the CPM's mailbox has not been started") && v == 7 && k.requests == 0,
+	    "no temperature asked before the start, the answer left alone");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.zone_c[0] = 41;
+	k.zone_c[9] = 38;
+	CHECK(cpm_thermal_zone(&c, 0, &v, POLLS) == NULL && v == 41 && k.last[1] == 0x00000001u && k.last[2] == 0 && k.last[3] == 0 &&
+	    CPM_HDR_DST(k.last[0]) == 0x15 && CPM_HDR_SRC(k.last[0]) == 0x6f, "the big core's zone: command 1 to service 0x15, by hand");
+	CHECK(cpm_thermal_zone(&c, 9, &v, POLLS) == NULL && v == 38 && k.last[1] == 0x00090001u, "the last zone");
+	k.ntc_share[7] = 33000;
+	CHECK(cpm_thermal_ntc(&c, 7, &v, POLLS) == NULL && v == 33000 && k.last[1] == 0x00070009u, "the thermistor by the chip: command 9");
+	unsigned before = k.requests;
+	CHECK(IS(cpm_thermal_zone(&c, 10, &v, POLLS), "no such zone") && IS(cpm_thermal_ntc(&c, 8, &v, POLLS), "no such thermistor") &&
+	    k.requests == before && v == 33000, "one past each: not sent");
+	static const struct { int8_t status; const char *why; } refusals[] = {
+		{ -3, "the sensor is not ready" }, { -16, cpm_thermal_is_off }, { -17, "the CPM wants something else done first" },
+		{ -31, "the sensor is in no state to be read" }, { 1, "the CPM refused the request about a temperature" },
+		{ -128, "the CPM refused the request about a temperature" },
+	};
+	for (unsigned i = 0; i < sizeof(refusals) / sizeof(refusals[0]); i++) {
+		k.thermal_status = refusals[i].status;
+		v = 99;
+		const char *why = cpm_thermal_zone(&c, 3, &v, POLLS);
+		CHECK(IS(why, refusals[i].why) && v == 99 && c.started, "a refusal named, no temperature made up");
+		CHECK(cpm_thermal_nothing_now(why) == (refusals[i].status == -3 || refusals[i].status == -16 || refusals[i].status == -31),
+		    "off, not ready and asleep are no failure, the others are");
+	}
+	k.thermal_status = 0;
+	CHECK(k.ntold == 0, "reading tells the CPM nothing");
+	k.no_response = true;
+	CHECK(IS(cpm_thermal_zone(&c, 0, &v, POLLS), "no response from the CPM") && !c.started && v == 99, "no answer: said, and the client stops");
+}
+
+/* every message of a zone's settings, as Android's module sends them, worked out by hand from the stock device tree */
+static void
+thermal_set_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	static const uint32_t big[][3] = {
+		{ 0x0000000f, 5, 0 }, { 0x0000050a, 2, 0 }, { 0x0000060a, 1, 0 }, { 0x0000000a, 68, 0 }, { 0x0000010a, 68, 0 },
+		{ 0x0000020a, 50, 0 }, { 0x0000040a, 50, 0 }, { 0x00001a0b, 0, 0 },
+		{ 0x00000003, 0x5f555014, 0x73666b61 }, { 0x00000004, 0x05050505, 0x03050205 }, { 0x00000005, 0x00010101, 0x02010101 },
+	};
+	static const uint32_t mem_trips[][3] = {
+		{ 0x0008010b, 0, 0 }, { 0x00080003, 0x5f5a4614, 0x73696662 }, { 0x00080004, 0x04050505, 0x03696662 }, { 0x00080005, 0, 0x02000000 },
+	};
+	make(&k, &c);
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	CHECK(cpm_thermal_ntc_enable(&c, POLLS) == NULL && k.ntold == 1 && k.told[0][0] == 8 && k.told[0][1] == 0 && k.told[0][2] == 0,
+	    "the thermistors measured: command 8 and nothing with it");
+	k.ntold = 0;
+	CHECK(cpm_thermal_set_stock(&c, 0, POLLS) == NULL && k.ntold == 11 && memcmp(k.told, big, sizeof(big)) == 0, "the big core's zone, word for word");
+	k.ntold = 0;
+	CHECK(cpm_thermal_set_stock(&c, 8, POLLS) == NULL && k.ntold == 11 && memcmp(k.told[7], mem_trips, sizeof(mem_trips)) == 0, "the memory's: no PI, its trips");
+	unsigned before = k.requests;
+	CHECK(IS(cpm_thermal_set_stock(&c, 10, POLLS), "no such zone") && k.requests == before, "a zone that is none: not sent");
+
+	/* whatever zone: only the five commands that set a zone, no trip over 115, one of them "hot" */
+	for (uint8_t z = 0; z < CPM_THERMAL_ZONES; z++) {
+		k.ntold = 0;
+		CHECK(cpm_thermal_set_stock(&c, z, POLLS) == NULL && k.ntold == 11, "every zone taken");
+		for (unsigned i = 0; i < 11; i++) {
+			uint32_t cmd = k.told[i][0] & 0xff;
+			CHECK((cmd == 15 || cmd == 10 || cmd == 11 || (cmd >= 3 && cmd <= 5)) && k.told[i][0] >> 16 == z, "a command that sets this zone");
+			for (unsigned b = 0; cmd == 3 && b < 8; b++) {
+				uint32_t trip = k.told[i][1 + b / 4] >> (8 * (b % 4)) & 0xff;
+				CHECK(trip >= 12 && trip <= 115 && (b == 7) == (trip == 115), "its trips: the last one 115, the others under it");
+			}
+			CHECK(cmd != 5 || k.told[i][2] >> 24 == 2, "the last trip is hot");
+			CHECK(cmd != 11 || (k.told[i][0] >> 8 & 0xe4) == 0, "no table asked for that was not given");
+		}
+	}
+	/* a refusal ends it there */
+	for (int at = 0; at < 11; at++) {
+		k.ntold = 0;
+		k.thermal_refuses = at;
+		CHECK(IS(cpm_thermal_set_stock(&c, 4, POLLS), "the CPM wants something else done first") && (int)k.ntold == at + 1 && c.started,
+		    "refused: said, and nothing more sent for the zone");
+	}
+	k.thermal_refuses = -1;
+	k.no_response = true;
+	k.ntold = 0;
+	CHECK(IS(cpm_thermal_set_stock(&c, 4, POLLS), "no response from the CPM") && !c.started && k.ntold == 0, "no answer: the client stops");
+}
+
 int
 main(void)
 {
@@ -676,6 +825,9 @@ main(void)
 	rail_step_tests();
 	sensor_rail_tests();
 	cam_tests();
+	notice_tests();
+	thermal_read_tests();
+	thermal_set_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

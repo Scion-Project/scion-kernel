@@ -44,4 +44,15 @@ const char *hakios_lga_cpm_cam_pad(uint16_t pad, bool high);
 const char *hakios_lga_cpm_cam_io(bool on);
 const char *hakios_lga_cpm_cam_mclk(unsigned mclk, bool running);
 
+/* temperatures, reading only (hakios.cpm_thermal.h): a zone of the chip in whole degrees (*off: refused because that part
+ * of the chip is off or its sensor sleeps, which is no failure), a thermistor of the board as a share of 65536; how often the CPM
+ * has said, since the start, that it changed the CPU's highest clocks by itself */
+const char *hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off);
+uint32_t hakios_lga_cpm_caps(void);
+const char *hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *share);
+/* ... and the two things that may be told (hakios.cpm_thermal_set.h): have the thermistors measured, with lga_thermal=3 besides;
+ * a zone's stock settings, with lga_thermal=4 */
+const char *hakios_lga_cpm_thermistors_on(void);
+const char *hakios_lga_cpm_thermal_stock(uint8_t zone);
+
 #endif /* _HAKIOS_LGA_CPM_H_ */
