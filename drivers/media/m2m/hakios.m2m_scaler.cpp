@@ -32,7 +32,9 @@
 #include <kern/clock.h>
 #include <sys/proc.h>
 
+#if __has_include("arm/SweetSurface.h")          /* the iOS 27 fork; a 16.5 kernel has no such surfaces, and this file is empty there */
 #include "arm/SweetSurface.h"
+#endif
 
 #if defined(SWEET)
 #include "hakios.m2m_core.h"
