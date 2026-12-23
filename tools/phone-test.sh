@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The phone's side above the modem (userland/src/phone) on this machine, under the address and undefined-behaviour
-# sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/sit_test.c, the conversation with the
-# Pixel 10's modem, against a made-up one (tools/phone/modem.c). No radio, no network, no card.
+# sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/service_test.c, the daemon's inside, between
+# made-up programs and a made-up back end; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
+# one (tools/phone/modem.c). No radio, no network, no card.
 # Then the same tests against copies with one mistake in each: every one has to be caught.
 # usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
 set -e
@@ -10,22 +11,24 @@ cd "$(dirname "$0")/.."
 src=userland/src/phone
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <sms|sit> <sources> <output> [more flags]
+build() {       # build <sms|sit|service> <sources> <output> [more flags]
 	case $1 in
 	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
-	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c" ;;
+	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c $2/sit_config.c" ;;
+	service) files="tools/phone/service_test.c $2/phone_service.c $2/phone_texts.c $2/phone_store.c $2/sms_pdu.c" ;;
 	esac
 	# shellcheck disable=SC2086
-	cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
+	cc -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
 }
-[ -n "$ONLY" ] || for t in sms sit; do
+[ -n "$ONLY" ] || for t in sms service sit; do
 	build $t "$src" "$tmp/$t"
-	"$tmp/$t"
+	mkdir "$tmp/$t.d"
+	"$tmp/$t" "$tmp/$t.d"
 done
 [ "$1" != quick ] || exit 0
 missed=0
 
-mistake() {     # mistake <sms|sit> <file> <text as it is> <text with the mistake> <what it is>
+mistake() {     # mistake <sms|sit|service> <file> <text as it is> <text with the mistake> <what it is>
 	case $5 in *"$ONLY"*) ;; *) return 0 ;; esac
 	rm -rf "$tmp/m"
 	mkdir "$tmp/m"
@@ -39,7 +42,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$1" "$tmp/m" "$tmp/m/test" -w
-	if timeout 120 "$tmp/m/test" >/dev/null 2>&1; then
+	if timeout 120 "$tmp/m/test" "$tmp/m" >/dev/null 2>&1; then
 		echo "phone-test: NOT CAUGHT: $5" >&2
 		missed=1
 	else
@@ -94,4 +97,26 @@ mistake sms sms_pdu.c 'units <= 70 ? 70 : 67' 'units <= 70 ? 70 : 70' 'a part wi
 mistake sms sms_pdu.c 'part != 0 && part <= parts' 'part != 0' 'part 3 of 2'
 mistake sms sms_pdu.c 'c < least[n] || ' '' 'a character written longer than it is'
 mistake sms sms_pdu.c 'h[at] == 4 || h[at] == 5 ||' 'h[at] == 4 ||' 'a message for a program shown as a text'
+mistake sit sit_config.c '*out || strcmp(v, "0") == 0' 'true' 'a switch with a word that is none'
+mistake sit sit_config.c 'memset(c, 0, sizeof(*c));' 'memset(c, 1, sizeof(*c));' 'a radio on with an empty configuration'
+mistake service phone_service.c '(is & s->may[client]) == 0' 'false' 'a program that is what it may not be'
+mistake service phone_service.c 'memset(copy, 0, strlen(line)); ' '' 'a PIN left in memory by the daemon'
+mistake service phone_service.c 'now - s->alone >= ALONE_MS' 'false' 'a call nobody shows any more that goes on'
+mistake service phone_service.c 'c->state != PHONE_CALL_INCOMING &&' 'true ||' 'a call that rings, refused because a program crashed'
+mistake service phone_service.c 's->host.notice(s->host.arg, PHONE_SAY_NO_EMERGENCY, 0);' ';' 'an emergency number not dialled and nothing said'
+mistake service phone_service.c 'p->pin_tries < s->was_tries' 'true' 'the PIN asked for again and again'
+mistake service phone_texts.c 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0) {' 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0 && (id = 999) == 0) {' 'a text acknowledged that is not on the storage'
+mistake service phone_texts.c 'if (s->taken[i] == look) {' 'if (false) {' 'a text shown twice'
+mistake service phone_texts.c 'strcmp(in.from, first.from) != 0 ||' '' 'the parts of two people put together'
+mistake service phone_texts.c 's->wall - oldest < PARTS_WAIT_S' 'true' 'a part whose others never come, and nobody told'
+mistake service phone_texts.c 'done(s, t, "unknown", 0); ' 't->out = false; ' 'a text sent again because an answer was lost, by the daemon'
+mistake service phone_texts.c 't->out = false;
+		if (r == PHONE_UNCERTAIN) {' 'if (r == PHONE_UNCERTAIN) {' 'a long text that stops after its first part'
+mistake service phone_texts.c ' && ends_alike(t->number, in->from)' '' 'a report about another person'"'"'s text'
+mistake service phone_texts.c 's->sending[i].client = PHONE_CLIENTS; ' ';' 'a result told to a program that did not ask'
+mistake service phone_store.c 'fd, pdu, n) == (ssize_t)n' 'fd, pdu, n - 1) == (ssize_t)n - 1' 'a text kept without its last byte'
+mistake service phone_store.c '0600)) < 0' '0644)) < 0' 'texts every program can read'
+mistake service phone_store.c 's->last = id > s->last ? id : s->last;' ';' 'a text written over another after a start'
+mistake service phone_store.c 'O_RDONLY | O_CLOEXEC | O_NOFOLLOW' 'O_RDONLY | O_CLOEXEC' 'a link followed out of the folder'
+mistake service phone_store.c '(void)unlinkat(dirfd(d), e->d_name, 0);' ';' 'half a file left for ever'
 exit $missed

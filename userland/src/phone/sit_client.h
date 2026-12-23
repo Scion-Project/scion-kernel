@@ -96,6 +96,9 @@ struct sit_client {
 	uint8_t question[SIT_QUESTION];
 };
 
+/* everything off; and one line of the configuration file ("radio=1"), without its end. False: not one, or its value is none */
+void sit_config_none(struct sit_config *c);
+bool sit_config_line(struct sit_config *c, const char *line);
 void sit_client_init(struct sit_client *c, const struct sit_config *cfg, const struct phone_host *host);
 extern const struct phone_backend sit_backend;
 
