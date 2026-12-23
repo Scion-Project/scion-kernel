@@ -5,8 +5,6 @@
 
 #include "mm_log.h"
 
-#include <stdlib.h>
-
 #define SAMPLES_WIDE    224u    /* the scene's sides, made multiples of 32 */
 #define SAMPLES_HIGH    96u
 #define SAMPLES_BYTES   (SAMPLES_WIDE * SAMPLES_HIGH * 4u * 4u)
@@ -16,13 +14,6 @@ struct samples {
 	struct mm_image *depth, *stencil;       /* without memory */
 	struct mm_pipeline *pipeline;           /* for four samples */
 };
-
-static void
-samples_switch(bool on)
-{
-	setenv("MM_MSAA", on ? "1" : "0", 1);
-	mm_switches_reread();
-}
 
 static struct mm_pipeline_desc
 samples_pipeline(const struct scene *s)
@@ -56,7 +47,7 @@ samples_off(struct scene *s)
 	const struct mm_pipeline_desc pipeline = samples_pipeline(s);
 	const struct mm_pass_desc pass = samples_pass(s);
 
-	samples_switch(false);
+	scene_samples(false);
 	test_check(!mm_switch_msaa(), "off unless asked for", 0);
 	test_check(mm_pass_begin(s->gpu.device, &pass) == NULL && strstr(mm_last_error(), "MM_MSAA") != NULL, "samples: a pass, off", 0);
 	test_check(mm_pipeline_new(s->gpu.device, &pipeline) == NULL && strstr(mm_last_error(), "MM_MSAA") != NULL, "samples: a pipeline, off", 0);
@@ -131,6 +122,40 @@ samples_depth(const struct samples *m)
 	}
 	desc.depth.store = MM_STORE_RESOLVE;
 	test_check(mm_pass_begin(s->gpu.device, &desc) == NULL && strstr(mm_last_error(), "only colours") != NULL, "samples: an average of depths", 0);
+}
+
+/* textures that Metal gave memory: the samples are there while the pass is drawn, and the pass has none for them */
+static void
+samples_own_memory(const struct samples *m)
+{
+	struct scene *s = m->s;
+	const uint64_t color = s->bo[SCENE_OUT].gpu, depth = color + 2 * SAMPLES_BYTES;
+	struct mm_pass_desc desc = samples_pass(s);
+	struct mm_image *image[2] = { mm_image_new_msaa(s->gpu.device, MM_FMT_BGRA8_UNORM, SCENE_WIDTH, SCENE_HEIGHT, 4, color),
+		mm_image_new_msaa(s->gpu.device, 252, SCENE_WIDTH, SCENE_HEIGHT, 4, depth) };
+	const struct pvr_store each = { .va = color, .swizzle = { 2, 1, 0, 3 } };
+	uint32_t want[PVR_IMAGE_JOB_WORDS];
+	struct mm_pass *pass;
+
+	test_check(mm_image_size_msaa(MM_FMT_BGRA8_UNORM, SCENE_WIDTH, SCENE_HEIGHT, 4) == SAMPLES_BYTES, "samples: how much memory", 0);
+	test_check(mm_image_size_msaa(MM_FMT_BGRA8_UNORM, SCENE_WIDTH, SCENE_HEIGHT, 1) == 0 &&
+	    mm_image_size_msaa(MM_FMT_BGRA8_UNORM, SCENE_WIDTH, SCENE_HEIGHT, 8) == 0,
+	    "samples: one, or eight, in a texture", 0);
+	desc.colors[0].image = image[0];
+	desc.depth = (struct mm_pass_zs){ .image = image[1], .load = MM_LOAD_CLEAR, .clear_depth = 1 };
+	pass = image[0] != NULL && image[1] != NULL ? mm_pass_begin(s->gpu.device, &desc) : NULL;
+	test_check(pass != NULL && pass->n_lent == 0, "samples: in the texture's memory", 0);
+	if (pass != NULL) {
+		test_check(pass->uses.nr == 3 && pass->uses.ranges[0].written && pass->uses.ranges[1].written && pass->uses.ranges[2].written,
+		    "samples: memory others wait for", pass->uses.nr);
+		scene_submit(s, pass);
+		pvr_target_image(want, &each, SCENE_WIDTH, SCENE_HEIGHT);
+		test_check(memcmp(&scene_job(s)->pass.spill.image[0][1], &want[1], sizeof(want) - sizeof(want[0])) == 0, "samples: where they are", 0);
+		test_check(scene_job(s)->pass.depth == depth, "samples: where depth is", 0);
+		mm_pass_destroy_done(pass, true);
+	}
+	mm_image_destroy(image[0]);
+	mm_image_destroy(image[1]);
 }
 
 /* -- refused -- */
@@ -212,7 +237,7 @@ test_samples(void)
 
 	scene_begin(&scene);
 	samples_off(&scene);
-	samples_switch(true);
+	scene_samples(true);
 	desc = samples_pipeline(&scene);
 	m.pipeline = mm_pipeline_new(scene.gpu.device, &desc);
 	m.depth = mm_image_new(scene.gpu.device, 252, SCENE_WIDTH, SCENE_HEIGHT, 0, 0);         /* Depth32Float */
@@ -220,11 +245,12 @@ test_samples(void)
 	CHECK(m.pipeline != NULL && m.depth != NULL && m.stencil != NULL);
 	samples_drawn(&m);
 	samples_depth(&m);
+	samples_own_memory(&m);
 	samples_refused(&m);
 	samples_mixed(&m);
 	mm_image_destroy(m.depth);
 	mm_image_destroy(m.stencil);
 	mm_pipeline_destroy(m.pipeline);
 	scene_end(&scene);
-	samples_switch(false);
+	scene_samples(false);
 }

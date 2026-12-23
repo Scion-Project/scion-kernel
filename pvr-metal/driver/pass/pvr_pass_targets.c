@@ -48,12 +48,12 @@ pvr_target_refusal(const struct mm_pass_desc *desc, const struct mm_image *image
 	if (store == MM_STORE_RESOLVE && !many) {
 		return "samples made one, of a pass with one sample a pixel";
 	}
-	/* a texture of several samples is memoryless, always: that is how the shared layer makes them */
+	/* a texture of several samples is as one without memory, always (mm_image_new_msaa) */
 	if (image->base != 0 && many) {
 		return "a texture of one sample, in a pass of several a pixel";
 	}
 	if (image->base == 0 && (load == MM_LOAD_LOAD || store == MM_STORE_STORE)) {
-		return "a memoryless texture that is loaded or stored";
+		return many ? "samples loaded or stored, which are in tiles only" : "a memoryless texture that is loaded or stored";
 	}
 	return NULL;
 }
@@ -89,17 +89,29 @@ pvr_target_in_memory(const struct mm_image *image, uint64_t gpu)
 	return place;
 }
 
+/* Memory for the samples of a target, in an order only the core knows: the texture's, or some of the pass's. They are in it
+ * where the triangles are more than the core can sort at once, and no longer than the pass */
+static uint64_t
+pvr_target_samples(struct mm_pass *pass, const struct mm_image *image, unsigned slot, uint64_t *bytes)
+{
+	*bytes = pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);
+	if (image->samples == 0) {
+		return pvr_pass_lend(pass, *bytes);
+	}
+	mm_uses_add(&pass->uses, image->samples, *bytes, true, MM_USE_TARGET, slot);
+	return image->samples;
+}
+
 /* where a target is; one that lives in tiles only gets memory too, for when the triangles are more than the core can sort at
  * once (struct pvr_picture_state.again) */
 static bool
-pvr_target_place(struct mm_pass *pass, struct pvr_pass_target *t, struct pvr_target_place *place)
+pvr_target_place(struct mm_pass *pass, struct pvr_pass_target *t, unsigned slot, struct pvr_target_place *place)
 {
 	const uint32_t bytes = pvr_pixel_info(t->image->seen.pixel)->bytes;
+	uint64_t all;
 
-	/* several samples are in an order only the core knows */
 	if (pass->samples_log2 != 0) {
-		*place = (struct pvr_target_place){ .address = pvr_pass_lend(pass,
-		    pvr_layout_samples_bytes(t->image->seen.pixel, pass->width, pass->height, pass->samples_log2)) };
+		*place = (struct pvr_target_place){ .address = pvr_target_samples(pass, t->image, slot, &all) };
 		return place->address != 0;
 	}
 	if (t->memoryless) {
@@ -197,7 +209,7 @@ pvr_pass_color(struct mm_pass *pass, const struct mm_pass_desc *desc, unsigned i
 	target->pixel = c->image->seen.pixel;
 	target->starts = pvr_target_starts(c->load);
 	target->stores = c->store == MM_STORE_STORE;
-	if (!pvr_target_place(pass, t, &target->image)) {
+	if (!pvr_target_place(pass, t, i, &target->image)) {
 		return false;
 	}
 	if (!t->memoryless) {
@@ -210,17 +222,17 @@ pvr_pass_color(struct mm_pass *pass, const struct mm_pass_desc *desc, unsigned i
 
 /* Memory of a plane, and how large the core is to take it for. One without any gets some here, as a colour does */
 static struct pvr_extent
-pvr_plane_place(struct mm_pass *pass, const struct mm_image *image, uint32_t *width, uint32_t *height)
+pvr_plane_place(struct mm_pass *pass, const struct mm_image *image, unsigned slot, uint32_t *width, uint32_t *height)
 {
 	struct pvr_extent extent = pvr_image_level_extent(image, 0);
 
 	*width = *height = 0;
 	if (pass->samples_log2 != 0) {
-		extent.bytes = pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);
-	} else {
-		pvr_target_order(image, width, height);
-		extent.bytes = mm_image_level_bytes(image, 0);
+		extent.gpu = pvr_target_samples(pass, image, slot, &extent.bytes);
+		return extent;
 	}
+	pvr_target_order(image, width, height);
+	extent.bytes = mm_image_level_bytes(image, 0);
 	if (extent.gpu == 0) {
 		extent.gpu = pvr_pass_lend(pass, extent.bytes);
 	}
@@ -250,7 +262,7 @@ pvr_pass_plane(struct mm_pass *pass, const struct mm_pass_desc *desc, bool stenc
 	if (mm_zs_format_kind(zs->image->format->mtl) != (stencil ? 2u : 1u) || zs->image->row != 0) {
 		return pvr_target_no(what, 0, zs->image->row != 0 ? "a texture in rows" : "another format");
 	}
-	extent = pvr_plane_place(pass, zs->image, &width, &height);
+	extent = pvr_plane_place(pass, zs->image, MM_MAX_COLORS + stencil, &width, &height);
 	if (state->depth_width != 0 && (state->depth_width != width || state->depth_height != height)) {
 		return pvr_target_no(what, 0, "it is of another size than the depth attachment");
 	}

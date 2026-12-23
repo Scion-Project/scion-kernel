@@ -41,6 +41,8 @@ void scene_end(struct scene *s);
 /* cleared to a quarter, a half, three quarters, 1; stored */
 struct mm_pass_desc scene_pass(const struct scene *s);
 struct mm_draw scene_draw(struct scene *s);
+/* MM_MSAA=1: passes of four samples a pixel, off unless asked for */
+void scene_samples(bool on);
 /* the pass ends and is given to the GPU; the kernel's number of its job, 0: it had none */
 uint64_t scene_submit(struct scene *s, struct mm_pass *pass);
 const struct pvr_user_job *scene_job(const struct scene *s);

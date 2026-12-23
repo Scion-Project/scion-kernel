@@ -4,6 +4,7 @@
 #include "mm_log.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 unsigned checks;
 static struct pvr_fake *scene_memory;
@@ -32,6 +33,13 @@ memory_in(enum pvr_room_kind kind, uint32_t offset, uint32_t words)
 		PVR_HEAP_RECORDS_BASE, PVR_HEAP_STATES_BASE };
 
 	return memory_at(base[kind] + offset, words);
+}
+
+void
+scene_samples(bool on)
+{
+	setenv("MM_MSAA", on ? "1" : "0", 1);
+	mm_switches_reread();
 }
 
 /* -- the scene -- */

@@ -159,27 +159,47 @@ mm_image_size_array(uint64_t mtl, uint32_t width, uint32_t height, unsigned laye
 	return pvr_shape_bytes(mtl, &(struct pvr_image_shape){ PVR_IMAGE_2D, width, height, 1, layers, levels, true });
 }
 
-/* -- not on this core, or not yet -- */
+/* Several samples a pixel: in tiles only, whatever memory the texture has. A pass uses that for the samples while it draws, as
+ * it does with its own for a texture without any (pvr_pass_targets.c); nothing is kept there from one pass to the next */
+static bool
+pvr_samples_allowed(unsigned samples, uint8_t *log2)
+{
+	if (samples <= 1 || !pvr_device_samples(samples, log2)) {
+		mm_set_error(MM_DRIVER ": not supported: a texture of %u samples a pixel (MM_MSAA=1: 4)", samples);
+		return false;
+	}
+	return true;
+}
 
 struct mm_image *
 mm_image_new_msaa(struct mm_device *device, uint64_t mtl, uint32_t width, uint32_t height, unsigned samples, uint64_t base)
 {
-	(void)device;
-	(void)base;
-	mm_set_error(MM_DRIVER ": not supported: %ux%u pixels of format %llu with %u samples each in memory of their own: they are in "
-	    "tiles only", width, height, PVR_MTL(mtl), samples);
-	return NULL;
+	struct mm_image *image;
+	uint8_t log2;
+
+	if (!pvr_samples_allowed(samples, &log2)) {
+		return NULL;
+	}
+	image = mm_image_new(device, mtl, width, height, 0, 0);
+	if (image != NULL) {
+		image->samples = base;
+	}
+	return image;
 }
 
 uint64_t
 mm_image_size_msaa(uint64_t mtl, uint32_t width, uint32_t height, unsigned samples)
 {
-	(void)mtl;
-	(void)width;
-	(void)height;
-	(void)samples;
-	return 0;
+	const struct pvr_format *format;
+	uint8_t log2;
+
+	if (!pvr_samples_allowed(samples, &log2) || (format = pvr_image_format(mtl)) == NULL) {
+		return 0;
+	}
+	return pvr_layout_samples_bytes((enum pvr_pixel)format->pixel, width, height, log2);
 }
+
+/* -- not on this core, or not yet -- */
 
 /* AFBC is a Mali's. This core has a compression of its own, which is not used yet */
 uint64_t
