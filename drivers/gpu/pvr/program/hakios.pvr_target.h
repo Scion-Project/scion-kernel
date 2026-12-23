@@ -40,7 +40,7 @@ enum pvr_pack {
 };
 
 struct pvr_store {
-	uint64_t va;                    /* a multiple of 256 */
+	uint64_t va;                    /* a multiple of 256 for an image in rows, of 4 for one in the core's order: its small levels are packed */
 	enum pvr_pack pack;
 	bool normalised;                /* 0 to 1 becomes 0 to the most there is */
 	bool halves;                    /* the pixel is kept as half floats; bytes and words as they are, else */
@@ -49,6 +49,7 @@ struct pvr_store {
 	uint8_t srgb;                   /* 0; 1: the curve for all but alpha; 3: for an image of two components */
 	uint8_t swizzle[4];             /* which component goes first, second... 0 to 3, or 5: there is none */
 	uint32_t stride;                /* pixels from one row to the next, even; 0: not in rows, but in the core's order */
+	uint32_t width, height;         /* of the image's level, which says what that order is; 0: the picture's */
 };
 
 /* log2, rounded up */
@@ -58,11 +59,11 @@ pvr_target_log2(uint32_t side)
 	return side <= 1 ? 0 : 32u - (uint32_t)__builtin_clz(side - 1);
 }
 
-/* the job's words for an image */
+/* the job's words for an image; width, height: the picture's, which can be smaller than what it is drawn to */
 static inline void
 pvr_target_image(uint32_t w[PVR_IMAGE_JOB_WORDS], const struct pvr_store *s, uint32_t width, uint32_t height)
 {
-	const uint32_t x = pvr_target_log2(width), y = pvr_target_log2(height);
+	const uint32_t x = pvr_target_log2(s->width != 0 ? s->width : width), y = pvr_target_log2(s->height != 0 ? s->height : height);
 	uint64_t state = 1u << 8 | (uint32_t)s->srgb << 5;
 
 	for (uint32_t i = 0; i < 4; i++) {

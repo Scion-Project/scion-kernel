@@ -848,25 +848,10 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
    _mesa_blake3_update(&b, sizes, sizeof(sizes));
    _mesa_blake3_update(&b, &gpu_id, sizeof(gpu_id));
    _mesa_blake3_update(&b, &stage, sizeof(stage));
-   _mesa_blake3_update(&b, fn->entry, strlen(fn->entry) + 1);
-   _mesa_blake3_update(&b, fn->bitcode, fn->size);
-   if (fn->specialized) {
-      _mesa_blake3_update(&b, "specialized", 11);
-      _mesa_blake3_update(&b, fn->fc_hash, sizeof(fn->fc_hash));
-   } else {
-      for (unsigned i = 0; i < fn->num_constants; i++) {
-         _mesa_blake3_update(&b, &fn->constants[i].index, sizeof(fn->constants[i].index));
-         _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
-      }
-   }
+   mm_air_hash(&b, fn);
    if (stage == MESA_SHADER_VERTEX)
       _mesa_blake3_update(&b, &noperspective, sizeof(noperspective));
-   /* the linked functions, by name and body: a call of one is its body, inlined */
-   for (unsigned i = 0; i < num_linked; i++) {
-      _mesa_blake3_update(&b, "linked", 6);
-      _mesa_blake3_update(&b, linked[i]->entry, strlen(linked[i]->entry) + 1);
-      _mesa_blake3_update(&b, linked[i]->bitcode, linked[i]->size);
-   }
+   mm_air_hash_linked(&b, linked, num_linked);
    if (stage == MESA_SHADER_FRAGMENT) {
       /* the targets' formats: a framebuffer fetch converts from them in the binary */
       enum pipe_format formats[MM_MAX_COLORS] = {0};
@@ -878,11 +863,7 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
        * it is not to be loaded */
       if (fn->reads_position)
          _mesa_blake3_update(&b, "position at the pixel centre", 28);
-      for (unsigned i = 0; i < vs_fn->info.num_varyings; i++) {
-         const struct air_varying *v = &vs_fn->info.varyings[i];
-         _mesa_blake3_update(&b, v->name ? v->name : "", v->name ? strlen(v->name) + 1 : 1);
-         _mesa_blake3_update(&b, &v->slot, sizeof(v->slot));
-      }
+      mm_air_hash_outputs(&b, vs_fn);
    }
    _mesa_blake3_final(&b, key);
 
@@ -919,63 +900,15 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
       if (mm_shader_cache_only_miss(fn->entry))
          goto fail;
       void *ctx = ralloc_context(NULL);
-      const char *err = NULL;
-      /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
-       * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
-       * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
-      struct air_to_nir_options opts = {.fold_through_scratch = true};
-      struct air_stitch_function *lf = num_linked ? rzalloc_array(ctx, struct air_stitch_function, num_linked) : NULL;
-      for (unsigned i = 0; i < num_linked; i++)
-         lf[i] = (struct air_stitch_function){.name = linked[i]->entry, .bitcode = linked[i]->bitcode,
-                                              .size = linked[i]->size};
-      opts.linked_functions = lf;
-      opts.num_linked_functions = num_linked;
       struct air_shader_info info;
-      nir_shader *nir;
-      if (fn->specialized) {
-         nir = air_to_nir_specialized(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info,
-                                      fn->fc_values, fn->num_fc_values, &err);
-      } else {
-         opts.constants = fn->constants;
-         opts.num_constants = fn->num_constants;
-         nir = air_to_nir(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info, &err);
-      }
-      if (!nir) {
-         mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, err ? err : "untranslatable");
+      nir_shader *nir = mm_air_translate(ctx, fn, linked, num_linked, &info);
+      if (!nir)
          goto fail_ctx;
-      }
 
-      if (stage == MESA_SHADER_VERTEX) {
-         /* NIR base = Metal attribute index: the encoder's ATTRIBUTE record n is the vertex descriptor's n. */
-         nir_foreach_shader_in_variable(var, nir)
-            var->data.driver_location = var->data.location - VERT_ATTRIB_GENERIC0;
-      } else {
-         /* Fragment inputs take the slots of the vertex outputs of the same name. */
-         unsigned from[64], to[64], n = 0;
-         for (unsigned i = 0; i < info.num_varyings && n < 64; i++) {
-            const struct air_varying *v = &info.varyings[i];
-            unsigned j = 0;
-            while (j < vs_fn->info.num_varyings &&
-                   (!v->name || !vs_fn->info.varyings[j].name || strcmp(v->name, vs_fn->info.varyings[j].name)))
-               j++;
-            if (j == vs_fn->info.num_varyings) {
-               mm_set_error("mali-metal: the fragment function %s reads %s, which the vertex function %s does not "
-                            "write",
-                            fn->entry, v->name ? v->name : "(unnamed)", vs_fn->entry);
-               goto fail_ctx;
-            }
-            from[n] = v->slot;
-            to[n++] = vs_fn->info.varyings[j].slot;
-         }
-         nir_foreach_shader_in_variable(var, nir) {
-            for (unsigned i = 0; i < n; i++) {
-               if (var->data.location == (int)from[i]) {
-                  var->data.location = to[i];
-                  break;
-               }
-            }
-         }
-      }
+      if (stage == MESA_SHADER_VERTEX)
+         mm_air_number_attributes(nir); /* the encoder's ATTRIBUTE record n is the vertex descriptor's n */
+      else if (!mm_air_link_inputs(nir, fn, &info, vs_fn))
+         goto fail_ctx;
 
       if (stage == MESA_SHADER_FRAGMENT)
          mm_air_lower_clip_distance(nir, vs_layout);
@@ -1184,17 +1117,7 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
    _mesa_blake3_update(&b, sizes, sizeof(sizes));
    _mesa_blake3_update(&b, &gpu_id, sizeof(gpu_id));
    _mesa_blake3_update(&b, &stage, sizeof(stage));
-   _mesa_blake3_update(&b, fn->entry, strlen(fn->entry) + 1);
-   _mesa_blake3_update(&b, fn->bitcode, fn->size);
-   if (fn->specialized) {
-      _mesa_blake3_update(&b, "specialized", 11);
-      _mesa_blake3_update(&b, fn->fc_hash, sizeof(fn->fc_hash));
-   } else {
-      for (unsigned i = 0; i < fn->num_constants; i++) {
-         _mesa_blake3_update(&b, &fn->constants[i].index, sizeof(fn->constants[i].index));
-         _mesa_blake3_update(&b, &fn->constants[i].bits, sizeof(fn->constants[i].bits));
-      }
-   }
+   mm_air_hash(&b, fn);
    _mesa_blake3_final(&b, key);
 
    struct util_dynarray binary;
@@ -1206,25 +1129,10 @@ mm_compile_air_kernel(struct mm_device *dev, const struct mm_air_function *fn, s
       if (mm_shader_cache_only_miss(fn->entry))
          goto fail;
       void *ctx = ralloc_context(NULL);
-      const char *err = NULL;
-      /* fold_through_scratch: Bifrost's postprocess turns scratch back into values anyway; doing it inside the
-       * function-constant folding lets a flag that went through a stack struct fold its branches before panfrost
-       * optimises the dead ones (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host) */
-      struct air_to_nir_options opts = {.fold_through_scratch = true};
       struct air_shader_info info;
-      nir_shader *nir;
-      if (fn->specialized) {
-         nir = air_to_nir_specialized(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info,
-                                      fn->fc_values, fn->num_fc_values, &err);
-      } else {
-         opts.constants = fn->constants;
-         opts.num_constants = fn->num_constants;
-         nir = air_to_nir(ctx, fn->bitcode, fn->size, fn->entry, &opts, mm_air_nir_options(stage), &info, &err);
-      }
-      if (!nir) {
-         mm_set_error("mali-metal: not supported: function %s: %s", fn->entry, err ? err : "untranslatable");
+      nir_shader *nir = mm_air_translate(ctx, fn, NULL, 0, &info);
+      if (!nir)
          goto fail_ctx;
-      }
       /* Metal sizes the threadgroup at dispatch: the binary reads the size from the table, not from the shader. */
       nir->info.workgroup_size_variable = true;
       nir->info.shared_size = info.threadgroup_bytes;
