@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1079 arguments**: 967 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1087 arguments**: 975 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -798,7 +798,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (369)
+## User space (377)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1000,6 +1000,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_restart` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART` |  |
 | `lga_restart_after` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_AFTER` |  |
 | `lga_restart_panic` | K | `hakios.lga_restart.c` | `CONFIG_LGA_RESTART_PANIC` |  |
+| `lga_sensors` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS` |  |
+| `lga_sensors_axes` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_AXES` |  |
+| `lga_sensors_chips` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_CHIPS` |  |
+| `lga_sensors_mag_axes` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_MAG_AXES` |  |
+| `lga_sensors_ms` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_MS` |  |
+| `lga_sensors_power` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_POWER` |  |
+| `lga_sensors_trace` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_TRACE` |  |
+| `lga_sensors_vsync` | K | `hakios.lga_sensors.c` | `CONFIG_LGA_SENSORS_VSYNC` |  |
 | `lga_spi` | K | `hakios.lga_spi.c` | `CONFIG_LGA_SPI` |  |
 | `lga_spmi` | K | `hakios.lga_spmi.c` | `CONFIG_LGA_SPMI` |  |
 | `lga_touch` | K | `hakios.lga_touch.c` | `CONFIG_LGA_TOUCH` |  |
@@ -1075,7 +1083,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sdlog` | K | `starlte_sd.c` | `CONFIG_SDLOG` |  |
 | `sdroot` | K | `starlte_sd.c` | `CONFIG_SDROOT` |  |
 | `sdrw` | K | `starlte_sd.c` | `CONFIG_SDRW` |  |
-| `shub_hid` | K | `SweetHIDSensors.cpp` | `CONFIG_SHUB_HID` |  |
+| `shub_hid` | K | `SweetHIDSensors.cpp`, `hakios.lga_sensors.c` | `CONFIG_SHUB_HID` |  |
 | `siri_orb` | U | `inject_sb.c` | `CONFIG_SIRI_ORB` |  |
 | `splash_lines` | K | `scion_splash.c` | `CONFIG_SPLASH_LINES` |  |
 | `starcpu` | K | `starlte_acpm.c`, `starlte_touch.c` | `CONFIG_STARCPU` |  |
