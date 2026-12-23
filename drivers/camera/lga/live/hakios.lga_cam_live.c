@@ -13,6 +13,8 @@
  *
  *   lga_cam_full=1         frames of the sensor's whole picture (4000 x 3000 and the like: 12 million samples, four times
  *                          the work for the reader) instead of half of it each way
+ *   lga_cam_tele=N         the telephoto's zoom over the main camera's in hundredths, 447 without it
+ *   kern.hakios.camera_tele_zoom   that; kern.hakios.camera_ultrawide: there is one
  *   kern.hakios.camera_tele        2: there is a telephoto camera, for the reader's zoom; 0: it failed in this run
  *
  * Not run on a phone.
@@ -40,6 +42,11 @@
 #define TRIES           5               /* pictures of flat colours before a camera's order is given up */
 #define TURN            3               /* frames from the last word to a sensor to a picture that is wholly by it */
 #define BLACK           64              /* of 1023, all four: the phone's own tuning files, by a separate reader */
+/*
+ * The makers' fields of view, corner to corner: 82 degrees main, 22 telephoto (Google's published specifications): tan 41 over
+ * tan 11. What it is with this driver's modes, a phone has to show; lga_cam_tele= says another
+ */
+#define TELE_ZOOM       447
 #define FIRST_GAIN      0x400           /* 4x at half a frame's time: a room, until the reader asks */
 
 static struct {
@@ -60,6 +67,11 @@ static int telephoto = 2;
 SYSCTL_DECL(_kern_hakios);
 SYSCTL_INT(_kern_hakios, OID_AUTO, camera_tele, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, &telephoto, 0,
     "the telephoto camera: 0 none (or it failed), 2 there");
+static int telephoto_zoom = TELE_ZOOM;
+SYSCTL_INT(_kern_hakios, OID_AUTO, camera_tele_zoom, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, &telephoto_zoom, 0,
+    "how much closer the telephoto's picture is than the main camera's, in hundredths");
+static int ultrawide = 1;
+SYSCTL_INT(_kern_hakios, OID_AUTO, camera_ultrawide, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, &ultrawide, 0, "there is an ultra-wide camera");
 
 static uint16_t *
 frame_at(const struct lga_cam_view *v, unsigned slot)
@@ -333,6 +345,7 @@ hakios_lga_cam_live(void)
 	thread_t thread;
 	const char *why = NULL;
 	(void)PE_parse_boot_argn("lga_cam_full", &full, sizeof(full));
+	(void)PE_parse_boot_argn("lga_cam_tele", &telephoto_zoom, sizeof(telephoto_zoom));
 	why = hakios_lga_i2c_ready(LGA_CAM_POWER_BUS);
 	for (unsigned cam = 0; why == NULL && cam < LGA_CAMS; cam++) {
 		const struct lga_cam_mode *m = lga_cam_mode(cam);

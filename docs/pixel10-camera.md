@@ -1,7 +1,7 @@
 # The Pixel 10's cameras
 
 **Where it is: the four cameras can be powered up, asked who they are, their raw frames stored and described in the log, and given to iOS
-through `/dev/hakios-camera`, one camera at a time. No lens is moved yet.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
+through `/dev/hakios-camera`, one camera at a time. Three of them focus, with an argument of its own.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
 camera shares is in [camera-core.md](camera-core.md), and the flashlight is `drivers/camera/flash/`.
 
 ## What is there
@@ -77,6 +77,7 @@ With `lga_camera=8` the driver is the back end of the shared camera core ([camer
 | `lga_lens=1` | with any step that switches a camera on: its lens chip asked, the module's two end positions and where the lens is said. Nothing is told to move |
 | `lga_lens=2` | ... and the lens driven: steps 3 and 4 send it to the closest and back, step 7 takes its frames at infinity, step 8 puts it where iOS's search wants it. The main camera's stabiliser holds its lens in the middle, without correcting |
 | `lga_cam_full=1` | with step 8: whole pictures instead of half-size ones |
+| `lga_cam_tele=N` | with step 8: how much closer the telephoto's picture is than the main camera's, in hundredths. Without it 447, from the makers' fields of view |
 | `lga_cam_test=1` | with step 7: the sensor's own flat colours in place of what the lens sees. They tell the order of its colours: red `768`, the green on red's lines `512`, the other green `384`, blue `256` |
 | `lga_cam_smmu=1` | with steps 5 to 7: if the front end's SMMU refuses everything after power-up, one bit of it is changed so that addresses pass. Without this argument such a run ends |
 | **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4, 7 and 8 stop without it |
@@ -104,6 +105,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **11** run 4's arguments with `lga_lens=1` | for the main, the telephoto and the front camera six numbers of four digits, `a travel`, and three positions | `are not believable`: the six numbers say why (all `ffff`: nothing there; the main's are tried with the bytes of a word both ways). `does not get ready`: the wait, or another chip |
 | **12** the same with `lga_lens=2`, in a quiet room | for each `driven`, then `sent to` the closest and back to infinity, `it follows`; a soft sound at most | `did not go where it was sent`: the measured position is in other numbers than the target, or the servo is not on; the lens is let go. The front's position is only said: compare its two |
 | **13** run 10 with `lga_lens=2`: the back camera at something 20 cm away, then at the window; a tap on something near | sharp in under a second, both ways | always sharpest at the far end: infinity and the closest are the wrong way round. Sharp in the middle only: the stabiliser does not hold the lens in its middle |
+| **14** run 10 with iOS's camera library of this version: the back camera, pinched slowly from 1x to 6x; then an app that lets one choose the lens | the picture changes to the telephoto's at about 4.5x and stays the same size; the app lists an ultra-wide camera, and its picture is wide | a jump in size at the change: say `lga_cam_tele=` 447 times the size after over the size before. No ultra-wide in the list: its line `the device made` in the log |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -134,6 +136,13 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 - Does the front's lens take 14 bits? Its two ends say so when one is above 4095. (run 11)
 - Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
 
+## iOS's side
+
+`userland/src/camera_device.c` offers iOS what the kernel says there is: the back camera (which changes to the telephoto by itself, as far in as the kernel's
+`kern.hakios.camera_tele_zoom` says), the front, the telephoto and, with `kern.hakios.camera_ultrawide`, the ultra-wide as cameras of their own. Their formats are
+those of the iPhone the system is for (`tools/ios27/camera/camera_formats.c`; `docs/ios27/CAMERA.md`).
+
 ## What is next
 
-The ultra-wide and the telephoto camera in the Camera app's zoom; shading; the flash with a photograph; the stabilisers.
+The Camera app's 0.5x: iOS has it only on a camera made of several (`Back Triple Camera`), whose streams have to run at the same time and in step; this
+driver runs one sensor at a time. Then shading, the colours' own tables, the flash with a photograph, the stabilisers.

@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1195 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1196 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -2395,7 +2395,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (385)
+# User space (386)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2940,6 +2940,9 @@ CONFIG_MODEM_AGAIN=y
 
 # if that SMMU refuses everything after power-up, it is told to let addresses through
 # CONFIG_LGA_CAM_SMMU is not set
+
+# read by hakios.lga_cam_live.c (kernel)
+# CONFIG_LGA_CAM_TELE is not set
 
 # the sensor's own flat colours, to learn the order of its colours
 # CONFIG_LGA_CAM_TEST is not set

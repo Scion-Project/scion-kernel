@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1095 arguments**: 983 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1096 arguments**: 984 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -799,7 +799,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (384)
+## User space (385)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -982,6 +982,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_cam_full` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_FULL` |  |
 | `lga_cam_power` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CAM_POWER` |  |
 | `lga_cam_smmu` | K | `hakios.lga_cam_fe.c` | `CONFIG_LGA_CAM_SMMU` |  |
+| `lga_cam_tele` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_TELE` |  |
 | `lga_cam_test` | K | `hakios.lga_cam_capture.c` | `CONFIG_LGA_CAM_TEST` |  |
 | `lga_camera` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAMERA` |  |
 | `lga_cpm` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CPM` |  |

@@ -256,6 +256,17 @@ test_worker(void)
 		differ += memcmp(&oz, &nz, sizeof(oz)) != 0 || memcmp(&ol, &nl, sizeof(ol)) != 0;
 	}
 	CHECK(differ == 0, "worker: the ISP's zoom differs from worker()'s in %u cases", differ);
+	/* which lens: what worker() did at 2x and 1.9x where the kernel says nothing, and the Pixel 10's */
+	CHECK(camera_tele_lens(false, 447) == 2 && camera_tele_lens(true, 0) == 2 && camera_tele_lens(true, 109) == 2 && camera_tele_lens(true, 2001) == 2 &&
+	    camera_tele_lens(true, 447) == 4.47f && camera_tele_lens(true, -5) == 2, "worker: the telephoto's lens");
+	differ = 0;
+	for (int i = 0; i < 16000; i++) {
+		float z = i * 0.001f + 0.0005f;
+
+		differ += camera_on_tele(z, false, 2) != (z >= 2.0f) || camera_on_tele(z, true, 2) != (z >= 1.9f);
+		differ += camera_on_tele(z, false, 4.47f) != (z >= 4.47f) || (camera_on_tele(z, false, 4.47f) && !camera_on_tele(z, true, 4.47f));
+	}
+	CHECK(differ == 0 && camera_on_tele(4.3f, true, 4.47f) && !camera_on_tele(4.2f, true, 4.47f), "worker: the lens for a zoom, %u differ", differ);
 	/* the outputs: every combination */
 	differ = 0;
 	for (unsigned m = 0; m < 64; m++) {
