@@ -8,7 +8,6 @@
 91-wifi.sh
 92-audio-bt.sh
 93-modem.sh
-94-camera.sh
 95-video.sh
 96-macho-lse.sh
 97-hevc-enc.sh

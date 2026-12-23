@@ -7,5 +7,6 @@
 set -euo pipefail
 R=${1:?usage: 84-ca-software.sh ROOT}; H=$(cd "$(dirname "$0")" && pwd)
 [[ ${DEVICE:-starlte} == frankel ]] || { echo "84-ca-software: not for ${DEVICE:-starlte}"; exit 0; }
-case ${CA_SOFTWARE:-1} in 1) V=1;; 0) V=;; *) echo "84-ca-software: CA_SOFTWARE=$CA_SOFTWARE: 0 or 1" >&2; exit 1;; esac
+[[ -n ${CA_SOFTWARE:-} ]] || CA_SOFTWARE=$([[ ${ENABLE_PVR_METAL:-0} == 1 ]] && echo 0 || echo 1)   # 79-pvr-metal's switch decides
+case $CA_SOFTWARE in 1) V=1;; 0) V=;; *) echo "84-ca-software: CA_SOFTWARE=$CA_SOFTWARE: 0 or 1" >&2; exit 1;; esac
 ${PY:-/usr/bin/python3} "$H/edit-job-env.py" "$R" com.apple.backboardd "CA_DISABLE_ASYNCHRONOUS=$V"

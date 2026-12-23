@@ -41,11 +41,12 @@
 # One build at a time: a second build with the same work directory (this checkout's work/) or the same OUT is refused while the
 #   first runs (build-lock.sh; a lock left by a build that is gone is taken over).
 # Env: SIZE_GB=32  OUT=out/root-full.img  STRICT=1 (a feature step that fails stops the build)  REUSE_CACHE=1 (use work/cache if its DONE marker exists)  DISABLE_HOGS=1  KEEP_MOUNTED=1
-# DEVICE=frankel (the Pixel 10, Tensor G5; docs/ios27/PIXEL10.md; a root made by hand from these steps runs in QEMU, this script has not made one): its cores
+# DEVICE=frankel (the Pixel 10, Tensor G5; docs/ios27/PIXEL10.md): tools/ios27/pixel/build-root.sh makes that root, with these steps and without sudo;
+#   this script has not made one. Its cores
 #   run arm64e and every ARMv8.x instruction the cache uses (Cortex-A520/A725/X4 TRMs: APA3 5, GPA3 1, LSE, FP16, LRCPC2 ...),
 #   so the stock cache is staged unrewritten (no cache pipeline) and the steps that only undo or repair the rewrite
 #   (lists/skip-frankel.list: 10 macho-a64e, 85 textdata-restore, 96 macho-lse) and the ones for the S9's own chips (80-83 its Mali
-#   GPU, 90-95 and 97-98 its sensors, radios, camera, video codec and GNSS) are skipped; the
+#   GPU, 90 to 93, 95, 97 and 98 its sensors, radios, video codec and GNSS) are skipped; the
 #   overlay is $IOS27_PRIVATE/overlay-frankel (no Mali GL/Metal pieces). `flash` refuses: there is no flashing tool for a Pixel here.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE"

@@ -245,3 +245,8 @@ The `apsd` integer site cannot be fixed in place (only the `mrs` and the `udiv` 
 register needs two words plus the `udiv`). It is left to the kernel trap-and-emulate fallback (boot-arg `sweetcntfrq=1`), which makes
 every `mrs CNTFRQ_EL0` return 26000000 at run time regardless of the instruction shape, and so also covers JIT-compiled readers that
 are not in the cache at all.
+
+## The Pixel 10
+The Tensor G5's counter is said to run at 38.4 MHz (`CNTFRQ_EL0`, which its boot loader sets, so programs may read it): 625/24 nanoseconds a tick. The
+same constants are wrong there by 24/38.4. `tools/ios27/fullroot/steps.d/46-timebase.sh` puts the numbers of `TIMEBASE_HZ` (38400000) into the
+Pixel's otherwise stock cache. Tried in QEMU with a counter of that rate; on a phone the loader's first line (`CNTFRQ=`) has to agree first.
