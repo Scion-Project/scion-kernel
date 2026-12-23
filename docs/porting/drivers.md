@@ -81,6 +81,7 @@ Drivers are started in one of two ways:
 echo CONFIG_HAKIOS_NT36672=y >> devices/mydevice/configs/mydevice.config
 make mydevice_defconfig && make kernel
 python3 tools/drivers-check.py          # (common drivers) the map and the conf files agree
+python3 tools/copy-check.py             # every hakios header it includes reaches the kernel trees
 tools/hakios-device.py check mydevice   # (a device's) its files are there
 python3 tools/boot-args.py --check      # a new boot-argument is in the catalogue: run without --check to add it
 python3 tools/docs-gen.py               # the reference page

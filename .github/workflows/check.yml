@@ -201,6 +201,10 @@ jobs:
         run: sh tools/sbmg-test.sh
       - name: The drivers are kept by subsystem, every one is in drivers/map, and drivers/*/conf builds each exactly once
         run: python3 tools/drivers-check.py
+      - name: "Every hakios header a copied driver includes is copied too (drivers/map, profiles/ios-27.copy) - the kernel is built on a Mac only, so a header missing from a list was seen by nothing here; and the lists without one must fail"
+        run: |
+          python3 tools/copy-check-test.py
+          python3 tools/copy-check.py
       - name: Every script tools/make-kernel.sh runs is in the tree (make kernel stopped at two never committed), and a copy calling a missing one fails
         run: sh tools/make-kernel-refs-test.sh
       - name: The architecture's rules - no new file over 800 lines in drivers/ or socs/, allowances only shrink, codecs include no kernel header and have a host test
@@ -415,6 +419,10 @@ jobs:
         run: sh tools/exynos-mct-test.sh
       - name: The Galaxy S9's CPU idle and suspend-to-idle rules (hakios.sweet_suspend.h, hakios.sweet_suspend_hw.h), sweetsleep= off by default, core c2 DENIED backoff and M3 CPD entry accounting, 32-bit trampoline routing, CPU_INFORM self-check (including opt-in 0x10000 clear), overdue-core watchdog, wake/RST_STAT/breadcrumb decoding, and multi-cycle async Stage B save/restore ordering; thirty-four broken variants must fail (sanitizers)
         run: sh tools/sweet-suspend-test.sh
+      - name: Switching idle cores off (drivers/power/idle), the rules and both phones' tables, by themselves and on a made-up phone with a model of PSCI, and the Pixel 10's guard; forty-six mistakes must each fail (sanitizers)
+        run: sh tools/idle-down-test.sh
+      - name: Suspend to idle on any phone (hakios.s2idle.h) with the Pixel 10's wake lines (hakios.lga_wake.h) - when a sleep may begin, what wakes it, a line that is stuck, a pulse, a controller that goes away - and thirty-five mistakes each caught (sanitizers)
+        run: sh tools/s2idle-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)
@@ -459,7 +467,7 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and seventy-four mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h, hakios.cpm_speed.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and eighty-three mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h, hakios.gsa_aoc.h) against a model of it, no command but four, no key slot but one and no memory but the always-on core's, and fifty-six mistakes each caught
         run: sh tools/lga-gsa-test.sh
@@ -557,6 +565,8 @@ jobs:
         run: sh tools/max77779-test.sh
       - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the phone's surface out of eight thermistors, the shutdown at the stock limits, the cut-off over it and neither on a broken sensor's or thermistor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and a hundred and one mistakes each caught (sanitizers)
         run: sh tools/lga-thermal-test.sh
+      - name: The Pixel 10's CPU speeds (drivers/power/cpufreq/lga, and the governors' law hakios.scion_gov.c) - only levels of the chip's own table, the ceiling at a temperature and without one, the limits of each step, a register that does not hold what is written - with the driver as it stands on a made-up phone that heats, and forty-seven mistakes each caught (sanitizers)
+        run: sh tools/lga-cpufreq-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh
       - name: The UFS driver's pure parts - a response's sense data (hakios.ufshc_sense.h) and a unit's GPT header (hakios.ufs_gpt.h) - on every edge, and broken copies of both caught (sanitizers)

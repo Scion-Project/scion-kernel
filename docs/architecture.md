@@ -243,7 +243,7 @@ of each step below.
    for every function. One that makes a new translation unit may differ only where the compiler inlined across the new
    boundary; each such function is listed and read.
 4. **The tests pass**: every host test CI runs, the new codec's own, and the repository's checks (`tools/arch-check.py`,
-   `tools/drivers-check.py`, `tools/boot-args.py --check`, `tools/docs-gen.py --check`).
+   `tools/drivers-check.py`, `tools/copy-check.py`, `tools/boot-args.py --check`, `tools/docs-gen.py --check`).
 5. **What it costs a fork.** The description says which old line ranges went where, so that a patch against the old
    file can be moved with `git apply --directory` or by hand, and that nothing else changed.
 

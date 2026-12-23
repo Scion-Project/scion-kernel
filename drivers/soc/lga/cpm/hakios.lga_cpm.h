@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hakios.cpm_pmic.h"
+#include "hakios.cpm_speed.h"
 
 /* subsystem: hakios.cpm_msg.h's CPM_SS_*; state: the CPM's own word (see hakios.cpm_ops.h) */
 const char *hakios_lga_cpm_power_get(uint8_t subsystem, uint32_t *state);
@@ -54,5 +55,8 @@ const char *hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *share);
  * a zone's stock settings, with lga_thermal=4 */
 const char *hakios_lga_cpm_thermistors_on(void);
 const char *hakios_lga_cpm_thermal_stock(uint8_t zone);
+
+/* the speeds of the clock domains named in t[] (hakios.cpm_speed.h), reading only; found says which of them the CPM has */
+const char *hakios_lga_cpm_speed_tables(struct cpm_speed_table *t, uint32_t n);
 
 #endif /* _HAKIOS_LGA_CPM_H_ */

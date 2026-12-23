@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* SIMD-group functions: every one in groups of several sizes, with some of the instances somewhere else meanwhile. */
-#include "pvr_nir_test.h"
+#include "pvr_nir_test_draw.h"
 
 #include "nir_constant_expressions.h"
 
@@ -10,7 +10,9 @@
 #define MARK            0xdeadbeefu     /* what those store that were somewhere else */
 #define MOST            300u            /* instances in a group */
 
-
+/* the picture that fragments are of */
+#define PICTURE_WIDTH   24u
+#define PICTURE_PIXELS  288u
 
 struct simd_case {
 	const char *name;
@@ -169,20 +171,27 @@ simd_make(nir_builder *b, const struct simd_case *what, nir_def *value, nir_def 
 }
 
 /* 16 bytes an instance: buffer 1 has its value, the second operand and whether it takes part, buffer 0 gets the answer */
+static nir_def *
+simd_answer(nir_builder *b, const struct simd_case *what, nir_def *value, nir_def *with)
+{
+	nir_def *made;
+
+	value = nir_pack_64_2x32(b, value);
+	value = what->bits == 1 ? nir_i2b(b, nir_iand_imm(b, nir_u2u32(b, value), 1)) : nir_u2uN(b, value, what->bits);
+	made = simd_make(b, what, value, with);
+	return nir_unpack_64_2x32(b, made->bit_size == 1 ? nir_b2i64(b, made) : nir_u2u64(b, made));
+}
+
 static nir_builder
 simd_shader(const struct simd_case *what, unsigned x, unsigned y)
 {
 	nir_builder b = test_shader(what->name, x, y, 1);
-	nir_def *at = nir_ishl_imm(&b, nir_load_local_invocation_index(&b), 4), *value = test_load(&b, 2, 32, 1, at), *made, *words;
+	nir_def *at = nir_ishl_imm(&b, nir_load_local_invocation_index(&b), 4), *value = test_load(&b, 2, 32, 1, at);
 	nir_def *with = test_load(&b, 2, 32, 1, nir_iadd_imm(&b, at, 8));
 
 	test_store(&b, nir_imm_ivec2(&b, (int)MARK, (int)MARK), 0, at);
-	value = nir_pack_64_2x32(&b, value);
-	value = what->bits == 1 ? nir_i2b(&b, nir_iand_imm(&b, nir_u2u32(&b, value), 1)) : nir_u2uN(&b, value, what->bits);
 	nir_push_if(&b, nir_ine_imm(&b, nir_channel(&b, with, 1), 0));
-	made = simd_make(&b, what, value, nir_channel(&b, with, 0));
-	words = nir_unpack_64_2x32(&b, made->bit_size == 1 ? nir_b2i64(&b, made) : nir_u2u64(&b, made));
-	test_store(&b, words, 0, at);
+	test_store(&b, simd_answer(&b, what, value, nir_channel(&b, with, 0)), 0, at);
 	nir_pop_if(&b, NULL);
 	return b;
 }
@@ -202,17 +211,15 @@ simd_value(const struct simd_case *what, bool alike)
 
 static struct run run;
 
-static void
-simd_one(const struct simd_case *what, unsigned x, unsigned y, unsigned off)
+/* any values for `n` of them, one of `off` not taking part, and in the shader's buffer */
+static struct simd_group
+simd_group(const struct simd_case *what, unsigned n, unsigned off)
 {
-	static struct simd_group g;
 	uint32_t *in = (uint32_t *)run.buffer[1];
-	const uint32_t *out = (const uint32_t *)run.buffer[0];
+	struct simd_group g = { .what = what, .n = n };
 	bool alike = test_random() % 3 == 0;
-	unsigned one = test_random() % WIDTH;
-	nir_builder b = simd_shader(what, x, y);
+	unsigned one = 0;
 
-	g = (struct simd_group){ .what = what, .n = x * y };
 	for (unsigned i = 0; i < g.n; i++) {
 		one = i % WIDTH == 0 ? test_random() % WIDTH : one;
 		g.on[i] = off == 0 || test_random() % off != 0;
@@ -223,6 +230,16 @@ simd_one(const struct simd_case *what, unsigned x, unsigned y, unsigned off)
 		in[4 * i + 2] = g.with[i];
 		in[4 * i + 3] = g.on[i];
 	}
+	return g;
+}
+
+static void
+simd_one(const struct simd_case *what, unsigned x, unsigned y, unsigned off)
+{
+	const uint32_t *out = (const uint32_t *)run.buffer[0];
+	nir_builder b = simd_shader(what, x, y);
+	const struct simd_group g = simd_group(what, x * y, off);
+
 	run.groups[0] = run.groups[1] = run.groups[2] = 1;
 	if (!test_run(&b, &run)) {
 		return;
@@ -293,6 +310,111 @@ simd_numbers(unsigned x, unsigned y, bool later)
 	}
 }
 
+/* ---- vertices and fragments ---- */
+
+/* what one reads from another it reads from any; the rest is of those that are seen */
+static bool
+simd_of_all(const struct simd_case *what)
+{
+	switch (what->op) {
+	case nir_intrinsic_shuffle:
+	case nir_intrinsic_shuffle_xor:
+	case nir_intrinsic_shuffle_up:
+	case nir_intrinsic_shuffle_down:
+	case nir_intrinsic_quad_broadcast:
+	case nir_intrinsic_quad_swap_horizontal:
+	case nir_intrinsic_quad_swap_vertical:
+	case nir_intrinsic_quad_swap_diagonal: return true;
+	default: return what->cluster == 4;
+	}
+}
+
+/* pixels come a quad at a time, along a row of quads (run_fragments()) */
+static unsigned
+simd_pixel(unsigned i)
+{
+	unsigned quad = i / 4;
+
+	return (quad / (PICTURE_WIDTH / 2) * 2 + (i >> 1 & 1)) * PICTURE_WIDTH + quad % (PICTURE_WIDTH / 2) * 2 + (i & 1);
+}
+
+/* the number of a fragment among them, by where it is */
+static nir_def *
+simd_number(nir_builder *b)
+{
+	nir_def *at = nir_f2u32(b, nir_load_frag_coord(b)), *x = nir_channel(b, at, 0), *y = nir_channel(b, at, 1);
+	nir_def *quad = nir_iadd(b, nir_imul_imm(b, nir_ushr_imm(b, y, 1), PICTURE_WIDTH / 2), nir_ushr_imm(b, x, 1));
+
+	return nir_ior(b, nir_ishl_imm(b, quad, 2), nir_ior(b, nir_iand_imm(b, x, 1), nir_ishl_imm(b, nir_iand_imm(b, y, 1), 1)));
+}
+
+/* some of them not covered, and some that are given up before: those are the ones with a `with` of 1 << 16 */
+static void
+simd_fragments(const struct simd_case *what)
+{
+	static uint32_t storage[PICTURE_PIXELS * 4];
+	static bool covered[PICTURE_PIXELS];
+	nir_builder b = test_stage(MESA_SHADER_FRAGMENT, what->name);
+	struct pvr_fragment_state state = { 0 };
+	struct run_area area = { .width = PICTURE_WIDTH, .height = PICTURE_PIXELS / PICTURE_WIDTH, .pixel = storage, .covered = covered };
+	struct simd_group g = simd_group(what, PICTURE_PIXELS, 4);
+	nir_def *at = nir_ishl_imm(&b, simd_number(&b), 4), *with = test_load(&b, 1, 32, 1, nir_iadd_imm(&b, at, 8));
+	struct test_triangle triangle;
+	bool seen[PICTURE_PIXELS];
+
+	area.pixel_words = test_target(&state, 0, PIPE_FORMAT_R32G32B32A32_UINT);
+	test_triangle(&triangle);
+	memset(storage, 0x5a, sizeof(storage));
+	for (unsigned i = 0; i < g.n; i++) {
+		bool gone = !g.on[i] && test_random() % 2 != 0;
+
+		covered[simd_pixel(i)] = g.on[i] || gone;
+		((uint32_t *)run.buffer[1])[4 * i + 2] |= (uint32_t)gone << 16;
+		seen[i] = g.on[i];
+		g.on[i] |= simd_of_all(what);
+	}
+	nir_demote_if(&b, nir_uge_imm(&b, with, 1u << 16));
+	test_give(&b, FRAG_RESULT_DATA0, nir_pad_vec4(&b, simd_answer(&b, what, test_load(&b, 2, 32, 1, at), nir_iand_imm(&b, with, 0xffff))), GLSL_TYPE_UINT);
+	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
+		return;
+	}
+	for (unsigned i = 0; i < g.n; i++) {
+		const uint32_t *word = &storage[4 * simd_pixel(i)];
+		uint64_t got = (uint64_t)word[1] << 32 | word[0], want;
+
+		if (seen[i] && simd_want(&g, i, &want)) {
+			test_check(got == want, what->name, got, want);
+		}
+	}
+}
+
+static void
+simd_vertices(const struct simd_case *what)
+{
+	static const uint32_t draw[4] = { 0, 100, 0, 3 };
+	static uint32_t results[MOST * PVR_SIM_RESULTS];
+	const struct pvr_vertex_state state = { 0 };
+	nir_builder b = test_stage(MESA_SHADER_VERTEX, what->name);
+	const struct simd_group g = simd_group(what, MOST, 0);
+	nir_def *at = nir_ishl_imm(&b, nir_iadd(&b, nir_load_vertex_id(&b), nir_imul_imm(&b, nir_load_instance_id(&b), draw[1])), 4);
+	nir_def *answer = simd_answer(&b, what, test_load(&b, 2, 32, 1, at), test_load(&b, 1, 32, 1, nir_iadd_imm(&b, at, 8)));
+
+	test_give(&b, VARYING_SLOT_POS, nir_imm_vec4(&b, 0.0f, 0.0f, 0.0f, 1.0f), GLSL_TYPE_FLOAT);
+	test_give(&b, VARYING_SLOT_VAR0, answer, GLSL_TYPE_UINT);
+	if (!test_vertices(&b, &state, &run, draw, results)) {
+		return;
+	}
+	for (unsigned i = 0; i < g.n; i++) {
+		/* the tasks of a draw are 128, 128 and 44 long: as those of one group would be */
+		const uint32_t *word = &results[i * run.program.vertex.words + PVR_POSITION_WORDS];
+		uint64_t got = (uint64_t)word[1] << 32 | word[0], want;
+
+		if (simd_want(&g, i, &want)) {
+			test_check(got == want, what->name, got, want);
+		}
+	}
+}
+
 void
 test_simd(void)
 {
@@ -304,6 +426,9 @@ test_simd(void)
 			simd_one(&cases[i], sizes[k][0], sizes[k][1], 0);
 			simd_one(&cases[i], sizes[k][0], sizes[k][1], 2 + test_random() % 6);
 		}
+		simd_fragments(&cases[i]);
+		simd_fragments(&cases[i]);
+		simd_vertices(&cases[i]);
 	}
 	simd_leaving();
 	simd_numbers(9, 9, false);

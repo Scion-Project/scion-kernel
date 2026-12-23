@@ -1,0 +1,37 @@
+# shellcheck shell=sh
+# SPDX-License-Identifier: MIT
+# Sourced by mk-mmtest.sh (the Galaxy S9's driver) and mk-pvr-metal.sh (the Pixel 10's): the part of a native Metal driver's
+# build for the phone that is the same for any GPU. It expects CC, W, O (the objects' folder), NM (native-metal), AIR
+# (tools/mesa/air) and MESA_CFLAGS, adds every object it makes to $objs, and with SYNTAX_ONLY=1 only checks.
+
+# compile SRC OBJ FLAGS...: to OBJ, or with SYNTAX_ONLY=1 a syntax check only
+compile() {
+	src=$1; obj=$2; shift 2
+	# shellcheck disable=SC2086
+	if [ -n "${SYNTAX_ONLY:-}" ]; then $CC "$@" -fsyntax-only "$src"; else $CC "$@" -c "$src" -o "$obj"; fi
+	objs="$objs $obj"
+}
+
+# native_front_end GEN FLAGS...: the AIR front end (tools/mesa/air: its meson.build's libair list; the bundle's Mesa build does
+# not have it), with Mesa's own warning set rather than -Werror, and the refusing stubs gen-stubs.py wrote to GEN
+native_front_end() {
+	gen=$1; shift
+	for f in air_atomics air_groups air_bitcode air_fc air_layout air_metallib air_module air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
+		# shellcheck disable=SC2086
+		compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option "-I$AIR" $MESA_CFLAGS
+	done
+	compile "$gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror "$@" "-I$NM/include" -Itools/ios27/metal2/bridge "-I$gen"
+}
+
+# native_dylib NAME OBJECTS LIBRARIES...: $W/stage/NAME.dylib, ad hoc signed (unstripped in $W/sym)
+native_dylib() {
+	name=$1; shift
+	# Every symbol the frontend dlsyms (gen-native-dispatch.py); native-dispatch-test.sh checks this line against it.
+	printf '_mmd_abi\n_mmd_abi_count\n_mm_set_refusal_hook\n_mm_set_log_hook\n_mm_texture_swizzle\n' > "$O/exports"
+	# shellcheck disable=SC2086
+	$CC -dynamiclib -install_name "@loader_path/$name.dylib" -o "$W/sym/$name.dylib" "$@" \
+		-exported_symbols_list "$O/exports" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
+	cp "$W/sym/$name.dylib" "$W/stage/$name.dylib"
+	xcrun strip -x "$W/stage/$name.dylib" && codesign -f -s - "$W/stage/$name.dylib"
+	ls -la "$W/stage/$name.dylib"
+}

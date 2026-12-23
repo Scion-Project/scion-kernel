@@ -6,6 +6,11 @@
  * Everything is made of one operation, for which NIR's read_invocation_cond_ir3 stands here: the 32-bit word of the
  * first instance of the task that goes on here and has the condition set, given to all; 0 when there is none.
  * pvr_nir_intrinsic.c knows it. What goes over all of a group goes through its instances one at a time.
+ *
+ * Vertices and fragments come 128 to a task as well. A quad of fragments is four instances one after the other, x in bit 0
+ * of their number and y in bit 1 (freepvr's instruction notes say so of this very register). A fragment that is only there
+ * for its neighbours' slopes, or that is gone, takes part in what a quad does and in nothing else: what a SIMD-group adds
+ * up, counts or takes from its first one is of fragments that are seen.
  */
 #include "pvr_nir_lower.h"
 #include "pvr_nir.h"
@@ -14,13 +19,22 @@
 
 #define PVR_SIMD_WIDTH          32u
 #define PVR_TASK                128u
+#define PVR_QUAD                4u
 
 struct pvr_simd {
 	nir_builder b;
 	unsigned width;                 /* the most instances one can have, by the size of the shader's groups */
 	unsigned groups;                /* ... and a task of them */
 	nir_def *instance, *lane, *group;       /* in the task; in its SIMD-group; which of the task's that is */
+	nir_def *seen;                  /* NULL: all are */
 };
+
+/* `is`, and of an instance that takes part */
+static nir_def *
+pvr_simd_seen(struct pvr_simd *s, nir_def *is)
+{
+	return s->seen != NULL ? nir_iand(&s->b, s->seen, is) : is;
+}
 
 /* the word of the first of its own SIMD-group with `is` set: each of the task's groups gets a turn */
 static nir_def *
@@ -29,6 +43,7 @@ pvr_simd_first(struct pvr_simd *s, nir_def *word, nir_def *is)
 	nir_builder *b = &s->b;
 	nir_def *mine = NULL;
 
+	is = pvr_simd_seen(s, is);
 	for (unsigned g = 0; g < s->groups; g++) {
 		nir_def *here = s->groups == 1 ? nir_imm_true(b) : nir_ieq_imm(b, s->group, g);
 		nir_def *one = nir_read_invocation_cond_ir3(b, 32, word, nir_iand(b, here, is));
@@ -207,6 +222,10 @@ pvr_simd_reduce(struct pvr_simd *s, const nir_intrinsic_instr *in, nir_def *valu
 	nir_def *was, *one;
 	struct pvr_simd_turns t;
 
+	/* a quad's are all in it */
+	if (s->seen != NULL && !(in->intrinsic == nir_intrinsic_reduce && nir_intrinsic_cluster_size(in) == PVR_QUAD)) {
+		value = nir_bcsel(b, s->seen, value, none);
+	}
 	value = nir_ixor(b, value, none);
 	nir_store_var(b, sum, none, 1);
 	t = pvr_simd_turns(s);
@@ -242,7 +261,7 @@ pvr_simd_ballot(struct pvr_simd *s, const nir_intrinsic_instr *in)
 	struct pvr_simd_turns t;
 
 	nir_store_var(b, mask, nir_imm_int(b, 0), 1);
-	bit = nir_b2i32(b, is);
+	bit = nir_b2i32(b, pvr_simd_seen(s, is));
 	t = pvr_simd_turns(s);
 	nir_store_var(b, mask, nir_ior(b, nir_load_var(b, mask), nir_ishl(b, pvr_simd_numbered(s, bit, t.number), t.number)), 1);
 	pvr_simd_turns_end(s, &t);
@@ -345,7 +364,7 @@ pvr_simd_instances(const nir_shader *nir)
 {
 	unsigned n = nir->info.workgroup_size[0] * nir->info.workgroup_size[1] * nir->info.workgroup_size[2];
 
-	return nir->info.workgroup_size_variable || n > PVR_TASK ? PVR_TASK : n;
+	return nir->info.stage != MESA_SHADER_COMPUTE || nir->info.workgroup_size_variable || n > PVR_TASK ? PVR_TASK : n;
 }
 
 /* all there are first, and then one after the other: what is made in place of one has loops, and asks who it is again */
@@ -376,6 +395,7 @@ pvr_nir_lower_simd(nir_shader *nir)
 		s.instance = nir_load_subgroup_invocation(&s.b);
 		s.lane = nir_iand_imm(&s.b, s.instance, PVR_SIMD_WIDTH - 1u);
 		s.group = nir_udiv_imm(&s.b, s.instance, PVR_SIMD_WIDTH);
+		s.seen = nir->info.stage == MESA_SHADER_FRAGMENT ? nir_inot(&s.b, nir_is_helper_invocation(&s.b, 1)) : NULL;
 		nir_def_replace(&all[i]->def, pvr_simd_made(&s, all[i]));
 	}
 	ralloc_free(all);

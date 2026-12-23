@@ -157,7 +157,8 @@ lo=$(stat -f %u:%g "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
 # marker directory it can write (the launch guard), else it never gets the native back end
 if [[ -s $R/private/var/local/mtl2-native ]]; then
     N=$R/private/var/local/mtl2-native-refused
-    [[ -f $R/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib ]] && ok "native Metal for: $(tr '\n' ' ' < "$R/private/var/local/mtl2-native")(libmali_metal.dylib in the bundle)" || bad "mtl2-native names processes but StarbiteMetal.bundle has no libmali_metal.dylib (steps.d/82-mtl2-native.sh)"
+    d=$(cd "$R/System/Library/Extensions/StarbiteMetal.bundle" 2>/dev/null && ls libmali_metal.dylib libpvr_metal.dylib 2>/dev/null | head -1 || true)
+    [[ -n $d ]] && ok "native Metal for: $(tr '\n' ' ' < "$R/private/var/local/mtl2-native")($d in the bundle)" || bad "mtl2-native names processes but StarbiteMetal.bundle has neither libmali_metal.dylib nor libpvr_metal.dylib (steps.d/82-mtl2-native.sh)"
     [[ -d $N && $(stat -f %Lp "$N" 2>/dev/null || stat -c %a "$N") == 777 ]] && ok "mtl2-native-refused/ is 0777 (the launch guard can write its markers)" || bad "mtl2-native-refused/ missing or not 0777: the native processes cannot arm their launch guard"
     n=$(find "$N" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '); [[ $n == 0 ]] && ok "no launch-guard markers on the root" || info "$n launch-guard marker(s) on the root: those processes start on metal2vulkan"
     c=$(find "$R/private/var/local/m2v-cache/u501/mali-metal" -name '*.bin' 2>/dev/null | wc -l | tr -d ' '); info "native shader cache for uid 501: $c entries"

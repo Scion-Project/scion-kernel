@@ -53,6 +53,12 @@ root; rm "$T/r/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dyli
 out=$(WARM_MALI_METAL=none bash "$S" "$T/r" 2>&1)
 check "no libmali_metal.dylib in the bundle: no mtl2-native, said loudly" '[[ ! -e $L/mtl2-native ]] && echo "$out" | grep -q "has no libmali_metal.dylib"'
 
+# the Pixel 10's bundle: its own library, and never the cache made for the Galaxy S9's GPU
+root; warm "$QSHA"; mv "$T/r/System/Library/Extensions/StarbiteMetal.bundle/"{libmali_metal,libpvr_metal}.dylib
+out=$(WARM_MALI_METAL=$T/w bash "$S" "$T/r" 2>&1)
+check "libpvr_metal.dylib in the bundle: native on, and named" '[[ "$(cat "$L/mtl2-native")" == backboardd ]] && echo "$out" | grep -q "| libpvr_metal "'
+check "libpvr_metal.dylib in the bundle: not another GPU's cache" '[[ ! -e $L/m2v-cache/u501/mali-metal ]]'
+
 # WEBKIT_GPU_NATIVE=1: WebKit's GPU process native and a Metal client; off by default
 W=com.apple.WebKit.GPU
 root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
@@ -119,6 +125,9 @@ check "80-metal-ca: installs libmali_metal.dylib from the bundle" '[[ "$(cat "$T
 rm "$F/libmali_metal.dylib"; (cd "$T/f" && find StarbiteMetal.bundle -type f | sort | while IFS= read -r f; do sha "$f"; done > MANIFEST.sha256)
 METAL_CA_FILES=$T/f bash "$H/steps.d/metal-ca/80-metal-ca.sh" "$T/r" >/dev/null 2>&1
 check "80-metal-ca: a bundle without it removes the older one" '[[ ! -e $T/r/System/Library/Extensions/StarbiteMetal.bundle/libmali_metal.dylib ]]'
+mv "$F/libvulkan_panfrost.dylib" "$F/libpvr_metal.dylib"; (cd "$T/f" && find StarbiteMetal.bundle -type f | sort | while IFS= read -r f; do sha "$f"; done > MANIFEST.sha256)
+METAL_CA_FILES=$T/f bash "$H/steps.d/metal-ca/80-metal-ca.sh" "$T/r" >/dev/null 2>&1
+check "80-metal-ca: the Pixel 10's bundle: libpvr_metal.dylib and no PanVK" '[[ -f $T/r/System/Library/Extensions/StarbiteMetal.bundle/libpvr_metal.dylib && ! -e $T/r/System/Library/Extensions/StarbiteMetal.bundle/libvulkan_panfrost.dylib ]]'
 
 # 83-metal-everywhere.sh: on by default, every process on mali-metal and the bridge as every one's fallback; =0 off
 E=$H/steps.d/83-metal-everywhere.sh

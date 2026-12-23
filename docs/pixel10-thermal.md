@@ -6,7 +6,8 @@ State: written, tested on a computer and booted with the whole iOS 27 kernel in 
 The Tensor G5's temperature sensors do not belong to the main processor. They, the board's thermistors and the governor that
 lowers the clocks when it is hot all belong to the chip's power-management processor, the **CPM**. Android's kernel only asks it
 for temperatures and sends it settings at start-up, through the same mailbox this kernel already uses for power
-(`lga_cpm=3`). So this driver asks too. **This kernel has no way to change a clock on this phone.** When it is hot it leaves
+(`lga_cpm=3`). So this driver asks too. It changes no clock itself: [pixel10-cpu-speed.md](pixel10-cpu-speed.md) does (`lga_cpufreq=`, off by
+default too), and takes its ceiling from these readings. When it is hot this one leaves
 the largest cores idle, tells iOS, and at the stock limit shuts the phone down.
 
 **With this driver off nothing in this kernel protects the phone**: not a core rests and nothing is shut down. Then there is
@@ -200,9 +201,8 @@ shutdown limits of the surface and the battery, have only run in the test on a c
 
 ## Not done
 
-- **Clocks.** Nothing in this repository sets the Pixel's CPU or GPU clock. The CPM's own governor (step 4) is the way stock does it.
-  There is also a register per cluster that takes a clock's number; a highest clock through it, behind a boot argument of its own, would be the
-  better tool than idle cores and is the next piece of work.
+- **Clocks.** The CPU's have a driver of their own, [pixel10-cpu-speed.md](pixel10-cpu-speed.md) (`lga_cpufreq=`, off by default), whose ceiling falls from 60 °C on; with
+  it off only the CPM's own governor (step 4) lowers them. Nothing in this repository sets the GPU's.
 - The CPM keeps what it caps each cluster to in memory it shares (service 0x15, command 12, section 3). Only the notices are counted here.
 - The BIG zone's table of temperatures and clocks, which stock also sends: this kernel does not have it, and the bit that asks for it is left out.
 - The thermistors' hardware fault trip is not armed. Android's kernel arms it.

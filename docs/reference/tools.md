@@ -35,6 +35,7 @@ Every `make` target is a script below it; run the script itself for its options 
 | `boot-args.py` | the catalogue of every boot-argument the source reads | [Boot arguments](../boot-args.md) |
 | `docs-gen.py` | the pages of this documentation made from the source | |
 | `drivers-check.py` | `drivers/map` and `drivers/*/conf` agree | [Drivers in the configuration](../drivers-config.md) |
+| `copy-check.py` | every hakios header a copied driver includes is copied too (`drivers/map`, `profiles/ios-27.copy`), asked without a compiler | [Port a driver](../porting/drivers.md) |
 | `make-kernel.sh` | the kernel build `make kernel` runs, judged by what failed | [Building](../getting-started/building.md) |
 | `mkubootimg.py` | HakiOS's U-Boot as an Android boot image, with the loader and a payload in its ramdisk (an `HKUB` container); or the container alone | [U-Boot](../u-boot.md) |
 | `kernel-version.py` | the kernel's version string, `kernel.ver` | [Versioning](../versioning.md) |

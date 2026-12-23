@@ -606,6 +606,11 @@ is hot the largest cores are left idle and iOS is told; at the stock limit the p
 [pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
 the modem and the texts' coding are written and tested against a made-up modem; the daemon, iOS's side and the kernel's device are written and compile, none has run on a phone. No emergency calls or texts, and Messages does not show the texts that come yet; both are said in a window.
 
+## The CPU's speed
+
+[pixel10-cpu-speed.md](pixel10-cpu-speed.md): each group of cores has a register that takes a level of the chip's own table (`lga_cpufreq=1` reads, `2` to `4` set, off by
+default; needs `lga_cpm=3`, and `lga_thermal=2` to go over 1200 MHz). Its ceiling falls with the temperature. Written and host-tested, not run on a phone.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`); their samples and clock, and the
