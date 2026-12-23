@@ -57,6 +57,7 @@
 #include "camera_pace.h"
 #include "camera_say.h"
 #include "camera_table.h"
+#include "camera_tuning.h"
 #include "scion_bootline.h"
 #ifdef HAKIOS_CAMERA_N104
 #include "camera_formats.h"     /* tools/ios27/camera: the streams' formats on iOS 27 */
@@ -1172,49 +1173,6 @@ still_queue(struct stream *s, struct output *out, const struct isp *isp, const s
 }
 
 /*
- * The scene's light as the cameras' tuning measures it (Qualcomm's lux index, higher is darker): about
- * 46 a doubling of exposure times gain, 197 at a 33 ms exposure and 1x -- the black level's ranges in
- * the tuning of the wide camera pair lux indexes with gains, 195-200 with 1-1.1x and 380-385 with
- * 15.9-16x, at the longest exposure a frame at 30 a second allows.
- */
-static float
-lux_index(const struct isp *isp, const struct hakios_camera_frame *f)
-{
-	double exposure = f->exposure_lines * (double)f->line_ns / 1e9 * f->gain / f->gain_unity * isp->digital;
-
-	return (float)(197 + 46 * log2(exposure > 1e-6 ? exposure / 0.0333 : 1e-6 / 0.0333));
-}
-
-/*
- * The light's colour temperature: where the white balance is on the line of the tuning's reference
- * lights; without them, guessed from how much more the blue is raised than the red, by what is typical of a phone's sensor --
- * blue's gain over red's about 0.8 in daylight (6500 K), 1.3 under a fluorescent tube (4000 K), 2 under
- * a filament lamp (2850 K) -- between those on the logarithm of the ratio, and no further.
- */
-static float
-colour_temperature(const struct isp *isp)
-{
-	static const float ratio[3] = { 0.8f, 1.3f, 2.0f }, kelvin[3] = { 6500, 4000, 2850 };
-	float r = isp->wb[0] > 0 ? isp->wb[2] / isp->wb[0] : 1, cct = isp_cct(isp);
-
-	if (cct > 0) {
-		return cct;     /* (by the tuning's reference lights) */
-	}
-
-	if (r <= ratio[0]) {
-		return kelvin[0];
-	}
-	for (int i = 1; i < 3; i++) {
-		if (r <= ratio[i]) {
-			float t = logf(r / ratio[i - 1]) / logf(ratio[i] / ratio[i - 1]);
-
-			return kelvin[i - 1] + t * (kelvin[i] - kelvin[i - 1]);
-		}
-	}
-	return kelvin[2];
-}
-
-/*
  * Focus, where the camera has a lens motor (the frames' focus is a position, not HAKIOS_CAMERA_NO_FOCUS:
  * the wide camera's): by contrast, as there is nothing else to go by -- the sensor's phase-detection
  * pixels are not read. A search climbs from where the lens is: a step of AF_STEP one way, on that way
@@ -1433,47 +1391,6 @@ af_frame(int device, struct af *af, const struct hakios_camera_frame *f, const u
 		af->unlike = 0;
 		say("focus: the lens at %u after %u moves (sharpness %.3f)", af->at, af->steps, sharpness);
 		return;
-	}
-}
-
-/*
- * the sensor's colour tuning, when the image has one (fw/camera-<sensor>.isp, tools/camtuning.py): /redwood/fw on iOS 16.5,
- * HAKIOS_CAMERA_FW where the build says (iOS 27: tools/ios27/camera/build.sh)
- */
-#ifndef HAKIOS_CAMERA_FW
-#define HAKIOS_CAMERA_FW "/redwood/fw"
-#endif
-static void
-load_tuning(struct isp *isp, uint32_t sensor)
-{
-	static const char *const names[] = { "ov02b10", "s5khm2sd", "ov16a1q", "s5k4h7", "s5k3m3" };
-	/*
-	 * The same numbers on the Galaxy S9 / S9+ (hakios.exynos_camera.c: 1 the rear S5K2L3, 2 the front S5K3H1, 4 Star2's
-	 * telephoto S5K3M3): their tunings are made from Samsung's own setfiles and RTA (tools/camtuning-exynos.py), tried when
-	 * the POCO's name has none.
-	 */
-	static const char *const s9_names[] = { NULL, "s5k2l3", "s5k3h1", NULL, "s5k3m3" };
-	char path[96];
-
-	if (sensor >= sizeof(names) / sizeof(names[0])) {
-		return;
-	}
-	snprintf(path, sizeof(path), HAKIOS_CAMERA_FW "/camera-%s.isp", names[sensor]);
-	if (access(path, R_OK) != 0 && s9_names[sensor] != NULL) {
-		char s9[96];
-
-		snprintf(s9, sizeof(s9), HAKIOS_CAMERA_FW "/camera-%s.isp", s9_names[sensor]);
-		if (access(s9, R_OK) == 0) {
-			memcpy(path, s9, sizeof(path));
-		}
-	}
-	if (isp_load_tuning(isp, path)) {
-		say("the %s's colour tuning from %s: %u colour matrices' lights, %u lens shadings'", names[sensor], path,
-		    isp->tuning->ccm.lights, isp->tuning->lsc.lights);
-	} else {
-		say("no colour tuning for the %s (%s): no colour matrix, no lens shading", names[sensor], path);
-		isp_set_ccm(isp, (const float[9]){ 1, 0, 0, 0, 1, 0, 0, 0, 1 });
-		isp->lsc.on = false;
 	}
 }
 
@@ -1713,14 +1630,14 @@ worker_settings(struct work *w, const struct hakios_camera_frame *f, const uint8
 	isp_awb(isp, &w->st);
 	if (f->sensor != w->tuned_for) {
 		w->tuned_for = f->sensor;
-		load_tuning(isp, f->sensor);
+		camera_load_tuning(isp, f);
 	}
 	/*
 	 * Slowly, a second or so: the colour temperature is guessed from the white balance, the tuning it
 	 * picks changes what the white balance sees, and the colour matrix makes every swing of it plain.
 	 */
-	w->lux = w->lux < 0 ? lux_index(isp, f) : w->lux * 0.9f + lux_index(isp, f) * 0.1f;
-	w->cct = w->cct < 0 ? colour_temperature(isp) : w->cct * 0.97f + colour_temperature(isp) * 0.03f;
+	w->lux = w->lux < 0 ? camera_lux_index(isp, f) : w->lux * 0.9f + camera_lux_index(isp, f) * 0.1f;
+	w->cct = w->cct < 0 ? camera_colour_temperature(isp) : w->cct * 0.97f + camera_colour_temperature(isp) * 0.03f;
 	isp_tune(isp, w->lux, w->cct);
 	/* the telephoto's frames are already closer than the wide camera's by its lens's zoom; (the stand-in's frames: the same part of the scene as
 	 * the telephoto's would be) */

@@ -165,6 +165,7 @@ cam_af_win	k
 cam_af_x	k
 cam_af_y	k
 cam_after	k
+cam_colour	u
 cam_colour_any	u
 cam_fake	k
 cam_fake_fps	k
