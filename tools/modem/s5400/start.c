@@ -24,15 +24,15 @@ plan(void)
 	CHECK(s5400_plan(8, &p) && p.radio && p.stay, "8 is everything");
 	/* off: every reset held and no power; on: power before the resets go, and the modem's last */
 	for (uint32_t i = 0; i < S5400_OFF_STEPS; i++) {
-		now[s5400_off[i].line] = s5400_off[i].high;
-		CHECK(s5400_off[i].line < S5400_LINES_DRIVEN, "a line of ours");
-		CHECK(s5400_off[i].line != S5400_CP_PWR_ON || (!now[S5400_NRESET] && !now[S5400_CP_WRST_N]), "in reset before its power goes");
+		now[s5400_lines_off[i].line] = s5400_lines_off[i].high;
+		CHECK(s5400_lines_off[i].line < S5400_LINES_DRIVEN, "a line of ours");
+		CHECK(s5400_lines_off[i].line != S5400_CP_PWR_ON || (!now[S5400_NRESET] && !now[S5400_CP_WRST_N]), "in reset before its power goes");
 	}
 	CHECK(!now[S5400_CP_PWR_ON] && !now[S5400_NRESET] && !now[S5400_CP_WRST_N] && !now[S5400_PM_WRST_N] && !now[S5400_AP_WAKES_CP], "off is off");
 	for (uint32_t i = 0; i < S5400_ON_STEPS; i++) {
-		CHECK(s5400_on[i].high && !now[s5400_on[i].line], "each line once");
-		now[s5400_on[i].line] = true;
-		CHECK(s5400_on[i].line != S5400_NRESET || now[S5400_CP_PWR_ON], "power before its reset ends");
+		CHECK(s5400_lines_on[i].high && !now[s5400_lines_on[i].line], "each line once");
+		now[s5400_lines_on[i].line] = true;
+		CHECK(s5400_lines_on[i].line != S5400_NRESET || now[S5400_CP_PWR_ON], "power before its reset ends");
 	}
 	CHECK(now[S5400_CP_PWR_ON] && now[S5400_NRESET] && now[S5400_CP_WRST_N] && now[S5400_PM_WRST_N], "on is on");
 }

@@ -28,11 +28,15 @@ struct cell_pdp {
 	uint8_t pkt[PDP_QUEUE][PDP_PACKET_MAX];
 	uint64_t in, in_bytes, out, out_bytes, dropped_in, dropped_out;
 	bool addressed, routed, capped;
+	uint8_t address[4];                     /* on the interface, while `addressed` */
 };
 
 /* pdp_ip0 made and attached once, the context's address put on it, with `route` a default route if there is none. Called again
  * for what is still missing. False: it cannot be made. The one interface is this one pdp's */
 bool hakios_cell_pdp_attach(struct cell_pdp *pdp, const uint8_t address[4], bool route);
+/* the context is gone, or has another address: the old one is taken off (with it the route), and what waited is dropped. The next
+ * attach puts the new one on */
+void hakios_cell_pdp_detach(struct cell_pdp *pdp);
 /* the modem's thread: the waiting packets to send() */
 void hakios_cell_pdp_drain(struct cell_pdp *pdp);
 /* down: an IPv4 packet of the context to the stack */

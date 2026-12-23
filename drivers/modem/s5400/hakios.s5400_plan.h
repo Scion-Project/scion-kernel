@@ -49,7 +49,7 @@ struct s5400_line_step {
 	uint16_t then_ms;
 };
 
-static const struct s5400_line_step s5400_off[] = {
+static const struct s5400_line_step s5400_lines_off[] = {
 	{ S5400_AP_WAKES_CP, true, 10 },
 	{ S5400_AP_WAKES_CP, false, 0 },
 	{ S5400_NRESET, false, 0 },
@@ -57,23 +57,23 @@ static const struct s5400_line_step s5400_off[] = {
 	{ S5400_CP_PWR_ON, false, 30 },
 	{ S5400_PM_WRST_N, false, 50 },
 };
-#define S5400_OFF_STEPS         (sizeof(s5400_off) / sizeof(s5400_off[0]))
+#define S5400_OFF_STEPS         (sizeof(s5400_lines_off) / sizeof(s5400_lines_off[0]))
 
-/* before s5400_off, which every start begins with */
-static const struct s5400_line_step s5400_before[] = {
+/* before s5400_lines_off, which every start begins with */
+static const struct s5400_line_step s5400_lines_before[] = {
 	{ S5400_AP_ACTIVE, true, 0 },
 	{ S5400_DUMP, false, 0 },
 	{ S5400_PARTIAL_RST_N, true, 0 },
 };
-#define S5400_BEFORE_STEPS      (sizeof(s5400_before) / sizeof(s5400_before[0]))
+#define S5400_BEFORE_STEPS      (sizeof(s5400_lines_before) / sizeof(s5400_lines_before[0]))
 
-static const struct s5400_line_step s5400_on[] = {
+static const struct s5400_line_step s5400_lines_on[] = {
 	{ S5400_PM_WRST_N, true, 10 },
 	{ S5400_CP_PWR_ON, true, 10 },
 	{ S5400_NRESET, true, 10 },
 	{ S5400_CP_WRST_N, true, 0 },
 };
-#define S5400_ON_STEPS          (sizeof(s5400_on) / sizeof(s5400_on[0]))
+#define S5400_ON_STEPS          (sizeof(s5400_lines_on) / sizeof(s5400_lines_on[0]))
 
 /* waits of the start, in milliseconds */
 #define S5400_ROM_MS            200             /* from the lines to the ROM's first link */
@@ -85,6 +85,6 @@ static const struct s5400_line_step s5400_on[] = {
 #define S5400_WAKE_MS           5
 #define S5400_IDLE_MS           30              /* its wake line low for this long before the link goes */
 #define S5400_CRASH_MS          5000            /* for its word that it has stopped */
-#define S5400_CP_OFF_MS         3000            /* for it to go down by itself */
+#define S5400_CP_OFF_MS         3000            /* for its "I run" line before its lines go: not in the middle of its start */
 
 #endif /* HAKIOS_S5400_PLAN_H */

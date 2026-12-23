@@ -38,6 +38,7 @@
 #define S5400_AP_CAPABILITY(i)  (0x0a0u + 8u * (i))
 #define S5400_CP_CAPABILITY(i)  (0x0a4u + 8u * (i))
 #define S5400_CAPABILITIES      2u
+#define S5400_CAN_PACKETS_UP    0x1u            /* of the first pair: packets go up through their rings too, not the byte queue [k] */
 #define S5400_TO_CP             0x800u          /* the control word (hakios.sipc_ctl.h) to the modem ... */
 #define S5400_TO_AP             0x804u          /* ... and from it */
 #define S5400_STATUS_TO_CP      0x808u

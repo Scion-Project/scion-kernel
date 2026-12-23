@@ -252,6 +252,7 @@ hakios_cell_pdp_attach(struct cell_pdp *pdp, const uint8_t address[4], bool rout
 		m->sin_addr.s_addr = 0xffffffffu;
 		e = sock_ioctl(so, SIOCAIFADDR, &ifra);
 		pdp->addressed = e == 0;
+		memcpy(pdp->address, address, 4);
 		say("%s: pdp_ip0: the context's IPv4 address (first octet %u; the rest not logged) put on it: %s (%d)\n", pdp->who, address[0],
 		    e == 0 ? "done" : "FAILED", e);
 		sock_close(so);
@@ -291,4 +292,30 @@ hakios_cell_pdp_attach(struct cell_pdp *pdp, const uint8_t address[4], bool rout
 		sock_close(so);
 	}
 	return true;
+}
+
+void
+hakios_cell_pdp_detach(struct cell_pdp *pdp)
+{
+	struct ifreq ifr;
+	struct sockaddr_in *a = (struct sockaddr_in *)&ifr.ifr_addr;
+	socket_t so = NULL;
+	errno_t e;
+
+	lck_mtx_lock(&pdp_lock);
+	pdp->head = pdp->tail;
+	lck_mtx_unlock(&pdp_lock);
+	if (!pdp->addressed || sock_socket(PF_INET, SOCK_DGRAM, 0, NULL, NULL, &so) != 0) {
+		return;
+	}
+	bzero(&ifr, sizeof(ifr));
+	strlcpy(ifr.ifr_name, "pdp_ip0", sizeof(ifr.ifr_name));
+	a->sin_len = sizeof(*a);
+	a->sin_family = AF_INET;
+	memcpy(&a->sin_addr, pdp->address, 4);
+	e = sock_ioctl(so, SIOCDIFADDR, &ifr);
+	sock_close(so);
+	bzero(pdp->address, 4);
+	pdp->addressed = pdp->routed = false;
+	say("%s: pdp_ip0: the context's address taken off: %s (%d)\n", pdp->who, e == 0 ? "done" : "FAILED", e);
 }
