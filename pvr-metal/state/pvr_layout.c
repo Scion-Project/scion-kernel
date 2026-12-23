@@ -33,7 +33,7 @@ pvr_layout_sides(const struct pvr_layout *l, uint32_t level)
 	return (struct pvr_size){ pvr_less(l->log2.width, off), pvr_less(l->log2.height, off), pvr_less(l->log2.depth, off) };
 }
 
-static uint64_t
+uint64_t
 pvr_layout_level_bytes(const struct pvr_layout *l, uint32_t level)
 {
 	struct pvr_size side = pvr_layout_sides(l, level);

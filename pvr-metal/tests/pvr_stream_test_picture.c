@@ -78,6 +78,17 @@ test_targets(void)
 	look_stores(&job.pass.spill, all, 3, 300, 200);
 	CHECK(job.pass.pixel_words == 4 && job.pass.flags == PVR_USER_EVERYWHERE);
 
+	/* the corner of a level that is larger, and a level so small that it is packed */
+	s = plain;
+	s.target[0].image = (struct pvr_target_place){ bgra.va + 4, 0, 1024, 2048 };
+	all[0] = bgra;
+	all[0].va += 4;
+	all[0].width = 1024;
+	all[0].height = 2048;
+	job = job_of(&s);
+	look_stores(&job.pass.end, all, 1, 300, 200);
+	CHECK((job.pass.end.image[0][0] >> 24 & 31) == 10 && job.pass.end.image[0][5] == 1023 && job.pass.end.image[0][3] == 299);
+
 	/* four samples made one, and the four thrown away */
 	s = plain;
 	s.samples_log2 = 2;
@@ -111,9 +122,11 @@ test_flags(void)
 	s.depth = (struct pvr_picture_plane){ .here = true, .starts = PVR_START_CLEAR };
 	s.depth_address = 0xb801000000ull;
 	s.depth_bytes = 12345;
+	s.depth_width = 400;
+	s.depth_height = 500;
 	s.clear_depth = 0.25f;
 	job = job_of(&s);
-	CHECK(job.pass.flags == PVR_USER_DEPTH && job.pass.depth == s.depth_address && job.pass.depth_bytes == 12345 && job.pass.depth_clear == 0x3e800000);
+	CHECK(job.pass.flags == PVR_USER_DEPTH && job.pass.depth == s.depth_address && job.pass.depth_bytes == 12345 && job.pass.depth_width == 400 && job.pass.depth_height == 500 && job.pass.depth_clear == 0x3e800000);
 	s.depth.stores = true;
 	CHECK(job_of(&s).pass.flags == (PVR_USER_DEPTH | PVR_USER_DEPTH_STORES | PVR_USER_EVERYWHERE));
 	s.depth.starts = PVR_START_IMAGE;
@@ -197,10 +210,15 @@ test_refused(void)
 	REFUSED(s.height = 8193);
 	REFUSED(s.samples_log2 = 4);
 	REFUSED(s.target[0].image.address = 0);
-	REFUSED(s.target[0].image.address += 128);
+	REFUSED(s.target[0].image.address += 2);
+	REFUSED((s.target[0].image.stride = 304, s.target[0].image.address += 128));
 	REFUSED(s.target[0].image.stride = 301);
+	REFUSED(s.target[0].image.width = 299);
+	REFUSED(s.target[0].image.height = 199);
+	REFUSED(s.depth_width = 299);
+	REFUSED(s.depth_height = 199);
 	REFUSED(s.target[0].resolved.address = 0xb800500000ull);
-	REFUSED((s.samples_log2 = 1, s.target[0].resolved.address = 0xb800500010ull));
+	REFUSED((s.samples_log2 = 1, s.target[0].resolved.address = 0xb800500012ull));
 	REFUSED(s.target[0].pixel = PVR_PIXEL_EAC_RG11_UNORM);
 	REFUSED(s.depth.here = true);
 	REFUSED(s.stencil.here = true);

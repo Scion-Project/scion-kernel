@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Texels copied to and from a texture by the CPU, at once. */
 #include "device/device.h"
+#include "texture/order.h"
 #include "texture/texture.h"
 
 /* The CPU address of a texture's memory (a view's: its texture's), NULL for a memoryless one. */
@@ -101,7 +102,9 @@ mmd_texture_replace(NmbTexture *t, const uint64_t region[6], uint64_t level, uin
    uint32_t bw, bh;
    const uint64_t bb = mo_block(t->desc.format, &bw, &bh), depth = region[5] ? region[5] : 1;
    const uint64_t rows = (region[4] + bh - 1) / bh, row = (region[3] + bw - 1) / bw * bb; /* rows of blocks */
-   if (region[0] == 0 && row == pitch && bytes_per_row == pitch) {
+   if (mm_image_ordered(t->image)) {
+      mo_order_region(t->image, mo_texture_cpu(t), region, level, slice, (void *)bytes, bytes_per_row, bytes_per_image, true);
+   } else if (region[0] == 0 && row == pitch && bytes_per_row == pitch) {
       const uint64_t dst_y0 = (region[1] / bh) * pitch;
       if (depth == 1 || bytes_per_image == zs) {
          memcpy(dst + region[2] * zs + dst_y0, bytes, depth * rows * pitch);
@@ -149,6 +152,10 @@ mmd_texture_get_bytes(const NmbTexture *t, void *bytes, uint64_t bytes_per_row, 
    if (!src) {
       MMD_REFUSE(MM_DRIVER ": getBytes: on a memoryless texture");
       return false;
+   }
+   if (mm_image_ordered(t->image)) {
+      mo_order_region(t->image, (void *)src, region, level, slice, bytes, bytes_per_row, bytes_per_image, false);
+      return true;
    }
    src += offset;
    uint32_t bw, bh;

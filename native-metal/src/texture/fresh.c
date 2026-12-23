@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Memory used again holds another texture's texels: zeroed before the first use that could read them. */
 #include "device/device.h"
+#include "mm_texels.h"
 #include "texture/texture.h"
 
 void
@@ -42,7 +43,8 @@ mo_texture_zero_levels(NmbTexture *o, unsigned first, unsigned count)
          mm_image_level(o->image, l, &w, &h, &offset, &pitch);
          uint32_t bw, bh;
          mo_block(mo_texture_format(o), &bw, &bh);
-         const uint64_t len = (uint64_t)pitch * ((h + bh - 1) / bh);
+         const uint64_t len = mm_image_ordered(o->image) ? mm_image_level_bytes(o->image, l)
+                                                         : (uint64_t)pitch * ((h + bh - 1) / bh);
          if (offset < o->bo.size) {
             const uint64_t n = len < o->bo.size - offset ? len : o->bo.size - offset;
             memset((uint8_t *)o->bo.cpu + offset, 0, n);

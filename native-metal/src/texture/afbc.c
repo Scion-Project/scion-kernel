@@ -22,11 +22,16 @@ mo_afbc_zero_on(void)
 static bool
 mo_afbc_on(void)
 {
-   const bool v = mm_env_uint("MM_AFBC", 1, 1) != 0;
+   return mm_env_uint("MM_AFBC", 1, 1) != 0;
+}
+
+/* said with the first one made, so a GPU without AFBC says nothing */
+static void
+mo_afbc_say(void)
+{
    static int logged;
-   if (v && !__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
+   if (!__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED))
       mm_log(MM_DRIVER ": AFBC on (the default; MM_AFBC=0 turns it off): one-level private 2D render targets are AFBC 16x16 sparse");
-   return v;
 }
 
 void
@@ -73,7 +78,10 @@ mo_texture_use_afbc(const struct NmbTextureDescriptor *desc)
    /* a held format (XR, held as RGBA16Float) or a YCbCr one: their conversions read and write the bytes linearly */
    if (mo_held_format(desc->format) != desc->format || mo_ycc_format(desc->format, NULL))
       return false;
-   return mm_image_afbc_modifier(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, 1) != 0;
+   if (mm_image_afbc_modifier(desc->format, (uint32_t)desc->width, (uint32_t)desc->height, 1) == 0)
+      return false;
+   mo_afbc_say();
+   return true;
 }
 
 /* Before a CPU blit with t: an AFBC texture the GPU has not used yet (no attachment, binding or view of it) is
