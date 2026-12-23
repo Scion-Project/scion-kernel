@@ -122,6 +122,8 @@ jobs:
         run: bash tools/ios27/fullroot/bt-hal-plugin-step-test.sh
       - name: "Root step 48-cache-words (the Pixel's words of the shared cache) and samecode.py, which finds such words in another cache, on made-up caches"
         run: python3 tools/ios27/fullroot/cache-words-step-test.py
+      - name: "Root step 49-wallpaper-png (the Pixel's wallpaper layers as PNG data), on a synthetic root with a stand-in for sips"
+        run: bash tools/ios27/fullroot/wallpaper-png-step-test.sh
       - name: A root's own unified log made an archive for a Mac's log show (root-logarchive.py), on a made-up root
         run: python3 tools/ios27/oslog/root-logarchive-test.py
       - name: The steps of the Pixel's iOS root (the counter's rate, thermald, Wi-Fi, camera, Metal off by default) on a made-up root

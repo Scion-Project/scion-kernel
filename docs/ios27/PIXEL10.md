@@ -151,7 +151,8 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
 | Lock Screen | drawn: the iPhone 14 Pro's wallpaper, the date, battery and home bar; a swipe up opens it |
 | Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
-| Home Screen | drawn with its icons, answers touch; the two widgets at the top stay blank |
+| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank, the status bar shows no time |
+| Settings, Phone, Clock | open by touch; the glass tab bar of Phone and Clock is torn |
 | App Store | opens and stays at "Loading": QEMU's phone has no network |
 
 What it needed after `mount-phase-1`, each a trap for the next board of this layer:
@@ -200,6 +201,9 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
   was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
   context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
   `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
+- **`49-wallpaper-png`**: Apple's wallpaper layers as PNG data under their own names. Without Apple's video decoder a HEIC is decoded in
+  software, in tiles, and the tile at the picture's edge fails (`CMPhotoScaleAndRotateSession`, -16990): the layer stayed empty, the Home
+  Screen's wallpaper black. The S9 has the same layers as PNG in its private overlay. Other HEIC pictures are not helped by it.
 - **`93-bt-hal-plugin`**: audiomxd's Bluetooth plug-in is renamed while bluetoothd is off (it is, unless `ENABLE_BT=1`). It asks launchd for
   bluetoothd's service again and again without a pause: 903608 of the 1086659 lines the system logged in one QEMU run, up to 66000 a minute.
 - **`93-thermald`**: iOS's `thermald` with a table for this phone, fed by the kernel's temperatures (`lga_thermal=`). It is iOS's own idea of heat (a dimmer
@@ -220,7 +224,7 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 |---|---|
 | `10-macho-a64e`, `85-textdata-restore`, `96-macho-lse` | rewrite programs for a CPU without pointer authentication and LSE atomics, and mend what that broke. The Tensor has both |
 | `80` to `83` (Metal, its cache, the list of programs) | the Mali driver and what is built on it. The PowerVR's is `79-pvr-metal` |
-| `30-overlay` | the private overlay is the S9's; nothing has been found that the Pixel needs from it. `WITH_OVERLAY=1` takes one |
+| `30-overlay` | the private overlay is the S9's. The one thing the Pixel needed from it, the wallpaper's layers, `49-wallpaper-png` makes. `WITH_OVERLAY=1` takes one |
 | `86-coreimage-sw-context` | `48-cache-words` changes the word it is for |
 | `90-sensors` | its library is arm64 and turns the S9's axes. The Pixel's driver speaks to iOS's HID services itself (`shub_hid=`) |
 | `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
