@@ -429,7 +429,7 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and forty-three mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_thermal.h, hakios.cpm_thermal_set.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and forty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h) against a model of it, no command but three and no key slot but one
         run: sh tools/lga-gsa-test.sh
@@ -499,7 +499,7 @@ jobs:
         run: sh tools/trusty-test.sh
       - name: The Pixel 10's battery as its MAX77779 says it (hakios.max77779_fg.h) against a gauge and a charger made of two tables, the numbers worked out by hand, another chip and a dead bus refused, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/max77779-test.sh
-      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the shutdown at the stock limit and never on a broken sensor's word - and the driver as it stands on a made-up phone, and fifty-nine mistakes each caught (sanitizers)
+      - name: The Pixel 10's temperatures (drivers/power/thermal/lga) - which reading is believed, the pressure, the cores left idle, the shutdown at the stock limit and never on a broken sensor's word - and the driver as it stands on a made-up phone that also heats by 63 degrees in two seconds, and sixty-eight mistakes each caught (sanitizers)
         run: sh tools/lga-thermal-test.sh
       - name: The storage driver's write filter (hakios.ufs_wfilter.h) on a Galaxy S9's partition table, hostile writes and tables, and the same decisions as before over a sweep (sanitizers)
         run: sh tools/ufs-write-filter-test.sh

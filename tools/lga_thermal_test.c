@@ -18,6 +18,7 @@ enum { BIG, BIG_MID, MID, LITTLE, GPU, TPU, AUR, ISP, MEM, AOC, RFPA, QUIET, CHA
 #define NOBODY N
 #define MISSING (-273000)
 #define OFF     (-274000)
+#define NOT_ASKED (-275000)
 
 static struct lga_thermal t;
 static struct lga_thermal_verdict v;
@@ -135,29 +136,29 @@ level_tests(void)
 		}
 	}
 
-	/* down: five degrees under, for ten readings, after thirty at the level; a level at a time */
+	/* down: five degrees under, for ten seconds of readings, after thirty at the level; a level at a time */
 	rest();
 	warm_to(BIG, 95000);
 	CHECK(t.ladder.level == 2 && v.hottest == BIG, "the big core at 95: level 2");
 	mc[BIG] = 91000;
-	step(100);
+	step(1000);
 	CHECK(t.ladder.level == 2, "four degrees under: held for good");
 	mc[BIG] = 89000;
-	step(9);
-	CHECK(t.ladder.level == 2, "six under, nine readings");
+	step(99);
+	CHECK(t.ladder.level == 2, "six under, ten seconds but one reading");
 	step(1);
-	CHECK(t.ladder.level == 1 && v.changed, "the tenth: a level down");
-	mc[BIG] = 60000;
+	CHECK(t.ladder.level == 1 && v.changed, "the hundredth: a level down");
+	mc[BIG] = 66000;
 	step(1);
-	mc[BIG] = 40000;
-	step(29);
-	CHECK(t.ladder.level == 1, "the next only after thirty readings");
-	step(11);
+	mc[BIG] = 42000;
+	step(299);
+	CHECK(t.ladder.level == 1, "the next only after thirty seconds");
+	step(101);
 	CHECK(t.ladder.level == 0 && v.cause == NOBODY, "and then nothing");
 	rest();
 	warm_to(BIG, 85000);
 	mc[BIG] = 70000;
-	step(25);
+	step(250);
 	CHECK(t.ladder.level == 1, "a level just begun is kept");
 
 	/* the hottest zone is a zone, whatever the board says */
@@ -179,7 +180,7 @@ failure_tests(void)
 		warm_to(BIG, 102000);
 		CHECK(t.ladder.level == 3, "hot");
 		mc[BIG] = bad[b];
-		step(500);
+		step(1000);
 		CHECK(t.ladder.level == 3 && v.lost == BIG && v.cause == BIG && v.stop == NOBODY, "a hot sensor that fails: the level stays, no shutdown");
 		CHECK(v.hottest != BIG && v.hottest != NOBODY, "and it is not the hottest any more");
 
@@ -190,10 +191,10 @@ failure_tests(void)
 		CHECK(t.ladder.level == 0 && v.lost == NOBODY, "two readings missing: nothing yet");
 		step(1);
 		CHECK(t.ladder.level == 2 && v.lost == MID && v.cause == MID, "three: lost, level 2");
-		step(1000);
+		step(3000);
 		CHECK(t.ladder.level == 2 && v.stop == NOBODY, "for as long as it is, and no shutdown");
 		mc[MID] = 40000;
-		step(9);
+		step(99);
 		CHECK(t.ladder.level == 2 && v.lost == NOBODY, "back: not believed cool at once");
 		step(1);
 		CHECK(t.ladder.level == 1, "but in time");
@@ -224,7 +225,9 @@ failure_tests(void)
 	rest();
 	warm_to(GPU, 100000);
 	mc[GPU] = OFF;
-	step(100);
+	step(250);
+	CHECK(t.ladder.level == 2, "the GPU switched off while hot: the level is still held for its time");
+	step(1000);
 	CHECK(t.ladder.level == 0 && v.lost == NOBODY, "the GPU switched off: no longer hot");
 	mc[GPU] = 90000;
 	step(1);
@@ -234,7 +237,7 @@ failure_tests(void)
 	mc[GPU] = OFF;
 	step(1);
 	mc[GPU] = MISSING;
-	step(100);
+	step(1000);
 	CHECK(t.ladder.level == 0, "what it read before it was off is forgotten");
 	rest();
 	mc[LITTLE] = OFF;
@@ -366,6 +369,115 @@ stop_tests(void)
 	CHECK(v.stop == NOBODY, "the battery has no shutdown point, lowered or not");
 }
 
+/* one round the way the driver has them: all sensors, or the fast zones alone */
+static void
+step_fast(void)
+{
+	int32_t some[N];
+
+	for (int i = 0; i < N; i++) {
+		some[i] = i <= GPU ? mc[i] : NOT_ASKED;
+	}
+	v = lga_thermal_step(&t, some, 0);
+}
+
+static void
+pace_tests(void)
+{
+	/* a sensor that is not asked stands as it was: neither missing nor read again */
+	rest();
+	step(1);
+	warm_to(SOC, 65000);
+	CHECK(t.ladder.level == 1 && v.cause == SOC, "the board at 65");
+	for (int i = 0; i < 1000; i++) {
+		step_fast();
+	}
+	CHECK(t.ladder.level == 1 && v.cause == SOC && v.lost == NOBODY && t.s[SOC].reading.missed == 0, "asked no more: it still holds the level");
+	mc[BIG] = 46000;
+	warm_to(SOC, 80000);
+	for (int i = 0; i < 50; i++) {
+		step_fast();
+	}
+	CHECK(v.stop == NOBODY && t.s[SOC].at_stop == 1, "one reading at 80 is one, however many rounds go by");
+	rest();
+	warm_to(TPU, 60000);
+	step_fast();
+	CHECK(v.hottest == TPU, "the hottest may be one that was asked a while ago");
+	mc[SOC] = 32000;
+	step(1);
+	mc[SOC] = MISSING;
+	step(3);
+	step_fast();
+	CHECK(v.lost == SOC && t.ladder.level == 2, "a lost one is lost until it is asked again");
+
+	/* how soon the next round is */
+	rest();
+	CHECK(lga_thermal_pause_ms(&t) == 250, "before the first");
+	step(1);
+	CHECK(lga_thermal_pause_ms(&t) == 250, "cool: four times a second");
+	mc[MID] = 60000;
+	step(1);
+	CHECK(lga_thermal_pause_ms(&t) == 100, "a core's zone at 60: ten times");
+	rest();
+	mc[GPU] = 60000;
+	step(1);
+	CHECK(lga_thermal_pause_ms(&t) == 100, "or the GPU's");
+	rest();
+	mc[GPU] = MISSING;
+	step(5);
+	CHECK(lga_thermal_pause_ms(&t) == 250, "a GPU that never read is waited for by nobody");
+	mc[LITTLE] = MISSING;
+	step(1);
+	CHECK(lga_thermal_pause_ms(&t) == 100, "a core's zone silent: asked again soon");
+	rest();
+	mc[BATTERY] = 46000;
+	step(1);
+	CHECK(t.ladder.level == 1 && lga_thermal_pause_ms(&t) == 100, "a level holds: its seconds are counted in fast rounds");
+}
+
+/*
+ * Eight cores at full load, as measured on a phone of this chip: 40 to 103 C in two seconds, and here straight on with nothing
+ * cooling it. The load begins at any moment between two rounds. Each level has to come with the first reading after its point,
+ * so within 100 ms and 3.2 degrees, and the shutdown within three.
+ */
+static void
+fast_heat_tests(void)
+{
+	static const int32_t point[5] = { 0, 90000, 100000, 105000, 115000 };
+
+	for (uint32_t begin = 0; begin < 250; begin++) {
+		uint32_t now = 0, since_all = 1000;
+		int32_t at[5] = { 0 };          /* the zone's temperature when each level, and the shutdown, came */
+
+		rest();
+		while (at[4] == 0 && now < 5000) {
+			const bool all = since_all >= 1000;
+
+			mc[MID] = now <= begin ? 40000 : 40000 + (int32_t)(now - begin) * 63 / 2;
+			mc[BIG] = mc[BIG_MID] = mc[LITTLE] = now <= begin ? 40000 : 40000 + (int32_t)(now - begin) * 40 / 2;
+			mc[MID] = mc[MID] / 1000 * 1000;        /* the CPM gives whole degrees */
+			mc[BIG] = mc[BIG_MID] = mc[LITTLE] = mc[BIG] / 1000 * 1000;
+			if (all) {
+				step(1);
+			} else {
+				step_fast();
+			}
+			for (uint32_t k = 1; k <= t.ladder.level; k++) {
+				at[k] = at[k] != 0 ? at[k] : mc[MID];
+			}
+			at[4] = v.stop != NOBODY ? mc[MID] : 0;
+			const uint32_t pause = lga_thermal_pause_ms(&t);
+			since_all = pause + (all ? 0 : since_all);
+			now += pause;
+		}
+		for (int k = 1; k <= 3; k++) {
+			CHECK(at[k] >= point[k] && at[k] <= point[k] + 4000, "a level at the first reading after its point");
+		}
+		CHECK(at[4] >= 115000 && at[4] <= 125000, "the shutdown before the end of what a zone is believed at");
+		CHECK(t.s[MID].reading.rejected == 0, "and no reading taken for a jump");
+	}
+}
+
 static void
 core_tests(void)
 {
@@ -374,15 +486,16 @@ core_tests(void)
 		c[i] = (struct lga_thermal_core){ (uint8_t)i, lga_thermal_core_of(0x80000000u | i << 8) };
 		CHECK(c[i].core == i && lga_thermal_core_of(i) == i, "a core's number, on the phone and in QEMU");
 	}
-	CHECK(lga_thermal_cores(0, c, 8, 0) == UINT32_MAX && lga_thermal_cores(1, c, 8, 0) == UINT32_MAX, "level 0 and 1: every core");
-	CHECK(lga_thermal_cores(2, c, 8, 0) == 0xffffff7fu, "level 2: the big one rests");
-	CHECK(lga_thermal_cores(3, c, 8, 0) == 0xffffff1fu, "level 3: the three largest");
-	CHECK(lga_thermal_cores(2, c, 8, 7) == 0xffffffbfu && lga_thermal_cores(3, c, 8, 7) == 0xffffff8fu, "started on the big one: the next ones");
+	CHECK(lga_thermal_cores(0, c, 8, 0) == UINT32_MAX, "level 0: every core");
+	CHECK(lga_thermal_cores(1, c, 8, 0) == 0xffffff7fu, "level 1: the big one rests");
+	CHECK(lga_thermal_cores(2, c, 8, 0) == 0xffffff1fu, "level 2: the three largest");
+	CHECK(lga_thermal_cores(3, c, 8, 0) == 0xffffff03u, "level 3: two are left, the little ones");
+	CHECK(lga_thermal_cores(1, c, 8, 7) == 0xffffffbfu && lga_thermal_cores(3, c, 8, 7) == 0xffffff81u, "started on the big one: the next ones");
 	/* the kernel's numbers need not be the chip's */
 	for (uint32_t i = 0; i < 8; i++) {
 		c[i].cpu = (uint8_t)((i + 1) % 8);
 	}
-	CHECK(lga_thermal_cores(2, c, 8, 1) == 0xfffffffeu, "core 7 is cpu 0 here");
+	CHECK(lga_thermal_cores(1, c, 8, 1) == 0xfffffffeu, "core 7 is cpu 0 here");
 	for (uint32_t n = 0; n <= 8; n++) {
 		for (uint8_t boot = 0; boot < 8; boot++) {
 			uint32_t mask = lga_thermal_cores(3, c, n, boot), work = 0;
@@ -402,6 +515,8 @@ main(void)
 	level_tests();
 	failure_tests();
 	stop_tests();
+	pace_tests();
+	fast_heat_tests();
 	core_tests();
 	printf("lga_thermal_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;

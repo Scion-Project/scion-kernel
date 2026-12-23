@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The Pixel 10's temperatures, and what is done about them. The Tensor G5's sensors and the board's thermistors belong to its
- * power-management processor (the CPM), which this driver asks once a second (drivers/soc/lga/cpm, so lga_cpm=3 has to be there
- * too); the battery's comes from its gauge (max77779=2). What the readings mean is hakios.lga_thermal_rules.h, what is done
- * hakios.lga_thermal_act.c, a thermistor's degrees hakios.lga_ntc.h, and what can be asked and told hakios.cpm_thermal*.h.
+ * power-management processor (the CPM), which this driver asks (drivers/soc/lga/cpm, so lga_cpm=3 has to be there too): the zones
+ * that heat fast four to ten times a second, the others once. The battery's comes from its gauge (max77779=2). What the readings
+ * mean is hakios.lga_thermal_rules.h, what is done hakios.lga_thermal_act.c, a thermistor's degrees hakios.lga_ntc.h, and what can
+ * be asked and told hakios.cpm_thermal*.h.
  * docs/pixel10-thermal.md has the points, where each is from, and the first run on a phone step by step.
  *
  *   lga_thermal=1   one look: every sensor and what the CPM answers, in the log. Asking changes nothing
- *   lga_thermal=2   ... and every second: kern.hakios.thermal_* and the pressure for iOS (hakios.thermal_provider.h), cores left
+ *   lga_thermal=2   ... and from then on: kern.hakios.thermal_* and the pressure for iOS (hakios.thermal_provider.h), cores left
  *                   idle when it is hot, and the phone shut down in good order at the stock device tree's limit. The CPM is
  *                   still only asked
  *   lga_thermal=3   ... with the board's thermistors switched on in the CPM first, as Android does. Without that they may have
@@ -20,8 +21,8 @@
  *   lga_thermal_park=0   leave every core in use, whatever the temperature
  *
  * What is not here: a clock, a voltage, the GPU's power, the display's brightness, the charger. The chip's own limits stay as
- * they are: the CPM's throttling with whatever settings it has, and the shutdown in hardware behind it, which nothing here
- * reads, sets or needs. Off until the first run has passed: a request the CPM never answers stops its mailbox for every driver.
+ * they are: the CPM's throttling with whatever settings it has (it says when it lowers the CPU's clocks, and the log counts
+ * that), and whatever trip the hardware has behind it. Nothing here sets or needs either. Off until the first run has passed: a request the CPM never answers stops its mailbox for every driver.
  *
  * Run on a made-up phone by tools/lga-thermal-test.sh, and with the whole kernel in QEMU, which has no CPM. Not run on a phone.
  */
@@ -43,9 +44,8 @@
 #include "hakios.thermal_provider.h"
 #include "hakios.thermal_say.h"
 
-#define FIRST_MS                5000            /* after the CPM's mailbox has started */
-#define ROUND_MS                1000
-#define SAY_EVERY               60              /* rounds */
+#define FIRST_MS                1000            /* the CPM's mailbox has begun its start by then, and a question waits for its end */
+#define SAY_EVERY               60              /* rounds that ask every sensor, one a second */
 #define STEP_MOST               4
 #define BATTERY_UNKNOWN_C       (-273)
 
@@ -54,7 +54,7 @@ static uint32_t step, rest_cores = 1;
 static int32_t stop_mc;
 static struct lga_thermal state;
 static const char *why_not[LGA_THERMAL_SENSORS];        /* why a sensor gave nothing the last time */
-static uint32_t rounds;
+static uint32_t rounds;                                 /* that asked every sensor */
 
 /* what the provider publishes: written by the round alone */
 static int now_max_mc = HAKIOS_THERMAL_NOT_READ_MC, now_reads, now_pressure;
@@ -94,13 +94,28 @@ ask(uint32_t i, const char **why)
 	return *why == NULL ? battery * 1000 : THERMAL_NOT_READ_MC;
 }
 
+/* every sensor, or the fast zones alone */
 static void
-read_all(int32_t mc[LGA_THERMAL_SENSORS])
+read_round(int32_t mc[LGA_THERMAL_SENSORS], bool all)
 {
+	static bool off_said[LGA_THERMAL_SENSORS];
+
 	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {
 		const char *why;
 
+		if (!all && i >= LGA_THERMAL_FAST_ZONES) {
+			mc[i] = LGA_THERMAL_NOT_ASKED_MC;
+			continue;
+		}
 		mc[i] = ask(i, &why);
+		if (mc[i] == LGA_THERMAL_OFF_MC && i >= LGA_THERMAL_CORE_ZONES) {       /* a GPU goes on and off all day: said once */
+			if (!off_said[i]) {
+				say("lga_thermal: %s: %s\n", lga_thermal_sensor(i).name, why);
+			}
+			off_said[i] = true;
+			why_not[i] = NULL;
+			continue;
+		}
 		if (why != why_not[i] && (why != NULL || rounds != 0)) {
 			say("lga_thermal: %s: %s\n", lga_thermal_sensor(i).name, why != NULL ? why : "reads again");
 		}
@@ -152,7 +167,7 @@ publish(const struct lga_thermal_verdict *v)
 }
 
 static void
-say_round(const struct lga_thermal_verdict *v)
+say_round(const struct lga_thermal_verdict *v, bool all)
 {
 	static uint32_t lost = LGA_THERMAL_NOBODY, odd = LGA_THERMAL_NOBODY;
 	static int last_step;
@@ -179,25 +194,27 @@ say_round(const struct lga_thermal_verdict *v)
 			say("lga_thermal: level %u: cooler\n", state.ladder.level);
 		}
 	}
-	if (now_step > last_step || rounds % SAY_EVERY == 0) {
-		say("lga_thermal: level %u; %s\n", state.ladder.level, now_sensors);
+	if (now_step > last_step || (all && rounds % SAY_EVERY == 0)) {
+		say("lga_thermal: level %u; the CPM has changed the CPU's clock limits %u times; %s\n", state.ladder.level,
+		    hakios_lga_cpm_caps(), now_sensors);
 	}
-	last_step = now_step;
+	last_step = all || now_step > last_step ? now_step : last_step;         /* a temperature on the edge: one line a second at most */
 }
 
 static void
-limit(const struct lga_thermal_verdict *v)
+limit(const struct lga_thermal_verdict *v, bool all)
 {
 	static bool said;
+	bool now = false;
 	char t[16];
 
 	if (v->stop != LGA_THERMAL_NOBODY && !said) {
-		said = true;
+		said = now = true;
 		thermal_text(t, sizeof(t), state.s[v->stop].reading.last_mc);
 		say("lga_thermal: TOO HOT: %s at %s C, %u readings in a row: the phone is shut down (%s)\n", lga_thermal_sensor(v->stop).name,
 		    t, LGA_THERMAL_STOP_AFTER, now_sensors);
 	}
-	if (said) {                     /* once begun it is carried through, cooler or not */
+	if (now || (said && all)) {     /* once begun it is carried through, cooler or not: a call a second */
 		lga_thermal_shut_down();
 	}
 }
@@ -221,18 +238,21 @@ tell_cpm(void)
 static void
 one_round(thread_call_param_t a __unused, thread_call_param_t b __unused)
 {
+	static uint32_t since_all = LGA_THERMAL_ALL_MS;         /* ms since every sensor was asked */
+	const bool all = since_all >= LGA_THERMAL_ALL_MS;
 	int32_t mc[LGA_THERMAL_SENSORS];
 	struct lga_thermal_verdict v;
 	uint64_t deadline;
+	uint32_t pause;
 
 	if (rounds == 0) {
 		tell_cpm();
 	}
-	read_all(mc);
+	read_round(mc, all);
 	v = lga_thermal_step(&state, mc, stop_mc);
 	publish(&v);
-	say_round(&v);
-	rounds++;
+	say_round(&v, all);
+	rounds += all;
 	if (step < 2) {
 		say("lga_thermal: a look only (lga_thermal=1): nothing is done when it gets hot\n");
 		return;
@@ -240,8 +260,10 @@ one_round(thread_call_param_t a __unused, thread_call_param_t b __unused)
 	if (rest_cores != 0) {
 		lga_thermal_rest_cores(state.ladder.level);
 	}
-	limit(&v);
-	clock_interval_to_deadline(ROUND_MS, NSEC_PER_MSEC, &deadline);
+	limit(&v, all);
+	pause = lga_thermal_pause_ms(&state);
+	since_all = pause + (all ? 0 : since_all);
+	clock_interval_to_deadline(pause, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(round_call, deadline);
 }
 

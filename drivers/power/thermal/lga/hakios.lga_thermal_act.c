@@ -5,7 +5,7 @@
  * own way down, which ends in the firmware's power-off (drivers/soc/lga/restart, unless lga_restart=0).
  *
  * The shutdown runs in a thread of its own, as the Galaxy S9's does in the ios-27 tree: it waits for every process and the
- * file systems, and the thread that reads the temperatures must not wait with it. That one calls again every second; when the
+ * file systems, and the thread that reads the temperatures must not wait with it. That one calls again once a second; when the
  * phone is still on after a minute, it is switched off without waiting any longer, since files matter less than a phone that
  * stays over its limit.
  */

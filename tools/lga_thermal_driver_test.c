@@ -28,7 +28,8 @@ static uint16_t zone_c[10], share[8];
 static const char *zone_why[10], *ntc_why;
 static int battery_c, told_ntc, told_stock, asked, reboots, halts, masks, threads;
 static uint32_t mask = UINT32_MAX;
-static uint64_t next_ms;
+static uint64_t next_ms, now_ms;
+static void (*world)(void);            /* what the phone does by itself as time goes on */
 static void (*callback)(thread_call_param_t, thread_call_param_t);
 static ml_topology_cpu_t cpus[8];
 static ml_topology_info_t topology = { 8, cpus, &cpus[0] };
@@ -97,20 +98,44 @@ hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off)
 	if (zone_why[zone] == NULL) {
 		*celsius = zone_c[zone];
 	}
-	*off = zone_why[zone] == cpm_thermal_is_off;
+	*off = cpm_thermal_nothing_now(zone_why[zone]);
 	return zone_why[zone];
 }
+uint32_t hakios_lga_cpm_caps(void) { return 17; }
 const char *hakios_lga_cpm_thermistor(uint8_t ntc, uint16_t *v) { asked++; if (ntc_why == NULL) { *v = share[ntc]; } return ntc_why; }
 const char *hakios_lga_cpm_thermistors_on(void) { told_ntc++; CHECK(asked == 0, "told before anything is asked"); return NULL; }
 const char *hakios_lga_cpm_thermal_stock(uint8_t zone) { CHECK(zone == told_stock && asked == 0, "the zones in order, before anything is asked"); told_stock++; return zone == 6 ? "refused" : NULL; }
 int hakios_battery_temperature(void) { return battery_c; }
 
+static bool
+one_round(void)
+{
+	if (next_ms == 0) {
+		return false;
+	}
+	now_ms += next_ms;
+	next_ms = 0;
+	if (world != NULL) {
+		world();
+	}
+	callback(NULL, NULL);
+	return true;
+}
+
+static void
+rounds(int n)
+{
+	while (n-- > 0 && one_round()) {
+	}
+}
+
+/* time goes by; up to the round that asks every sensor, and with it */
 static void
 seconds(int n)
 {
-	while (n-- > 0 && next_ms != 0) {
-		next_ms = 0;
-		callback(NULL, NULL);
+	const uint64_t end = now_ms + 1000u * (uint64_t)n;
+
+	while (now_ms < end && one_round()) {
 	}
 }
 
@@ -166,7 +191,7 @@ static void
 one_look(void)
 {
 	boot("lga_cpm=3 lga_thermal=1");
-	CHECK(next_ms == 5000, "after the CPM's start");
+	CHECK(next_ms == 1000, "after the CPM's start");
 	zone_c[0] = 120;
 	zone_why[6] = cpm_thermal_is_off;
 	battery_c = -273;
@@ -182,11 +207,13 @@ everyday(void)
 {
 	boot("lga_cpm=3 lga_thermal=2");
 	seconds(1);
-	CHECK(next_ms == 1000, "every second");
-	seconds(119);
+	CHECK(next_ms == 250 && asked == 18, "every sensor, and four times a second");
+	seconds(1);
+	CHECK(asked == 18 + 3 * 5 + 18, "between them the cores' zones and the GPU's");
+	seconds(118);
 	CHECK(told_ntc == 0 && told_stock == 0 && masks == 0, "nothing told, every core in use");
 	CHECK(ask_int(test_ask_thermal_running) == 1 && ask_int(test_ask_thermal_pressure) == 0 && ask_int(test_ask_thermal_max_mc) == 40000 &&
-	    ask_int(test_ask_thermal_reads) == 120 && strcmp(ask_text(test_ask_thermal_hottest), "BIG") == 0, "published");
+	    ask_int(test_ask_thermal_reads) == 1 + 4 * 119 && strcmp(ask_text(test_ask_thermal_hottest), "BIG") == 0, "published");
 	CHECK(strcmp(ask_text(test_ask_thermal_sensors), "BIG=40.0 BIG_MID=40.0 MID=40.0 LITTLE=40.0 GPU=40.0 TPU=40.0 AUR=40.0 ISP=40.0 "
 	    "MEM=40.0 AOC=40.0 rfpa=35.0 quiet=35.0 charging=35.0 usb_pwr=35.0 flash=35.0 disp0=35.0 north=35.0 soc_therm=35.0 battery=30.0") == 0,
 	    "every sensor");
@@ -194,23 +221,28 @@ everyday(void)
 	for (const char *p = said; (p = strstr(p, "BIG=")) != NULL; p++) {
 		lines++;
 	}
-	CHECK(lines == 2, "a line a minute");
+	CHECK(lines == 2 && strstr(said, "clock limits 17 times"), "a line a minute, with what the CPM did by itself");
 	CHECK(strstr(ask_text(test_ask_thermal), "pressure 0 (nothing is hot)\n") && strstr(a_text, "BIG          40.0     85     95    102    115\n") &&
 	    strstr(a_text, "soc_therm    35.0     65     70     75     80\n") && strstr(a_text, "battery      30.0     46     48     55      -\n"), "the table");
 	zone_why[6] = cpm_thermal_is_off; seconds(50);
 	CHECK(ask_int(test_ask_thermal_pressure) == 0 && strstr(ask_text(test_ask_thermal_sensors), "AUR=? "), "a block switched off is not a broken sensor");
 	zone_why[6] = NULL; seconds(1);
+	for (int i = 0; i < 100; i++) {         /* the GPU sleeps between two pictures */
+		zone_why[4] = i % 2 ? NULL : cpm_thermal_not_ready; rounds(1);
+	}
+	CHECK(ask_int(test_ask_thermal_pressure) == 0 && strstr(said, "GPU: the sensor is not ready") && !strstr(said, "GPU: reads again"), "nor is a GPU that rests, and it is said once");
 
 	zone_c[1] = 60; seconds(1);
 	zone_c[1] = 80; seconds(1);
 	zone_c[1] = 90; seconds(1);
-	CHECK(ask_int(test_ask_thermal_pressure) == 1 && mask == UINT32_MAX && strstr(said, "level 1: BIG_MID at 90.0 C"), "moderate: only iOS is told");
+	CHECK(ask_int(test_ask_thermal_pressure) == 1 && next_ms == 100 && strstr(said, "level 1: BIG_MID at 90.0 C"), "moderate: iOS is told, and asked faster");
+	CHECK(mask == 0xffffff7fu && masks == 1 && strstr(said, "core 7 (cpu 7) left idle"), "and the big core rests");
 	CHECK(ask_int(test_ask_thermal_max_mc) == 90000 && strcmp(ask_text(test_ask_thermal_hottest), "BIG_MID") == 0, "the hottest named");
 	zone_c[1] = 100; seconds(1);
-	CHECK(ask_int(test_ask_thermal_pressure) == 2 && mask == 0xffffff7fu && masks == 1 && strstr(said, "core 7 (cpu 7) left idle"), "heavy: the big core rests");
+	CHECK(ask_int(test_ask_thermal_pressure) == 2 && mask == 0xffffff1fu && masks == 2 && strstr(said, "core 5 (cpu 5) left idle"), "heavy: the three largest");
 	CHECK(strstr(ask_text(test_ask_thermal), "pressure 2 (from BIG_MID)"), "the table says why");
 	zone_c[1] = 105; seconds(10);
-	CHECK(ask_int(test_ask_thermal_pressure) == 3 && mask == 0xffffff1fu && masks == 2, "trapping: three rest; the scheduler told once");
+	CHECK(ask_int(test_ask_thermal_pressure) == 3 && mask == 0xffffff03u && masks == 3, "trapping: two are left; the scheduler told once");
 	zone_c[1] = 60; seconds(2);
 	zone_c[1] = 40; seconds(200);
 	CHECK(ask_int(test_ask_thermal_pressure) == 0 && mask == UINT32_MAX && strstr(said, "every core in use again"), "cool: all of them back");
@@ -224,15 +256,43 @@ too_hot(void)
 	seconds(1);
 	zone_c[0] = 65; zone_c[2] = 60; seconds(1);
 	zone_c[0] = 90; seconds(1);
-	zone_c[0] = 115; seconds(2);
+	zone_c[0] = 115; rounds(2);
 	CHECK(reboots == 0 && ask_int(test_ask_thermal_pressure) == 3, "two readings at 115");
-	seconds(1);
+	rounds(1);
 	CHECK(reboots == 1 && threads == 1 && halts == 0 && strstr(said, "TOO HOT: BIG at 115.0 C"), "the third: iOS is shut down");
 	zone_c[0] = 95; seconds(50);
 	CHECK(reboots == 1 && halts == 0, "once, and cooler does not call it off");
 	seconds(20);
 	CHECK(reboots == 1 && halts > 0 && strstr(said, "still on after 60 s"), "a minute later still on: switched off");
 	CHECK(masks == 0, "lga_thermal_park=0: no core left alone");
+}
+
+/* eight cores at full load from the fifth second on: 40 to 103 C in two seconds, as measured on a phone, and nothing cools it */
+static uint64_t rested_ms, two_left_ms, stopped_ms;
+static void
+heating(void)
+{
+	const int32_t mc = now_ms < 5000 ? 40000 : 40000 + (int32_t)(now_ms - 5000) * 63 / 2;
+
+	for (int i = 0; i < 4; i++) {
+		zone_c[i] = (uint16_t)(mc < 125000 ? mc / 1000 : 125);
+	}
+	rested_ms = rested_ms == 0 && masks != 0 ? now_ms : rested_ms;
+	two_left_ms = two_left_ms == 0 && mask == 0xffffff03u ? now_ms : two_left_ms;
+	stopped_ms = stopped_ms == 0 && reboots != 0 ? now_ms : stopped_ms;
+}
+
+static void
+full_load(void)
+{
+	boot("lga_cpm=3 lga_thermal=2");
+	world = heating;
+	seconds(12);
+	/* each is seen a round after it was done; BIG's first point, 85 C, is reached at 6430 ms, its third, 102, at 6970, 115 at 7382 */
+	CHECK(rested_ms >= 6430 && rested_ms <= 6630, "the big core rests 0.1 s after 85 C");
+	CHECK(two_left_ms >= 6970 && two_left_ms <= 7170, "two cores left 0.1 s after 102");
+	CHECK(stopped_ms >= 7382 && stopped_ms <= 7782, "the shutdown 0.3 s after 115");
+	CHECK(reboots == 1 && !strstr(said, "gives nothing") && !strstr(said, "has given nothing"), "and every reading believed");
 }
 
 static void
@@ -267,7 +327,7 @@ blind(void)
 	for (const char *p = said; (p = strstr(p, "MID: the CPM's mailbox failed earlier")) != NULL; p++) {
 		lines++;
 	}
-	CHECK(lines == 2, "once a sensor (BIG_MID and MID), not every second");
+	CHECK(lines == 2, "once a sensor (BIG_MID and MID), not every time");
 	share[3] = 65535;
 	ntc_why = NULL;
 	seconds(1);
@@ -285,7 +345,7 @@ stock_settings(void)
 	for (int i = 0; i < 10; i++) {
 		zone_c[i] = 51;
 	}
-	seconds(3);
+	rounds(3);
 	CHECK(reboots == 1, "and kept");
 }
 
@@ -322,7 +382,7 @@ another_phone(void)
 int
 main(void)
 {
-	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, critical, blind, stock_settings, odd_limits };
+	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, full_load, critical, blind, stock_settings, odd_limits };
 	int bad = 0;
 
 	for (unsigned i = 0; i < sizeof(boots) / sizeof(boots[0]); i++) {
