@@ -53,7 +53,12 @@ The driver only ever reads three of its registers (`CR0`, `CR0ACK`, `GBPA`) and 
 | `drivers/display/core/hakios.disp_core.c` | `hakios_disp_scan()` and what goes with it; does what the two above say |
 | `drivers/display/dpu/lga/hakios.dc9x00.h` | `dc9x00_scannable()`: can the controller read this surface as it is |
 | `drivers/display/dpu/lga/hakios.lga_dpu.c` | the Pixel's answer to that, with the SMMU's state |
-| the fork's `SweetFramebufferScanout.h` | which frames qualify, surfaces in one piece of memory, and the way back to the copy |
+| `drivers/display/sweetfb/hakios.sweetfb_scan.h` | is a swap one surface that covers the display; and a copy that leaves out rows a buffer already holds |
+| the fork's `SweetFramebufferScanout.h`, `SweetSurfaceScanout.h` | which frames qualify and the way back to the copy; four surfaces in one piece of memory, lent to backboardd |
+| the fork's `SweetFramebufferDamage.h` | the copy without the rows that are there already (`sweetfb_damage=1`) |
+
+The driver's half is tested on a computer (`tools/disp-flip-test.sh`, `tools/sweetfb-scan-test.sh`, `tools/dc9x00-test.sh`,
+`tools/disp-pacing-test.sh`: sanitizers, and copies with one mistake each, all of which have to fail).
 
 The Galaxy S9's table has no such answer (`scannable` is not set), so nothing changes there. Its own way (`fb_zc=`) is separate.
 
@@ -95,10 +100,30 @@ That is why it is off by default, and separate.
 | `disp_scanout=0` | default: every frame is copied |
 | `disp_scanout=1` | dry run: surfaces are made in one piece, looked at, the first answer is logged, and everything is copied |
 | `disp_scanout=2` | shown as they are where possible |
+| `sweetfb_damage=1` | for copied frames: rows that a buffer already holds are not written again, and a frame that is the same as the one shown is not sent |
+| `sweetfb_prof=1` | not new: how long the copy of a frame takes on this phone |
 | `disp_idle_hz=60` | the panel at 60 Hz while nothing moves; `disp_idle_ms=N` after so long (1000) |
 
 First look: `disp_scanout=1`, and read the lines `lga_dpu: its SMMU:` and `disp: lga-dc9x00: the first surface offered`. If that says "could be shown as it
 is", `disp_scanout=2`.
+
+## What the copy costs
+
+**Not known for the phone.** `sweetfb_prof=1` prints it there. A frame of this size on an Apple M1 (a Mac mini that was busy with
+other builds; 400 frames, two sources and two buffers in turn, ordinary cached memory; the middle value, in ms):
+
+| | fast cores | slow cores (`taskpolicy -b`) |
+|---|---|---|
+| copied row by row, as the kernel does | 0.36 to 0.42 | 0.91 to 0.97 |
+| each row hashed, none copied (`sweetfb_damage=1`, nothing changed) | 0.78 to 0.94 | 1.71 to 1.77 |
+| each row hashed and copied (everything changed) | 0.95 to 0.97 | 2.58 to 2.60 |
+
+What this says: hashing is **dearer than copying** for the processor, on that computer. It is worth trying only for the memory writes
+and the frames it saves; a vector version came to about the copy's own time, so it was left as it is. What it does not say: the phone's
+time. There the GPU has just drawn the surface, so its lines are not in the processor's caches, and the memory and cores are others.
+
+Writing a surface's cache lines back (`dc cvac`, what scan-out costs instead) took 0.06 ms on the M1 whether anything was in the
+caches or not: about a cycle a line, so that core probably does nothing for it. **That number is of no use for the phone.**
 
 ## What only a phone can say
 
@@ -106,6 +131,6 @@ is", `disp_scanout=2`.
 - whether the controller reports a frame's beginning (`BE_INTR_STATUS` bit 0) with its interrupts left as they are: if not, each surface is given back a
   refresh late;
 - whether two surfaces are enough for 120 a second with this GPU, and how long the write-back of the caches takes: the lines `disp: … surfaces shown as
-  they are` and `SWEET FB: scan-out` every few seconds;
+  they are` and `SWEET FB: scan-out: … written back from the caches in … us` every few seconds;
 - whether iOS 27's CoreAnimation really waits in `SwapEnd` and nowhere else. It decides by itself which surface comes next;
 - tearing: whether the pulse's rising edge is the start of the blanking.

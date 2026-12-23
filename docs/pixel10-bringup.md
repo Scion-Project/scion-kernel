@@ -67,6 +67,8 @@ Sources: [Google DC9x00 register dump and active-bank selection](https://github.
 
 ## Can the boot loader's framebuffer be inherited?
 
+How iOS's frames reach the panel since, and showing them without a copy: [pixel10-scanout.md](pixel10-scanout.md).
+
 **Evidence levels in this section: *source-read* is Google's driver and device trees read, nothing run; *guess* is inference from
 them; *unknown* is what no source here says. Nothing is *tested*.** Sources are the table below; Google's files are GPL-2.0, read for
 facts, nothing copied. Paths are below `private/google-modules/display/vsi-drm/verisilicon/9x00/` unless they say otherwise

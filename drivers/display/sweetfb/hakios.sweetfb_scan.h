@@ -9,8 +9,9 @@
  *                   what was shown before. The record is one of hakios.sweetfb_rec.h's shape.
  *   sfs_row_copy()  for a frame that has to be copied: a row that the buffer already holds is not written again. iOS 27's
  *                   record says somewhere what changed since the last swap, but where is not known, so it is found out:
- *                   each row's 64-bit hash is kept, per buffer. Reading a row costs about half of copying it, writing
- *                   into memory the caches do not keep the rest.
+ *                   each row's 64-bit hash is kept, per buffer. This saves writes to memory and frames that need not be
+ *                   sent, not the processor's time: on the one computer it was timed on (an M1, cached memory) a row's hash
+ *                   took two to three times as long as its copy (docs/pixel10-scanout.md). So: off by default.
  */
 #ifndef HAKIOS_SWEETFB_SCAN_H
 #define HAKIOS_SWEETFB_SCAN_H
