@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 FILES="hakios.lga_sound.c hakios.lga_sound_ctl.c hakios.lga_sound_play.c hakios.lga_sound_mic.c hakios.lga_amp.c"
 SEARCH="-I drivers/soc/lga/aoc -I drivers/soc/lga/gpio -I drivers/soc/lga/spi -I drivers/soc/spi"
 # the kernel's headers those files name: all of them tools/lga_sound_kernel.h
-for h in kern/clock.h kern/startup.h kern/thread.h kern/thread_call.h machine/atomic.h machine/machine_routines.h \
+for h in kern/clock.h kern/sched_prim.h kern/startup.h kern/thread.h kern/thread_call.h machine/atomic.h machine/machine_routines.h \
     mach/mach_time.h mach/mach_types.h pexpert/pexpert.h sys/hakios.log.h sys/hakios.xnu.h hakios.lga_board.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_sound_kernel.h"' > "$tmp/kernel/$h"

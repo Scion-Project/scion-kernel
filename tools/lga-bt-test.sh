@@ -66,6 +66,7 @@ mistake $D 'if (!lga_board_is_phone()) {' 'if (0) {' "QEMU taken for the phone"
 mistake $D '.say_no_address = true' '.say_no_address = false' 'the address in the log'
 mistake $D '.address_required = true' '.address_required = false' "a chip used with another address"
 mistake $D '.chip = "BCM4383"' '.chip = NULL' "another chip's patch sent"
+mistake $D '.whole_layer = true' '.whole_layer = false' "iOS's Bluetooth given Broadcom's answers"
 mistake $D '|| allowed != 1) {' '|| allowed == 7) {
 		return true;' 'the power line set without leave'
 mistake $D ' &&

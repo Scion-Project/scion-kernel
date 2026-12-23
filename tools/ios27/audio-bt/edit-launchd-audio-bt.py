@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""edit-launchd-audio-bt.py ROOT [OS_LAUNCHD_PLIST] [--undo]: put the audio server and Bluetooth jobs back
+"""edit-launchd-audio-bt.py ROOT [OS_LAUNCHD_PLIST] [--no-sound] [--undo]: put the audio server and Bluetooth jobs back
 into an iOS 27 root's /System/Library/xpc/launchd.plist for the Galaxy S9 (Scion, private iOS 27 port), idempotently:
   com.apple.audiomxd   as Apple's (it hosts CoreAudio's HAL, which loads HakiosAudio.driver and BTAudioHALPlugin.driver)
   com.apple.bluetoothd started through /usr/libexec/hakios-inject with /usr/lib/hakios.bluetoothd.dylib, and
                        BT_HCI_TRANSPORT=H4:POSIX:com.apple.uart.bluetooth,4000000 (the kernel's bt=7 UART control)
   com.apple.BlueTool   started through hakios-inject with /usr/lib/hakios.bluetool.dylib (ReleaseType Vendor: our scripts)
+--no-sound: audiomxd is left as it is.
 A job missing from launchd.plist is taken from launchd-disabled.plist beside it (where the S9's tune scripts keep the jobs
 they take out), else from OS_LAUNCHD_PLIST (the IPSW's own launchd.plist).
 Where each job was before the first run, and as what, is kept in /usr/local/share/scion/audio-bt-jobs.plist;
@@ -28,6 +29,8 @@ want = {
     '/System/Library/LaunchDaemons/com.apple.bluetoothd.plist': '/usr/lib/hakios.bluetoothd.dylib',
     '/System/Library/LaunchDaemons/com.apple.BlueTool.plist': '/usr/lib/hakios.bluetool.dylib',
 }
+if '--no-sound' in sys.argv:
+    del want['/System/Library/LaunchDaemons/com.apple.audiomxd.plist']
 
 
 def save():
@@ -62,9 +65,11 @@ if UNDO:
     sys.exit(0)
 
 osj = plistlib.load(open(args[1], 'rb'))['LaunchDaemons'] if len(args) > 1 else {}
-if not os.path.exists(STATE):
-    state = {}
+state = plistlib.load(open(STATE, 'rb')) if os.path.exists(STATE) else {}
+if any(key not in state for key in want):
     for key in want:
+        if key in state:
+            continue
         if key in jobs:
             state[key] = {'where': 'launchd', 'job': jobs[key]}
         elif kept is not None and key in kept:

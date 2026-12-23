@@ -133,6 +133,7 @@ bt_keep	k
 bt_module	k
 bt_otp_wait	k
 bt_scan	k
+bt_sco	k
 bt_trace	k
 bt_tty	k
 bt_uart_mhz	k
@@ -501,6 +502,8 @@ lga_touch_trace	k
 lga_usb	k
 lga_usbc	k
 lga_vpu	k
+lga_wdt	k
+lga_wdt_test	k
 lga_wifi	k
 lga_wifi_coherent	k
 lga_wifi_phy	k

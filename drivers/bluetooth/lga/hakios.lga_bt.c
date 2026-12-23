@@ -49,6 +49,7 @@ static uint32_t step;                           /* lga_bt= */
 static struct lga_bt_plan plan;
 
 static struct hakios_bcm_bt_port port = {
+	.whole_layer = true,
 	.link = { .ops = &lga_bt_link_ops, .chip = "BCM4383", .say_no_address = true, .address_required = true,
 		  .baud = LGA_BT_FIRST_BAUD },
 	.power_on = lga_bt_chip_on, .power_off = lga_bt_chip_off, .clear_to_send = lga_bt_clear_to_send,

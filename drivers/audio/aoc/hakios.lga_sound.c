@@ -28,6 +28,7 @@
  */
 #include <stdint.h>
 #include <kern/clock.h>
+#include <kern/sched_prim.h>
 #include <kern/startup.h>
 #include <kern/thread.h>
 #include <kern/thread_call.h>

@@ -83,6 +83,9 @@ vsc_init(void)
 {
 	char arg[128];
 
+	if (bt_layer_on()) {
+		return;                         /* bt_vsc=2, or the phone's default: hakios.bcm_bt_host.c */
+	}
 	if (PE_parse_boot_arg_str("bt_vsc", arg, sizeof(arg)) && strcmp(arg, "0") != 0) {
 		vsc.table = strcmp(arg, "log") != 0;
 		vsc.log = true;
@@ -121,6 +124,22 @@ vsc_note(void)
 	}
 }
 
+bool
+bt_kctl_tx(const uint8_t *b, size_t n, uint32_t timeout_ms)
+{
+	if (n == 0) {
+		return true;
+	}
+	if (!bt_write(b, n, timeout_ms)) {
+		return false;
+	}
+	bt_trace_bytes(&bt_trace_out, b, n);
+	if (census_s != 0) {
+		bt_census_bytes(&census, true, b, n);
+	}
+	return true;
+}
+
 static errno_t
 kctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **unitinfo)
 {
@@ -138,6 +157,7 @@ kctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **unitinf
 	kctl_unit = sac->sc_unit;
 	kctl_rx_len = 0;
 	bt_vsc_reset(&vsc);
+	bt_layer_client();
 	kctl_bytes_in = kctl_bytes_out = 0;
 	bt_trace_restart();
 	bt_census_restart(&census);
@@ -168,6 +188,7 @@ kctl_disconnect(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitin
 	}
 	say("bt: com.apple.uart.bluetooth: unit %u closed (%u bytes to the chip, %u from it)\n", unit, kctl_bytes_out,
 	    kctl_bytes_in);
+	bt_layer_summary();
 	if (census_s != 0) {
 		census_say();
 	}
@@ -195,23 +216,14 @@ kctl_send(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitinfo, mb
 		for (size_t k = 0; vsc_on && k < n && error == 0; k++) {
 			olen += bt_vsc_host_byte(&vsc, buf[k], out + olen);
 			if (olen > sizeof(out) - BT_VSC_OUT_MAX || k == n - 1) {
-				error = olen == 0 || bt_write(out, olen, 2000) ? 0 : EIO;
-				bt_trace_bytes(&bt_trace_out, out, error == 0 ? olen : 0);
-				if (census_s != 0 && error == 0) {
-					bt_census_bytes(&census, true, out, olen);
-				}
+				error = bt_kctl_tx(out, olen, 2000) ? 0 : EIO;
 				olen = 0;
 			}
 		}
 		if (vsc_on) {
 			vsc_xnote();
-		} else if (!bt_write(buf, n, 2000)) {
+		} else if (!(bt_layer_on() ? bt_layer_send(buf, n) : bt_kctl_tx(buf, n, 2000))) {
 			error = EIO;
-		} else {
-			bt_trace_bytes(&bt_trace_out, buf, n);
-			if (census_s != 0) {
-				bt_census_bytes(&census, true, buf, n);
-			}
 		}
 		if (error == 0) {
 			off += n;
@@ -279,17 +291,27 @@ bt_kctl_pump(int *in)
 	int c;
 
 	census_tick();
+	bt_layer_pump();
 	while (bt_kctl_owns && *in < 1024) {
-		while (kctl_rx_len + BT_VSC_OUT_MAX <= sizeof(kctl_rx) && (c = bt_getc()) >= 0) {
+		while (kctl_rx_len + BT_VSC_OUT_MAX <= sizeof(kctl_rx)) {
+			c = bt_getc();
+			if (c < 0) {
+				break;
+			}
 			if (census_s != 0) {
 				bt_census_byte(&census, false, (uint8_t)c);     /* the chip's own bytes, before bt_vsc */
 			}
 			if (vsc_on) {
 				kctl_rx_len += bt_vsc_chip_byte(&vsc, (uint8_t)c, kctl_rx + kctl_rx_len);
 				vsc_note();
+			} else if (bt_layer_on()) {
+				kctl_rx_len += bt_layer_receive(c, kctl_rx + kctl_rx_len);
 			} else {
 				kctl_rx[kctl_rx_len++] = (uint8_t)c;
 			}
+		}
+		if (bt_layer_on() && kctl_rx_len + BT_LAYER_OUT_MAX <= sizeof(kctl_rx)) {
+			kctl_rx_len += bt_layer_receive(-1, kctl_rx + kctl_rx_len);
 		}
 		if (kctl_rx_len == 0) {
 			return;
