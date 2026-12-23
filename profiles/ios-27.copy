@@ -215,6 +215,7 @@ drivers/display/core/hakios.disp_core.h iokit/Kernel/arm/hakios.disp_core.h
 drivers/display/dpu/lga/hakios.lga_dpu.c bsd/dev/hakios.lga_dpu.c
 drivers/display/dpu/lga/hakios.lga_dpu_report.c bsd/dev/hakios.lga_dpu_report.c optional scion_frankel
 drivers/display/dpu/lga/hakios.lga_dpu_internal.h bsd/dev/hakios.lga_dpu_internal.h
+drivers/display/dpu/lga/hakios.lga_dpu.h bsd/dev/hakios.lga_dpu.h
 drivers/display/dpu/lga/hakios.lga_fb_regs.h bsd/dev/hakios.lga_fb_regs.h
 drivers/soc/lga/board/hakios.lga_board.h bsd/dev/hakios.lga_board.h
 drivers/display/panel/lga/hakios.lga_panel.c bsd/dev/hakios.lga_panel.c
@@ -379,6 +380,10 @@ drivers/soc/lga/gpu/hakios.lga_gpu_boot.h bsd/dev/hakios.lga_gpu_boot.h
 drivers/soc/lga/gpu/hakios.lga_gpu_work.c bsd/dev/hakios.lga_gpu_work.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_work.h bsd/dev/hakios.lga_gpu_work.h
 drivers/soc/lga/gpu/hakios.lga_gpu_compute.h bsd/dev/hakios.lga_gpu_compute.h
+drivers/soc/lga/gpu/hakios.lga_gpu_draw.h bsd/dev/hakios.lga_gpu_draw.h
+drivers/soc/lga/gpu/hakios.lga_gpu_clients.h bsd/dev/hakios.lga_gpu_clients.h
+drivers/soc/lga/gpu/hakios.lga_gpu_device.h bsd/dev/hakios.lga_gpu_device.h
+drivers/soc/lga/gpu/hakios.lga_gpu_device.c bsd/dev/hakios.lga_gpu_device.c optional scion_frankel
 # the link to Trusty, the Pixel 10's secure side (trusty=): the GPU's firmware and the always-on processor are reached through it
 drivers/soc/trusty/hakios.trusty.c bsd/dev/hakios.trusty.c optional scion_frankel
 drivers/soc/trusty/hakios.trusty.h bsd/dev/hakios.trusty.h
@@ -403,11 +408,37 @@ drivers/gpu/pvr/program/hakios.pvr_usc.h bsd/dev/hakios.pvr_usc.h
 drivers/gpu/pvr/program/hakios.pvr_pds.h bsd/dev/hakios.pvr_pds.h
 drivers/gpu/pvr/program/hakios.pvr_cdm.h bsd/dev/hakios.pvr_cdm.h
 drivers/gpu/pvr/program/hakios.pvr_scratch.h bsd/dev/hakios.pvr_scratch.h
-drivers/gpu/pvr/queue/hakios.pvr_fwif_71_compute.h bsd/dev/hakios.pvr_fwif_71_compute.h
+drivers/gpu/pvr/compute/hakios.pvr_fwif_71_compute.h bsd/dev/hakios.pvr_fwif_71_compute.h
 drivers/gpu/pvr/job/hakios.pvr_store_job.h bsd/dev/hakios.pvr_store_job.h
 drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h
 drivers/gpu/pvr/recovery/hakios.pvr_fwmsg.h bsd/dev/hakios.pvr_fwmsg.h
 drivers/gpu/pvr/recovery/hakios.pvr_recovery.h bsd/dev/hakios.pvr_recovery.h
+drivers/gpu/pvr/mmu/hakios.pvr_pages.h bsd/dev/hakios.pvr_pages.h
+drivers/gpu/pvr/program/hakios.pvr_launch.h bsd/dev/hakios.pvr_launch.h
+drivers/gpu/pvr/program/hakios.pvr_vdm.h bsd/dev/hakios.pvr_vdm.h
+drivers/gpu/pvr/program/hakios.pvr_ppp.h bsd/dev/hakios.pvr_ppp.h
+drivers/gpu/pvr/program/hakios.pvr_target.h bsd/dev/hakios.pvr_target.h
+drivers/gpu/pvr/program/hakios.pvr_pass.h bsd/dev/hakios.pvr_pass.h
+drivers/gpu/pvr/render/hakios.pvr_fwif_71_render.h bsd/dev/hakios.pvr_fwif_71_render.h
+drivers/gpu/pvr/render/hakios.pvr_tiles.h bsd/dev/hakios.pvr_tiles.h
+drivers/gpu/pvr/render/hakios.pvr_lists.h bsd/dev/hakios.pvr_lists.h
+drivers/gpu/pvr/render/hakios.pvr_freelist.h bsd/dev/hakios.pvr_freelist.h
+drivers/gpu/pvr/render/hakios.pvr_let_go.h bsd/dev/hakios.pvr_let_go.h
+drivers/gpu/pvr/render/hakios.pvr_draw.h bsd/dev/hakios.pvr_draw.h
+drivers/gpu/pvr/compute/hakios.pvr_compute.h bsd/dev/hakios.pvr_compute.h
+drivers/gpu/pvr/job/hakios.pvr_triangle_job.h bsd/dev/hakios.pvr_triangle_job.h
+drivers/gpu/pvr/user/hakios.pvr_user.h bsd/dev/hakios.pvr_user.h
+drivers/gpu/pvr/user/hakios.pvr_take.h bsd/dev/hakios.pvr_take.h
+drivers/gpu/pvr/user/hakios.pvr_line.h bsd/dev/hakios.pvr_line.h
+drivers/gpu/pvr/user/hakios.pvr_client.h bsd/dev/hakios.pvr_client.h
+drivers/gpu/pvr/user/hakios.pvr_shown.h bsd/dev/hakios.pvr_shown.h
+drivers/gpu/pvr/user/hakios.pvr_device.h bsd/dev/hakios.pvr_device.h
+# ... and the service programs open, over them
+drivers/gpu/pvr/user/hakios.pvr.cpp iokit/Kernel/arm/hakios.pvr.cpp optional iokitcpp scion_frankel
+drivers/gpu/pvr/user/hakios.pvr_surface.h iokit/Kernel/arm/hakios.pvr_surface.h
+drivers/gpu/pvr/user/hakios.pvr_device.h iokit/Kernel/arm/hakios.pvr_device.h
+drivers/gpu/pvr/user/hakios.pvr_user.h iokit/Kernel/arm/hakios.pvr_user.h
+drivers/gpu/hakios.gpu_client.h iokit/Kernel/arm/hakios.gpu_client.h
 # the Pixel 10's SPMI bus (lga_spmi=), read only but for the USB-C port controller's few writes, over SmartDV's SPMI master (drivers/soc/spmi), and the battery on it:
 # the MAX77779's fuel gauge and charger state (max77779=), handed to HakiosBattery
 drivers/soc/lga/spmi/hakios.lga_spmi.c bsd/dev/hakios.lga_spmi.c optional scion_frankel
