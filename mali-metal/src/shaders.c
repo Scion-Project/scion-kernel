@@ -37,7 +37,7 @@ mm_pipe_format(uint64_t mtl_format)
  * HDR, the block size in the surface pointer's low bits, pan_texture's astc_compression_tag). Never a render target. */
 /* MM_DEPTH=1: the depth and stencil formats an attachment (and a sampled texture) takes, each one plane: Depth16Unorm
  * and Depth32Float (Bifrost v6's Z16 and Z32F, pan_format's v6 table), Stencil8 (S8). Not Depth24Unorm_Stencil8 (not
- * an iOS format: the capability query says no). Depth32Float_Stencil8 is not one format here: objects.c makes it of a
+ * an iOS format: the capability query says no). Depth32Float_Stencil8 is not one format here: native-metal makes it of a
  * Depth32Float and a Stencil8 texture (mo_texture_new_d32s8), Panfrost's separate stencil. */
 unsigned
 mm_zs_format_kind(uint64_t mtl_format)

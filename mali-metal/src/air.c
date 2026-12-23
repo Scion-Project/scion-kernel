@@ -1044,7 +1044,7 @@ lower_kernel_table(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    return true;
 }
 
-/* MTLPipelineOptionFailOnBinaryArchiveMiss with archives listed (objects.c): this thread's creation may use what the
+/* MTLPipelineOptionFailOnBinaryArchiveMiss with archives listed (native-metal/src/pipeline): this thread's creation may use what the
  * shader cache holds and nothing else; a function it would have to compile is a miss (a failure, not a refusal),
  * which the caller answers as Metal does: nil and an error, after which CoreAnimation makes the pipeline again
  * without the option (N7.1's journal: each miss followed by the plain creation). */

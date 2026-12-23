@@ -6,8 +6,15 @@ What a native Metal driver does whatever its GPU is: the bridge's `nmb_*` calls
 
 | | |
 |---|---|
-| `src/objects.c` | the Metal objects: device, buffers, textures and IOSurfaces, samplers, libraries, pipelines, queues and command buffers with their threads, encoders, blits, events |
-| `src/ycbcr.h`, `src/conv.h`, `src/conv_body.h` | the arithmetic of formats no GPU here samples itself (extended range, two-plane YCbCr), once for the CPU and once for shaders |
+| `src/objects.h` | what every file below needs: the refusals and the calls between threads |
+| `src/device/` | the device: opened and released, what it answers, its cache of memory, giving memory back, the 10 s report |
+| `src/memory/` | buffers (the caller's memory too) and heaps |
+| `src/texture/` | textures: formats, over a buffer or an IOSurface, views, AFBC, memory zeroed before a first read, uploads and read-backs; samplers |
+| `src/held/` | the formats no GPU here samples itself (extended range, two-plane YCbCr), held in a half-float copy; their arithmetic is there once for the CPU and once for shaders (`conv_body.h`) |
+| `src/pipeline/` | libraries, functions, render and compute pipelines, binary archives |
+| `src/queue/` | queues and command buffers with their submit and completion threads, cache maintenance, events, timing, the watchdog |
+| `src/encode/` | render and compute encoders: what is bound, state, draws, passes merged |
+| `src/blit/` | copies, fills and mipmaps, by the CPU or as a pass |
 | `tools/gen-stubs.py` | from the bridge's header: the `mmd_*` declarations, a refusing stub for every call not implemented, and the table of all calls |
 
 A driver compiles these files itself, with its own headers in the include path; there is no library of its own here.

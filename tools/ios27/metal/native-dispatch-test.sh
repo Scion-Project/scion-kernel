@@ -142,7 +142,7 @@ mmd_command_buffer_error(const NmbCommandBuffer *cb, char *out, size_t size)
    return (size_t)snprintf(out, size, "GPU fault 0x58 (stand-in)");
 }
 EOF
-python3 "$SB/native-metal/tools/gen-stubs.py" "$H" "$T/native/objects.c" "$T/native" 2>/dev/null
+python3 "$SB/native-metal/tools/gen-stubs.py" "$H" "$T/native" "$T/native/objects.c" 2>/dev/null
 NF="-std=c11 -Wall -Werror -Wno-unused-parameter -fPIC -I$SB/mali-metal/include -I$T/gen/bridge -I$T/gen -I$T/native"
 $CC $NF -shared -o "$T/lib/libmali_metal.so" "$T/native/objects.c" "$T/native/stubs.c"
 # N10's library as the phone had it: no mm_set_log_hook to find (mk-mmtest.sh's export list lacked it)

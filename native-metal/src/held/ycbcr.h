@@ -5,9 +5,9 @@
  * (500, 502, 503, 505-507) and their packed 10-bit forms (508-510), their _sRGB twins (520, 522, 523, 525-530), and
  * the code formats RGB8/10_4xx_2P (540-545; 542 over the render server's own '_RB4' surfaces, which widget snapshots
  * are drawn into). No Mali-G72 format reads two planes, so such a texture is held like the extended-range ones
- * (src/objects.c, mo_texture_new_xr): an RGBA16Float shadow in the driver's memory that the completion thread fills
+ * (xr.c, mo_texture_new_xr): an RGBA16Float shadow in the driver's memory that the completion thread fills
  * from the planes before a pass that reads it (only the rows whose bytes changed) and writes back into the planes
- * after a pass that stores it. This file is the arithmetic, included by src/objects.c.
+ * after a pass that stores it. This file is the arithmetic, included by the files beside it.
  *
  * What a texel reads (Metal's behaviour as measured on Apple GPUs and written down by metal2vulkan's YCbCr module,
  * which the bridge runs; the arithmetic here is this driver's own):
@@ -183,18 +183,8 @@ static const int32_t mo_ycc_k[2 /* video */][3 /* matrix */][3][2] = {
     {{0, 13806}, {-1540, -5349}, {17614, -1}}},  /* video, BT.2020 */
 };
 
-static uint16_t mo_ycc_srgb_knot[513];
-
-/* K[j]: the 1/8192 step nearest 8192 srgb(16 j / 8192) */
-static void
-mo_ycc_tables_make(void)
-{
-   for (unsigned j = 0; j <= 512; j++) {
-      const double c = 16.0 * j / 8192.0;
-      const double l = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-      mo_ycc_srgb_knot[j] = (uint16_t)lround(l * 8192.0);
-   }
-}
+/* K[j]: the 1/8192 step nearest 8192 srgb(16 j / 8192). ycbcr.c makes them, once (mo_ycc_tables_once) */
+extern uint16_t mo_ycc_srgb_knot[513];
 
 static inline unsigned
 mo_ycc_srgb_step(unsigned q)

@@ -1,18 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * G1: the held formats' conversions as built-in fragment functions (src/conv.h). The arithmetic is src/conv_body.h,
+ * G1: the held formats' conversions as built-in fragment functions (held/conv.h). The arithmetic is held/conv_body.h,
  * built twice here: as NIR, compiled with the other built-in shaders (src/shaders.c, mm_compile_nir), and as C over
- * 32-bit lanes (mm_conv_emulate), which the tests run against the CPU path (objects.c) for every format, matrix, range
+ * 32-bit lanes (mm_conv_emulate), which the tests run against the CPU path (native-metal/src/held) for every format, matrix, range
  * and direction. Both are made from the same lines, operation for operation.
  */
 #include <string.h>
 
-#include "conv.h"
+#include "held/conv.h"
 #include "mm_private.h"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
-#include "ycbcr.h"
+#include "held/ycbcr.h"
 #pragma GCC diagnostic pop
 
 #include "compiler/nir/nir_builder.h"
@@ -117,7 +117,7 @@ cn_out(nir_builder *b, unsigned rt, nir_def *const v[4])
 #define PIXEL(x, y) cn_pixel(ctx, &(x), &(y))
 #define PUSH(i) nir_load_push_constant(ctx, 1, 32, nir_imm_int(ctx, 4 * (i)))
 #define OUT(rt, v) cn_out(ctx, rt, v)
-#include "conv_body.h"
+#include "held/conv_body.h"
 #undef cv
 #undef CB_CTX
 #undef CB_
@@ -224,7 +224,7 @@ static inline uint32_t ce_shrs(uint32_t a, unsigned n) { return (uint32_t)((int3
 #define PIXEL(x, y) ((x) = ctx->x, (y) = ctx->y)
 #define PUSH(i) (ctx->push[i])
 #define OUT(rt, v) ce_out(ctx, rt, v)
-#include "conv_body.h"
+#include "held/conv_body.h"
 
 uint64_t
 mm_conv_emulate(const struct mm_conv_key *key, const struct mm_conv_plane tex[3], const struct mm_conv_plane rt[2],

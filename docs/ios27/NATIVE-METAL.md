@@ -453,7 +453,7 @@ makes it at the first render pass) is in METAL-MEMORY.md.
   framebuffer emitter PanVK's JM path uses (`pan_emit_fb_desc`), so the descriptors are the ones PanVK already sends the G72.
 - `src/fake_gpu.c`: a GPU address space on the host, laid out by the kernel driver's own allocator
   (`drivers/gpu/mali/hakios.mali_va.h`); submissions are recorded, not run.
-- `native-metal/src/objects.c` (shared with other GPUs' drivers): the bridge's `nmb_*` ABI as `mmd_*`, with what M1 needs: device, buffers (also over caller memory, the IOSurface
+- `native-metal/src/` (shared with other GPUs' drivers): the bridge's `nmb_*` ABI as `mmd_*`, with what M1 needs: device, buffers (also over caller memory, the IOSurface
   path), textures (also over a buffer), uploads and read-backs, samplers, the built-in library, render pipelines, queues, command
   buffers with a completion thread, render encoders, vertex buffers, fragment textures and samplers, viewport, scissor,
   non-indexed draws: 48 of the ABI's 139 calls.

@@ -28,17 +28,17 @@ ifneq ($(SAN),)
 override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
 override LDFLAGS += -fsanitize=$(SAN)
 endif
-# On a Mac host, native-metal's objects.c's __APPLE__ code (the background notification, MM_IDLE_HEAP) calls CoreFoundation.
+# On a Mac host, native-metal's __APPLE__ code (the background notification, MM_IDLE_HEAP) calls CoreFoundation.
 ifeq ($(shell uname -s),Darwin)
 override LDFLAGS += -framework CoreFoundation
 endif
 
-SHARED_SRC = src/objects.c
+SHARED_SRC = $(sort $(wildcard $(SHARED)/src/*/*.c))
 SRC   = src/encoder.c src/frame.c src/shaders.c src/convert.c src/air.c src/fake_gpu.c src/drm_gpu.c tables/src/mmt_raster.c \
         tables/src/mmt_blend.c tables/src/mmt_format.c tables/src/mmt_sampler.c tables/src/mmt_depth.c tables/src/mmt_pass.c
 TESTS = tests/main.c tests/decode.c tests/test_encoder.c tests/test_objects.c tests/test_queue.c tests/test_drm.c tests/test_replay.c tests/test_guard.c tests/test_m3.c tests/test_compute.c tests/test_visible.c tests/test_n5.c tests/test_n71.c tests/test_n8.c tests/test_n9.c tests/test_n10.c tests/test_n11.c tests/test_n11_xr.c tests/test_p5.c tests/test_pmerge.c tests/test_g1_conv.c tests/test_lazy.c tests/test_depth.c tests/test_depth_abi.c tests/test_msaa.c tests/test_msaa_abi.c tests/test_cube.c tests/test_swizzle.c tests/test_d32s8.c tests/test_array.c tests/test_afbc.c tests/test_loop_blocks.c tests/test_ra_livelist.c tests/test_position.c tests/test_clip.c
 GEN   = $(OUT)/gen
-SHARED_OBJS = $(patsubst src/%.c,$(OUT)/shared/%.o,$(SHARED_SRC))
+SHARED_OBJS = $(patsubst $(SHARED)/src/%.c,$(OUT)/shared/%.o,$(SHARED_SRC))
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
 INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
@@ -59,11 +59,11 @@ $(MESA_OUT)/mali-metal.cflags:
 	@echo "mali-metal: no Mesa host build at $(MESA_OUT): run tools/mesa-host.sh first"; exit 1
 
 # The ABI from the bridge's header: every nmb_* declared as mmd_* (a definition of another type does not compile)
-# and a refusing stub for each one native-metal/src/objects.c does not define, so a new nmb_* cannot be missed
+# and a refusing stub for each one native-metal/src does not define, so a new nmb_* cannot be missed
 # (native-metal/tools/gen-stubs.py).
-$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h $(addprefix $(SHARED)/,$(SHARED_SRC)) $(SHARED)/tools/gen-stubs.py
+$(GEN)/.stamp: $(BRIDGE)/NativeMetalObjects.h $(SHARED_SRC) $(SHARED)/tools/gen-stubs.py
 	@mkdir -p $(GEN)
-	python3 $(SHARED)/tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h $(addprefix $(SHARED)/,$(SHARED_SRC)) $(GEN)
+	python3 $(SHARED)/tools/gen-stubs.py $(BRIDGE)/NativeMetalObjects.h $(GEN) $(SHARED_SRC)
 	@touch $@
 $(GEN)/mmd_abi.h $(GEN)/stubs.c $(GEN)/abi_check.c: $(GEN)/.stamp
 
@@ -98,7 +98,7 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
-HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/src/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
+HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/src/*.h $(SHARED)/src/*/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
 $(OUT)/%.o: %.c $(HEADERS) $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) $(OBJ_INCS) -c $< -o $@
@@ -202,7 +202,7 @@ pipelines: $(OUT)/bin/mm-pipelines
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
 abi: $(GEN)/.stamp
-	for f in $(addprefix $(SHARED)/,$(SHARED_SRC)); do $(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $$f || exit 1; done
+	for f in $(SHARED_SRC); do $(CC) -std=c11 -Wall -Werror -Wno-unused-function -Iinclude -I$(SHARED)/src $(INCS) -fsyntax-only $$f || exit 1; done
 	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/stubs.c
 	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/abi_check.c
 	@echo "mali-metal: every mmd_* has its nmb_*'s type"

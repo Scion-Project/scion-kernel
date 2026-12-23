@@ -5,7 +5,7 @@
  * This header is the driver's own C interface below the Metal ABI: the GPU backend (where buffers and job chains go),
  * the render-pass encoder (Metal's render pass and draws as Bifrost job chains and a framebuffer descriptor) and the
  * pipeline/texture/sampler objects it encodes from. The Metal ABI itself is the bridge's nmb_* ABI
- * (tools/ios27/metal2/bridge/NativeMetalObjects.h) under the prefix mmd_*, in src/objects.c; nothing in the frontend
+ * (tools/ios27/metal2/bridge/NativeMetalObjects.h) under the prefix mmd_*, in native-metal/src; nothing in the frontend
  * changes shape when the per-process switch picks this driver instead of metal2vulkan.
  *
  * Plain C11; the Mesa types stay inside src/ (built with -DPAN_ARCH=6 against Mesa's genxml packers).
@@ -246,7 +246,7 @@ void mm_set_refusal_hook(void (*hook)(const char *call, const char *reason));
  * process): to the hook, one line a call without its newline; standard error when none is installed. The frontend's
  * dispatch installs its console. */
 void mm_set_log_hook(void (*hook)(const char *line));
-/* Metal's swizzle of a texture just made (objects.c, beside the ABI; the frontend's dispatch looks it up). */
+/* Metal's swizzle of a texture just made (native-metal/src/texture, beside the ABI; the frontend's dispatch looks it up). */
 struct NmbTexture;
 bool mm_texture_swizzle(struct NmbTexture *, uint64_t swizzle);
 void mm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -256,7 +256,7 @@ void mm_set_call(const char *call);
 /* The refusal hook (mm_set_refusal_hook) for `call` with `reason` now, whatever the reason says: the watchdog's mark. */
 void mm_refuse_now(const char *call, const char *reason);
 
-/* Queues (src/objects.c). The watchdog: a wait for a command buffer to be scheduled or completed, from any thread but its
+/* Queues (native-metal/src/queue). The watchdog: a wait for a command buffer to be scheduled or completed, from any thread but its
  * queue's own, that sees the queue make no progress for MM_WATCHDOG_S seconds (5; 0 never) logs the queue's threads,
  * marks the process (the refusal hook) and _exit(70)s (MTL2_NATIVE_FAILED_EXIT=0: logs and waits on). Tests set the
  * bound here. */
@@ -361,7 +361,7 @@ struct mm_sampler *mm_sampler_new(struct mm_device *, uint32_t min_filter, uint3
 void mm_sampler_destroy(struct mm_sampler *);
 
 /* Shaders: M0 builds its two test programs with nir_builder (src/shaders.c); M0.5 brings AIR -> NIR. */
-/* MM_FS_CONVERT (G1): a held format's conversion, its key in mm_pipeline_desc.conv (src/conv.h) */
+/* MM_FS_CONVERT (G1): a held format's conversion, its key in mm_pipeline_desc.conv (held/conv.h) */
 enum mm_builtin_shader { MM_VS_POS_UV = 1, MM_FS_TEXTURED = 2, MM_FS_SOLID = 3, MM_FS_CONVERT = 4 };
 
 struct mm_vertex_attribute {
@@ -437,7 +437,7 @@ struct mm_pipeline_desc {
    struct mm_vertex_attribute attributes[8];
    uint32_t buffer_stride[4];
    float solid_color[4]; /* MM_FS_SOLID only */
-   const struct mm_conv_key *conv; /* MM_FS_CONVERT only (src/conv.h): read while the pipeline is made */
+   const struct mm_conv_key *conv; /* MM_FS_CONVERT only (held/conv.h): read while the pipeline is made */
    /* Each colour attachment's blending, as mali-metal/tables translates Metal's (fixed function only; set: false is
     * blending off with every channel written). */
    struct mm_blend_state {
@@ -550,7 +550,7 @@ struct mm_draw {
    bool cull_front, cull_back, front_ccw;
    /* setBlendColor: (FAU words 0-3 of the fragment function, read by a blend shader) */
    float blend_color[4];
-   /* Optional bitmask of valid indices in buffers[0..1] (objects.c's fast path avoids copying/scanning unused slots). */
+   /* Optional bitmask of valid indices in buffers[0..1] (the object layer's fast path avoids copying/scanning unused slots). */
    bool buffer_mask_valid;
    uint32_t buffer_mask[2];
    /* MM_DEPTH=1, a pass with a depth or a stencil attachment: the draw's own RENDERER_STATE with this state */
@@ -671,8 +671,8 @@ struct mm_kernel_props {
 };
 void mm_kernel_get_props(const struct mm_kernel *, struct mm_kernel_props *);
 
-#define MM_DISPATCH_MAX_THREADS 256 /* Metal's maxTotalThreadsPerThreadgroup here (objects.c's MO_THREADS_PER_GROUP) */
-#define MM_DISPATCH_MAX_WLS 32768   /* Metal's maxThreadgroupMemoryLength here (objects.c's device answer, PanVK's maxComputeSharedMemorySize) */
+#define MM_DISPATCH_MAX_THREADS 256 /* Metal's maxTotalThreadsPerThreadgroup here (MO_THREADS_PER_GROUP) */
+#define MM_DISPATCH_MAX_WLS 32768   /* Metal's maxThreadgroupMemoryLength here (the device's answer, PanVK's maxComputeSharedMemorySize) */
 struct mm_dispatch {
    const struct mm_kernel *kernel;
    uint32_t groups[3];          /* threadgroups in the grid */
@@ -774,7 +774,7 @@ struct mm_rt_report {
 };
 bool mm_pass_rt_report(const struct mm_pass *, unsigned rt, struct mm_rt_report *out);
 
-/* ---- the Metal ABI's objects (src/objects.c) --------------------------------------------------------------- */
+/* ---- the Metal ABI's objects (native-metal/src) --------------------------------------------------------------- */
 
 /* The fake GPU under a device opened with nmb_device_open("fake", ...): for the host tests' decoding. NULL otherwise. */
 struct NmbDevice;
@@ -785,7 +785,7 @@ struct mm_pipeline *mm_objects_pipeline(struct NmbRenderPipeline *);
 /* A render encoder's pass so far, for the host tests. */
 struct NmbEncoder;
 void mm_objects_encoder_stats(struct NmbEncoder *, struct mm_pass_stats *);
-/* AFBC (on unless MM_AFBC=0, src/objects.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
+/* AFBC (on unless MM_AFBC=0, native-metal/src/texture/afbc.c): textures made AFBC, demoted to linear before a CPU blit (never used by the GPU),
  * and CPU blits refused (on one the GPU had used); process-wide. mm_objects_texture_is_afbc: its image is AFBC. */
 struct mm_afbc_stats {
    uint64_t made, demoted, refused;
@@ -800,7 +800,7 @@ bool mm_objects_texture_is_afbc(const struct NmbTexture *);
 const struct mm_image *mm_objects_texture_image(const struct NmbTexture *);
 /* The GPU under a device (mmtest prints its id). */
 struct mm_gpu *mm_objects_gpu(struct NmbDevice *);
-/* An extended-range texture over a buffer (N11, src/objects.c): its RGBA16Float shadow and what its conversions did --
+/* An extended-range texture over a buffer (N11, native-metal/src/held): its RGBA16Float shadow and what its conversions did --
  * passes before which the buffer was read (loads) and rows that differed and were converted, passes after which the
  * shadow was written back (stores), and the microseconds each side took. False for any other texture. */
 struct mm_xr_stats {
@@ -809,18 +809,18 @@ struct mm_xr_stats {
    /* P7: the shadow's memory is cached (the process's own pages, imported), and the bytes of it a load cleaned */
    bool shadow_cached;
    uint64_t shadow_cleaned;
-   uint64_t gpu_loads, gpu_stores;      /* G1: conversions made passes (src/conv.h), each one pass (a store one or two) */
+   uint64_t gpu_loads, gpu_stores;      /* G1: conversions made passes (held/conv.h), each one pass (a store one or two) */
 };
 struct NmbTexture;
 /* G1: 1 keeps the held formats' conversions on the CPU (MM_CPU_SHADOWS=1), 0 makes them GPU passes; -1 (the start):
  * read from the environment at the first conversion. Tests set it. */
 extern int mm_cpu_shadows;
-/* G1: the GPU conversions' lookup atlas (src/conv.h, MM_CONV_LUT_W x MM_CONV_LUT_H), from the CPU path's tables */
+/* G1: the GPU conversions' lookup atlas (held/conv.h, MM_CONV_LUT_W x MM_CONV_LUT_H), from the CPU path's tables */
 void mm_conv_lut_fill(uint16_t *atlas);
 /* G1: conversion passes encoded, process-wide: loads, stores (passes), and conversions left on the CPU for a texture
  * whose planes the GPU cannot take (an address or pitch a linear image refuses) */
 void mm_conv_counts(uint64_t *loads, uint64_t *stores, uint64_t *cpu_fallbacks);
-/* G1, for the tests: a held texture's conversion passes as the driver makes them -- the keys (src/conv.h), the push
+/* G1, for the tests: a held texture's conversion passes as the driver makes them -- the keys (held/conv.h), the push
  * words, each store pass's size, and the textures they bind (GPU address, bytes a row, size, MTLPixelFormat) */
 struct mm_conv_info {
    uint8_t load[24], store[2][24]; /* struct mm_conv_key */

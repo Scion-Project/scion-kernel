@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * G1: the arithmetic of a conversion, once (src/conv.h). Included by src/convert.c twice: as NIR (each operation an
+ * G1: the arithmetic of a conversion, once (held/conv.h). Included by src/convert.c twice: as NIR (each operation an
  * instruction of the fragment function) and as C over uint32_t (the emulation the tests compare with the CPU path).
  * Every value is a 32-bit lane; the includer defines:
  *
@@ -16,8 +16,8 @@
  *   PIXEL(x, y), PUSH(i)             the fragment's coordinates; push word i
  *   OUT(rt, v[4])                    target rt's channels
  *
- * The CPU path this follows: objects.c mo_xr_row_to_half / mo_xr_row_from_half (XR) and mo_ycc_load / mo_ycc_store
- * with src/ycbcr.h (YCbCr).
+ * The CPU path this follows: codes.c mo_xr_row_to_half / mo_xr_row_from_half (XR) and mo_ycc_load / mo_ycc_store
+ * with held/ycbcr.h (YCbCr).
  */
 
 /* An entry of the atlas: table row `base`, index i (under 65536) */

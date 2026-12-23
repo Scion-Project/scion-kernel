@@ -23,7 +23,7 @@ O=$W/mmtest
 rm -rf "$O" && mkdir -p "$O/gen" $W/stage $W/sym
 
 # The generated ABI (every nmb_* of the bridge, a refusing stub for each one mali-metal does not implement).
-python3 "$NM/tools/gen-stubs.py" tools/ios27/metal2/bridge/NativeMetalObjects.h "$NM/src/objects.c" "$O/gen"
+python3 "$NM/tools/gen-stubs.py" tools/ios27/metal2/bridge/NativeMetalObjects.h "$O/gen" "$NM"/src/*/*.c
 
 # Mesa's include paths and definitions for Panfrost v6, from the compile command of pan_desc.c in the v6 library (as
 # mali-metal/tools/mesa-host.sh takes them for the host).
@@ -75,7 +75,7 @@ compile() {
 
 TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/convert.c" "$MM/src/air.c" "$NM/src/objects.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
+for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/convert.c" "$MM/src/air.c" "$NM"/src/*/*.c "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
 	"$MM/tables/src/mmt_raster.c" "$MM/tables/src/mmt_blend.c" "$MM/tables/src/mmt_format.c" \
 	"$MM/tables/src/mmt_sampler.c" "$MM/tables/src/mmt_depth.c" "$MM/tables/src/mmt_pass.c"; do
 	# shellcheck disable=SC2086
