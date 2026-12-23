@@ -19,6 +19,9 @@ input    bsd/dev/hakios.lga_keys.c
 input    bsd/dev/hakios.lga_keys.h
 input/touch bsd/dev/hakios.s6sy761.c
 input/touch bsd/dev/hakios.lga_touch.c
+input/touch bsd/dev/hakios.lga_touch_bus.c
+input/touch bsd/dev/hakios.lga_touch_bus.h
+input/touch bsd/dev/hakios.tbn_msg.h
 input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
 input/touch bsd/dev/hakios.ft3683u.h
@@ -252,9 +255,17 @@ audio/codec/cs47l93 bsd/dev/hakios.cs47l93_jack.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_mic.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_micd.h
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.c
+audio/codec/cs35l43 bsd/dev/hakios.lga_amp.h
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43.h
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43_regs.h
+audio/aoc bsd/dev/hakios.lga_sound.c
+audio/aoc bsd/dev/hakios.lga_sound_ctl.c
+audio/aoc bsd/dev/hakios.lga_sound_play.c
+audio/aoc bsd/dev/hakios.lga_sound_mic.c
+audio/aoc bsd/dev/hakios.lga_sound_internal.h
+audio/aoc bsd/dev/hakios.aoc_sound_cmd.h
 audio    bsd/dev/hakios.mic_level.h
+audio    bsd/dev/hakios.sound_feed.h
 audio    bsd/dev/hakios.mic_select.h
 
 power/battery    bsd/dev/hakios.battery.c
@@ -322,6 +333,9 @@ modem/sipc bsd/dev/hakios.cell_pdp.c
 modem/sipc bsd/dev/hakios.cell_pdp.h
 modem/sipc bsd/dev/hakios.cell_info.c
 modem/sipc bsd/dev/hakios.cell_info.h
+modem/sipc bsd/dev/hakios.cell_dev.c
+modem/sipc bsd/dev/hakios.cell_dev.h
+modem/sipc bsd/dev/hakios.cell_talk.h
 modem/sipc bsd/dev/hakios.sit.h
 modem/sipc bsd/dev/hakios.pktproc.h
 modem/sipc bsd/dev/hakios.modem_store.h
@@ -339,6 +353,7 @@ modem/s5400 bsd/dev/hakios.s5400_board.h
 modem/s5400 bsd/dev/hakios.s5400_row.h
 modem/s5400 bsd/dev/hakios.s5400_rfs.h
 modem/s5400 bsd/dev/hakios.s5400_ril.h
+modem/s5400 bsd/dev/hakios.s5400_user.h
 modem/s5400 bsd/dev/hakios.s5400_gnss.h
 modem/s5400 bsd/dev/hakios.s5400_wake.h
 modem/s5400 bsd/dev/hakios.s5400_internal.h
@@ -436,6 +451,8 @@ soc/lga/i2c bsd/dev/hakios.lga_i2c.c
 soc/lga/i2c bsd/dev/hakios.lga_i2c.h
 soc/lga/restart bsd/dev/hakios.lga_restart.c
 soc/lga/restart bsd/dev/hakios.lga_restart.h
+soc/lga/watchdog bsd/dev/hakios.google_wdt.h
+soc/lga/watchdog bsd/dev/hakios.lga_wdt.c
 soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
@@ -579,6 +596,7 @@ power/thermal/lga bsd/dev/hakios.lga_thermal_rules.h
 power/thermal/lga bsd/dev/hakios.lga_thermal_watch.c
 power/thermal/lga bsd/dev/hakios.lga_thermal_watch.h
 power/thermal/lga bsd/dev/hakios.lga_ntc.h
+power/thermal/lga bsd/dev/hakios.lga_skin.h
 power/pmic   bsd/dev/hakios.pmic.c
 power/pmic   bsd/dev/hakios.s2mps18_rtc.c
 power/battery   bsd/dev/hakios.battguard.c
@@ -590,12 +608,17 @@ bluetooth/bcm bsd/dev/hakios.bcm_bt.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_scan.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_tty.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_kctl.c
+bluetooth/bcm bsd/dev/hakios.bcm_bt_host.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_trace.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt.h
 bluetooth/bcm bsd/dev/hakios.bcm_bt_internal.h
 bluetooth/bcm bsd/dev/hakios.bcm_link.h
 bluetooth/bcm bsd/dev/hakios.bcm_hci.h
+bluetooth/bcm bsd/dev/hakios.bcm_sco.h
 bluetooth/bcm bsd/dev/hakios.bt_vsc.h
+bluetooth/bcm bsd/dev/hakios.bt_host.h
+bluetooth/bcm bsd/dev/hakios.bt_host_rules.h
+bluetooth/bcm bsd/dev/hakios.bt_scan_cmd.h
 bluetooth/bcm bsd/dev/hakios.bt_census.h
 bluetooth/lga bsd/dev/hakios.lga_bt.c
 bluetooth/lga bsd/dev/hakios.lga_bt_hw.c

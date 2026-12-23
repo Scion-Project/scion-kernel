@@ -21,6 +21,27 @@ So the first thing that does not visibly work is the device list, and nothing on
 inquiry, the chip may refuse it or the LE scan, results may come back and be dropped, or nothing was advertising nearby. Pairing
 comes after that and has never been reached. `bt_census=N` (below) is the instrument for the next phone run.
 
+**A likely cause, not tried yet (23 December 2026).** Others who run this bluetoothd on such chips found that it sets its scan with the standard
+extended command (0x2041) and starts it with Apple's 0xFE29. `bt_vsc=1` sends 0xFE29 as the legacy 0x200C, and a controller that has had an
+extended command refuses the legacy ones (status 0C) until it is reset. That gives a daemon that is up and a list that is empty.
+
+## bt_vsc=2: the layer both phones share
+
+`bt_vsc=2` puts drivers/bluetooth/bcm/hakios.bt_host.h between bluetoothd and the chip in place of the table: the table's answers, the scan in the
+family of commands the chip is in, and what others found bluetoothd 27 to need besides. What it answers, row by row, and where each fact is
+from: [pixel10-bluetooth.md](../pixel10-bluetooth.md), "iOS's own Bluetooth". The Pixel 10 has it without asking. **On the S9 nothing changes
+without it**: `bt_vsc=1` is what it was, byte for byte (tools/bt-host-test.sh holds the two against each other). It has not run on a phone.
+
+What to look at on an S9, when phones are used again, in this order:
+
+1. The usual line (`bt_vsc=1`): bluetoothd up as before, the same `bt:` lines. The driver's shared half has changed around the table.
+2. `bt_vsc=1 bt_census=10`, Settings > Bluetooth open: does `le-scan-enable` fail with `[0c]`? That would prove the cause above.
+3. `bt_vsc=2 bt_census=10`, the same: `command fe29 ... sent as another ... (sent 2042)`, reports counted, and whether the list has rows. bluetoothd
+   must stay up for ten minutes. If not, the last `refused by the chip` line before each restart is what is missing.
+4. Bluetooth off and on in Settings: does bluetoothd end itself at every "off"? Others saw that; launchd starts it again.
+5. With the owner: pairing, then headphones (tests 4 and 5 below).
+6. A call's sound, last and alone: `bt_sco=1`, and whether SCO packets come at all.
+
 ## What bluetoothd needs from the platform (24B156, read from the binary and the logs)
 
 - **Transport.** The job sets `BT_HCI_TRANSPORT=H4:POSIX:com.apple.uart.bluetooth,4000000`: H4 over the kernel control

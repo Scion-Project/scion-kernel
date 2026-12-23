@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Blits by the CPU. */
 #include "device/device.h"
+#include "texture/order.h"
 #include "texture/texture.h"
 #include "blit/blit.h"
 
@@ -24,18 +25,15 @@ mo_srgb_encode(float l)
    return v <= 0 ? 0 : v >= 255 ? 255 : (uint8_t)v;
 }
 
-/* Level l + 1 from level l: the mean of each 2x2 block (a 1-texel edge, where a size is odd or 1, is clamped). */
+/* A level from the one above it: the mean of each 2x2 block (a 1-texel edge, where a size is odd or 1, is clamped). */
 static void
-mo_mipmap_level(uint8_t *base, const NmbTexture *t, unsigned level, unsigned channels, bool srgb)
+mo_mipmap_level(const struct mo_level *from, const struct mo_level *to, unsigned channels, bool srgb)
 {
-   uint32_t sw, sh, dw, dh, sp, dp;
-   uint64_t so, dof;
-   mo_texture_level(t, level, &sw, &sh, &so, &sp);
-   mo_texture_level(t, level + 1, &dw, &dh, &dof, &dp);
+   const uint32_t sw = from->width, sh = from->height, dw = to->width, dh = to->height, sp = from->pitch, dp = to->pitch;
    for (uint32_t y = 0; y < dh; y++) {
       const uint32_t y0 = y * 2 < sh ? y * 2 : sh - 1, y1 = y * 2 + 1 < sh ? y * 2 + 1 : y0;
-      const uint8_t *r0 = base + so + (uint64_t)y0 * sp, *r1 = base + so + (uint64_t)y1 * sp;
-      uint8_t *d = base + dof + (uint64_t)y * dp;
+      const uint8_t *r0 = from->texels + (uint64_t)y0 * sp, *r1 = from->texels + (uint64_t)y1 * sp;
+      uint8_t *d = to->texels + (uint64_t)y * dp;
       for (uint32_t x = 0; x < dw; x++) {
          const uint32_t x0 = x * 2 < sw ? x * 2 : sw - 1, x1 = x * 2 + 1 < sw ? x * 2 + 1 : x0;
          for (unsigned c = 0; c < channels; c++) {
@@ -50,6 +48,33 @@ mo_mipmap_level(uint8_t *base, const NmbTexture *t, unsigned level, unsigned cha
          }
       }
    }
+}
+
+/* Every level of a texture from its first. 8-bit unorm and sRGB: integer means, sRGB through a table (exact, and the
+ * common case); every other filterable format (BGR5A1, RGBA16Float, RGB10A2, RG11B10Float, ...): through floats. */
+static void
+mo_mipmaps(const NmbTexture *t)
+{
+   unsigned channels;
+   bool srgb;
+   const bool bytes = mo_mipmap_format(mo_texture_format(t), &channels, &srgb);
+   struct mo_level from, to;
+   if (bytes)
+      pthread_once(&mo_srgb_once, mo_srgb_init);
+   if (!mo_level_open(&from, t, 0, true))
+      return;
+   for (unsigned l = 1; l < t->desc.levels; l++) {
+      if (!mo_level_open(&to, t, l, false))
+         break;
+      if (bytes)
+         mo_mipmap_level(&from, &to, channels, srgb);
+      else
+         mm_mipmap_level_cpu(mo_texture_format(t), from.texels, from.width, from.height, from.pitch, to.texels, to.width,
+                             to.height, to.pitch);
+      mo_level_close(&from, from.level > 0);
+      from = to;
+   }
+   mo_level_close(&from, from.level > 0);
 }
 
 /* What the processors wrote or are about to read of imported memory: cleaned and invalidated (the pages are
@@ -121,33 +146,18 @@ mo_blit_run(NmbDevice *d, const struct mmd_blit_op *op)
          dst = mo_buffer_cpu(op->db) + op->dof;
          dzs = op->bpi;
       }
+      if (mo_order_blit(op, &(struct mo_rows){(uint8_t *)src, op->st ? sp : op->bpr, szs},
+                        &(struct mo_rows){dst, op->dt ? dp : op->bpr, dzs}))
+         break;
       /* z slices: a 3D texture's surface stride, a buffer's bytes per image (one slice elsewhere: depth 1) */
       for (uint64_t z = 0; z < (op->d ? op->d : 1); z++)
          for (uint64_t r = 0; r < (op->h + bh - 1) / bh; r++) /* rows of blocks */
             memmove(dst + z * dzs + r * (op->dt ? dp : op->bpr), src + z * szs + r * (op->st ? sp : op->bpr),
                     (op->w + bw - 1) / bw * bpp);
       break;
-   case MMD_BLIT_MIPMAPS: {
-      unsigned channels;
-      bool srgb;
-      if (mo_mipmap_format(mo_texture_format(op->dt), &channels, &srgb)) {
-         /* 8-bit unorm and sRGB: integer means, sRGB through a table (exact, and the common case) */
-         pthread_once(&mo_srgb_once, mo_srgb_init);
-         for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++)
-            mo_mipmap_level(mo_texture_cpu(op->dt), op->dt, l, channels, srgb);
-         break;
-      }
-      /* every other filterable format (BGR5A1, RGBA16Float, RGB10A2, RG11B10Float, ...): through floats */
-      uint8_t *base = mo_texture_cpu(op->dt);
-      for (unsigned l = 0; l + 1 < op->dt->desc.levels; l++) {
-         uint32_t sw, sh, dw, dh, sp, dp;
-         uint64_t so, dof;
-         mo_texture_level(op->dt, l, &sw, &sh, &so, &sp);
-         mo_texture_level(op->dt, l + 1, &dw, &dh, &dof, &dp);
-         mm_mipmap_level_cpu(mo_texture_format(op->dt), base + so, sw, sh, sp, base + dof, dw, dh, dp);
-      }
+   case MMD_BLIT_MIPMAPS:
+      mo_mipmaps(op->dt);
       break;
-   }
    }
    for (unsigned i = 0; i < 2; i++)
       mo_blit_sync(d, out[i]);

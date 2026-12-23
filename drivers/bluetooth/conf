@@ -11,6 +11,7 @@ driver BCM_BT
 	file    bsd/dev/hakios.bcm_bt_scan.c
 	file    bsd/dev/hakios.bcm_bt_tty.c
 	file    bsd/dev/hakios.bcm_bt_kctl.c
+	file    bsd/dev/hakios.bcm_bt_host.c
 	file    bsd/dev/hakios.bcm_bt_trace.c
 	file    iokit/Kernel/hakios.bt_node.cpp iokitcpp
 	help    Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised,

@@ -106,6 +106,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **12** the same with `lga_lens=2`, in a quiet room | for each `driven`, then `sent to` the closest and back to infinity, `it follows`; a soft sound at most | `did not go where it was sent`: the measured position is in other numbers than the target, or the servo is not on; the lens is let go. The front's position is only said: compare its two |
 | **13** run 10 with `lga_lens=2`: the back camera at something 20 cm away, then at the window; a tap on something near | sharp in under a second, both ways | always sharpest at the far end: infinity and the closest are the wrong way round. Sharp in the middle only: the stabiliser does not hold the lens in its middle |
 | **14** run 10 with iOS's camera library of this version: the back camera, pinched slowly from 1x to 6x; then an app that lets one choose the lens | the picture changes to the telephoto's at about 4.5x and stays the same size; the app lists an ultra-wide camera, and its picture is wide | a jump in size at the change: say `lga_cam_tele=` 447 times the size after over the size before. No ultra-wide in the list: its line `the device made` in the log |
+| **15** run 10 with iOS's camera library of this version, each camera in turn: a grey or white card in daylight, then under a lamp; something red, green and blue; the same with `cam_colour=0` and `cam_colour=2` on the command line | one line per camera, `the gn8's colours from its published matrices` (`imx712`, `3j1-tele`, `3j1-front`); the card grey in both lights; red, green and blue stronger than with `0` and not brighter than life | `sensor 0`, or no such line: the library or the kernel is an older one. The card green or pink in every light: the raw samples are not what the matrices were measured on; send a picture of the card with the log. Red and blue changed places: the colours' order (run 8) |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -134,6 +135,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 - Does the copy of a picture keep up with 30 frames a second, and iOS's side with four cameras' sizes? (run 10)
 - In which order does the main lens chip give its bytes, and does its module's travel fit in 12 bits? (run 11)
 - Does the front's lens take 14 bits? Its two ends say so when one is above 4095. (run 11)
+- Do the published colour matrices fit these raw samples: is a grey card grey, in daylight and under a lamp? (run 15)
 - Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
 
 ## iOS's side
@@ -142,7 +144,19 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 `kern.hakios.camera_tele_zoom` says), the front, the telephoto and, with `kern.hakios.camera_ultrawide`, the ultra-wide as cameras of their own. Their formats are
 those of the iPhone the system is for (`tools/ios27/camera/camera_formats.c`; `docs/ios27/CAMERA.md`).
 
+**Colours.** Each frame's header now says the sensor's own number (`reserved[0]`; 0 from the other phones' kernels, for which nothing changes), and
+`userland/src/camera_sensor.h` has a row for each of the four cameras: the two matrices, under a filament lamp and under daylight, that a DNG of this very
+model and camera gets from Adobe's converter, as published (the source is with the table). From them come a colour matrix for each colour temperature and
+the line of lights the white balance keeps to. They are the model's, not one phone's, and **no picture has been through them on a phone**. To replace them:
+
+| | |
+|---|---|
+| a tuning file | `/private/var/hakios/camera/camera-gn8.isp` (main), `camera-imx712.isp` (ultra-wide), `camera-3j1-tele.isp`, `camera-3j1-front.isp`. `tools/camtuning-dng.py PICTURE.dng OUT.isp` makes one from a raw picture the same phone took under Android; it reads the colour matrices and nothing else |
+| `cam_colour=0` | no matrix, the sensor's colours as they are: how it was |
+| `cam_colour=1` | the default: the file, else the table |
+| `cam_colour=2` | a guess of usual strength that is no sensor's own, to compare with. A sensor without a row gets it too |
+
 ## What is next
 
 The Camera app's 0.5x: iOS has it only on a camera made of several (`Back Triple Camera`), whose streams have to run at the same time and in step; this
-driver runs one sensor at a time. Then shading, the colours' own tables, the flash with a photograph, the stabilisers.
+driver runs one sensor at a time. Then shading, the flash with a photograph, the stabilisers.

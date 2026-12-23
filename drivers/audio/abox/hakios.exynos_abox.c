@@ -176,6 +176,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cs47l93_mic.h"    /* the codec told when a capture starts and ends */
 #include "hakios.mic_level.h"     /* what the samples say of the microphone */
+#include "hakios.sound_feed.h"    /* the sink's ring, iOS's volume, the tone */
 #include "hakios.mic_select.h"    /* which microphones iOS has, and which it takes */
 #ifndef VM_WIMG_WCOMB
 #define VM_WIMG_WCOMB           0x6     /* osfmk/arm/memory_types.h (not reachable from bsd/dev): Normal, uncached */
@@ -1205,7 +1206,7 @@ area_free(void)
 
 /* what iOS writes (step 8): the sink puts frames into the ring, the feeder takes them */
 static int16_t sink_ring[SINK_FRAMES * 2];
-static volatile uint32_t sink_head, sink_tail;
+static struct sound_feed sink_feed = { .ring = sink_ring, .size = SINK_FRAMES };
 static volatile uint64_t last_sound_us;
 static volatile uint32_t sink_peak;
 static uint64_t sink_frames, sink_lost, fed_frames, short_periods;
@@ -1214,19 +1215,8 @@ static uint64_t sink_frames, sink_lost, fed_frames, short_periods;
 static uint32_t
 abox_sink(const int16_t *frames, uint32_t count)
 {
-	uint32_t head = sink_head, room = SINK_FRAMES - (head - sink_tail), taken = count < room ? count : room, peak = 0;
+	uint32_t peak, taken = sound_feed_put(&sink_feed, frames, count, &peak);
 
-	for (uint32_t i = 0; i < taken; i++) {
-		int32_t l = frames[2 * i], r = frames[2 * i + 1];
-		uint32_t al = (uint32_t)(l < 0 ? -l : l), ar = (uint32_t)(r < 0 ? -r : r);
-
-		sink_ring[2 * ((head + i) % SINK_FRAMES)] = (int16_t)l;
-		sink_ring[2 * ((head + i) % SINK_FRAMES) + 1] = (int16_t)r;
-		peak = al > peak ? al : peak;
-		peak = ar > peak ? ar : peak;
-	}
-	OSMemoryBarrier();
-	sink_head = head + taken;
 	sink_frames += taken;
 	sink_lost += count - taken;
 	if (peak > SILENCE) {
@@ -1238,38 +1228,13 @@ abox_sink(const int16_t *frames, uint32_t count)
 	return taken;
 }
 
-/* a 1 kHz sine at -20 dBFS, 48 samples a cycle: a quarter of it */
-static const int16_t quarter[13] = { 0, 428, 848, 1254, 1638, 1995, 2317, 2600, 2838, 3028, 3165, 3249, 3277 };
 static uint32_t tone_phase;
 
-static int16_t
-tone_sample(void)
-{
-	uint32_t k = tone_phase++ % 48;
-
-	return k <= 12 ? quarter[k] : k <= 24 ? quarter[24 - k] : k <= 36 ? (int16_t)-quarter[k - 24] : (int16_t)-quarter[48 - k];
-}
-
 /*
- * iOS's volume (step 8): `below' eighths of a dB under the loudest (sys/hakios.audio.h), taken off the samples before the
- * guard. On the POCO the amplifiers take it off (hakios.speaker.c's volume); the MAX98512s' hook has no volume, so here it
- * is digital: 10^(-below/160) in Q16, from a table of whole dBs, one of eighths, and a tenth for every 20 dB.
+ * iOS's volume (step 8), eighths of a dB under the loudest, taken off the samples before the guard. On the POCO the
+ * amplifiers take it off (hakios.speaker.c's volume); the MAX98512s' hook has no volume, so here it is digital.
  */
 static volatile uint32_t sink_below;
-static const uint16_t db_whole[20] = { 65535, 58409, 52057, 46396, 41350, 36854, 32846, 29274, 26090, 23253, 20724, 18471,
-	                               16462, 14672, 13076, 11654, 10387, 9257, 8250, 7353 };
-static const uint16_t db_eighth[8] = { 65535, 64600, 63677, 62767, 61870, 60986, 60115, 59256 };
-
-static uint32_t
-below_gain(uint32_t below)
-{
-	uint32_t g = (uint32_t)db_whole[(below % 160) / 8] * db_eighth[below % 8] >> 16;
-
-	for (uint32_t tens = below / 160; tens != 0 && g != 0; tens--) {
-		g /= 10;
-	}
-	return below == 0 ? 65536 : g;
-}
 
 enum source { SILENT, TONE, SINK };
 static int16_t period_buf[PERIOD_FRAMES * 2];
@@ -1282,31 +1247,16 @@ fill_period(uint32_t p, enum source source)
 
 	if (source == TONE) {
 		for (uint32_t i = 0; i < PERIOD_FRAMES; i++) {
-			period_buf[2 * i] = period_buf[2 * i + 1] = tone_sample();
+			period_buf[2 * i] = period_buf[2 * i + 1] = sound_tone(&tone_phase);
 		}
 		n = PERIOD_FRAMES;
 	} else if (source == SINK) {
-		uint32_t tail = sink_tail, have = sink_head - tail;
-
-		OSMemoryBarrier();
-		n = have < PERIOD_FRAMES ? have : PERIOD_FRAMES;
-		for (uint32_t i = 0; i < n; i++) {
-			period_buf[2 * i] = sink_ring[2 * ((tail + i) % SINK_FRAMES)];
-			period_buf[2 * i + 1] = sink_ring[2 * ((tail + i) % SINK_FRAMES) + 1];
-		}
-		OSMemoryBarrier();
-		sink_tail = tail + n;
+		n = sound_feed_take(&sink_feed, period_buf, PERIOD_FRAMES);
 		fed_frames += n;
 		if (n != 0 && n < PERIOD_FRAMES) {
 			short_periods++;
 		}
-		if (sink_below != 0) {
-			uint32_t g = below_gain(sink_below);
-
-			for (uint32_t i = 0; i < 2 * n; i++) {
-				period_buf[i] = (int16_t)(((int32_t)period_buf[i] * (int32_t)g) >> 16);
-			}
-		}
+		sound_turn_down(period_buf, 2 * n, sink_below);
 	}
 	bzero(period_buf + 2 * n, (PERIOD_FRAMES - n) * FRAME_BYTES);
 	hakios_guard_process(period_buf, PERIOD_FRAMES);       /* silence too: its filter and its averages go on */
@@ -1511,7 +1461,7 @@ stream_run(uint64_t tone_until_us, uint64_t until_us)
 					if (below != sink_below) {
 						sink_below = below;
 						say("abox: 8: iOS's volume: %u.%03u dB under the loudest, taken off the samples (x %u/65536)\n",
-						    below / 8, below % 8 * 125, below_gain(below));
+						    below / 8, below % 8 * 125, sound_below_gain(below));
 					}
 				}
 			}

@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "lga_bt_kernel.h"
+#include "hakios.bcm_bt_internal.h"
 #undef snprintf
 #include "hakios.dw_uart_regs.h"
 #include "hakios.lga_abl.h"
@@ -369,6 +370,9 @@ hakios_vendor_file(struct hakios_vendor *vendor, const char *path, uint64_t most
 void hakios_vendor_close(struct hakios_vendor *vendor) { (void)vendor; P.vendor_open_now--; }
 
 /* ---- what the shared half hands over to ---- */
+/* the layer for bluetoothd has a test of its own (tools/bt-host-test.sh): here, that this phone asks for all of it */
+bool bt_layer_ask(void) { return bt_port->whole_layer; }
+void bt_layer_start(const uint8_t a[6]) { (void)a; }
 void bt_tty_publish(void);
 void bt_tty_publish(void) { P.ttys++; }
 void HakiosBTNodeStart(const uint8_t *, uint32_t, bool);
