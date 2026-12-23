@@ -15,6 +15,7 @@ Needs libusb 1.0 (macOS: brew install libusb; Linux: libusb-1.0-0, and the right
 import ctypes
 import ctypes.util
 import os
+import signal
 import struct
 import sys
 import time
@@ -119,9 +120,9 @@ def usb(image):
         print('usb-disk: the phone is there', flush=True)
         shown = time.time()
         while True:
-            e = u.libusb_bulk_transfer(dev, EP_IN, into, 512, ctypes.byref(got), 1000)
-            if e == -7:                 # nothing asked for a second
-                continue
+            # no limit: a phone that has all it needs asks nothing for minutes, and on a Mac each read that is given up resets the
+            # endpoint on the cable. A pulled cable ends it
+            e = u.libusb_bulk_transfer(dev, EP_IN, into, 512, ctypes.byref(got), 0)
             if e != 0:
                 break
             out = image.answer(into.raw[:got.value])
@@ -146,10 +147,8 @@ def main(argv):
     if '--stdio' in argv:
         return stdio(image)
     print('usb-disk: %s, %d MB, read only' % (args[0], image.size >> 20), flush=True)
-    try:
-        usb(image)
-    except KeyboardInterrupt:
-        print()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)        # Ctrl-C while libusb waits; there is nothing to put away
+    usb(image)
 
 
 if __name__ == '__main__':

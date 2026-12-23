@@ -15,6 +15,33 @@ s = subprocess.Popen([sys.executable, 'tools/usb-disk.py', '--stdio', sys.argv[2
 fds = (s.stdout.fileno(), s.stdin.fileno())
 sys.exit(subprocess.call([sys.argv[1], *map(str, fds)], pass_fds=fds, timeout=60))
 PY
+# the server's own loop, with a stand-in for libusb that is the cable and the phone
+cc -O1 -g -Wall -Wextra -Werror -shared -fPIC -I drivers/usb/function tools/usb_disk_cable.c -o "$tmp/cable.so" -lz -lpthread
+cable() { # cable <server>
+	IMAGE="$tmp/image" timeout 60 python3 - "$1" "$tmp" <<'PY'
+import ctypes, importlib.util, sys
+spec = importlib.util.spec_from_file_location('usb_disk', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.library = lambda: ctypes.CDLL(sys.argv[2] + '/cable.so')
+m.main(['usb-disk.py', sys.argv[2] + '/image'])
+PY
+}
+cable tools/usb-disk.py | tail -1
+served() { # served <text as it is> <text with the mistake> <what it is>
+	python3 - tools/usb-disk.py "$tmp/bad.py" "$1" "$2" <<'PY'
+import sys
+src, dst, was, bad = sys.argv[1:]
+t = open(src).read()
+if t.count(was) != 1: sys.exit("usb-disk-test: the line of a mistake is not there exactly once: " + was)
+open(dst, "w").write(t.replace(was, bad))
+PY
+	if cable "$tmp/bad.py" >/dev/null 2>&1; then echo "usb-disk-test: NOT CAUGHT: $3" >&2; exit 1; fi
+	echo "usb-disk-test: caught: $3"
+}
+served 'ctypes.byref(got), 0)' 'ctypes.byref(got), 1000)' "the server gives up a read of a phone that asks nothing"
+served 'INTERFACE, EP_IN, EP_OUT = 2,' 'INTERFACE, EP_IN, EP_OUT = 1,' "the serial port's interface claimed"
+served 'u.libusb_release_interface(dev, INTERFACE)' 'sys.exit(1)' "the end at the first pulled cable"
 [ "$before" = "$(cksum <"$tmp/image")" ] || { echo "usb-disk-test: the image was changed" >&2; exit 1; }
 n=0
 mistake() { # mistake <text as it is> <text with the mistake> <what it is>
@@ -37,4 +64,4 @@ mistake 'q.image != 0 && q.image != image' 'false' "another image not seen"
 mistake 'q.where > size || q.bytes > size - q.where' 'q.where + q.bytes > size' "a sum that wraps"
 mistake 'where > c->size || len > c->size - where' 'false' "a read past the end asked for"
 mistake 'to += n;' '' "the second part of a long read over the first"
-echo "usb-disk-test: $n mistakes caught"
+echo "usb-disk-test: $n mistakes in the protocol and 3 in the server caught"
