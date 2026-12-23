@@ -3,8 +3,8 @@
  * Host test of drivers/display/sweetsurf/hakios.sweetsurf_attach.h, how the IOSurface stand-in (the xnu fork's
  * SweetSurface.cpp) stores a surface's attachments for selector 27: the struct in is read as IOSurface.framework lays it
  * out, only the fields in the mask and wholly inside the size are stored, nothing else in the page moves, the alpha tag
- * of a straight (not premultiplied) surface reaches a reader as straight, a malformed request is refused, and the
- * boot argument.
+ * of a straight (not premultiplied) surface reaches a reader as straight, a malformed request is refused, attachments
+ * are taken away again (traps 8 and 9), and the boot argument.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,6 +149,29 @@ main(void)
 	ssa_parse(in, SSA_IN_BYTES, &req);
 	memset(page, 0, sizeof(page));
 	CHECK(ssa_apply(page, &req) == 0 && page[0] == 0, "size 0 stores nothing");
+
+	/* taken away (trap 9's mask): each field alone, its bytes are zeros and every other byte stays */
+	for (uint32_t i = 0; i < SSA_FIELDS; i++) {
+		memset(page, 0xa5, sizeof(page));
+		CHECK(ssa_clear(page, 1ull << i) == 1ull << i, "field %u cleared", i);
+		for (uint32_t b = 0; b < SSA_BYTES; b++) {
+			CHECK(page[b] == (in_field(i, b) ? 0 : 0xa5), "field %u cleared: page byte %#x is %#x", i, b, page[b]);
+		}
+	}
+	/* no field, and bits that name none, clear nothing; the whole mask (trap 8) clears every field and no other byte */
+	memset(page, 0xa5, sizeof(page));
+	CHECK(ssa_clear(page, 0) == 0 && ssa_clear(page, ~0ull << SSA_FIELDS) == 0, "no field named");
+	for (uint32_t b = 0; b < SSA_BYTES; b++) {
+		CHECK(page[b] == 0xa5, "byte %#x after a mask that names no field", b);
+	}
+	CHECK(ssa_clear(page, SSA_ALL_FIELDS) == 0x3fffff, "all twenty-two cleared");
+	for (uint32_t b = 0; b < SSA_BYTES; b++) {
+		int covered = 0;
+		for (uint32_t i = 0; i < SSA_FIELDS; i++) {
+			covered |= in_field(i, b);
+		}
+		CHECK(page[b] == (covered ? 0 : 0xa5), "byte %#x after the whole set was cleared", b);
+	}
 
 	if (failures) {
 		printf("sweetsurf_attach_test: %d FAILED\n", failures);

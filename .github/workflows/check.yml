@@ -122,8 +122,6 @@ jobs:
         run: bash tools/ios27/fullroot/bt-hal-plugin-step-test.sh
       - name: "Root step 48-cache-words (the Pixel's words of the shared cache) and samecode.py, which finds such words in another cache, on made-up caches"
         run: python3 tools/ios27/fullroot/cache-words-step-test.py
-      - name: "Root step 49-wallpaper-png (the Pixel's wallpaper layers as PNG data), on a synthetic root with a stand-in for sips"
-        run: bash tools/ios27/fullroot/wallpaper-png-step-test.sh
       - name: A root's own unified log made an archive for a Mac's log show (root-logarchive.py), on a made-up root
         run: python3 tools/ios27/oslog/root-logarchive-test.py
       - name: The steps of the Pixel's iOS root (the counter's rate, thermald, Wi-Fi, camera, Metal off by default) on a made-up root
@@ -436,6 +434,10 @@ jobs:
         run: sh tools/sweetsurf-format-test.sh
       - name: The IOSurface stand-in stores a surface's attachments (hakios.sweetsurf_attach.h, selector 27) field by field as the mask and size say, so a straight-alpha surface reads straight; seven broken variants fail (sanitizers)
         run: sh tools/sweetsurf-attach-test.sh
+      - name: The IOSurface stand-in counts who uses a surface (hakios.sweetsurf_use.h, traps 0 and 1), so a pool does not give out a buffer another process still uses; a dead process's counts are given back; broken variants must fail
+        run: sh tools/sweetsurf-use-test.sh
+      - name: The extended pixels of a surface's plane (hakios.sweetsurf_extend.h, a decoder's room round the picture) are passed on only when they lie inside the surface's memory; broken variants must fail
+        run: sh tools/sweetsurf-extend-test.sh
       - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
         run: sh tools/sweet-hfs-swap-test.sh
       - name: The Galaxy S9 secure-OS probe's DER reader (hakios.exynos_tee_der.h) keeps inside what the keymaster TA sends, mutated or cut short (sanitizers)

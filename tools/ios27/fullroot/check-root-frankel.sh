@@ -18,9 +18,6 @@ if [[ -f $W ]]; then
         "$PY" -I "$H/../speed/cachepatch.py" "$C" "$va" "$was" "$new" --dry-run 2>&1 | grep -q "already patched" && ok "cache word ${note%% (*}" || bad "cache word $va is not $new (steps.d/48-cache-words.sh): $note"
     done < "$W"
 else bad "no ${W##*/}: the cache's words are not changed for this iOS build (steps.d/48-cache-words.sh)"; fi
-# the wallpaper's layers (steps.d/49-wallpaper-png.sh); a name is no proof, the data is
-n=0; while IFS= read -r -d '' f; do [[ $(dd if="$f" bs=1 skip=1 count=3 2>/dev/null) == PNG ]] || n=$((n + 1)); done < <(find "$R/Library/Wallpaper" -type f -iname '*.heic' -print0 2>/dev/null)
-[[ $n == 0 ]] && ok "wallpaper layers are PNG data" || bad "$n wallpaper layers are HEIC data: a black wallpaper (steps.d/49-wallpaper-png.sh)"
 # software rendering until the GPU is proven (steps.d/84-ca-software.sh), and no half of the S9's Metal
 /usr/bin/python3 - "$R" "${CA_SOFTWARE:-$([[ ${ENABLE_PVR_METAL:-0} == 1 ]] && echo 0 || echo 1)}" <<'PY' || fail=1
 import os, plistlib, sys

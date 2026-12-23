@@ -83,6 +83,8 @@ drivers/display/sweetfb/hakios.sweetfb_dpp_retry.h iokit/Kernel/arm/hakios.sweet
 drivers/display/sweetfb/hakios.sweetbl_policy.h iokit/Kernel/arm/hakios.sweetbl_policy.h
 drivers/display/sweetsurf/hakios.sweetsurf_format.h iokit/Kernel/arm/hakios.sweetsurf_format.h
 drivers/display/sweetsurf/hakios.sweetsurf_attach.h iokit/Kernel/arm/hakios.sweetsurf_attach.h
+drivers/display/sweetsurf/hakios.sweetsurf_use.h iokit/Kernel/arm/hakios.sweetsurf_use.h
+drivers/display/sweetsurf/hakios.sweetsurf_extend.h iokit/Kernel/arm/hakios.sweetsurf_extend.h
 drivers/gpu/mali/hakios.starlte_gpu_irq.h bsd/dev/hakios.starlte_gpu_irq.h
 drivers/usb/exynos/hakios.exynos_usb.c bsd/dev/hakios.exynos_usb.c
 drivers/usb/function/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
