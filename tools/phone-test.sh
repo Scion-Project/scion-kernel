@@ -1,31 +1,39 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The phone's side above the modem (userland/src/phone) on this machine, under the address and undefined-behaviour
-# sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/sit_test.c, the conversation with the
-# Pixel 10's modem, against a made-up one (tools/phone/modem.c). No radio, no network, no card.
+# sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/service_test.c, the daemon's inside, between
+# made-up programs and a made-up back end; tools/phone/loop_test.c, its sockets; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
+# one (tools/phone/modem.c). No radio, no network, no card.
 # Then the same tests against copies with one mistake in each: every one has to be caught.
+# On Linux and macOS (the checks of a pull request run it on the Mac).
 # usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
 set -e
 cd "$(dirname "$0")/.."
 src=userland/src/phone
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <sms|sit> <sources> <output> [more flags]
+build() {       # build <sms|sit|service|loop> <sources> <output> [more flags]
 	case $1 in
 	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
-	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c" ;;
+	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c $2/sit_config.c" ;;
+	loop) files="tools/phone/loop_test.c $2/phone_loop.c $2/phone_service.c $2/phone_texts.c $2/sms_pdu.c" ;;
+	service) files="tools/phone/service_test.c $2/phone_service.c $2/phone_texts.c $2/phone_store.c $2/sms_pdu.c" ;;
 	esac
 	# shellcheck disable=SC2086
-	cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
+	cc -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
 }
-[ -n "$ONLY" ] || for t in sms sit; do
+# macOS has no timeout(1), and a command that is not there fails like a mistake that is caught: so perl, which both have, and the right
+# code goes through it first and has to pass
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' 120 "$@"; }
+for t in sms service loop sit; do
 	build $t "$src" "$tmp/$t"
-	"$tmp/$t"
+	mkdir "$tmp/$t.d"
+	limited "$tmp/$t" "$tmp/$t.d"
 done
 [ "$1" != quick ] || exit 0
 missed=0
 
-mistake() {     # mistake <sms|sit> <file> <text as it is> <text with the mistake> <what it is>
+mistake() {     # mistake <sms|sit|service|loop> <file> <text as it is> <text with the mistake> <what it is>
 	case $5 in *"$ONLY"*) ;; *) return 0 ;; esac
 	rm -rf "$tmp/m"
 	mkdir "$tmp/m"
@@ -39,7 +47,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$1" "$tmp/m" "$tmp/m/test" -w
-	if timeout 120 "$tmp/m/test" >/dev/null 2>&1; then
+	if limited "$tmp/m/test" "$tmp/m" >/dev/null 2>&1; then
 		echo "phone-test: NOT CAUGHT: $5" >&2
 		missed=1
 	else
@@ -47,7 +55,14 @@ PY
 	fi
 }
 
-mistake sit phone.h '"112", "911", "999"' '"911", "999"' 'an emergency number that is dialled'
+mistake sit phone.h 'strlen(number) <= 3' 'strlen(number) <= 2' 'an emergency number that is dialled'
+mistake sit phone.h '"1122", ' '' 'a longer emergency number that is dialled'
+mistake service phone_service.c '&& !s->warned' '&& false' 'nothing said of emergency calls before somebody needs one'
+mistake service phone_texts.c '	if (phone_is_emergency(number)) {' '	if (false) {' 'a text to an emergency number'
+mistake service phone_texts.c '		make_room(s);' '' 'parts without an end that shut out every text'
+mistake service phone_texts.c 'w->id < oldest->id' 'w->id > oldest->id' 'the newest part given up in place of the oldest'
+mistake service phone_texts.c '!s->said_waiting &&' '' 'a window about waiting texts again and again'
+mistake service phone_texts.c '|| !phones_anybody(s, PHONE_FOR_TEXTS)' '' 'a text nobody takes, and the user not told'
 mistake sit phone.h 'number[n] == 0 && n >= 1 && n <= 20' 'n >= 1 && n <= 20' 'an order to the network (*21*...) dialled as a number'
 mistake sit sit_wire.h 'length > n ||' 'false ||' 'a message believed when it says it is longer than it is'
 mistake sit sit_wire.h '(a->n < 15u + 63u * a->m[14])' 'false' 'a list of the card that ends too early'
@@ -94,4 +109,41 @@ mistake sms sms_pdu.c 'units <= 70 ? 70 : 67' 'units <= 70 ? 70 : 70' 'a part wi
 mistake sms sms_pdu.c 'part != 0 && part <= parts' 'part != 0' 'part 3 of 2'
 mistake sms sms_pdu.c 'c < least[n] || ' '' 'a character written longer than it is'
 mistake sms sms_pdu.c 'h[at] == 4 || h[at] == 5 ||' 'h[at] == 4 ||' 'a message for a program shown as a text'
+mistake sit sit_config.c '*out || strcmp(v, "0") == 0' 'true' 'a switch with a word that is none'
+mistake sit sit_config.c 'memset(c, 0, sizeof(*c));' 'memset(c, 1, sizeof(*c));' 'a radio on with an empty configuration'
+mistake service phone_service.c '(is & s->may[client]) == 0' 'false' 'a program that is what it may not be'
+mistake service phone_service.c 'memset(copy, 0, strlen(line)); ' '' 'a PIN left in memory by the daemon'
+mistake service phone_service.c 'now - s->alone >= ALONE_MS' 'false' 'a call nobody shows any more that goes on'
+mistake service phone_service.c 'c->state != PHONE_CALL_INCOMING &&' 'true ||' 'a call that rings, refused because a program crashed'
+mistake service phone_service.c 'if (r == PHONE_EMERGENCY) {' 'if (false) {' 'an emergency number not dialled and nothing said'
+mistake service phone_service.c 'p->pin_tries < s->was_tries' 'true' 'the PIN asked for again and again'
+mistake service phone_texts.c 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0) {' 'if ((id = s->host.keep(s->host.arg, pdu, n)) == 0 && (id = 999) == 0) {' 'a text acknowledged that is not on the storage'
+mistake service phone_texts.c 'if (s->taken[i] == look) {' 'if (false) {' 'a text shown twice'
+mistake service phone_texts.c 'strcmp(in.from, first.from) != 0 ||' '' 'the parts of two people put together'
+mistake service phone_texts.c 's->wall - oldest < PARTS_WAIT_S' 'true' 'a part whose others never come, and nobody told'
+mistake service phone_texts.c 'done(s, t, "unknown", 0); ' 't->out = false; ' 'a text sent again because an answer was lost, by the daemon'
+mistake service phone_texts.c 't->out = false;
+		if (r == PHONE_UNCERTAIN) {' 'if (r == PHONE_UNCERTAIN) {' 'a long text that stops after its first part'
+mistake service phone_texts.c ' && ends_alike(t->number, in->from)' '' 'a report about another person'"'"'s text'
+mistake service phone_texts.c 's->sending[i].client = PHONE_CLIENTS; ' ';' 'a result told to a program that did not ask'
+mistake service phone_store.c 'fd, bytes, n) == (ssize_t)n' 'fd, bytes, n - 1) == (ssize_t)n - 1' 'a text kept without its last byte'
+mistake service phone_store.c '0600)) < 0' '0644)) < 0' 'texts every program can read'
+mistake service phone_store.c 's->last = id > s->last ? id : s->last;' '(void)id;' 'a text written over another after a start'
+mistake service phone_store.c 'given > s->last ? given : s->last;' 's->last;' 'an old number for a new text, which Messages then takes for the old one'
+mistake service phone_store.c 'given == LOST ? s->last + LOST :' 'given == LOST ? s->last :' 'numbers from 1 again after the note of them was damaged'
+mistake service phone_store.c '!s->ready || id == 0' 'id == 0' 'a text acknowledged that went into a folder that was refused'
+mistake service phone_store.c 'open(name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)' 'open(name, O_RDONLY | O_CLOEXEC)' 'a link followed out of the folder'
+mistake service phone_store.c '(void)unlinkat(dirfd(d), UNFINISHED, 0);' ';' 'half a file left after a crash'
+mistake loop phone_loop.c '	*end = 0;' '	*end = 0; if (used < 6) { break; }' 'a short line that waits for the next one'
+mistake loop phone_loop.c 'n == 0 || (errno' '(errno' 'a line without an end'
+mistake loop phone_loop.c 'c->out_n += n + 1;
+	push(c);' 'c->out_n = n + 1;
+	push(c);' 'words lost for a program that reads slowly'
+mistake loop phone_loop.c 'room <= PHONE_OUT ?' 'true ?' 'memory without a limit for a program that never reads'
+mistake loop phone_loop.c 'if (may == 0 || i' 'if (i' 'a program nobody knows let in'
+mistake loop phone_loop.c 'if (l->here) {                  /*' 'if (false) {                    /*' 'a modem that started over and is taken for the old one'
+mistake loop phone_loop.c '} else if (l->here) {' '} else {' 'words of a modem that is not there'
+mistake loop phone_loop.c 'wipe(c->in + c->in_n - used, used);' ';' 'a number left in memory by the socket'
+mistake loop phone_loop.c '(void)unlink(path);' ';' 'no second start after a crash'
+mistake loop phone_loop.c 'wipe(c->out + c->out_n - at, at);' ';' 'what was told left in memory'
 exit $missed

@@ -288,7 +288,7 @@ modem_text(struct modem *m, uint16_t what, uint8_t reference, const uint8_t *pdu
 static void
 check_number(struct modem *m, uint32_t what, const uint8_t *p, uint32_t n)
 {
-	static const char *const never[] = { "112", "911", "999", "000", "08", "110", "118", "119", "+112", "+911" };
+	static const char *const never[] = { "112", "911", "999", "000", "08", "110", "118", "119", "+112", "+911", "7", "100", "113", "190", "1122", "10111", "+10177" };
 
 	if (n == 0 || n > 82) {
 		wrong(m, what, "a number of no length or too long");
@@ -296,7 +296,7 @@ check_number(struct modem *m, uint32_t what, const uint8_t *p, uint32_t n)
 	}
 	memcpy(m->last_number, p, n);
 	m->last_number[n] = 0;
-	for (unsigned i = 0; i < 10; i++) {
+	for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
 		if (strcmp(m->last_number, never[i]) == 0) {
 			wrong(m, what, "AN EMERGENCY NUMBER WAS DIALLED");
 		}

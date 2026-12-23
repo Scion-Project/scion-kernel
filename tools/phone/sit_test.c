@@ -451,9 +451,33 @@ test_damage(void)
 	}
 }
 
+static void
+test_config(void)
+{
+	static const char *const good[] = { "radio=1", "calls=1", "ims=1", "roaming=1", "nr=1", "apn=internet.test", "ip=ipv6", "ims_apn=ims2", "ims_ip=ipv4" };
+	static const char *const bad[] = { "", "radio", "radio=", "radio=yes", "radio=11", "Radio=1", "apn=in ternet", "apn=.a", "ip=4", "=1", "radi=1", "nr =1" };
+	struct sit_config c, was;
+
+	sit_config_none(&c);
+	CHECK(!c.radio && !c.calls && !c.ims && !c.abroad && !c.nr && c.apn[0] == 0 && c.ip == SIT_IP4 && c.ims_ip == SIT_IP46 && strcmp(c.ims_apn, "ims") == 0);
+	was = c;
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		CHECK(!sit_config_line(&c, bad[i]));
+	}
+	CHECK(!c.radio && c.apn[0] == 0);
+	c = was;
+	for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+		CHECK(sit_config_line(&c, good[i]));
+	}
+	CHECK(c.radio && c.calls && c.ims && c.abroad && c.nr && strcmp(c.apn, "internet.test") == 0 && c.ip == SIT_IP6 && c.ims_ip == SIT_IP4);
+	CHECK(strcmp(c.ims_apn, "ims2") == 0 && sit_config_line(&c, "radio=0") && !c.radio);
+}
+
 int
 main(void)
 {
+	scenario = "the configuration";
+	test_config();
 	test_start();
 	test_switches();
 	test_card();

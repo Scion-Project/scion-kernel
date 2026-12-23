@@ -11,7 +11,7 @@
  * after it is done all the same: no data does not mean no calls.
  *
  * WHAT IS NEVER DONE. A question whose answer is lost is not asked again if it costs something or can happen twice: a PIN, a
- * call, a text. No emergency number is dialled. Only what sit_may_ask() names is asked.
+ * call, a text. No number that phone_is_emergency() knows is dialled. Only what sit_may_ask() names is asked.
  */
 #ifndef SCION_SIT_CLIENT_H
 #define SCION_SIT_CLIENT_H
@@ -96,6 +96,9 @@ struct sit_client {
 	uint8_t question[SIT_QUESTION];
 };
 
+/* everything off; and one line of the configuration file ("radio=1"), without its end. False: not one, or its value is none */
+void sit_config_none(struct sit_config *c);
+bool sit_config_line(struct sit_config *c, const char *line);
 void sit_client_init(struct sit_client *c, const struct sit_config *cfg, const struct phone_host *host);
 extern const struct phone_backend sit_backend;
 

@@ -416,3 +416,7 @@ Fetched at build time, never committed:
   Samsung modem's IMS messages, of a data context, the first attach and the data profile, and the order of the start in
   userland/src/phone/sit_wire.h and sit_start.c, and the answers of the made-up modem in tools/phone/modem.c, follow its description
   and its simulator. The files are written for Scion, in another language.
+- ios-hyper (as above, at aae0eb9), components/calls/inject_calls.m and components/sms/inject_sms.m (APSL-2.0 by its NOTICE.md; the
+  files state no licence of their own): that a source of calls named com.apple.coretelephony can be made inside callservicesd, that the
+  actions of such a provider have to be handed to its delegate, what the call's screen asks for its routes, and by which methods of
+  imagent's session for SMS a text comes in and goes out on iOS 27, for userland/src/phone/ios/. Those files are written for Scion.
