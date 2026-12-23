@@ -402,6 +402,7 @@ drivers/gpu/pvr/queue/hakios.pvr_queue.h bsd/dev/hakios.pvr_queue.h
 drivers/gpu/pvr/program/hakios.pvr_usc.h bsd/dev/hakios.pvr_usc.h
 drivers/gpu/pvr/program/hakios.pvr_pds.h bsd/dev/hakios.pvr_pds.h
 drivers/gpu/pvr/program/hakios.pvr_cdm.h bsd/dev/hakios.pvr_cdm.h
+drivers/gpu/pvr/program/hakios.pvr_scratch.h bsd/dev/hakios.pvr_scratch.h
 drivers/gpu/pvr/queue/hakios.pvr_fwif_71_compute.h bsd/dev/hakios.pvr_fwif_71_compute.h
 drivers/gpu/pvr/job/hakios.pvr_store_job.h bsd/dev/hakios.pvr_store_job.h
 drivers/gpu/pvr/interrupt/hakios.pvr_irq.h bsd/dev/hakios.pvr_irq.h

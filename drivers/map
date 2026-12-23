@@ -510,6 +510,7 @@ gpu/pvr/queue bsd/dev/hakios.pvr_queue.h
 gpu/pvr/program bsd/dev/hakios.pvr_usc.h
 gpu/pvr/program bsd/dev/hakios.pvr_pds.h
 gpu/pvr/program bsd/dev/hakios.pvr_cdm.h
+gpu/pvr/program bsd/dev/hakios.pvr_scratch.h
 gpu/pvr/queue bsd/dev/hakios.pvr_fwif_71_compute.h
 gpu/pvr/job bsd/dev/hakios.pvr_store_job.h
 gpu/pvr/interrupt bsd/dev/hakios.pvr_irq.h
