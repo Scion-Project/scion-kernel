@@ -15,7 +15,8 @@
  *   two sound heaps     address 0 with their sizes: the tree has no mmap-use-kernel-heap, so the driver knows no address for
  *                       them until the firmware runs
  * The Pixel 10 Pro's port sent 0 for the chip, the voltage and the call, and addresses for the two heaps, and its AoC was
- * let start and never spoke. Which of them it was, if any, is not known.
+ * let start and never spoke. The Pixel 10 Pro Fold's Linux, whose AoC runs, sends the chip and the voltage as here, 0 for
+ * the call and addresses for the heaps: the last two are not what kept the 10 Pro's silent (docs/pixel10-aoc.md).
  *
  * Sources, read for the facts, no code taken: aoc.c and aoc.h (GPL-2.0, as hakios.aoc_image.h says).
  */

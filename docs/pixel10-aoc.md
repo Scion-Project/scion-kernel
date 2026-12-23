@@ -99,10 +99,14 @@ It is stopped the way it was started, by the trusted service: shut down, then un
 hangs on the same one. Google's driver does switch it before a restart, so whether `lga_aoc_restart=` works at all is an open question.
 
 **The SMMU.** The AoC reaches the phone's memory through `amb_smmu` (`0x05b80000`, streams `0x8300` and `0x8309`), the same one the security
-processor is behind. Google's driver puts the firmware's own table of mappings into it only when the security processor is *not* used; with it, as
-on this phone, that driver writes nothing there. Neither does this one. It reads the SMMU before the check, as it does for the
-flash's keys, and stops if the SMMU translates or refuses (`the SMMU in front of it translates`): then a place in memory would not mean what it says. With the
-SMMU passing everything, which is how a Pixel 10 Pro's was found, nothing but Google's signature on it holds the firmware to its own memory.
+processor uses. This driver writes nothing there, for one reason: Android's does not either. With the security processor in charge, Google's driver
+makes no mapping for those streams (`aoc_configure_iommu` is the other branch), although its kernel is built so that a device without mappings
+reaches nothing (`CONFIG_IOMMU_DEFAULT_DMA_STRICT`). The AoC works there all the same, so its way to `0x98000000` does not seem to depend on what
+the kernel writes. That is a conclusion from reading, not a measurement. The Pixel 10 Pro Fold's Linux (see Sources), whose AoC did run, maps the
+windows of the firmware's own table and `0x98000000` to the reserved memory. If this phone's AoC stays silent, that is the first thing to try next.
+The driver reads the SMMU before the check, as it does for the flash's keys, and stops if it translates or refuses (`the SMMU in front of it
+translates`). With the SMMU passing everything, which is how a Pixel 10 Pro's was found, nothing but Google's signature on it holds the firmware to
+its own memory.
 
 ## How it is talked to
 
@@ -130,7 +134,7 @@ offline, the firmware's own sentence about it goes to the log, and it is shut do
 
 ## What the 10 Pro did
 
-The port to the Pixel 10 Pro (see Sources) is the only kernel other than Android's known to have tried. The security processor took the stock file in 50 ms, the
+The port to the Pixel 10 Pro (see Sources) tried this too. The security processor took the stock file in 50 ms, the
 start was answered with "running", and for 12 seconds the first word of the shared memory stayed the parameters' own. Its notes have no cause. These
 are the differences between that try and Android; the ones that can be, are gone here:
 
@@ -143,7 +147,11 @@ are the differences between that try and Android; the ones that can be, are gone
 | No write to the reset at `0x0b4c0480` was found in its notes | written, as Google's driver does |
 | Trusty's interrupt (INTID 13) was not served, so its calls took their whole time limit: the start 3 s instead of 12 ms | **the same here**: this kernel's Trusty link is polled too |
 
-If it stays silent on this phone too, Trusty's interrupt is the next thing to write.
+A mainline Linux on a Pixel 10 Pro Fold has since run its AoC, by its authors' account, with sound through both speakers. It has the same chip and
+asks for the same things in the same order. It gave the two sound heaps addresses, left "let go during a call" at 0 and wrote `0x0b4c0480` only after
+a power cycle, so none of those three is likely to be the 10 Pro's cause. What the Fold had and the 10 Pro had not: the chip's numbers, the
+nominal-voltage value 1, Trusty's interrupt, and the SMMU's windows. The first two are here. If this phone's AoC stays silent, the SMMU's windows and
+then Trusty's interrupt are what is left.
 
 ## How it is checked
 
@@ -172,4 +180,5 @@ the made-up one does.
 | The order of the start, the parameters, the queues and rings, the mailboxes, the crash dump | Google's kernel modules, `aoc` (GPL-2.0) and `aoc_ipc` (GPL-2.0 or Apache-2.0), `gsa` (GPL-2.0), as GrapheneOS mirrors them (`kernel_pixel`, branch `17-qpr2-muzel`). Read for facts; no code of theirs is here |
 | Addresses, interrupts, the board's numbers, the supplies | the phone's stock device tree and its overlays, from Google's factory image (read, not redistributed) |
 | The lengths, load address and version of the phone's own `aoc.bin`; that Android's daemon sets one of the parameters; the sensors' and the touch bus's service names | read from the phone's own `aoc.bin` (its headers), `bin/aocd` and libraries **by a separate reader**, who described them in words. Whoever wrote the driver has not opened those files |
+| What the Pixel 10 Pro Fold's Linux does | `omamobile/linux-omamobile` pull requests 417, 423, 433 and 461 (`drivers/soc/google/lga-aoc.c`, `gsa.c`, GPL-2.0). Read for facts; no code of theirs is here |
 | What the Pixel 10 Pro did; the names and numbers of the trusted service's messages | the public notes of its port, `TheAndersMadsen/ios-on-pixel-10` at `803ec976174e` (MIT, Anders Madsen): `devices/blazer/evidence/a7-aoc6-r3.txt`, `a7-aoc13-tlog-r1.txt`, `NOTES.md` item 5, `research/ios26-hw-investigation-r1/AOC.md` |

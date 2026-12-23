@@ -12,6 +12,7 @@
 #ifndef AOC_MODEL_H
 #define AOC_MODEL_H
 
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -746,7 +747,7 @@ model_scenarios(int argc, char **argv, const char *test, const struct scenario *
 	for (size_t i = 0; i < n && i < 64; i++) {
 		pid[i] = fork();
 		if (pid[i] == 0) {
-			execl("/proc/self/exe", argv[0], list[i].name, "quiet", (char *)NULL);
+			execl(argv[0], argv[0], list[i].name, "quiet", (char *)NULL);
 			_exit(127);
 		}
 	}
