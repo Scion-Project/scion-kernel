@@ -994,12 +994,14 @@ choose_window(const struct payload_info *pi)
 	uint32_t desc_ver;
 	uint64_t best_base = 0, best_size = 0;
 	/* what XNU's window must stay clear of: the payload where it landed and where it is now, and the platform's keep-outs */
-	uint64_t avoid[4][2] = {
+	uint64_t avoid[2 + KEEP_OUT_MAX][2] = {
 		{ PAYLOAD_BASE, PAYLOAD_BASE + PAYLOAD_MAX_SIZE }, { payload_base, payload_base + PAYLOAD_MAX_SIZE },
-		{ PLAT->keep_out[0].base, PLAT->keep_out[0].base + PLAT->keep_out[0].size },
-		{ PLAT->keep_out[1].base, PLAT->keep_out[1].base + PLAT->keep_out[1].size },
 	};
 
+	for (int k = 0; k < KEEP_OUT_MAX; k++) {
+		avoid[2 + k][0] = PLAT->keep_out[k].base;
+		avoid[2 + k][1] = PLAT->keep_out[k].base + PLAT->keep_out[k].size;
+	}
 	if (win_size != 0) {
 		return 1;
 	}
@@ -1014,7 +1016,7 @@ choose_window(const struct payload_info *pi)
 		}
 		uint64_t lo = d->phys_start, hi = d->phys_start + (d->pages << 12);
 		/* the payload and the keep-outs may sit in RAM that UEFI considers free: stay clear of them (the larger side) */
-		for (int a = 0; a < 4; a++) {
+		for (int a = 0; a < 2 + KEEP_OUT_MAX; a++) {
 			uint64_t pay_lo = avoid[a][0], pay_hi = avoid[a][1];
 
 			if (pay_hi > pay_lo && lo < pay_hi && hi > pay_lo) {
@@ -1043,7 +1045,7 @@ choose_window(const struct payload_info *pi)
 	if (best_size > MAX_MEM_SIZE) {
 		best_size = MAX_MEM_SIZE;
 	}
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < KEEP_OUT_MAX; k++) {
 		uint64_t ko = PLAT->keep_out[k].base, ke = ko + PLAT->keep_out[k].size;
 
 		if (ke > ko && best_base < ke && best_base + best_size > ko) {
@@ -1411,7 +1413,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	    payload_base, payload_base + PAYLOAD_MAX_SIZE - 1, payload_base != PAYLOAD_BASE ? " (moved)" : "", kern_lo,
 	    kern_hi - 1, rd_pa, rd_pa + rd_size - 1, dt_pa, dt_pa + dt_max - 1, ba_pa, PANIC_LOG_BASE);
 	print("layout: XNU's RAM %x..%x (memSize %x); kept from XNU and UEFI:", win_base, win_base + win_size - 1, win_size);
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < KEEP_OUT_MAX; k++) {
 		if (PLAT->keep_out[k].size != 0) {
 			print(" %x..%x (%s)", PLAT->keep_out[k].base, PLAT->keep_out[k].base + PLAT->keep_out[k].size - 1,
 			    PLAT->keep_out[k].what);
@@ -2565,7 +2567,7 @@ payload_move(void)
 	} else if (PLAT->payload_home != 0) {
 		print("payload: none at %x to move (magic %x)\n", PAYLOAD_BASE, (uint64_t)ph->magic);
 	}
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < KEEP_OUT_MAX; k++) {
 		if (PLAT->keep_out[k].size != 0) {
 			keep_out_reserve(PLAT->keep_out[k].base, PLAT->keep_out[k].base + PLAT->keep_out[k].size,
 			    PLAT->keep_out[k].what);

@@ -433,6 +433,8 @@ jobs:
         run: sh tools/idle-down-test.sh
       - name: Suspend to idle on any phone (hakios.s2idle.h) with the Pixel 10's wake lines (hakios.lga_wake.h) - when a sleep may begin, what wakes it, a line that is stuck, a pulse, a controller that goes away - and thirty-five mistakes each caught (sanitizers)
         run: sh tools/s2idle-test.sh
+      - name: The Pixel 10's memory that neither the loader nor XNU may have (xnuloader/platforms/frankel.c) - every reserved-memory node of the stock device tree covered, nothing over the payload's place - and six mistakes each caught (sanitizers)
+        run: sh tools/lga-keep-out-test.sh
       - name: The Galaxy S9's screen-off rules, the M3s' floor, the governor's window and the touch poll (hakios.screen_off.h), never above today's and never under Samsung's lowest (sanitizers)
         run: sh tools/screen-off-test.sh
       - name: The Galaxy S9's A55 floor while the screen animates (hakios.anim_floor.h), off without its argument, inside cpucl0's limits, not for an idle screen; seven wrong rules must fail (sanitizers)
