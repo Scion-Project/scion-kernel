@@ -128,6 +128,12 @@ mistake("grid", "if (kernel->loads != 0) {", "if (true) {", "registers filled th
 mistake("grid", ".meets = program->meets };\n\tuint32_t block", ".meets = false };\n\tuint32_t block", "tasks that wait for each other not kept together")
 mistake("grid", "pvr_tiny_group(w, pvr_kernel_shared(program, PVR_SHARED_GROUP_MEMORY)->at", "pvr_tiny_group(w, pvr_kernel_shared(program, PVR_SHARED_GROUP_MEMORY)->at + 1", "groups' numbers put elsewhere")
 mistake("grid", "kernel->shared_code = pvr_grid_program(rooms, code, pvr_shared_code(code, kernel->loads));", "", "the code for one load fewer")
+mistake("grid", "program->atomics ? PVR_USER_GRID_ATOMICS : 0", "0", "atomics the kernel does not hear of")
+mistake("grid", "program->meets && several", "program->meets", "a small group said to wait")
+mistake("grid", "grid->flags |= pvr_grid_flags(s);", "grid->flags = pvr_grid_flags(s);", "the last shader's flags for all")
+mistake("draw", "list->fragment_atomics |= pipeline->fragment->program->atomics;", "list->fragment_atomics = pipeline->fragment->program->atomics;", "the last fragment shader's atomics for all")
+mistake("draw", "list->fragment_atomics |= pipeline->fragment->program->atomics;", "list->fragment_atomics |= pipeline->vertex->program->atomics;", "a vertex shader's atomics")
+mistake("picture", "(picture->list.fragment_atomics ? PVR_USER_PASS_ATOMICS : 0)", "0", "a pass that does not say so")
 # the driver's own shaders
 mistake("tiny", "in.field[PVR_S0_PART] = 2;", "in.field[PVR_S0_PART] = 0;", "groups of all clusters in one place")
 mistake("tiny", "pvr_make_store(3,", "pvr_make_store(2,", "a group that does not know its z")

@@ -10,12 +10,12 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good" "$tmp/files"
-cp userland/src/camera_sensor.[ch] userland/src/camera_isp.[ch] userland/src/hakios.camera.h "$tmp/good/"
+cp userland/src/camera_sensor.[ch] userland/src/camera_isp.[ch] userland/src/camera_loops.c userland/src/hakios.camera.h "$tmp/good/"
 python3 tools/camera_sensor_files.py userland/src/camera_sensor.h "$tmp/files"
 cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$tmp/good" -c userland/src/camera_isp.c -o "$tmp/isp.o"
 build() {       # build <folder> <output> [camera_isp.o]
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/camera_sensor_test.c \
-	    "$1/camera_sensor.c" "${3:-$tmp/isp.o}" -lm -o "$2"
+	    "$1/camera_sensor.c" "$1/camera_loops.c" "${3:-$tmp/isp.o}" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test" "$tmp/files"

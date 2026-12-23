@@ -27,9 +27,11 @@
 #define PVR_QUEUE_JOBS          64u             /* on their way at once, in one queue */
 #define PVR_QUEUE_WAITS         4u              /* other queues' jobs one job can wait for */
 #define PVR_QUEUE_OPEN          0xc0de0000u     /* in the word after the jobs': a fence that is always open */
-#define PVR_QUEUE_PAGES         4u              /* context; ring control and the jobs' words; ring (2) */
-#define PVR_QUEUE_WORDS         0x800u          /* in the second page */
+#define PVR_QUEUE_PAGES         4u              /* pvr_queue_open()'s: context; ring control and the jobs' words; ring (2) */
+#define PVR_QUEUE_WORDS         0x800u          /* in the ring control's page */
 #define PVR_QUEUE_STATE         0x100u          /* ... and what the firmware keeps of an engine's interrupted job */
+#define PVR_QUEUE_DEADLINE_MS   5000u           /* for a shader that never ends. The vendor's programs ask for no limit, the
+                                                 * open driver for 30 s; what a phone shows is long over in this */
 
 enum {
 	PVR_QUEUE_BAD = -1,     /* a job that is not whole, or waits for one that was never sent */
@@ -38,6 +40,17 @@ enum {
 };
 
 enum pvr_job_state { PVR_JOB_UNKNOWN, PVR_JOB_WAITING, PVR_JOB_DONE, PVR_JOB_FAILED };
+
+/* what goes into a queue, and what it is not to start before */
+struct pvr_task {
+	uint32_t type;                          /* struct pvr_job has these four */
+	const uint32_t *body, *spill;
+	uint32_t body_words;
+	const struct pvr_wait *waits;           /* other queues' jobs; those already done cost nothing, a failed one fails this */
+	uint32_t n_waits;
+	struct pvr_fence before, partial, also; /* words of the caller's own; .word 0: none */
+	uint32_t counters;                      /* the firmware's count of jobs with something the job uses, or 0 */
+};
 
 struct pvr_queue;
 
@@ -49,11 +62,13 @@ struct pvr_wait {
 struct pvr_queue {
 	const struct pvr_share_io *io;
 	struct pvr_ring ring;
-	uint32_t pages;                         /* its memory; the context block is at the start */
+	uint32_t pages, n_pages;                /* its memory */
+	uint32_t context;                       /* the firmware's block, there or beside another queue's */
 	uint32_t id;                            /* what the firmware calls it in a message */
 	uint32_t sent, done;                    /* the last job's number of each; 0: none yet */
 	uint32_t failed_from;                   /* killed: the first job that was not done */
 	bool dead;
+	bool own_context;                       /* a page that goes with the queue */
 	uint16_t watched[PVR_QUEUE_JOBS];       /* fences of other queues' jobs on this word */
 	struct pvr_wait waits[PVR_QUEUE_JOBS][PVR_QUEUE_WAITS];
 };
@@ -61,34 +76,40 @@ struct pvr_queue {
 static inline uint32_t
 pvr_queue_word(const struct pvr_queue *q, uint32_t number)
 {
-	return q->pages + PVR_POOL_PAGE + PVR_QUEUE_WORDS + (number % PVR_QUEUE_JOBS) * 4u;
+	return q->ring.ctl + PVR_QUEUE_WORDS + (number % PVR_QUEUE_JOBS) * 4u;
 }
 
-/* memctx: the address space's block (struct pvr_vm). name: for the firmware's own notes */
+/*
+ * A queue whose context block is at `context`, PVR71_SZ_CONTEXT zeros the caller has, with a ring of `bytes`: a page and
+ * more, a power of two. memctx: the address space's block (struct pvr_vm). name: for the firmware's own notes
+ */
 static inline int
-pvr_queue_open(struct pvr_queue *q, struct pvr_pool *pool, uint32_t memctx, uint32_t engine, uint32_t id, const char *name,
-    void (*flush)(void *ctx))
+pvr_queue_open_at(struct pvr_queue *q, struct pvr_pool *pool, uint32_t context, uint32_t bytes, uint32_t memctx, uint32_t engine,
+    uint32_t id, const char *name, void (*flush)(void *ctx))
 {
 	const struct pvr_share_io *io = pool->io;
-	uint32_t cx, ctl, ring;
+	const uint32_t cx = context;
+	uint32_t ctl, ring;
 
 	__builtin_memset(q, 0, sizeof(*q));     /* not by assignment: it is too large for a kernel's stack */
 	q->io = io;
 	q->id = id;
-	cx = q->pages = pvr_pool_take(pool, PVR_QUEUE_PAGES);
-	if (cx == 0) {
+	q->context = cx;
+	q->n_pages = 1 + bytes / PVR_POOL_PAGE;
+	ctl = q->pages = pvr_pool_take(pool, q->n_pages);
+	if (ctl == 0) {
 		return PVR_QUEUE_FULL;
 	}
-	ctl = cx + PVR_POOL_PAGE;
-	ring = cx + 2 * PVR_POOL_PAGE;
-	q->ring = (struct pvr_ring){ .io = io, .ctl = ctl, .bytes = ring };
-	io->wr32(io->ctx, ctl + PVR71_RG_MASK, PVR71_RING_SIZE - 1);
+	ring = ctl + PVR_POOL_PAGE;
+	q->ring = (struct pvr_ring){ .io = io, .ctl = ctl, .bytes = ring, .size = bytes };
+	io->wr32(io->ctx, ctl + PVR71_RG_MASK, bytes - 1);
 	io->wr32(io->ctx, ctl + PVR_QUEUE_WORDS + PVR_QUEUE_JOBS * 4u, PVR_QUEUE_OPEN);
 	io->wr32(io->ctx, cx + PVR71_CX_RING_CTL, PVR71_VA_UNCACHED | ctl);
 	io->wr32(io->ctx, cx + PVR71_CX_RING, PVR71_VA_UNCACHED | ring);
 	pvr_share_w64(io, cx + PVR71_CX_RING_VA, PVR71_RAW_HEAP_VA + ring);
 	if (engine != PVR71_ENGINE_NONE) {
 		io->wr32(io->ctx, cx + PVR71_CX_STATE, PVR71_VA_UNCACHED | (ctl + PVR_QUEUE_STATE));
+		io->wr32(io->ctx, cx + PVR71_CX_DEADLINE, PVR_QUEUE_DEADLINE_MS);
 	}
 	io->wr32(io->ctx, cx + PVR71_CX_FLAGS, PVR71_CX_FLAGS_STOCK);
 	io->wr32(io->ctx, cx + PVR71_CX_MEMCTX, PVR71_VA_UNCACHED | memctx);
@@ -103,6 +124,24 @@ pvr_queue_open(struct pvr_queue *q, struct pvr_pool *pool, uint32_t memctx, uint
 		io->wr32(io->ctx, cx + PVR71_CX_NAME + i, word);
 	}
 	flush(io->ctx);
+	return 0;
+}
+
+/* ... with a page of its own for the context */
+static inline int
+pvr_queue_open(struct pvr_queue *q, struct pvr_pool *pool, uint32_t memctx, uint32_t engine, uint32_t id, const char *name,
+    void (*flush)(void *ctx))
+{
+	const uint32_t page = pvr_pool_take(pool, 1);
+
+	if (page == 0 || pvr_queue_open_at(q, pool, page, PVR71_RING_SIZE, memctx, engine, id, name, flush) != 0) {
+		if (page != 0) {
+			(void)pvr_pool_give(pool, page, 1);
+		}
+		__builtin_memset(q, 0, sizeof(*q));
+		return PVR_QUEUE_FULL;
+	}
+	q->own_context = true;
 	return 0;
 }
 
@@ -149,64 +188,114 @@ pvr_queue_look(struct pvr_queue *q)
 }
 
 /*
- * One job sent. waits: other queues' jobs it is not to start before; those already done cost nothing, and one that
- * failed fails this. Its number, 1 and up, in *number. 0 or a negative; after anything but 0 nothing was sent.
+ * A job written into the ring, and what announces it: PVR71_CMD_KICK's words. The offset the ring is filled to then, or a
+ * negative. Nothing is the queue's until pvr_queue_keep(), which has to come right after the announcement went out
  */
 static inline int
-pvr_queue_send(struct pvr_queue *q, const struct pvr_share *s, uint32_t type, const uint32_t *body, uint32_t body_words,
-    const struct pvr_wait *waits, uint32_t n_waits, uint32_t *number, void (*flush)(void *ctx))
+pvr_queue_stage(const struct pvr_queue *q, const struct pvr_task *t, uint32_t kick[7])
 {
 	const struct pvr_fence open = { pvr_queue_word(q, 0) + PVR_QUEUE_JOBS * 4u, PVR_QUEUE_OPEN };
 	const uint32_t next = q->sent + 1;
-	struct pvr_fence fences[PVR_QUEUE_WAITS + 1];
-	struct pvr_job job = { .type = type, .body = body, .body_words = body_words, .fences = fences,
-		.done = { pvr_queue_word(q, next), next }, .number = next };
-	uint32_t kick[7] = { PVR71_VA_UNCACHED | q->pages, 0, PVR71_RING_SIZE - 1 };
-	int end, slot;
+	struct pvr_fence fences[PVR_QUEUE_WAITS + 3];
+	struct pvr_job job = { .type = t->type, .body = t->body, .spill = t->spill, .body_words = t->body_words, .fences = fences,
+		.partial = t->partial, .also = t->also, .done = { pvr_queue_word(q, next), next }, .number = next };
+	int end;
 
-	if (q->dead) {
-		return PVR_QUEUE_DEAD;
+	if (q->dead || next == 0) {
+		return PVR_QUEUE_DEAD;                  /* 0: four thousand million jobs, open another */
 	}
-	if (n_waits > PVR_QUEUE_WAITS || next == 0) {
-		return next == 0 ? PVR_QUEUE_DEAD : PVR_QUEUE_BAD;      /* four thousand million jobs: open another */
+	if (t->n_waits > PVR_QUEUE_WAITS) {
+		return PVR_QUEUE_BAD;
 	}
 	if (q->sent - q->done >= PVR_QUEUE_JOBS || q->watched[next % PVR_QUEUE_JOBS] != 0) {
 		return PVR_QUEUE_FULL;
 	}
-	for (uint32_t i = 0; i < n_waits; i++) {
-		switch (pvr_queue_job(waits[i].queue, waits[i].number)) {
+	for (uint32_t i = 0; i < t->n_waits; i++) {
+		const struct pvr_wait *w = &t->waits[i];
+		switch (pvr_queue_job(w->queue, w->number)) {
 		case PVR_JOB_DONE:
 			break;
 		case PVR_JOB_WAITING:
-			if (waits[i].queue != q) {      /* its own queue's jobs come first anyway */
-				fences[job.n_fences++] = (struct pvr_fence){ pvr_queue_word(waits[i].queue, waits[i].number), waits[i].number };
+			if (w->queue != q) {            /* its own queue's jobs come first anyway */
+				fences[job.n_fences++] = (struct pvr_fence){ pvr_queue_word(w->queue, w->number), w->number };
 			}
 			break;
 		default:
 			return PVR_QUEUE_BAD;
 		}
 	}
-	if ((job.n_fences & 1) == 0) {
+	if (t->before.word != 0) {
+		fences[job.n_fences++] = t->before;
+	}
+	while (job.n_fences == 0 || ((job.n_fences + (job.partial.word != 0) + 1 + (job.also.word != 0)) & 1) != 0) {
 		fences[job.n_fences++] = open;
 	}
 	end = pvr_ring_write(&q->ring, &job);
 	if (end < 0) {
 		return end == PVR_RING_FULL ? PVR_QUEUE_FULL : PVR_QUEUE_BAD;
 	}
-	kick[1] = (uint32_t)end;
-	slot = pvr_kccb_post(q->io, s, PVR71_CMD_KICK, kick, 7, 0, flush);
-	if (slot < 0) {
-		return slot == PVR_KCCB_FULL ? PVR_QUEUE_FULL : PVR_QUEUE_BAD;
+	for (uint32_t i = 0; i < 7; i++) {
+		kick[i] = 0;
 	}
+	kick[0] = PVR71_VA_UNCACHED | q->context;
+	kick[1] = (uint32_t)end;
+	kick[2] = q->ring.size - 1;
+	if (t->counters != 0) {
+		kick[3] = 1;
+		kick[4] = PVR71_VA_UNCACHED | t->counters;
+	}
+	return end;
+}
+
+/* the announcement of a staged job went out; its number, 1 and up */
+static inline uint32_t
+pvr_queue_keep(struct pvr_queue *q, const struct pvr_task *t, int end)
+{
+	const uint32_t next = q->sent + 1;
+
 	pvr_ring_commit(&q->ring, (uint32_t)end);
-	for (uint32_t i = 0, k = 0; i < n_waits; i++) {
-		if (waits[i].queue != q && pvr_queue_job(waits[i].queue, waits[i].number) == PVR_JOB_WAITING) {
-			waits[i].queue->watched[waits[i].number % PVR_QUEUE_JOBS]++;
-			q->waits[next % PVR_QUEUE_JOBS][k++] = waits[i];
+	for (uint32_t i = 0, k = 0; i < t->n_waits; i++) {
+		const struct pvr_wait *w = &t->waits[i];
+		if (w->queue != q && pvr_queue_job(w->queue, w->number) == PVR_JOB_WAITING) {
+			w->queue->watched[w->number % PVR_QUEUE_JOBS]++;
+			q->waits[next % PVR_QUEUE_JOBS][k++] = *w;
 		}
 	}
-	q->sent = *number = next;
-	return 0;
+	q->sent = next;
+	return next;
+}
+
+static inline int
+pvr_queue_posted(int slot)
+{
+	return slot >= 0 ? 0 : slot == PVR_KCCB_FULL ? PVR_QUEUE_FULL : PVR_QUEUE_BAD;
+}
+
+/* one job sent, its number in *number. 0 or a negative; after anything but 0 nothing was sent */
+static inline int
+pvr_queue_submit(struct pvr_queue *q, const struct pvr_share *s, const struct pvr_task *t, uint32_t *number, void (*flush)(void *ctx))
+{
+	uint32_t kick[7];
+	const int end = pvr_queue_stage(q, t, kick);
+	int why;
+
+	if (end < 0) {
+		return end;
+	}
+	why = pvr_queue_posted(pvr_kccb_post(q->io, s, PVR71_CMD_KICK, kick, 7, 0, flush));
+	if (why == 0) {
+		*number = pvr_queue_keep(q, t, end);
+	}
+	return why;
+}
+
+static inline int
+pvr_queue_send(struct pvr_queue *q, const struct pvr_share *s, uint32_t type, const uint32_t *body, uint32_t body_words,
+    const struct pvr_wait *waits, uint32_t n_waits, uint32_t *number, void (*flush)(void *ctx))
+{
+	const struct pvr_task t = { .type = type, .body = body, .body_words = body_words, .waits = waits, .n_waits = n_waits };
+
+	return pvr_queue_submit(q, s, &t, number, flush);
 }
 
 /*
@@ -246,7 +335,10 @@ pvr_queue_close(struct pvr_queue *q, struct pvr_pool *pool)
 			return false;
 		}
 	}
-	(void)pvr_pool_give(pool, q->pages, PVR_QUEUE_PAGES);
+	(void)pvr_pool_give(pool, q->pages, q->n_pages);
+	if (q->own_context) {
+		(void)pvr_pool_give(pool, q->context, 1);
+	}
 	__builtin_memset(q, 0, sizeof(*q));
 	q->dead = true;
 	return true;

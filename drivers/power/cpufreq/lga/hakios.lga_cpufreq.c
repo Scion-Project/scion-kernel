@@ -13,7 +13,8 @@
  *   lga_cpufreq=2   ... and from then on no cluster faster than the safe speed, less when it is hot, and none faster than the
  *                   boot loader left it
  *   lga_cpufreq=3   ... and the speed follows the load, from the lowest useful speed up to the stock device tree's soft limits
- *   lga_cpufreq=4   ... up to the highest speed Android allows in normal use
+ *   lga_cpufreq=4   ... up to the highest speed Android allows in normal use, while the battery can carry it
+ *                   (hakios.lga_speed_battery.h: needs the gauge, lga_spmi=2 max77779=2); until then as 3
  *   lga_cpufreq=0   (or nothing) not started: the clusters stay as the boot loader left them
  *   lga_cpufreq_max=N   no cluster over N MHz; it can only lower a limit
  *   lga_cpufreq_log=N   a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
@@ -40,8 +41,13 @@
 #include <pexpert/pexpert.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
+#if __has_include(<sys/hakios.battery_shown.h>)        /* the ios-27 tree's: the gauge's last report */
+#include <sys/hakios.battery_shown.h>
+#define HAVE_GAUGE 1
+#endif
 #include "hakios.lga_board.h"
 #include "hakios.lga_cpm.h"
+#include "hakios.lga_speed_battery.h"
 #include "hakios.lga_speed_ceiling.h"
 #include "hakios.lga_speed_table.h"
 #include "hakios.lga_thermal_cores.h"  /* lga_thermal_core_of() */
@@ -66,6 +72,7 @@ extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation
 #define PRIORITY                92              /* over every ordinary thread: a full load must not keep it from slowing down */
 #define KEPT_NOT                8               /* writes in a row that the register did not keep */
 #define SAY_AT_MOST_MS          1000
+#define BATTERY_MS              1000            /* the gauge itself is read every five seconds */
 #define STEP_MOST               4
 #define CORES                   8
 
@@ -79,6 +86,7 @@ static struct {
 } cluster[LGA_SPEED_CLUSTERS];
 static struct cpm_speed_table cache = { .name = "dsu" };
 static struct lga_speed_ceiling ceiling;
+static struct lga_speed_battery battery;
 static uint64_t idle_before[CORES], looked_at;
 static vm_offset_t regs;
 static uint32_t step, most_mhz, log_s, writes, lowered;
@@ -174,6 +182,16 @@ say_table(const struct cpm_speed_table *t)
 	say("lga_cpufreq: %s, MHz/mV from level 0: %s\n", t->name, text);
 }
 
+/* the most a cluster may do in this step with this battery, whatever the temperature */
+static uint32_t
+limit_of(const struct lga_speed_cluster *cl)
+{
+	uint32_t limit = step >= 4 && battery.why == LGA_SPEED_ENOUGH ? cl->most_khz : step >= 3 ? cl->normal_khz : cl->safe_khz;
+
+	limit = most_mhz != 0 && most_mhz * 1000 < limit ? most_mhz * 1000 : limit;
+	return limit > cl->floor_khz ? limit : cl->floor_khz;
+}
+
 /* the clusters, their tables, what they are asked for and what they run at. False: not one register may be written */
 static bool
 look(void)
@@ -195,7 +213,6 @@ look(void)
 	for (uint32_t c = 0; c < LGA_SPEED_CLUSTERS; c++) {
 		const struct lga_speed_cluster *cl = &lga_speed_cluster[c];
 		const struct lga_speeds *s = &cluster[c].speeds;
-		uint32_t limit = step >= 4 ? cl->most_khz : step == 3 ? cl->normal_khz : cl->safe_khz;
 
 		cluster[c].table = t[c];
 		why = lga_speeds_from(&cluster[c].table, &cluster[c].speeds);
@@ -205,8 +222,7 @@ look(void)
 			continue;
 		}
 		say_table(&cluster[c].table);
-		limit = most_mhz != 0 && most_mhz * 1000 < limit ? most_mhz * 1000 : limit;
-		cluster[c].limit = limit > cl->floor_khz ? limit : cl->floor_khz;
+		cluster[c].limit = limit_of(cl);
 		held(c, now, sizeof(now));
 		say("lga_cpufreq: %s: cores %u to %u, %u usable speeds of %u, asked for %s; a core runs at %u MHz; floor %u, safe %u, limit %u MHz\n",
 		    cl->name, cl->first, cl->first + cl->cores - 1, s->n, cluster[c].table.steps, now, core_mhz(a_cpu_of(c)),
@@ -234,6 +250,49 @@ why_text(enum lga_speed_why why)
 	case LGA_SPEED_HOT:     return "hot";
 	}
 	return "?";
+}
+
+static const char *
+battery_text(enum lga_speed_battery_why why)
+{
+	switch (why) {
+	case LGA_SPEED_NO_GAUGE: return "no gauge that answers";
+	case LGA_SPEED_LOW:      return "too little charge";
+	case LGA_SPEED_SAGS:     return "its voltage is low";
+	case LGA_SPEED_COLD:     return "cold";
+	case LGA_SPEED_DRAWN:    return "too much drawn";
+	case LGA_SPEED_NOT_YET:  return "good, but not for a minute yet";
+	case LGA_SPEED_ENOUGH:   return "good";
+	}
+	return "?";
+}
+
+/* step 4, once a second: may it go over step 3's limits, or no longer */
+static void
+look_at_battery(bool first)
+{
+	const enum lga_speed_battery_why was = battery.why;
+	struct lga_speed_charge is = { .known = false };
+#ifdef HAVE_GAUGE
+	struct hakios_battery_shown shown;
+
+	if (hakios_battery_latest(&shown)) {
+		is = (struct lga_speed_charge){ true, shown.percent, shown.mv, shown.ma, shown.temperature_centi };
+	}
+#endif
+	lga_speed_battery_look(&battery, &is, BATTERY_MS);
+	for (uint32_t c = 0; c < LGA_SPEED_CLUSTERS; c++) {
+		cluster[c].limit = limit_of(&lga_speed_cluster[c]);
+	}
+	if (first || battery.why != was) {
+		char numbers[64] = "";
+
+		if (is.known) {
+			snprintf(numbers, sizeof(numbers), " (%u%%, %u mV, %d mA, %d C)", is.percent, is.mv, is.ma, is.centi / 100);
+		}
+		say("lga_cpufreq: the battery: %s%s: the limits of step %u\n", battery_text(battery.why), numbers,
+		    battery.why == LGA_SPEED_ENOUGH ? 4 : 3);
+	}
 }
 
 static void
@@ -303,7 +362,7 @@ static void
 run(void *arg __unused, wait_result_t wait __unused)
 {
 	enum lga_speed_why said = LGA_SPEED_COOL;
-	uint32_t quiet_ms = SAY_AT_MOST_MS, line_ms = 0;
+	uint32_t quiet_ms = SAY_AT_MOST_MS, line_ms = 0, battery_ms = 0;
 
 	if (!look() && step >= 2) {
 		say("lga_cpufreq: not everything is as expected: no speed is set in this run\n");
@@ -314,12 +373,20 @@ run(void *arg __unused, wait_result_t wait __unused)
 			lga_speed_ceiling_begin(&ceiling, c, &cluster[c].speeds, cluster[c].limit);
 		}
 	}
+	if (step >= 4) {
+		look_at_battery(true);
+	}
 	while (step >= 2) {
 		struct lga_speed_heat heat = { .caps = hakios_lga_cpm_caps() };
 
 		heat.known = hakios_thermal_state(&heat.max_mc, &heat.pressure, &heat.reads);
 		lga_speed_ceiling_look(&ceiling, &heat, WINDOW_MS);
 		measure();
+		battery_ms += WINDOW_MS;
+		if (step >= 4 && battery_ms >= BATTERY_MS) {
+			battery_ms = 0;
+			look_at_battery(false);
+		}
 		for (uint32_t c = 0; c < LGA_SPEED_CLUSTERS; c++) {
 			if (!govern(c, &heat)) {
 				say("lga_cpufreq: %s: its register does not hold what is written: 0x%x. No speed is set any more, the others stay at the safe one\n",

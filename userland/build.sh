@@ -365,7 +365,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		$DYN -framework CoreFoundation -framework AudioToolbox -framework AVFoundation -lobjc -o obj/sound_test src/sound_test.c
 		$DYN -framework CoreFoundation -lMobileGestalt -o obj/mg_test src/mg_test.c
 		$DYN -framework CoreFoundation -framework AVFoundation -lobjc -o obj/torch_test src/torch_test.c
-		$DYN -O2 -o obj/camera_test src/camera_test.c src/camera_isp.c
+		$DYN -O2 -o obj/camera_test src/camera_test.c src/camera_isp.c src/camera_loops.c
 		$DYN -O2 -o obj/mfc_test src/mfc_test.c
 		$DYN -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore -o obj/mfc_avtest src/mfc_avtest.m
 		# (every frame against ffmpeg's CRCs, stills through ImageIO, and a file server for the phone's own Safari: the video decoder's tests, devices/starlte/README.md)
@@ -521,7 +521,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			-o obj/libhakios.bluetoothd.dylib src/inject_bluetoothd.c
 		$DYN -O2 -dynamiclib -install_name /redwood/lib/libhakios.media.dylib -framework CoreFoundation -framework CoreMedia \
 			-framework CoreVideo -framework IOSurface -lobjc \
-			-o obj/libhakios.media.dylib src/inject_media.c src/camera_device.c src/camera_tuning.c src/camera_sensor.c src/camera_say.c src/camera_isp.c src/mfc_decoder.c
+			-o obj/libhakios.media.dylib src/inject_media.c src/camera_device.c src/camera_tuning.c src/camera_sensor.c src/camera_factory.c src/camera_say.c src/camera_isp.c src/camera_loops.c src/camera_fast.c src/mfc_decoder.c
 		# the output device of the audio server: a plug-in for CoreAudio's HAL
 		$DYN -bundle -framework CoreFoundation -o obj/HakiosAudio src/audio_plugin.c
 		# the plug-in Metal loads when the kernel names it (boot-arg metal=1): a device, its buffers and the libraries it reads

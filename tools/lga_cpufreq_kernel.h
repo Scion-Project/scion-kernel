@@ -21,6 +21,10 @@ uint64_t mach_absolute_time(void);
 void IOSleep(unsigned ms);
 kern_return_t kernel_thread_start_priority(void (*run)(void *, wait_result_t), void *arg, int priority, thread_t *thread);
 
+/* <sys/hakios.battery_shown.h>, the ios-27 tree's */
+struct hakios_battery_shown { unsigned percent, mv; int ma; unsigned charge_mah, full_mah; int temperature_centi, external, charging, full; };
+int hakios_battery_latest(struct hakios_battery_shown *shown);
+
 typedef int DTEntry;
 enum { kSuccess = 1 };
 int SecureDTLookupEntry(void *from, const char *path, DTEntry *node);

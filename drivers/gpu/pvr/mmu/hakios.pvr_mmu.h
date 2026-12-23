@@ -19,8 +19,14 @@
  * two halves, gets its valid bit last and loses it first. After any change the firmware has to be told to forget what
  * the GPU remembers (hakios.pvr_vm.h): until it has, a cleared entry can still be in use.
  *
+ * The core's own lists (hakios.pvr_freelist.h) hold addresses of memory, not of the GPU's: a shader that wrote one could
+ * reach anything. Two things keep shaders away. Their pages have a bit that lets only the core's sorting unit write.
+ * And where the lists proper are is only in a second catalogue, which the firmware gives to that unit alone and which has
+ * nothing else but what both need. A firmware that does not do that has everything in the first (`guarded` is 0).
+ *
  * Tables are kept until the whole address space goes: an empty one costs 4 KiB, a freed one the GPU still
- * remembers costs somebody else's memory.
+ * remembers costs somebody else's memory. All address spaces take theirs from one pool, so each gets at most as many as
+ * are left for the others: a program that wants them all ends with half, and the next one still has room.
  *
  * Sources: the entries' bits and the ranges' from the vendor's register headers (dual MIT/GPL), and the order from the
  * Pixel 10 Pro port's MMU.md (Anders Madsen, MIT; see NOTICE). No code of either is here. Not run on a phone.
@@ -28,6 +34,7 @@
 #ifndef _HAKIOS_PVR_MMU_H_
 #define _HAKIOS_PVR_MMU_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "hakios.pvr_pool.h"
 
@@ -39,8 +46,15 @@
 #define PVR_MMU_VALID           1ull
 #define PVR_MMU_READ_ONLY       2ull
 #define PVR_MMU_WRITE_BACK      0x3c00000000000000ull   /* the GPU's cache: write-back, allocated on reads and writes */
+#define PVR_MMU_CORE_ONLY       0x4000000000000000ull   /* only the sorting unit writes there */
 #define PVR_MMU_PAGE_ADDRESS    0xfffffff000ull
 #define PVR_MMU_TABLE_ADDRESS   0xffffffffe0ull
+
+/* what the sorting unit keeps of a picture, in both catalogues, and its lists of pages, in the second alone: 1 GiB each, so
+ * that each is one entry of a catalogue */
+#define PVR_MMU_KEEPS_BASE      0xfa00000000ull
+#define PVR_MMU_PAGES_BASE      0xfa40000000ull
+#define PVR_MMU_PM_SIZE         0x40000000ull
 
 /* the four page size registers, 8 bytes apart, and the two that say what the MMU last refused */
 #define PVR_CR_MMU_RANGE        0xe350u
@@ -52,8 +66,15 @@ enum {
 	PVR_MMU_OK = 0,
 	PVR_MMU_BAD = -1,       /* not aligned, out of range, or a page size this does not build */
 	PVR_MMU_TAKEN = -2,     /* something is mapped there already */
-	PVR_MMU_FULL = -3,      /* no page for a table */
+	PVR_MMU_FULL = -3,      /* no page for a table, or this address space has its share of them */
 	PVR_MMU_BROKEN = -4,    /* a table holds an entry that this did not write */
+};
+
+/* who may do what with a page */
+enum pvr_mmu_use {
+	PVR_MMU_ANY = 0,
+	PVR_MMU_READS = 1,              /* read only */
+	PVR_MMU_CORE = 2,               /* the sorting unit's: read by all who find it, written by none else */
 };
 
 struct pvr_mmu {
@@ -61,6 +82,8 @@ struct pvr_mmu {
 	void (*flush)(void *ctx);       /* everything written so far is out; called with the pool's io's ctx */
 	uint64_t reserved_pa;           /* the reserved range's start, as the GPU's memory accesses name it */
 	uint32_t root;                  /* the catalogue: an offset in it */
+	uint32_t guarded;               /* the second one, or 0 */
+	uint32_t tables;                /* below them */
 };
 
 /* a page's size as a shift, at `va`: 12, 14, .. 21, or 0: a size there is no such thing as */
@@ -102,7 +125,7 @@ pvr_mmu_shift(const uint64_t ranges[PVR_MMU_RANGES], uint64_t base, uint64_t siz
 }
 
 static inline int
-pvr_mmu_init(struct pvr_mmu *m, struct pvr_pool *pool, uint64_t reserved_pa, void (*flush)(void *ctx))
+pvr_mmu_init(struct pvr_mmu *m, struct pvr_pool *pool, uint64_t reserved_pa, bool guarded, void (*flush)(void *ctx))
 {
 	if ((reserved_pa & (PVR_POOL_PAGE - 1)) != 0 || reserved_pa >= PVR_MMU_PA_LIMIT ||
 	    PVR71_RAW_SIZE > PVR_MMU_PA_LIMIT - reserved_pa) {
@@ -110,6 +133,11 @@ pvr_mmu_init(struct pvr_mmu *m, struct pvr_pool *pool, uint64_t reserved_pa, voi
 	}
 	*m = (struct pvr_mmu){ .pool = pool, .flush = flush, .reserved_pa = reserved_pa, .root = pvr_pool_take(pool, 1) };
 	if (m->root == 0) {
+		return PVR_MMU_FULL;
+	}
+	if (guarded && (m->guarded = pvr_pool_take(pool, 1)) == 0) {
+		(void)pvr_pool_give(pool, m->root, 1);
+		m->root = 0;
 		return PVR_MMU_FULL;
 	}
 	flush(pool->io->ctx);
@@ -164,10 +192,13 @@ pvr_mmu_child(const struct pvr_mmu *m, uint64_t pa)
 	return (uint32_t)off;
 }
 
+/* where the entry for `va` is: in the first catalogue, or for the lists of pages in the second when there is one */
 static inline uint32_t
 pvr_mmu_pc_at(const struct pvr_mmu *m, uint64_t va)
 {
-	return m->root + (uint32_t)(va >> PVR_MMU_PC_SHIFT) * 4u;
+	const uint32_t root = m->guarded != 0 && va - PVR_MMU_PAGES_BASE < PVR_MMU_PM_SIZE ? m->guarded : m->root;
+
+	return root + (uint32_t)(va >> PVR_MMU_PC_SHIFT) * 4u;
 }
 
 static inline uint32_t
@@ -213,9 +244,10 @@ pvr_mmu_find(const struct pvr_mmu *m, uint64_t va, uint32_t shift, uint32_t *ent
 
 /* one page of the GPU's. What was mapped before is as it was unless this returns PVR_MMU_OK */
 static inline int
-pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, int read_only)
+pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, enum pvr_mmu_use use)
 {
-	const uint64_t entry = pa | PVR_MMU_WRITE_BACK | (read_only ? PVR_MMU_READ_ONLY : 0) | PVR_MMU_VALID;
+	const uint64_t entry = pa | PVR_MMU_WRITE_BACK | (use == PVR_MMU_READS ? PVR_MMU_READ_ONLY : 0) |
+	    (use == PVR_MMU_CORE ? PVR_MMU_CORE_ONLY : 0) | PVR_MMU_VALID;
 	void *const ctx = m->pool->io->ctx;
 	uint32_t at, pc, pd, pt;
 	int why;
@@ -235,6 +267,9 @@ pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, in
 		return PVR_MMU_OK;
 	}
 	/* no table there yet: built whole, then led to */
+	if (m->tables >= pvr_pool_left(m->pool)) {
+		return PVR_MMU_FULL;
+	}
 	pc = pvr_mmu_rd(m, pvr_mmu_pc_at(m, va));
 	pd = (pc & PVR_MMU_VALID) != 0 ? pvr_mmu_child(m, (uint64_t)(pc >> 4) << 12) : pvr_pool_take(m->pool, 1);
 	if (pd == 0) {
@@ -247,12 +282,17 @@ pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, in
 		}
 		return PVR_MMU_FULL;
 	}
+	m->tables += (pc & PVR_MMU_VALID) != 0 ? 1 : 2;
 	pvr_mmu_set(m, pvr_mmu_pt_at(pt, va, shift), entry);
 	m->flush(ctx);
 	pvr_mmu_set(m, pvr_mmu_pd_at(pd, va), (m->reserved_pa + pt) | PVR_MMU_VALID);
 	m->flush(ctx);
 	if ((pc & PVR_MMU_VALID) == 0) {
-		m->pool->io->wr32(ctx, pvr_mmu_pc_at(m, va), (uint32_t)((m->reserved_pa + pd) >> 12) << 4 | (uint32_t)PVR_MMU_VALID);
+		const uint32_t up = (uint32_t)((m->reserved_pa + pd) >> 12) << 4 | (uint32_t)PVR_MMU_VALID;
+		m->pool->io->wr32(ctx, pvr_mmu_pc_at(m, va), up);
+		if (m->guarded != 0 && va - PVR_MMU_KEEPS_BASE < PVR_MMU_PM_SIZE) {
+			m->pool->io->wr32(ctx, m->guarded + (uint32_t)(va >> PVR_MMU_PC_SHIFT) * 4u, up);
+		}
 		m->flush(ctx);
 	}
 	return PVR_MMU_OK;
@@ -280,7 +320,7 @@ pvr_mmu_unmap(struct pvr_mmu *m, uint64_t va, uint64_t len, uint32_t shift)
 /* memory of `len` bytes in one piece. All of it, or none: what had been done of it is cleared again (and may
  * already be remembered by the GPU, like anything unmapped) */
 static inline int
-pvr_mmu_map(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint64_t len, uint32_t shift, int read_only)
+pvr_mmu_map(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint64_t len, uint32_t shift, enum pvr_mmu_use use)
 {
 	if ((shift != 12 && shift != 14) || len == 0 || ((va | pa | len) & ((1ull << shift) - 1)) != 0 ||
 	    va >= (1ull << PVR_MMU_VA_BITS) || len > (1ull << PVR_MMU_VA_BITS) - va ||
@@ -288,7 +328,7 @@ pvr_mmu_map(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint64_t len, uint32_t 
 		return PVR_MMU_BAD;
 	}
 	for (uint64_t off = 0; off < len; off += 1ull << shift) {
-		const int why = pvr_mmu_map_page(m, va + off, pa + off, shift, read_only);
+		const int why = pvr_mmu_map_page(m, va + off, pa + off, shift, use);
 		if (why != PVR_MMU_OK) {
 			(void)pvr_mmu_unmap(m, va, off, shift);
 			return why;
@@ -319,7 +359,7 @@ pvr_mmu_destroy(struct pvr_mmu *m)
 		return;
 	}
 	for (uint32_t i = 0; i < 1u << (PVR_MMU_VA_BITS - PVR_MMU_PC_SHIFT); i++) {
-		const uint32_t pc = pvr_mmu_rd(m, m->root + i * 4u);
+		const uint32_t pc = pvr_mmu_rd(m, pvr_mmu_pc_at(m, (uint64_t)i << PVR_MMU_PC_SHIFT));
 		const uint32_t pd = (pc & PVR_MMU_VALID) != 0 ? pvr_mmu_child(m, (uint64_t)(pc >> 4) << 12) : 0;
 		for (uint32_t k = 0; pd != 0 && k < PVR_MMU_PD_ENTRIES; k++) {
 			const uint64_t e = pvr_mmu_rd64(m, pd + k * 8u);
@@ -333,7 +373,10 @@ pvr_mmu_destroy(struct pvr_mmu *m)
 		}
 	}
 	(void)pvr_pool_give(m->pool, m->root, 1);
-	m->root = 0;
+	if (m->guarded != 0) {
+		(void)pvr_pool_give(m->pool, m->guarded, 1);
+	}
+	m->root = m->guarded = m->tables = 0;
 }
 
 #endif /* _HAKIOS_PVR_MMU_H_ */

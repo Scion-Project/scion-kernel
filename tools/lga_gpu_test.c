@@ -3,7 +3,8 @@
  * drivers/soc/lga/gpu/hakios.lga_gpu_seq.h and drivers/gpu/pvr/hakios.pvr_core.h on a computer (tools/lga-gpu-test.sh,
  * under the sanitizers): a model of the Tensor G5's GPU subsystem that counts what the real one would not forgive:
  * any access inside the subsystem while it is off, the gate's register read before it was written, the core touched
- * with the gate closed or before the clock's state was read as valid, any write other than the gate's two values.
+ * with the gate closed or before the clock's state was read as valid, any write other than the gate's two values and the
+ * shared cache's table to 0 behind an open gate.
  * The model is of what Android's drivers and the Pixel 10 Pro port's run say the hardware does; passing here says
  * the code keeps the order, not that a GPU answers.
  */
@@ -38,6 +39,7 @@ static struct model {
 	/* seen */
 	unsigned off_access, early_gate_read, early_core, bad_write, votes_on, votes_off, control_writes;
 	uint32_t last_gate;
+	uint32_t slc[0x400];            /* the shared cache's table: 128 words, 0x20 apart */
 	uint64_t waited;
 } m;
 
@@ -50,6 +52,9 @@ model_init(void)
 	m.timer = 0xfffffff0ULL;        /* about to carry into the high word */
 	m.rate = 38;
 	m.ack_after = 2;
+	for (unsigned i = 0; i < 0x1000 / 4; i++) {
+		m.slc[i] = 0xa5a50000u + i;     /* whatever the power-on left */
+	}
 }
 
 static uint32_t
@@ -98,6 +103,8 @@ m_rd(void *ctx, enum lga_gpu_space space, uint32_t off)
 			return (uint32_t)m.timer;
 		}
 		return 0x1000u + off;
+	default:
+		return 0;
 	}
 	return 0;
 }
@@ -108,6 +115,14 @@ m_wr(void *ctx, enum lga_gpu_space space, uint32_t off, uint32_t v)
 	(void)ctx;
 	if (!m.on) {
 		m.off_access++;
+		return;
+	}
+	if (space == LGA_GPU_SLC) {
+		if (!m.gate_open || !m.pfsm_seen_valid || off % 0x20 != 0 || off >= 0x1000 || v != 0) {
+			m.bad_write++;
+			return;
+		}
+		m.slc[off / 4] = v;
 		return;
 	}
 	if (space != LGA_GPU_CONTROL || off != 0 || (v != 0 && v != 8)) {
@@ -195,6 +210,9 @@ up_and_down(void)
 	CHECK(lga_gpu_power_on(&hw, &s) == NULL, "a GPU that does as Android's drivers say comes up");
 	CHECK(m.on && m.gate_open && m.votes_on == 1 && m.votes_off == 0 && m.control_writes == 1, "subsystem on, gate opened once, nothing else");
 	CHECK(s.id == CORE_ID && s.core != NULL && (s.control & 3) && s.pfsm == (1u << 5), "and its state is what was read");
+	for (unsigned i = 0; i < 128; i++) {
+		CHECK(m.slc[i * 8] == 0, "no request of the core's goes through the shared cache");
+	}
 	CHECK(pvr_clock_ticks(&io, 1000, &ticks) == NULL && ticks == 38000, "its timer moves, counted across a carry into the high word");
 	{
 		uint64_t count = 0, was = m.timer;
@@ -256,6 +274,7 @@ refusals(void)
 	s.core = NULL;
 	CHECK(is(lga_gpu_power_on(&hw, &s), "the GPU core is not one this kernel knows") && s.id == m.id, "another core: said, with what it is");
 	CHECK(!m.on && m.votes_off == 1 && clean(), "and switched off in order");
+	CHECK(m.slc[0] == 0xa5a50000u, "with nothing written for a core that is not known");
 
 	model_init();
 	m.id_second = CORE_ID ^ 0x100;

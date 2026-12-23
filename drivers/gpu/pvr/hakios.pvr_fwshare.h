@@ -127,6 +127,7 @@ pvr_share_build(const struct pvr_share_io *io, const struct pvr_share_cfg *cfg, 
 	io->wr32(io->ctx, s->kccb_ctl + PVR71_CCB_MASK, (1u << PVR71_KCCB_LOG2) - 1);
 	io->wr32(io->ctx, s->fwccb_ctl + PVR71_CCB_MASK, (1u << PVR71_FWCCB_LOG2) - 1);
 	io->wr32(io->ctx, os + PVR71_OI_HWR_DUMP_LIMIT, 1);
+	io->wr32(io->ctx, s->osdata + PVR71_OD_CONFIG, PVR71_OD_TWO_CATALOGUES);        /* hakios.pvr_vm.h has them */
 
 	/* the system's */
 	s->fault = pvr_share_alloc(io, &next, PVR71_SZ_FAULT_PAGE);
@@ -150,6 +151,7 @@ pvr_share_build(const struct pvr_share_io *io, const struct pvr_share_cfg *cfg, 
 	if (!s->tracebuf || !s->sysdata || !align || !s->runtime_cfg) {
 		return PVR_SHARE_FULL;
 	}
+	io->wr32(io->ctx, s->sysdata + PVR71_SD_CONFIG, PVR71_SD_SETTINGS);
 	io->wr32(io->ctx, align, PVR71_ALIGN_KM_N);
 	for (uint32_t i = 0; i < PVR71_ALIGN_KM_N; i++) {
 		io->wr32(io->ctx, align + 4 + i * 4, km[i]);

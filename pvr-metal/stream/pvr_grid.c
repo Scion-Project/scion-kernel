@@ -224,6 +224,15 @@ pvr_grid_shared(struct pvr_grid *grid, const struct pvr_dispatch_state *s)
 	grid->at += PVR_CDM_WORDS;
 }
 
+static uint32_t
+pvr_grid_flags(const struct pvr_dispatch_state *s)
+{
+	const struct pvr_program *program = s->kernel->shader->program;
+	const bool several = (uint64_t)s->size[0] * s->size[1] * s->size[2] > PVR_CDM_TASK;
+
+	return (program->atomics ? PVR_USER_GRID_ATOMICS : 0) | (program->meets && several ? PVR_USER_GRID_WAITS : 0);
+}
+
 enum pvr_result
 pvr_grid_dispatch(struct pvr_grid *grid, const struct pvr_dispatch_state *s, struct pvr_say *say)
 {
@@ -258,6 +267,7 @@ pvr_grid_dispatch(struct pvr_grid *grid, const struct pvr_dispatch_state *s, str
 	memcpy(grid->at, block, words * 4);
 	grid->at += words;
 	grid->scratch = kernel->shader->scratch > grid->scratch ? kernel->shader->scratch : grid->scratch;
+	grid->flags |= pvr_grid_flags(s);
 	grid->running = true;
 	return PVR_OK;
 }
@@ -315,5 +325,6 @@ pvr_grid_end(struct pvr_grid *grid, struct pvr_user_job *job, struct pvr_say *sa
 	job->size = sizeof(*job);
 	job->grid.list = grid->list;
 	job->grid.scratch = grid->scratch;
+	job->grid.flags = grid->flags;
 	return PVR_OK;
 }

@@ -52,6 +52,9 @@ struct mm_gpu_ops {
     * imported lines of these GPU ranges cleaned and invalidated (DC CIVAC) -- before a submission, the ranges it uses;
     * after its wait, the ones it wrote. ranges NULL: every imported buffer. NULL where the backend needs none. */
    void (*sync)(void *impl, const struct mm_range *ranges, unsigned n);
+   /* This imported memory is the IOSurface with that ID. NULL where the GPU's jobs all come one after the other, so that
+    * nobody sees a surface half drawn. */
+   void (*bo_surface)(void *impl, const struct mm_bo *bo, uint32_t surface);
 };
 
 struct mm_gpu {

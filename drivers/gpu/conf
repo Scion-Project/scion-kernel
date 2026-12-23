@@ -17,6 +17,14 @@ driver MALI
 	help    the G3D's temperature; the Galaxy S8's Mali-G71 MP20 (Exynos 8895) on the boot's power and clock. HakiOS's
 	help    Mali-G52 driver of the Infinix Hot 20, ported
 
+driver PVR
+	file    iokit/Kernel/hakios.pvr.cpp iokitcpp
+	requires LGA_GPU
+	default n
+	help    HakiosPVR, the IOKit service Metal draws through on a PowerVR GPU (the Pixel 10's, lga_gpu=13): memory in the GPU's
+	help    heaps, a program's own pages and surfaces, draws and computes, waits. The core, its firmware and the queues are
+	help    the phone's half (LGA_GPU). Not run on a phone
+
 standard bsd/dev/hakios.vgpu.c
 	help    the virtio GPU (AVF): the 2D display path, the cursor queue and the device's interrupts (patches 1202, 1300-1305)
 

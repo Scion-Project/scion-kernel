@@ -75,6 +75,8 @@ A pass takes its memory from blocks that go round (`driver/memory/pvr_blocks.h`)
 different from the draw before; after a few frames no frame asks the kernel for memory. The kernel has two queues,
 pictures and compute, and the shared layer one number to wait for: `driver/gpu/pvr_submit.h` puts the last place of both
 into it. What a job has to wait for comes from what it and the last jobs read and write (`driver/gpu/pvr_hazards.h`).
+Other programs' jobs are not among them: for IOSurfaces, which others draw and the display shows, the kernel is told who
+writes one and asked whether somebody else still does (`driver/kernel/pvr_kernel_surfaces.c`).
 The shared layer's few shaders without Apple code, for blits and for formats it holds as others, are made in
 `driver/compile/pvr_builtin.h`; the test compares each conversion with the one for the CPU, bit for bit, on the simulator.
 

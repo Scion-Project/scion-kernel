@@ -24,6 +24,7 @@ pvr_list_begin(struct pvr_list *list, struct pvr_rooms *rooms, uint32_t width, u
 	list->pieces = 0;
 	list->vertex_shared = 0;
 	list->vertex_scratch = list->fragment_scratch = 0;
+	list->fragment_atomics = false;
 	memset(list->link, 0, sizeof(list->link));
 	list->draws = 0;
 	list->pipeline = NULL;
@@ -335,6 +336,7 @@ pvr_list_draw(struct pvr_list *list, struct pvr_encoder *e, const struct pvr_dra
 
 	list->vertex_scratch = pvr_draw_most(list->vertex_scratch, pipeline->vertex->scratch);
 	list->fragment_scratch = pvr_draw_most(list->fragment_scratch, pipeline->fragment->scratch);
+	list->fragment_atomics |= pipeline->fragment->program->atomics;
 	list->pipeline = pipeline;
 	list->shape = shape;
 	list->draws++;

@@ -129,6 +129,7 @@ mistake pass 'p->spill.images > p->end.images ? 0x80000u : 0' '0' 'a second comm
 mistake pass 'pvr_pass_fragment_for(w, &spill, &p->spill);' 'pvr_pass_fragment_for(w, &spill, &p->end);' 'nothing stored when the lists are full'
 mistake pass 'spill.depth.depth.stores = p->depth.depth.here;' '' 'the depth forgotten when the lists are full'
 mistake pass '(p->everywhere ? 0x40u : 0)' '0' 'tiles without a triangle never stored'
+mistake pass '(p->atomics ? 8u : 0)' '0' 'atomics of a fragment shader not told'
 mistake pass '(p->height - 1) << 16 | (p->width - 1);
 	w[0x1d]' '(p->width - 1) << 16 | (p->height - 1);
 	w[0x1d]' 'the picture lying on its side'

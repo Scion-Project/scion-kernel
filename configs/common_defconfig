@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1232 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1235 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (110)
+# Drivers built in (111)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -79,7 +79,7 @@ CONFIG_HAKIOS_S2MPB02_TORCH=y
 # the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look, nothing ... [hakios.lga_flash.c; requires CONFIG_HAKIOS_LGA_I2C]
 # CONFIG_HAKIOS_LGA_FLASH is not set
 
-# the Pixel 10's four cameras (lga_camera=N: 1 a look, reading only; 2 the supplies all cameras share and the two ... [hakios.lga_camera.c, hakios.lga_cam_board.c, hakios.lga_cam_capture.c, hakios.lga_cam_fe.c, hakios.lga_cam_memory.c, hakios.lga_cam_vendor.c, hakios.lga_cam_live.c, hakios.lga_cam_lens.c; requires CONFIG_HAKIOS_LGA_I2C, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_CAMERA_CORE]
+# the Pixel 10's four cameras (lga_camera=N: 1 a look, reading only; 2 the supplies all cameras share and the two ... [hakios.lga_camera.c, hakios.lga_cam_board.c, hakios.lga_cam_capture.c, hakios.lga_cam_fe.c, hakios.lga_cam_memory.c, hakios.lga_cam_vendor.c, hakios.lga_cam_live.c, hakios.lga_cam_lens.c, hakios.lga_cam_factory.c; requires CONFIG_HAKIOS_LGA_I2C, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_CAMERA_CORE]
 # CONFIG_HAKIOS_LGA_CAMERA is not set
 
 # what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of frames ... [hakios.camera_ring.c, hakios.camera_node.c]
@@ -114,6 +114,9 @@ CONFIG_HAKIOS_ADRENO=y
 
 # the Galaxy S9's Mali-G72 MP18 (Exynos 9810) brought up (mali=on; mali_stop=N stops after a step, the old mali=9 ... [hakios.mali.c, hakios.mali.cpp; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 CONFIG_HAKIOS_MALI=y
+
+# HakiosPVR, the IOKit service Metal draws through on a PowerVR GPU (the Pixel 10's, lga_gpu=13): memory in the GPU's ... [hakios.pvr.cpp; requires CONFIG_HAKIOS_LGA_GPU]
+# CONFIG_HAKIOS_PVR is not set
 
 # the vibration motor: an Awinic AW86927 driving a linear resonant actuator (haptic=N), its waveforms from fw-haptic/ [hakios.haptic.c]
 CONFIG_HAKIOS_HAPTIC=y
@@ -274,7 +277,7 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 # the link to Trusty, the secure side's operating system on Google's Tensor phones: trusty=1 its build, API and FF-A ... [hakios.trusty.c]
 # CONFIG_HAKIOS_TRUSTY is not set
 
-# the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c, hakios.lga_gpu_irq.c, hakios.lga_gpu_boot.c, hakios.lga_gpu_work.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY]
+# the Pixel 10's GPU (a PowerVR DXT-48-1536), first steps: lga_gpu=1 a look at its subsystem's state; 2 the GPU ... [hakios.lga_gpu.c, hakios.lga_gpu_service.c, hakios.lga_gpu_irq.c, hakios.lga_gpu_boot.c, hakios.lga_gpu_work.c, hakios.lga_gpu_device.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_TRUSTY, CONFIG_HAKIOS_LGA_DPU, CONFIG_HAKIOS_PVR]
 # CONFIG_HAKIOS_LGA_GPU is not set
 
 # the phone's UFS flash: a block device for each GPT partition (ufs=1, ufs=2), and the UFS host controller driven from ... [hakios.ufs.c, hakios.ufshc.c, hakios.ufs_check.c, hakios.ufs_data.c, hakios.ufs_dev.c, hakios.ufshc_cmd.c, hakios.ufshc_crypto.c, hakios.ufshc_encrypt.c, hakios.ufshc_exynos9810.c, hakios.ufshc_guard.c, hakios.ufshc_lga.c, hakios.ufshc_link.c, hakios.ufshc_log.c, hakios.ufshc_own.c, hakios.ufshc_policy.c, hakios.ufshc_shared.c, hakios.ufshc_slot.c, hakios.ufs_io.c, hakios.ufs_native.c, hakios.ufs_own.c, hakios.ufs_part.c, hakios.ufs_rw.c, hakios.ufs_serial.c, hakios.ufs_summary.c, hakios.ufs_takeover.c, hakios.ufs_verify.c, hakios.ext4.c, hakios.filevol.c]
@@ -2497,7 +2500,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (388)
+# User space (390)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2703,6 +2706,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by camera_colour.c (user space)
 # CONFIG_CAM_COLOUR_ANY is not set
+
+# camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any
+# CONFIG_CAM_FAST is not set
 
 # read by inject_media.c (user space)
 # CONFIG_CAM_FRONT_AF is not set
@@ -3036,6 +3042,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_camera.c (kernel)
 # CONFIG_LGA_CAM is not set
+
+# (also without the argument) no message to a module's memory for this
+# CONFIG_LGA_CAM_FACTORY is not set
 
 # read by hakios.lga_cam_live.c (kernel)
 # CONFIG_LGA_CAM_FULL is not set

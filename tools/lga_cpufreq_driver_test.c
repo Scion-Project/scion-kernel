@@ -2,7 +2,7 @@
 /*
  * The Pixel 10's CPU speed driver as it stands (hakios.lga_cpufreq.c with the shared law, hakios.scion_gov.c) on a made-up phone,
  * under the sanitizers: tools/lga-cpufreq-test.sh. The phone is four speed registers that remember every write, eight cores with a
- * load, a thermal driver that reads as often as the real one, and a chip that heats: by the power table of the stock device tree
+ * load, a thermal driver that reads as often as the real one, a battery's gauge, and a chip that heats: by the power table of the stock device tree
  * (pixel-em, its first profile), scaled so that eight cores at full speed go from 40 to 103 C in two seconds, as was seen on one.
  */
 #include "lga_cpufreq_kernel.h"
@@ -37,6 +37,9 @@ static double temp = 40, peak, busy[8], done_ghz_s;
 static uint64_t now_us, idle_us[8] = { 5, 5, 5, 5, 5, 5, 5, 5 }, next_read_us;
 static int seen_mc = HAKIOS_THERMAL_NOT_READ_MC;
 static bool never_idle[8];
+static bool gauge = true;
+static struct hakios_battery_shown shown = { .percent = 80, .mv = 4100, .ma = -500, .temperature_centi = 2500 };
+static unsigned asked_gauge;
 static void (*world)(void);             /* what happens as time goes on */
 static uint64_t until_us;
 static jmp_buf over;
@@ -234,6 +237,8 @@ hakios_thermal_state(int *max_mc, int *p, int *reads)
 	return true;
 }
 
+int hakios_battery_latest(struct hakios_battery_shown *to) { asked_gauge++; if (gauge) { *to = shown; } return gauge; }
+
 static void
 all_busy(double b)
 {
@@ -381,29 +386,106 @@ most_limits(void)
 {
 	all_busy(1);
 	pinned_mc = 45000;
-	run_for("lga_cpm=3 lga_cpufreq=4", 15);
+	run_for("lga_cpm=3 lga_cpufreq=4", 75);
 	CHECK(mhz(0) == 2246 && mhz(1) == 2860 && mhz(3) == 3398, "step 4: the highest usable speeds under Android's own limits");
+	CHECK(has("the battery: good, but not for a minute yet (80%, 4100 mV, -500 mA, 25 C): the limits of step 3") &&
+	    has("the battery: good (80%, 4100 mV, -500 mA, 25 C): the limits of step 4") && count("the battery:") == 2, "and it says when the battery is found good enough");
+	CHECK(asked_gauge >= 70 && asked_gauge <= 76, "the gauge is asked once a second");
 }
+
+static bool at_step_3(void) { return mhz(0) == 1632 && mhz(1) == 1785 && mhz(2) == 1785 && mhz(3) == 2073; }
+static bool at_step_4(void) { return mhz(0) == 2246 && mhz(1) == 2860 && mhz(2) == 2860 && mhz(3) == 3398; }
+static bool never_over_step_3(void) { return most_khz[0] == 1632000 && most_khz[1] == 1785000 && most_khz[2] == 1785000 && most_khz[3] == 2073000; }
+static void
+no_gauge(void)
+{
+	gauge = false;
+	all_busy(1);
+	pinned_mc = 45000;
+	run_for("lga_cpm=3 lga_cpufreq=4", 200);
+	CHECK(at_step_3() && never_over_step_3(), "step 4 without a gauge: step 3's limits, for ever");
+	CHECK(has("the battery: no gauge that answers: the limits of step 3") && count("the battery:") == 1, "said once");
+}
+static void
+weak_battery(void)
+{
+	shown.percent = 49;
+	all_busy(1);
+	pinned_mc = 45000;
+	run_for("lga_cpm=3 lga_cpufreq=4", 200);
+	CHECK(at_step_3() && never_over_step_3() && has("the battery: too little charge (49%"), "nor with 49%");
+}
+static void
+step_3_asks_nobody(void)
+{
+	all_busy(1);
+	pinned_mc = 45000;
+	run_for("lga_cpm=3 lga_cpufreq=3", 100);
+	CHECK(asked_gauge == 0 && never_over_step_3() && !has("the battery:"), "step 3 does not ask the gauge, and a good battery lifts nothing");
+}
+
+/* good until 80 s, bad in one way for a second and a half, then good again */
+static void (*goes_bad)(void);
+static bool lost, back_early, back;
+static void
+bad_for_a_moment(void)
+{
+	const uint64_t ms = now_us / 1000;
+
+	if (ms > 79000 && ms < 80000) {
+		CHECK(at_step_4(), "at full speed before");
+	}
+	if (ms >= 80000 && ms < 81500) {
+		goes_bad();
+	} else {
+		gauge = true;
+		shown = (struct hakios_battery_shown){ .percent = 80, .mv = 4100, .ma = -500, .temperature_centi = 2500 };
+	}
+	lost = lost || (ms > 81100 && ms < 81500 && at_step_3());
+	back_early = back_early || (ms > 82500 && ms < 140000 && !at_step_3());
+	back = ms > 148000 && at_step_4();
+}
+static void
+a_moment(void)
+{
+	world = bad_for_a_moment;
+	all_busy(1);
+	pinned_mc = 45000;
+	run_for("lga_cpm=3 lga_cpufreq=4", 150);
+	CHECK(lost, "slower within the second");
+	CHECK(!back_early, "and for a minute no faster");
+	CHECK(back, "then again");
+}
+static void is_low(void) { shown.percent = 39; }
+static void sags(void) { shown.mv = 3500; }
+static void is_cold(void) { shown.temperature_centi = 400; }
+static void draws(void) { shown.ma = -5300; }
+static void is_silent(void) { gauge = false; }
+static void charge_falls(void) { goes_bad = is_low; a_moment(); }
+static void voltage_sags(void) { goes_bad = sags; a_moment(); CHECK(has("the battery: its voltage is low (80%, 3500 mV"), "and says why"); }
+static void gets_cold(void) { goes_bad = is_cold; a_moment(); }
+static void much_drawn(void) { goes_bad = draws; a_moment(); }
+static void gauge_stops(void) { goes_bad = is_silent; a_moment(); }
 
 static void
 own_limit(void)
 {
 	all_busy(1);
 	pinned_mc = 45000;
-	run_for("lga_cpm=3 lga_cpufreq=4 lga_cpufreq_max=1500", 15);
+	run_for("lga_cpm=3 lga_cpufreq=4 lga_cpufreq_max=1500", 75);
 	CHECK(most_khz[0] == 1459000 && most_khz[1] == 1382000 && most_khz[3] == 1420000, "lga_cpufreq_max=1500");
 }
 static void own_limit_low(void) { all_busy(1); pinned_mc = 45000; run_for("lga_cpm=3 lga_cpufreq=4 lga_cpufreq_max=1", 15); CHECK(mhz(0) == 422 && mhz(3) == 614, "a limit under the floor is the floor"); }
 static void own_limit_high(void) { all_busy(1); pinned_mc = 45000; run_for("lga_cpm=3 lga_cpufreq=3 lga_cpufreq_max=9000000", 15); CHECK(most_khz[0] == 1632000 && most_khz[3] == 2073000, "a higher one lifts nothing"); }
 
 static double worst;
-static void watch_hot(void) { worst = temp > worst ? temp : worst; if (now_us > 5000000) { all_busy(1); } }
+static void watch_hot(void) { worst = temp > worst ? temp : worst; if (now_us < 70000000) { done_ghz_s = 0; } else { all_busy(1); } }     /* after the battery's minute */
 static void
 full_load(void)
 {
 	world = watch_hot;
 	all_busy(0.05);
-	run_for("lga_cpm=3 lga_cpufreq=4", 120);
+	run_for("lga_cpm=3 lga_cpufreq=4", 185);
 	const double ghz = done_ghz_s / 115 / 8;
 	CHECK(worst < 85, "eight cores at full load for two minutes, all limits lifted: under the thermal driver's first level");
 	CHECK(worst > 60, "(the model does heat)");
@@ -480,7 +562,7 @@ lowered_by_cpm(void)
 	CHECK(mhz(1) == 1382 && reg[1] == 10, "a level the CPM lowered stands");
 	CHECK(writes == writes_at_9s, "and is not written over, window after window");
 }
-static void lowered_and_back(void) { world = caps_it; all_busy(1); pinned_mc = 40000; run_for("lga_cpm=3 lga_cpufreq=4", 25); CHECK(mhz(1) == 2860, "and rises again when the CPM lets it"); }
+static void lowered_and_back(void) { world = caps_it; all_busy(1); pinned_mc = 40000; run_for("lga_cpm=3 lga_cpufreq=3", 25); CHECK(mhz(1) == 1785, "and rises again when the CPM lets it"); }
 
 static void
 stuck_register(void)
@@ -531,6 +613,14 @@ main(void)
 	scene("idle", idles);
 	scene("step 3's limits", stock_limits);
 	scene("step 4's limits", most_limits);
+	scene("step 4 without a gauge", no_gauge);
+	scene("step 4 with a weak battery", weak_battery);
+	scene("step 3 and the gauge", step_3_asks_nobody);
+	scene("the charge falls", charge_falls);
+	scene("the voltage sags", voltage_sags);
+	scene("the battery gets cold", gets_cold);
+	scene("too much is drawn", much_drawn);
+	scene("the gauge stops", gauge_stops);
 	scene("a limit of one's own", own_limit);
 	scene("... too low", own_limit_low);
 	scene("... too high", own_limit_high);
