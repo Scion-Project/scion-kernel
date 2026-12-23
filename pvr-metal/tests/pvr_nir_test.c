@@ -116,6 +116,7 @@ main(int argc, char **argv)
 	test_vertex();
 	test_fragment();
 	test_colors();
+	test_starts();
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}

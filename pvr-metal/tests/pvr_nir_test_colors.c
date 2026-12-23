@@ -313,6 +313,40 @@ color_blend(enum pipe_format format, bool second)
 	}
 }
 
+/* -- whether what is behind a fragment matters -- */
+
+static void
+color_through(void)
+{
+	enum { PLAIN, BLENDED, MASKED, BESIDE, READ, UNWRITTEN, WAYS };
+
+	for (unsigned way = PLAIN; way < WAYS; way++) {
+		nir_builder b = test_stage(MESA_SHADER_FRAGMENT, "color: through");
+		struct pvr_fragment_state state = { 0 };
+		struct run_area area = color_area();
+		nir_def *in = nir_load_var(&b, test_in(&b, VARYING_SLOT_VAR0, glsl_vec4_type(), INTERP_MODE_SMOOTH));
+
+		area.pixel_words = test_target(&state, 0, PIPE_FORMAT_R8G8B8A8_UNORM);
+		if (way == BLENDED) {
+			state.target[0].blend.rgb.dst_factor = PIPE_BLENDFACTOR_ONE;
+		} else if (way == MASKED) {
+			state.target[0].blend.colormask = 7;
+		} else if (way == BESIDE) {
+			area.pixel_words = test_target(&state, 1, PIPE_FORMAT_R8G8B8A8_UNORM);
+			test_give(&b, FRAG_RESULT_DATA0 + 1, in, GLSL_TYPE_FLOAT);
+		} else if (way == READ) {
+			in = nir_fadd(&b, in, color_there(&b, 0, GLSL_TYPE_FLOAT));
+		}
+		if (way != UNWRITTEN) {
+			test_give(&b, FRAG_RESULT_DATA0, in, GLSL_TYPE_FLOAT);
+		}
+		test_triangle(&triangle);
+		if (test_fragments(&b, &state, &run, &triangle, &area)) {
+			test_check(run.program.fragment.through == (way != PLAIN), "color: whether what is behind matters", run.program.fragment.through, way);
+		}
+	}
+}
+
 /* -- halves, and nothing at all -- */
 
 static void
@@ -357,5 +391,6 @@ test_colors(void)
 			color_blend(color_formats[i], n % 4u == 3);
 		}
 	}
+	color_through();
 	color_halves();
 }
