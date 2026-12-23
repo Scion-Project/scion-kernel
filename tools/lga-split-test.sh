@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # Dual boot on the Pixel 10 (tools/lga-split): the partition table's change and the f2fs volume's growing, on made-up disks, cut after
-# every write (tools/lga_split_test.py). Then the same with one mistake in each copy of the tool: every one has to fail, or the
+# every write (tools/lga_split_test.py); and split.py as the owner runs it, against a phone made of files (tools/lga_split_phone_test.py).
+# Then the same with one mistake in each copy of the tool: every one has to fail, or the
 # test would not have caught that mistake. No phone, no image of one, no network.
 # usage: tools/lga-split-test.sh
 set -e
@@ -9,11 +10,12 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 python3 lga_split_test.py lga-split
+python3 lga_split_phone_test.py lga-split
 n=0
-mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
+mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is> [<part of the phone's test>]
 	n=$((n + 1))
 	mkdir "$tmp/m$n"
-	cp lga-split/*.py "$tmp/m$n/"
+	cp lga-split/*.py lga-split/phone-write.sh "$tmp/m$n/"
 	python3 - "$tmp/m$n/$1" "$2" "$3" <<'PY'
 import sys
 path, was, bad = sys.argv[1:]
@@ -22,7 +24,8 @@ if text.count(was) != 1:
     sys.exit("lga-split-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	if timeout 120 python3 lga_split_test.py "$tmp/m$n" >/dev/null 2>&1; then
+	if [ -n "$5" ]; then set -- "$@" lga_split_phone_test.py; else set -- "$@" "" lga_split_test.py; fi
+	if timeout 300 python3 "$6" "$tmp/m$n" $5 >/dev/null 2>&1; then
 		echo "lga-split-test: NOT CAUGHT: $4" >&2
 		exit 1
 	fi
@@ -33,6 +36,8 @@ G=gpt.py
 L=layout.py
 F=f2fs.py
 S=split.py
+P=phone.py
+W=phone-write.sh
 mistake $G "return (h, a) if crc(a) == h.arraycrc else None" "return (h, a)" "entries taken without their CRC"
 mistake $G "if crc(b[:16] + bytes(4) + b[20:92]) != h.crc or" "if" "a header taken without its CRC"
 mistake $G "if a[1] != b[1] or" "if" "two copies that differ taken"
@@ -46,17 +51,19 @@ mistake $G "return [(x, b, 'the new entries, beside the old ones') for x, b in _
 mistake $G "if raw[92:512] == array[92:512] else raw[92:]" "" "the bytes after the backup's header made up"
 mistake $G "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, 1," "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, disk.blocks - 1," "a backup that does not name the primary"
 mistake $G "if len(self.parts) > HALF:" "if len(self.parts) > 1:" "a phone's number of partitions refused"
-mistake $L "if last.end != t.header.last:" "if False:" "space after userdata not noticed"
-mistake $L "if slot.name not in (AI, SYSTEM) or" "if" "an unknown partition before userdata taken"
-mistake $L "if t.find(AI):" "if False:" "space taken from a volume of two devices"
-mistake $L "// SEGMENT * SEGMENT" "" "a border that is not a segment's"
+mistake $L "if b.end != t.header.last:" "if False:" "space after the last partition not noticed"
+mistake $L "if a.end + 1 != b.start:" "if False:" "room between the last partitions not noticed"
+mistake $L "n.lower().startswith(('ios', 'darwin', 'scion', USER))" "False" "another tool's iOS partition not noticed"
+mistake $L "if not ours and names[-2:] != [AI, USER]:" "if False:" "a table with another end taken"
+mistake $L "// MIB * MIB" "" "a border that is not on a whole MiB"
 mistake $L "if size < least_user:" "if False:" "Android left without room"
 mistake $L "if want < least_ios:" "if False:" "too little for iOS"
-mistake $L "p.but(end=start - 1)" "p.but(end=start)" "userdata ending in iOS's first block"
-mistake $L "ios = d.but(start=start)" "ios = d.but(start=start, guid=uuid.uuid4().bytes_le)" "a new number for a partition that stays"
-mistake $L "if q.name not in (AI, SYSTEM, USER, DATA) or q.attr != p.attr:" "if False:" "a change to another partition let through"
-mistake $L "if p.name != DATA:" "if False:" "a partition nobody knows let through"
-mistake $L "p.name.lower().startswith(('ios', 'darwin', 'scion'))" "False" "another tool's iOS partition not noticed"
+mistake $L "u.but(start=begin, end=border - 1)" "u.but(start=begin, end=border)" "userdata ending in iOS's first block"
+mistake $L "u.but(start=begin, end=border - 1)" "u.but(end=border - 1)" "the AI partition's room left empty"
+mistake $L "i.but(start=border) if i" "i.but(start=border, guid=uuid.uuid4().bytes_le) if i" "a new number for a partition that stays"
+mistake $L "uuid.uuid5(uuid.UUID(bytes_le=t.header.guid), 'scion ' + name).bytes_le" "uuid.uuid4().bytes_le" "another plan each time"
+mistake $L "if (a.type, a.guid, a.attr) != (b.type, b.guid, b.attr):" "if False:" "a partition turned into another"
+mistake $L "[p.raw for p in old.parts if p.name not in OURS] != [p.raw for p in new.parts if p.name not in OURS]" "False" "a change to another partition let through"
 mistake $F "for lba in (1, 0):" "for lba in (0,):" "one superblock of two"
 mistake $F "cp.user + more * SEG)" "cp.user + more)" "blocks and segments mixed up"
 mistake $F "struct.pack_into('<QQ', head, 0, cp.version + 1," "struct.pack_into('<QQ', head, 0, cp.version," "a checkpoint no newer than the old one"
@@ -76,10 +83,38 @@ mistake $F "if blocks > most(disk):" "if False:" "a volume grown past its own ta
 mistake $F "if [s for c in cps for s in c.journal if s >= sb.main]:" "if False:" "a record of a segment that is gone taken along"
 mistake $F "return sorted({s for c in checkpoints(disk, sb) for s in c.journal if s >= sb.main})" "return sorted({s for c in checkpoints(disk, sb) for s in c.journal if s > sb.main})" "the first segment past the end not noticed"
 mistake $F "struct.pack_into('<I', s, 3068, fcrc(bytes(s[:3068])))" "pass" "the superblock's CRC left as it was"
-mistake $S "if not stat.S_ISREG(s.st_mode):" "if False:" "a device opened for writing"
-mistake $S "if (now[0].guid, now[0].first, now[0].last) != (old.header.guid, old.header.first, old.header.last):" "if False:" "the saved table of another disk written"
-mistake $S "    layout.changed(old, gpt.Table(*now)) " "    pass " "the saved table of a disk with another partition written"
-mistake $S "gpt.read_copy(disk, 1) or gpt.read_copy(disk, blocks - 1)" "gpt.read_copy(disk, 1)" "a disk with only its backup table given up"
-mistake $S "new = _same_guid(new, gpt.Table(*now))" "pass" "going on after a cut makes another partition"
-mistake $S "a.used * GIB * 1.1 > size:" "False:" "Android's data not fitting not noticed"
+# what the owner runs, against the made-up phone: the part of the test that has to notice is named
+mistake $L "if blocks != STOCK_BLOCKS:" "if False:" "a larger phone taken" others
+mistake $L "    if have != STOCK:" "    if False:" "a table that is not Google's taken" others
+mistake $L "if (now[0].guid, now[0].first, now[0].last) != (old.header.guid, old.header.first, old.header.last):" "if False:" "the saved table of another disk written" wrong
+mistake $S "if set(sums) != {ENDS, USER, USER8} or any(" "if any([] and " "a damaged save taken" wrong
+mistake $S "put(os.path.join(where, n), b)" "put(os.path.join(where, n), b[:-1])" "a save that is short" wrong
+mistake $S "        os.rmdir(where)" "        pass" "half a save left behind" full
+mistake $S "    if a.yes != plan:" "    if False:" "any number taken for the plan's" wrong
+mistake $S "    if a.yes is None:" "    if False:" "written without being told to" wrong
+mistake $S "raise Refused('the phone\\'s table is not the saved one')" "pass" "a rehearsal on another table" wrong
+mistake $S "if split and have.array() not in (old.array(), split.array()):" "if False:" "divided a second time, in another way" wrong
+mistake $S "        raise Refused('the table is already so')" "        pass" "a second run that does not refuse" wrong
+mistake $S "at = old.find(layout.USER).start" "at = old.find(layout.AI).start" "the wrong partition's beginning saved" wrong
+mistake $S "for lba, b, _ in gpt.restore_primary(disk):" "for lba, b, _ in []:" "a broken primary table not mended" broken
+mistake $P "if len(found) != 1:" "if not found:" "one of two phones taken" wrong
+mistake $P "if prop['ro.product.device'] != MODEL:" "if False:" "another model taken" wrong
+mistake $P "if prop['ro.build.id'] not in self.builds:" "if False:" "another build taken" wrong
+mistake $P "if prop['ro.boot.flash.locked'] != '0':" "if False:" "a locked phone taken" wrong
+mistake $P "if prop['sys.boot_completed'] != '1':" "if False:" "a phone that is still starting taken" wrong
+mistake $P "int(level[1]) < BATTERY" "int(level[1]) < BATTERY - 1" "a battery of 59 % taken" wrong
+mistake $P "r'^Update state: none\$'" "r'^Update state: '" "an unfinished update of Android taken" wrong
+mistake $P "r'\\d+:0:0:0'" "r'\\d+:0:0:\\d'" "another unit taken" wrong
+mistake $P "if size != BS or sectors % 8:" "if False:" "a unit with blocks of 512 bytes taken" wrong
+mistake $P "if self.sh('cat %s/%s' % (THERE, name)) != b:" "if False:" "a bad copy on the phone not noticed" wrong
+mistake $P "if not stat.S_ISREG(s.st_mode) or" "if" "a device opened as an image" wrong
+mistake $W '[ "$(blockdev --getsz "$D")" = $((N * 8)) ] ||' 'true ||' "the phone's script not looking at the size" script
+mistake $W '[ "$(ends)" = "$(cat "$W/before")" ] ||' 'true ||' "the phone's script writing over another table" script
+mistake $W '{ [ "$at" -ge 1 ] && [ "$at" -le 5 ]; } || { [ "$at" -ge $((N - 5)) ] && [ "$at" -lt "$N" ]; } ||' 'true ||' "the phone's script writing outside the table" script
+mistake $W '| sum)" = "$want" ] ||' '| sum)" = "$want" ] || true ||' "a write that did not arrive not noticed" wrong
+mistake $W '[ "$(ends)" = "$(cat "$W/after")" ] ||' 'true ||' "the phone's script not looking at the end" script
+mistake $W 'seek="$at" count=1' 'seek="$at" count=2' "two blocks written for one" cuts
+mistake $G "w = [x for x in w if disk.read(x[0]) != x[1]]
+    if w:                       # first" "w = [x for x in w if disk.read(x[0]) != x[1]]
+    if w and same:              # first" "the backup table written last" order
 echo "lga-split-test: $n mistakes, each caught"

@@ -1,28 +1,40 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Dividing the Pixel 10's storage between Android and iOS
 
-Status: **works on disk images; never used on a phone.** Nothing here writes to a phone: `split.py` refuses everything but plain
-files. The design, and what the owner does, is in scion-frankel's `docs/dual-boot.md`.
+Status: **works on disk images; never used on a phone.** The design is in scion-frankel's `docs/dual-boot.md`, what the owner types in its
+`docs/dual-boot-order.md`. Nobody but him runs this on his phone.
 
 | file | what it is |
 |---|---|
-| `split.py` | the command: `plan` (reads only: the exact change, the order, what to save first), `apply` and `back` (on a disk image) |
+| `split.py` | the command, on the computer: `save`, `rehearse`, `split`, `restore`. Shows the change and its number; writes only with `--yes` and that number |
+| `phone.py` | the phone behind it, over adb with root (or a disk image, `--image`): every check of model, build, battery, unit and size |
+| `phone-write.sh` | what runs on the phone: one block at a time, each on the medium and read back before the next. A pulled cable does not stop it |
 | `gpt.py` | the partition table: every check, and a change after each write of which the primary table is whole, old or new |
-| `layout.py` | what the end of the Pixel 10's LUN 0 looks like, and the only changes there are |
-| `f2fs.py` | the f2fs volume of `/data`: `stale` (does a checkpoint name a segment that is gone) and `grow` |
-| `lab/` | the same change with Android's own kernel and tools in a virtual machine, cut after every write |
+| `layout.py` | Google's table to the block, ours, and the only changes there are |
+| `f2fs.py` | the f2fs volume of `/data`, for a later change without a wipe: `stale` (does a checkpoint name a segment that is gone) and `grow` |
+| `lab/` | all of it with Android's own kernel, shell and tools in a virtual machine |
 
-`tools/lga-split-test.sh` runs the first three on made-up disks, with every cut, and then with one mistake in each copy.
+`tools/lga-split-test.sh` runs everything on made-up disks and against a made-up phone, with every cut, and then with one mistake in each copy.
 
 ## The layout
 
-    Google's:  ... userdata_exp.ai (8 GiB) | userdata .........................
-    ours:      ... ios_system      (8 GiB) | userdata ............. | ios_data
+    Google's:  ... userdata_exp.ai (8 GiB) | userdata ...............................
+    ours:      ... userdata ................................... | ios (32 GiB)
+
+iOS gets one partition, because its kernel mounts one HFS volume with the root and all of its data (`ufs_root=ios ufs_native_allow=ios`).
 
 Android's `/data` is one f2fs volume over *two* partitions: `userdata`, and `userdata_exp.ai` as a file in it (f2fs calls it device
 aliasing). A volume like that gives nothing up: the kernel's shrink stops the whole filesystem (EIO), or, with the file deleted,
 takes at most a little under 8 GiB, at the AI partition's side. Without a partition of that name Android makes `/data` of
-`userdata` alone, and then its end can move. So `--claim` renames the entry, once, together with a wipe of Android.
+`userdata` alone, and then its end can move. So the first split comes with a wipe of Android, and is done on an empty phone: no shrink, the table
+is written and Android makes a new `/data` in the smaller partition.
+
+## The order of the writes
+
+The backup table at the end of the disk first, while the primary one still counts; then the primary one, in steps that keep it whole: the header says 64
+entries instead of 128, the new entries are written beside the old ones, one write of the header points at them, and the same way back to the usual
+place. Linux does not look at the backup when the primary is broken (`block/partitions/efi.c`, without `gpt` on its command line), so the primary may not be broken for a moment.
+A change started again looks at what is there and goes on; `restore` gives back the saved table to the byte from any of these moments.
 
 ## What a shrink has to do after the kernel's
 
@@ -39,8 +51,7 @@ and that Android's check does not mend. The way back is the volume's first two b
 
 The kernel only shrinks. `resize.f2fs` grows, by rewriting the volume's own tables in place: a cut in the middle has no way back. A
 volume made at its full size and then shrunk by the kernel still has tables for the full size, so growing it back is two
-superblocks and one new checkpoint, and the old checkpoint counts until the new one is whole. This is why Android is to make
-`/data` at the full size first, and give up space after that. A volume made small can grow only as far as its tables reach
-(`most`); `grow` refuses more.
+superblocks and one new checkpoint, and the old checkpoint counts until the new one is whole. A volume made small, as by the first split, can
+grow only as far as its tables reach (`most`); `grow` refuses more.
 
 `grow` needs the volume unmounted but its encryption mapped. How to get there on the phone is not settled (scion-frankel's page).

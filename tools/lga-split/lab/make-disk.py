@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
-"""usage: make-disk.py OUT full|GIB TABLE: a sparse image with a partition table like the Pixel 10's LUN 0 (README.md)."""
+"""usage: make-disk.py OUT full|GIB: a sparse image with a partition table like the Pixel 10's LUN 0 (README.md)."""
+import os
 import struct
 import sys
 import uuid
 import zlib
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import layout       # noqa: E402
+
 BS, FIRST = 4096, 6
-PHONE = 31147008                # blocks of LUN 0 on a 128 GB phone (Anders Madsen, ios-on-pixel-10, GOAL.md)
-out, size, table = sys.argv[1:]
-rows = [(name, int(n) // BS) for name, n in (line.split() for line in open(table) if line.strip())]
+out, size = sys.argv[1:]
+rows = [(name, last + 1 - first) for name, first, last in layout.STOCK]
 if size != 'full':              # a small disk: the biggest partitions nothing here looks into are cut down
     rows = [(n, 131072 if n == 'userdata_exp.ai' else int(size) << 18 if n == 'userdata' else 64 if s > 65536 else s) for n, s in rows]
 entries, at = b'', FIRST
 for name, blocks in rows:
-    if name == 'userdata' and size == 'full':
-        blocks = PHONE - 5 - at
     entries += (uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').bytes_le + uuid.uuid5(uuid.NAMESPACE_URL, name).bytes_le +
                 struct.pack('<QQQ', at, at + blocks - 1, 0) + name.encode('utf-16le').ljust(72, b'\0'))
     at += blocks
