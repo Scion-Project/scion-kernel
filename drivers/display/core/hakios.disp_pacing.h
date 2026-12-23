@@ -56,6 +56,8 @@ struct disp_pacing {
 	bool dirty;                     /* presented, not yet started */
 	bool busy;                      /* started, not yet reported done */
 	bool asleep;                    /* the display is off: nothing is started */
+	bool offered;                   /* a surface may be shown at this look (hakios.disp_flip.h): as good as presented */
+	bool paused;                    /* refreshes are counted, nothing is started (the panel is being told another rate) */
 	bool plain;                     /* the timer alone and a frame every refresh, whatever is seen or presented */
 	uint32_t busy_vsyncs;           /* refreshes the started frame has stayed unreported */
 	uint32_t te_missed;             /* pulses missed in a row */
@@ -242,7 +244,7 @@ disp_pacing_tick(struct disp_pacing *p, uint32_t events, uint32_t frame_count, u
 	if (p->busy) {
 		p->busy_vsyncs++;
 	}
-	if (p->on_demand && !p->dirty) {
+	if (p->paused || (p->on_demand && !p->dirty && !p->offered)) {
 		return false;
 	}
 	if (p->busy) {
@@ -254,6 +256,7 @@ disp_pacing_tick(struct disp_pacing *p, uint32_t events, uint32_t frame_count, u
 	p->busy = true;
 	p->busy_vsyncs = 0;
 	p->dirty = false;
+	p->offered = false;
 	p->count_at_start = frame_count;
 	p->starts++;
 	return true;

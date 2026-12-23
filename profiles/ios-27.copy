@@ -75,6 +75,7 @@ drivers/display/sweetfb/hakios.sweetfb_present.h iokit/Kernel/arm/hakios.sweetfb
 drivers/display/sweetfb/hakios.sweetfb_frameinfo.h iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
 drivers/display/sweetfb/hakios.sweetfb_lockblank.h iokit/Kernel/arm/hakios.sweetfb_lockblank.h
 drivers/display/sweetfb/hakios.sweetfb_rec.h iokit/Kernel/arm/hakios.sweetfb_rec.h
+drivers/display/sweetfb/hakios.sweetfb_scan.h iokit/Kernel/arm/hakios.sweetfb_scan.h
 drivers/display/sweetfb/hakios.sweetfb_swapbright.h iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 drivers/display/sweetfb/hakios.sweetfb_fadeoff.h iokit/Kernel/arm/hakios.sweetfb_fadeoff.h
 drivers/display/sweetfb/hakios.sweetfb_phaselock.h iokit/Kernel/arm/hakios.sweetfb_phaselock.h
@@ -613,6 +614,8 @@ drivers/media/m2m/hakios.m2m_scaler.cpp iokit/Kernel/hakios.m2m_scaler.cpp
 # the display interface's timing and pacing, and the Pixel 10's display controller (DC9x00): the plain-C parts its driver is made of
 drivers/display/core/hakios.disp_timing.h bsd/dev/hakios.disp_timing.h
 drivers/display/core/hakios.disp_pacing.h bsd/dev/hakios.disp_pacing.h
+drivers/display/core/hakios.disp_flip.h bsd/dev/hakios.disp_flip.h
+drivers/display/core/hakios.disp_idle.h bsd/dev/hakios.disp_idle.h
 drivers/display/dpu/lga/hakios.dc9x00.h bsd/dev/hakios.dc9x00.h
 drivers/display/dpu/lga/hakios.dc9x00_regs.h bsd/dev/hakios.dc9x00_regs.h
 # the Pixel 10's GNSS receiver (lga_gnss=): a pipe over SPI bus 6

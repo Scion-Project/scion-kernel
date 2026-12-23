@@ -507,6 +507,38 @@ flow(bool switches)
 	tame("two hundred frames");
 }
 
+/* somebody else's surface */
+static void
+scanning(void)
+{
+	const uint64_t at = 0x9a2340000ull;
+	struct dc9x00_scanout s;
+	uint32_t height;
+
+	chip_new(0, true);
+	CHECK(dc9x00_takeover(&D, &s) == NULL, "taken over");
+	height = s.info.height;
+	C.writes = C.reads = 0;
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at, 4352) == NULL, "iOS's rows of 1080 pixels, 4352 bytes");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0x2e1f, at, 4352) == NULL, "whatever else the bypass says");
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 1u << 20, at, 4352), "the SMMU is off and refuses what passes it"), "refused by the SMMU");
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_ON, 0, at, 4352), "the controller reads memory through its SMMU, which this does not program"), "through the SMMU");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_BETWEEN, 0, at, 4352) != NULL, "nor between the two");
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, 0, 4352), "the surface does not start on 256 bytes"), "no address");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at + 128, 4352) != NULL, "on 128 bytes");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at + 256, 4352) == NULL, "on 256");
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, 1ull << 40, 4352), "the surface is outside what the controller can address"), "past 40 bits");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, (1ull << 40) - 4352ull * height, 4352) == NULL, "up to the last byte");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, (1ull << 40) - 4352ull * height + 256, 4352) != NULL, "its end past 40 bits");
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at, 4320), "the surface's rows are not whole 64s that hold the layer's width"), "rows of 4320");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at, 4288) != NULL, "rows too short");
+	CHECK(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at, 0x40000) != NULL, "rows longer than the register holds");
+	s.layer = 7;
+	CHECK(is(dc9x00_scannable(&s, DC9X00_SMMU_OFF, 0, at, 4352), "no such layer"), "a layer that is not there");
+	CHECK(C.writes == 0 && C.reads == 0, "asking touches nothing");
+	tame("asking");
+}
+
 int
 main(void)
 {
@@ -515,6 +547,7 @@ main(void)
 	layers();
 	showing(true);
 	showing(false);
+	scanning();
 	starting();
 	flow(true);
 	flow(false);

@@ -210,6 +210,42 @@ dc9x00_show(const struct dc9x00 *dc, const struct dc9x00_scanout *s, uint64_t ad
 }
 
 /*
+ * Could somebody else's surface be shown on the layer taken over as it is, frame after frame? NULL, or why not. Reads
+ * nothing and writes nothing. dc9x00_show() with what a surface has to be besides: the controller's fetch starts on 256
+ * bytes and a row is whole 64s (the Pixel 10 Pro's port, Scion-Project/scion-blazer, MIT, asks both of its surfaces), and the SMMU is off
+ * and lets accesses through (`gbpa`), so that a surface's address is its place in memory, whole and in one piece: the
+ * caller answers for the piece.
+ */
+#define DC9X00_SCAN_ALIGN       256u
+#define DC9X00_SCAN_ROW_ALIGN   64u
+
+static inline const char *
+dc9x00_scannable(const struct dc9x00_scanout *s, uint32_t smmu_state, uint32_t gbpa, uint64_t address, uint32_t stride)
+{
+	uint64_t end = address + (uint64_t)stride * s->info.height;
+
+	if (smmu_state != DC9X00_SMMU_OFF) {
+		return "the controller reads memory through its SMMU, which this does not program";
+	}
+	if ((gbpa & DC9X00_SMMU_GBPA_ABORT) != 0) {
+		return "the SMMU is off and refuses what passes it";
+	}
+	if (lga_fb_layer_base(s->layer) == 0) {
+		return "no such layer";
+	}
+	if (address == 0 || (address & (DC9X00_SCAN_ALIGN - 1u)) != 0) {
+		return "the surface does not start on 256 bytes";
+	}
+	if (((end - 1u) >> 32) > LGA_DPU_LAYER_ADDRESS_HI_MASK) {
+		return "the surface is outside what the controller can address";
+	}
+	if (stride < s->info.width * 4u || stride > LGA_DPU_LAYER_STRIDE_MASK || (stride & (DC9X00_SCAN_ROW_ALIGN - 1u)) != 0) {
+		return "the surface's rows are not whole 64s that hold the layer's width";
+	}
+	return NULL;
+}
+
+/*
  * One frame of output 0: the switches set (the layer's too when one was taken over; `s` NULL when none was), a start
  * seen before cleared (so that the next one is this frame's), the output started, and the software's start of frame
  * given. The switches are stored every time, set already or not: Google's driver sets them before every frame, and

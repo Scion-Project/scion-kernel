@@ -276,6 +276,9 @@ DEBUG	arg	debug	CPU, memory and boot	k	(patch)
 DECMPFS_LZ4	arg	decmpfs_lz4	User space	k	decmpfs_lz4.c	
 DECMPFS_PATH	arg	decmpfs_path	CPU, memory and boot	k	(patch)	
 DEVSH	arg	devsh	USB	k	hakios.usb_devsh.c	
+DISP_IDLE_HZ	arg	disp_idle_hz	User space	k	hakios.disp_core.c	the panel at N Hz while no new picture comes (hakios.disp_idle.h), disp_idle_ms=N after so long (1000)
+DISP_IDLE_MS	arg	disp_idle_ms	User space	k	hakios.disp_core.c	
+DISP_SCANOUT	arg	disp_scanout	User space	k	hakios.disp_core.c	surfaces the display service offers to have shown as they are are looked at and logged, and copied
 DISPLAY_PROBE	arg	display_probe	GPU and display	k	hakios.adreno.c	before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written)
 DL_MAX	arg	dl_max	User space	u	inject_sb.c	
 DPU_PROBE	arg	dpu_probe	User space	k	hakios.exynos_dpu.c	

@@ -180,6 +180,7 @@ display/sweetfb iokit/Kernel/arm/hakios.sweetfb_fadeoff.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_phaselock.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_dpp_retry.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_rec.h
+display/sweetfb iokit/Kernel/arm/hakios.sweetfb_scan.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetbl_policy.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_format.h
@@ -694,5 +695,7 @@ camera  bsd/dev/hakios.sccam_torch.c
 power/battery   bsd/dev/hakios.scfb_battery.c
 display/core bsd/dev/hakios.disp_timing.h
 display/core bsd/dev/hakios.disp_pacing.h
+display/core bsd/dev/hakios.disp_flip.h
+display/core bsd/dev/hakios.disp_idle.h
 display/dpu/lga bsd/dev/hakios.dc9x00.h
 display/dpu/lga bsd/dev/hakios.dc9x00_regs.h

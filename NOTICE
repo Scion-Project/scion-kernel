@@ -65,6 +65,9 @@ In the repository:
   Google's public driver's (GPL-2.0: facts only), and agrees with what ios-cubs (github.com/hesm4tt/ios-cubs, MIT, by its
   authors, on HackiOS) replays for every frame on a Pixel 11, whose controller is of the same family: the nearest thing to
   a run on a phone that this sequence has. Nothing of it is copied; the credit for showing it on glass is theirs.
+- The Pixel 10's display controller, surfaces shown without a copy (drivers/display/dpu/lga/hakios.dc9x00.h, dc9x00_scannable()):
+  that a layer's start has to be a multiple of 256 bytes and its rows of 64 is the Pixel 10 Pro port's finding
+  (Scion-Project/scion-blazer, MIT, "Copyright (c) 2026 hackios contributors", Anders Madsen). None of its code is here.
 - The link to Trusty on the Pixel 10 (drivers/soc/trusty/, and the GPU service's ping and the firmware's hand-over in
   drivers/soc/lga/gpu/hakios.lga_gpu_ta.h and hakios.lga_gpu_fw.h):
   the method (a polled client on one CPU, FF-A shares never taken back, the list of SMC functions allowed to leave) and the

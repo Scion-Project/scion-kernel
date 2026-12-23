@@ -123,7 +123,7 @@ mistake $H '	if (p->asleep) {
 		return false;
 	}
 	vsync' '	vsync' 'frames started while asleep'
-mistake $H '	if (p->on_demand && !p->dirty) {
+mistake $H '	if (p->paused || (p->on_demand && !p->dirty && !p->offered)) {
 		return false;
 	}' '' 'a frame every refresh whoever presents'
 mistake $H '		if (p->busy_vsyncs < DISP_STALL_VSYNCS) {

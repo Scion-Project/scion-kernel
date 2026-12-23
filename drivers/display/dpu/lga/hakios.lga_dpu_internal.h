@@ -13,7 +13,7 @@
 /* the controller's SMMU as read at start (its two control words; nothing of it is ever written) */
 struct lga_dpu_smmu {
 	bool read;                      /* the words were read: without them nothing is known of a layer's address */
-	uint32_t cr0, cr0ack;
+	uint32_t cr0, cr0ack, gbpa;
 	uint32_t state;                 /* DC9X00_SMMU_* */
 };
 
