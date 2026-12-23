@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1171 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1181 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (96)
+# Drivers built in (98)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -76,7 +76,10 @@ CONFIG_HAKIOS_S2MPB02_TORCH=y
 # the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look, nothing ... [hakios.lga_flash.c; requires CONFIG_HAKIOS_LGA_I2C]
 # CONFIG_HAKIOS_LGA_FLASH is not set
 
-# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C]
+# what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of frames ... [hakios.camera_ring.c, hakios.camera_node.c]
+CONFIG_HAKIOS_CAMERA_CORE=y
+
+# the Galaxy S9's front camera, stages 1 to 3 (cam_s9=N): the S5K3H1's supplies on the S2MPB02, its reset and MCLK, ... [hakios.exynos_camera.c, hakios.exynos_camera_pmic.c, hakios.exynos_camera_sensor.c, hakios.exynos_camera_link.c, hakios.exynos_camera_isp.c, hakios.exynos_camera_buffer.c, hakios.exynos_camera_stream.c, hakios.exynos_camera_shot.c, hakios.exynos_camera_dev.c, hakios.exynos_camera_side.c, hakios.ak737x.c, hakios.exynos_camera_rear.c, hakios.exynos_camera_rear_mode.c, hakios.exynos_camera_rear_lens.c, hakios.exynos_camera_star2.c, hakios.exynos_camera_star2_pmic.c, hakios.exynos_camera_star2_sensor.c, hakios.exynos_camera_star2_link.c, hakios.exynos_camera_star2_isp.c, hakios.exynos_camera_star2_buffer.c, hakios.exynos_camera_star2_stream.c, hakios.exynos_camera_star2_shot.c, hakios.exynos_camera_star2_dev.c, hakios.exynos_camera_star2_mode.c, hakios.exynos_camera_star2_rear.c, hakios.exynos_camera_star2_tele.c, hakios.exynos_camera_star2_lens.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_CAMERA_CORE]
 # CONFIG_HAKIOS_EXYNOS_CAMERA is not set
 
 # the Galaxy S9's iris camera (iris_s9=N): the S5K5F1 infrared sensor on CSIS3, its supplies (the S2MPS18's LDO39-41 ... [hakios.exynos_iris.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_EXYNOS_ACPM]
@@ -129,6 +132,9 @@ CONFIG_HAKIOS_S6SY761=y
 
 # the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log, 3 to ... [hakios.lga_touch.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_TOUCH is not set
+
+# the Pixel 10's accelerometer, gyroscope, magnetometer, barometer, light and proximity sensors, read by the main CPU ... [hakios.lga_sensors.c, hakios.lga_sensor_wires.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
+# CONFIG_HAKIOS_LGA_SENSORS is not set
 
 # the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_SSP is not set
@@ -2371,7 +2377,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (370)
+# User space (378)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2974,6 +2980,30 @@ CONFIG_MODEM_AGAIN=y
 # a panic does not restart the phone: its text stays on the screen (hold Power to leave)
 # CONFIG_LGA_RESTART_PANIC is not set
 
+# a look: the two supplies, the wires' pads, and who answers on them
+# CONFIG_LGA_SENSORS is not set
+
+# how the IMU sits (../hakios.sensor_poll.h); lga_sensors_mag_axes=a,b,c the magnetometer
+# CONFIG_LGA_SENSORS_AXES is not set
+
+# read by hakios.lga_sensors.c (kernel)
+# CONFIG_LGA_SENSORS_CHIPS is not set
+
+# read by hakios.lga_sensors.c (kernel)
+# CONFIG_LGA_SENSORS_MAG_AXES is not set
+
+# how often the IMU is read (50)
+# CONFIG_LGA_SENSORS_MS is not set
+
+# may turn the two supplies on. A write to the power-management chip, and after a cold start needed: the boot
+# CONFIG_LGA_SENSORS_POWER is not set
+
+# so many samples to the log (120 with step 2, none with 3) Nothing is touched without lga_sensors=.
+# CONFIG_LGA_SENSORS_TRACE is not set
+
+# light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
+# CONFIG_LGA_SENSORS_VSYNC is not set
+
 # NULL with the bus powered and its loopback passed
 # CONFIG_LGA_SPI is not set
 
@@ -3199,7 +3229,7 @@ CONFIG_MODEM_AGAIN=y
 # read by starlte_sd.c (kernel)
 # CONFIG_SDRW is not set
 
-# read by SweetHIDSensors.cpp (kernel)
+# read by SweetHIDSensors.cpp, hakios.lga_sensors.c (kernel)
 # CONFIG_SHUB_HID is not set
 
 # read by inject_sb.c (user space)
