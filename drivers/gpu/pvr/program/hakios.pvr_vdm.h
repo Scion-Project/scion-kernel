@@ -32,26 +32,34 @@ struct pvr_small {
 	uint32_t code, data, data_words;
 };
 
-/* the pieces of memory the pairs name: words the same for every list, a multiple of 8 bytes */
+/*
+ * What is where in the memory a draw names: two words for each thing, the first how many words on it starts, the second
+ * what it is. A draw with indices has two things in one piece of memory (pvr_vdm_indexed()); when its arguments are in a
+ * buffer of the caller's, it is told in two halves, the indices first and then the arguments. The words are the same for
+ * every list and stand at multiples of 8 bytes.
+ */
 #define PVR_VDM_LINK_WORDS      4u
+#define PVR_VDM_INDICES_WORDS   4u
+
+enum pvr_link {
+	PVR_LINK_PLAIN,                 /* pvr_vdm_numbers(), or arguments of the caller's */
+	PVR_LINK_INDEXED,               /* pvr_vdm_indexed() */
+	PVR_LINK_INDICES,               /* pvr_vdm_indices(): the first half */
+	PVR_LINK_ARGUMENTS,             /* ... and the second: count, instances, first index, base vertex, first instance */
+	PVR_LINKS
+};
 
 static inline void
-pvr_vdm_link_plain(uint32_t w[PVR_VDM_LINK_WORDS])
+pvr_vdm_link(uint32_t w[PVR_VDM_LINK_WORDS], enum pvr_link link)
 {
-	w[0] = 0; w[1] = 0x10000000u; w[2] = 0; w[3] = 0;
-}
+	static const uint32_t words[PVR_LINKS][PVR_VDM_LINK_WORDS] = {
+		[PVR_LINK_PLAIN] = { 0, 0x10000000u }, [PVR_LINK_INDEXED] = { 0, 0, PVR_VDM_INDICES_WORDS, 0x20000000u },
+		[PVR_LINK_INDICES] = { 0 }, [PVR_LINK_ARGUMENTS] = { 0, 0x20000000u },
+	};
 
-static inline void
-pvr_vdm_link_indexed(uint32_t w[PVR_VDM_LINK_WORDS])
-{
-	w[0] = 0; w[1] = 0; w[2] = 4; w[3] = 0x20000000u;
-}
-
-/* only the indices: the rest of the draw is in memory the GPU may have written */
-static inline void
-pvr_vdm_link_indices(uint32_t w[PVR_VDM_LINK_WORDS])
-{
-	w[0] = 0; w[1] = 0; w[2] = 0; w[3] = 0x20000000u;
+	for (uint32_t i = 0; i < PVR_VDM_LINK_WORDS; i++) {
+		w[i] = words[link][i];
+	}
 }
 
 /* what a draw names: four words, as Metal has them for a draw whose numbers are in a buffer */
@@ -67,7 +75,6 @@ pvr_vdm_numbers(uint32_t w[PVR_VDM_NUMBERS_WORDS], const struct pvr_numbers *n)
 }
 
 /* ... of one with indices of 2 or 4 bytes, `bytes` of them at `va`: these first, and then the draw's own */
-#define PVR_VDM_INDICES_WORDS   4u
 #define PVR_VDM_INDEXED_WORDS   9u
 struct pvr_indices {
 	uint64_t va;
@@ -127,7 +134,8 @@ pvr_vdm_bias(uint32_t *p, uint32_t constant, uint32_t slope, uint32_t clamp)
 	return pvr_vdm_pair(p, clamp, slope);
 }
 
-/* which samples of a pixel are drawn to; every list starts with this */
+/* which samples of a pixel are drawn to: a bit for each. The second pair makes the core take the rectangles, the bias and
+ * the samples said since the last one, so this comes behind any of them */
 static inline uint32_t *
 pvr_vdm_samples(uint32_t *p, uint32_t mask)
 {
@@ -159,13 +167,15 @@ pvr_vdm_end(uint32_t *p, uint64_t va)
 }
 
 /*
- * How many vertices go to the shader processors together, and how many the core remembers so as not to work them out
- * again. The two depend on how many words a vertex gives, and on nothing else; this is what the stock driver says for
- * each number of words, read off its lists.
+ * How many vertices the core remembers so as not to work them out again, and how many go to the shader processors
+ * together. The two depend on how many words a vertex gives, and on nothing else; this is what the stock driver says for
+ * each number of words, read off its lists. More than there is room for locks the core up, long shaders first (found on
+ * phones by the FreePVR project, Mesa pull request 327 of github.com/freesilicon/mesa).
  */
 struct pvr_batch {
 	uint8_t outputs;                /* for this many words and fewer, down to the row before */
-	uint8_t vertices, remembered;
+	uint8_t remembered;             /* fours; 0: 128, which is the most */
+	uint8_t together;               /* one less */
 };
 
 /* outputs: PVR_VDM_OUTPUTS_FEWEST to PVR_VDM_OUTPUTS_MOST */
@@ -196,7 +206,7 @@ pvr_vdm_vertices(uint32_t *p, const struct pvr_small *s, uint32_t outputs, uint3
 {
 	const struct pvr_batch b = pvr_vdm_batch(outputs);
 
-	p = pvr_vdm_pair(p, 0x08000000u | outputs << 19 | (uint32_t)b.vertices << 2, 0x04020000u | (uint32_t)b.remembered << 9);
+	p = pvr_vdm_pair(p, 0x08000000u | outputs << 19 | (uint32_t)b.remembered << 2, 0x04020000u | (uint32_t)b.together << 9);
 	/* four words of the draw's own are in front of the program's data (PVR_VERTEX_BEFORE) */
 	p = pvr_vdm_pair(p, 0x10000000u | s->code >> 4, (inputs + 1) / 2 << 22 | (s->data_words + 4 + 3) / 4 << 1);
 	return pvr_vdm_pair(p, s->data, 0);
@@ -213,38 +223,58 @@ pvr_vdm_primitive(uint32_t *p, enum pvr_primitive kind, bool numbered, uint32_t 
 	    0x06000000u | (restart != 0 ? 0xffu : 0) | (restart > 0xffffu ? 0xffff00u : 0));
 }
 
-/* link: where the words of one of the pvr_vdm_link_ functions are. numbers: where the draw's own are */
+/* at: where pvr_vdm_link()'s words for `link` are. numbers: where what they tell of is */
 static inline uint32_t *
-pvr_vdm_draw(uint32_t *p, enum pvr_primitive kind, uint64_t link, bool indexed, uint64_t numbers)
+pvr_vdm_draw(uint32_t *p, enum pvr_primitive kind, enum pvr_link link, uint64_t at, uint64_t numbers)
 {
 	/* how many vertices go to one of the core's two halves before it is the other's turn: whole primitives */
 	static const uint32_t turn[PVR_PRIMITIVES] = { 0x100, 0x100, 0xfc, 0xfc, 0xf8 };
 
-	p = pvr_vdm_pair(p, (uint32_t)(link >> 3), (indexed ? 0x01000000u : 0x00800000u) | (uint32_t)(link >> 35));
+	/* one thing or two */
+	p = pvr_vdm_pair(p, (uint32_t)(at >> 3), (link == PVR_LINK_INDEXED ? 0x01000000u : 0x00800000u) | (uint32_t)(at >> 35));
 	return pvr_vdm_name(p, numbers, turn[kind] << 16);
 }
 
 /* -- where the list is -- */
 
-/* the list's own words: its place in its heap (PVR_HEAP_LIST_BASE) and how many pairs it has; then the root that names them,
- * both in the general heap. `one` is where the words 0, 0, 1, 0 are */
-#define PVR_VDM_LIST_WORDS      2u
-#define PVR_VDM_ROOT_WORDS      8u
+/*
+ * A list is in pieces, each a part of the lists' heap (PVR_HEAP_LISTS_BASE) of its own, and a table in the general heap
+ * names them in order. The stock driver makes its pieces 2 KiB long, at multiples of that; one of 65536 pairs and more
+ * locks the core up (Mesa pull request 301 of github.com/freesilicon/mesa). A pair that has more behind it, up to
+ * pvr_vdm_draw()'s two, is not cut off from that.
+ */
+#define PVR_VDM_PIECE_PAIRS     256u
+#define PVR_VDM_PIECE_BYTES     2048u
+#define PVR_VDM_ENTRY_WORDS     2u              /* of the table, for each piece */
 
+/* offset: in the lists' heap */
 static inline void
-pvr_vdm_list(uint32_t w[PVR_VDM_LIST_WORDS], uint32_t offset, uint32_t pairs)
+pvr_vdm_entry(uint32_t w[PVR_VDM_ENTRY_WORDS], uint32_t offset, uint32_t pairs)
 {
 	w[0] = offset >> 3;
 	w[1] = pairs;
 }
 
+#define PVR_VDM_COUNT_WORDS     4u
+
 static inline void
-pvr_vdm_root(uint32_t w[PVR_VDM_ROOT_WORDS], uint64_t list, uint64_t one)
+pvr_vdm_count(uint32_t w[PVR_VDM_COUNT_WORDS], uint32_t pieces)
 {
-	w[0] = (uint32_t)(list >> 3);
-	w[1] = 0x2000u | (uint32_t)(list >> 35);
-	w[2] = (uint32_t)one;
-	w[3] = 0x10000u | (uint32_t)(one >> 32);
+	w[0] = w[1] = 0;
+	w[2] = pieces;
+	w[3] = 0;
+}
+
+/* what a job names: where the table is, and where pvr_vdm_count()'s words are; all three in the general heap */
+#define PVR_VDM_ROOT_WORDS      8u
+
+static inline void
+pvr_vdm_root(uint32_t w[PVR_VDM_ROOT_WORDS], uint64_t table, uint64_t count)
+{
+	w[0] = (uint32_t)(table >> 3);
+	w[1] = 0x2000u | (uint32_t)(table >> 35);
+	w[2] = (uint32_t)count;
+	w[3] = 0x10000u | (uint32_t)(count >> 32);
 	w[4] = w[5] = w[6] = w[7] = 0;
 }
 

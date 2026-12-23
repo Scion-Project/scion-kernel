@@ -14,6 +14,7 @@
 #ifndef _HAKIOS_PVR_PASS_H_
 #define _HAKIOS_PVR_PASS_H_
 
+#include "hakios.pvr_scratch.h"
 #include "hakios.pvr_target.h"
 
 #include <stdbool.h>
@@ -54,6 +55,13 @@ struct pvr_background {
 	uint32_t shared_data_words, shared_registers;
 };
 
+/* what a finished tile stores */
+struct pvr_stores {
+	uint32_t program;               /* the place in the PDS heap of what starts pvr_tile_end()'s shader */
+	uint32_t images;
+	uint32_t image[PVR_STORES_MOST][PVR_IMAGE_JOB_WORDS];   /* pvr_target_image() */
+};
+
 struct pvr_pass {
 	uint32_t width, height;         /* pixels, 1 to PVR_PASS_SIDE_MOST */
 	uint8_t samples_log2;           /* 0 to 3 */
@@ -65,16 +73,19 @@ struct pvr_pass {
 	uint64_t borders;               /* a table of colours for samplers; both */
 	uint64_t zeros;                 /* 64 bytes: how to make colours out of YUV images, which nobody has; both */
 	uint32_t vertex_shared;         /* registers: the most any vertex shader of the picture shares */
+	uint32_t vertex_scratch;        /* pvr_scratch() of the one that needs most, or 0 */
 
 	/* the second */
-	uint32_t tile_end;              /* the place in the PDS heap of what starts pvr_tile_end()'s shader */
-	uint32_t image[PVR_STORES_MOST][PVR_IMAGE_JOB_WORDS];   /* pvr_target_image() */
-	uint32_t images;
+	struct pvr_stores end;
 	bool everywhere;                /* also tiles where nothing is drawn: their colours were given, and are stored */
-	bool forgets;                   /* a target's colours are not stored */
 	struct pvr_background background;
-	struct pvr_background again;    /* ... when a picture was too large for its lists: the images as they are so far */
 	struct pvr_pass_depth depth;
+	uint32_t fragment_scratch;
+
+	/* When a picture is too large for the core's lists, what there is of it is drawn and stored, and then the rest is
+	 * drawn over it. That wants every target in memory, also one the pass does not store in the end */
+	struct pvr_stores spill;
+	struct pvr_background again;    /* ->background's part from then on: the targets as they are in memory */
 };
 
 static inline void
@@ -124,7 +135,8 @@ static inline bool
 pvr_pass_valid(const struct pvr_pass *p)
 {
 	return p->width >= 1 && p->width <= PVR_PASS_SIDE_MOST && p->height >= 1 && p->height <= PVR_PASS_SIDE_MOST &&
-	    p->samples_log2 <= 3 && p->pixel_words <= PVR_PASS_PIXEL_WORDS && p->images <= PVR_STORES_MOST;
+	    p->samples_log2 <= 3 && p->pixel_words <= PVR_PASS_PIXEL_WORDS && p->end.images <= PVR_STORES_MOST &&
+	    p->spill.images <= PVR_STORES_MOST && pvr_scratch_valid(p->vertex_scratch) && pvr_scratch_valid(p->fragment_scratch);
 }
 
 static inline void
@@ -148,6 +160,7 @@ pvr_pass_geometry(uint32_t w[PVR_GEOMETRY_WORDS], const struct pvr_pass *p)
 	w[0x21] = (p->height - 1) << 16 | (p->width - 1);
 	w[0x23] = p->samples_log2 == 2 ? 5 : (1u << p->samples_log2) - 1;
 	w[0x24] = 3;
+	pvr_scratch_words(&w[0x26], p->vertex_scratch);
 	w[0x28] = 0x1010;
 }
 
@@ -196,8 +209,18 @@ pvr_pass_background(uint32_t w[5], const struct pvr_background *b)
 	w[4] = (b->shared_registers + 63) / 64 << 27 | (b->shared_data_words + 3) / 4;
 }
 
+/* how many tiles the core colours at once: fewer when a pixel, or its samples, take much of its storage. More than the
+ * stock driver allows is said to lock the core up */
+static inline uint32_t
+pvr_pass_at_once(const struct pvr_pass *p)
+{
+	static const uint8_t tiles[2][3] = { { 4, 4, 3 }, { 4, 3, 1 } };
+
+	return tiles[p->samples_log2 != 0][pvr_pass_pixel_size(p->pixel_words)];
+}
+
 static inline void
-pvr_pass_fragment(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
+pvr_pass_fragment_for(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p, const struct pvr_stores *end)
 {
 	/* 2 - sqrt(3), sqrt(3), and 16 over their difference: a triangle's edges flatter or steeper than these angles are
 	 * looked at in another way */
@@ -210,9 +233,9 @@ pvr_pass_fragment(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
 	w[0x0e] = p->background.launch != 0 ? 0x200u : 0;
 	w[0x0f] = w[0x10] = p->samples_log2;
 	w[0x11] = w[0x12] = 0x787000u;
-	w[0x13] = w[0x14] = (p->pixel_words > 4 ? 0x37500u : 0x47500u) | (p->everywhere ? 0x40u : 0);
-	w[0x15] = p->tile_end;
-	w[0x18] = p->images == 0 ? 1 : 0;
+	w[0x13] = w[0x14] = pvr_pass_at_once(p) << 16 | 0x7500u | (p->everywhere ? 0x40u : 0);
+	w[0x15] = end->program;
+	w[0x18] = p->end.images == 0 ? 1 : 0;
 	w[0x1a] = w[0x1b] = (p->height - 1) << 16 | (p->width - 1);
 	w[0x1d] = pvr_pass_float(low, p->width, 25);
 	w[0x1e] = pvr_pass_float(low, p->height, 25);
@@ -224,17 +247,36 @@ pvr_pass_fragment(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
 	pvr_pass_pair(&w[0x26], p->borders);
 	pvr_pass_pair(&w[0x28], p->zeros);
 	pvr_pass_pair(&w[0x2a], p->zeros);
-	for (uint32_t i = 0; i < p->images * PVR_IMAGE_JOB_WORDS; i++) {
-		w[0x3e + i] = p->image[i / PVR_IMAGE_JOB_WORDS][i % PVR_IMAGE_JOB_WORDS];
+	for (uint32_t i = 0; i < end->images * PVR_IMAGE_JOB_WORDS; i++) {
+		w[0x3e + i] = end->image[i / PVR_IMAGE_JOB_WORDS][i % PVR_IMAGE_JOB_WORDS];
 	}
 	w[0x6e] = 0x000d8c00u;
 	w[0x6f] = w[0x70] = w[0x71] = 0x20u;
 	pvr_pass_background(&w[0x72], &p->background);
 	pvr_pass_background(&w[0x78], &p->again);
 	pvr_pass_pair(&w[0x84], pvr_pass_samples(p->samples_log2));
-	w[0x88] = p->forgets ? 0x80000u : 0;
+	w[0x88] = p->spill.images > p->end.images ? 0x80000u : 0;
+	pvr_scratch_words(&w[0x8c], p->fragment_scratch);
 	w[0x8e] = 0x10;
 	pvr_pass_depth_words(w, p);
+}
+
+static inline void
+pvr_pass_fragment(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
+{
+	pvr_pass_fragment_for(w, p, &p->end);
+}
+
+/* The command that draws and stores what there is when the core's lists are full. The firmware runs it as often as that
+ * happens, and the one above at the end */
+static inline void
+pvr_pass_fragment_spill(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
+{
+	struct pvr_pass spill = *p;
+
+	spill.depth.depth.stores = p->depth.depth.here;
+	spill.depth.stencil.stores = p->depth.stencil.here;
+	pvr_pass_fragment_for(w, &spill, &p->spill);
 }
 
 #endif /* _HAKIOS_PVR_PASS_H_ */
