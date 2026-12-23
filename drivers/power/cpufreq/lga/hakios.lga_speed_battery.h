@@ -5,14 +5,15 @@
  * sudden load, and the phone goes out.
  *
  *   to get them    a gauge that answers, 50% or more, 3.8 V or more, 10 C or more, and less than 5.2 A drawn, for a minute on end
- *   to lose them   at once: no answer, under 40%, under 3.6 V, under 5 C, or 5.2 A drawn
+ *   to lose them   with the first report of under 40%, under 3.6 V, under 5 C or 5.2 A drawn, or without an answer
  *
  * One of these numbers is a fact: 5.2 A is the lower of the two battery currents at which stock begins to slow the phone down
  * (batoilo_trig_lvl of the stock device tree's google-mitigation, 5200; that the unit is mA is read off its size). All the others
  * are our choice, meant to be careful, and measured by nobody.
  *
- * What this cannot do: stock has a circuit that sees a peak of microseconds. The gauge is read every five seconds and gives what
- * it last had, so this keeps a weak battery from being asked at all; it does not catch a peak out of a good one.
+ * What this cannot do: stock has a circuit that sees a peak of microseconds. The gauge is read every five seconds, and
+ * hakios_battery_latest() gives its last report for two minutes, so a gauge that falls silent keeps the fast speeds that long. This
+ * keeps a weak battery from being asked at all; it does not catch a peak out of a good one.
  *
  * Plain C; tools/lga_cpufreq_test.c.
  */
