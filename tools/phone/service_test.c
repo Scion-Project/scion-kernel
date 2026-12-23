@@ -45,7 +45,15 @@ static struct {
 
 static void host_line(void *a, uint32_t client, const char *line) { (void)a; strcat(strcat(heard[client], line), "\n"); CHECK(strlen(line) < PHONE_LINE); }
 static bool host_write(void *a, const uint8_t *m, uint32_t n) { (void)a; (void)m; return n != 0; }
-static uint32_t host_keep(void *a, const uint8_t *p, uint32_t n) { (void)a; host.kept++; CHECK(n <= PHONE_TPDU + 13); return host.full ? 0 : phone_store_put(&store, p, n); }
+static uint32_t
+host_keep(void *a, const uint8_t *p, uint32_t n)
+{
+	(void)a;
+	host.kept++;
+	CHECK(n <= PHONE_TPDU + 13);
+	return host.full ? 0 : phone_store_put(&store, p, n);
+}
+
 static void host_forget(void *a, uint32_t id) { (void)a; CHECK(phone_store_drop(&store, id)); }
 static void host_notice(void *a, enum phone_notice what, int tries) { (void)a; host.notices++; host.notice = what; host.tries = tries; }
 static void host_log(void *a, const char *line) { (void)a; strcat(strcat(host.log, line), "\n"); }
