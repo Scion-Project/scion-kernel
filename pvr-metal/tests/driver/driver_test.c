@@ -89,6 +89,8 @@ main(int argc, char **argv)
 	test_images();
 	test_states();
 	test_pipelines(argv[2]);
+	test_pictures_drawn();
+	test_passes_in_order();
 	printf("pvr-driver-test: %lu checks, %lu wrong\n", test_checks, test_wrong);
 	return test_wrong != 0;
 }

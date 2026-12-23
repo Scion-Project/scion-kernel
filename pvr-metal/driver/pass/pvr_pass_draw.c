@@ -223,6 +223,9 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
 		return false;
 	}
 	if ((all && !pvr_draw_pipeline(pass, d->pipeline)) || !pvr_draw_bind(pass, d, all, &changed)) {
+		/* half of it may be in the encoder: the next draw says everything again */
+		pass->pipeline = NULL;
+		pass->encoder.changed = PVR_CHANGED_ALL;
 		return false;
 	}
 	pass->encoder.changed |= changed | pvr_draw_state(pass, d);

@@ -42,10 +42,10 @@ pvr_pass_give_back(struct mm_pass *pass, bool over)
 	struct mm_gpu *gpu = &dev->gpu->gpu;
 
 	for (unsigned i = 0; i < pass->n_lent; i++) {
+		mm_bo_cache_disown(&dev->memory, pass->lent[i].gpu);
 		if (over) {
 			mm_bo_cache_put(&dev->memory, &pass->lent[i]);
 		} else {
-			mm_bo_cache_disown(&dev->memory, pass->lent[i].gpu);
 			gpu->ops->bo_free(gpu->impl, &pass->lent[i]);
 		}
 	}

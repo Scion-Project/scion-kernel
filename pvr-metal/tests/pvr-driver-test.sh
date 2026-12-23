@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # The Metal driver for the Pixel 10's GPU (pvr-metal/driver) on a GPU of the test's own memory, under the address and
 # undefined-behaviour sanitizers: memory used again, textures, states, pipelines from Apple's kind of shader (AIR), shaders
-# kept on the disk. Then with one mistake at a time, each of which has to be caught.
+# kept on the disk, passes read back out of their command lists, and what a job waits for. Then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
 # Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
 # usage: pvr-metal/tests/pvr-driver-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa)
@@ -43,7 +43,7 @@ driver = sorted(glob.glob("pvr-metal/driver/*/*.c"))
 under = sorted(sum((glob.glob(p) for p in ("pvr-metal/stream/*.c", "pvr-metal/state/*.c", "pvr-metal/compiler/isa/*.c", "pvr-metal/compiler/ir/*.c",
     "pvr-metal/compiler/back/*.c", "pvr-metal/compiler/nir/*.c", "pvr-metal/compiler/graphics/*.c", "native-metal/src/mesa/*.c",
     "native-metal/src/support/*.c", "pvr-metal/tests/driver/*.c")), []))
-under.remove("native-metal/src/support/uses.c")         # passes: not written yet
+under.append("pvr-metal/tests/pvr_stream_walk.c")        # reads a command list as the core does
 pool = concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count())))
 
 def compiled(source, to, extra, first=()):
@@ -118,6 +118,37 @@ mistake("pipeline/pvr_render_state.c", "words == 0 || at + words > PVR_PASS_PIXE
 mistake("pipeline/pvr_render_state.c", "desc->blend[i].set ? desc->blend[i].color_mask : 0xf", "desc->blend[i].color_mask", "nothing written where nobody said a mask")
 mistake("pipeline/pvr_render_state.c", "if (!blend->set || !blend->blends) {", "if (true) {", "a pipeline that does not blend")
 mistake("pipeline/pvr_render_object.c", "\t\tpvr_shelf_drop(&p->device->shelf, &p->use);\n", "", "pipelines that stay for ever")
+# passes
+mistake("memory/pvr_blocks.c", ".used = block->used };", ".used = 0 };", "code written over code that the core may still have")
+mistake("memory/pvr_blocks.c", "if (!pvr_block_is_code(kind)) {", "if (true) {", "blocks for code that start again")
+mistake("memory/pvr_blocks.c", "if (over && pvr_block_reset(", "if (pvr_block_reset(", "a failed pass's blocks given to the next")
+mistake("memory/pvr_blocks.c", "own->started[kind] = block->used;", "", "what others wrote counted as the pass's")
+mistake("device/pvr_common.c", "\t\tmemcpy(common->fetch.words, word, sizeof(word));\n", "", "a sampler of zeros")
+mistake("pass/pvr_starts.c", "memcmp(&one->state, state, sizeof(*state)) != 0", "true", "a start shader for every pass")
+mistake("pass/pvr_pass.c", "\t\tmm_bo_cache_disown(&dev->memory, pass->lent[i].gpu);\n", "", "memory lent once and never again")
+mistake("pass/pvr_pass.c", "\t\tif (over) {\n\t\t\tmm_bo_cache_put", "\t\tif (true) {\n\t\t\tmm_bo_cache_put", "a failed pass's targets given to the next")
+mistake("pass/pvr_pass.c", " && !pass->picture.pass.everywhere;", ";", "a clear without draws that is left out")
+mistake("pass/pvr_pass.c", "\t\tmm_uses_add(&pass->uses, r->gpu, r->size, r->written, r->kind, r->slot);\n", "\t\t(void)r;\n", "vertices nobody knows of")
+mistake("pass/pvr_pass_targets.c", "? 1u << (log2->width - level) : 1", "? 1u << log2->width : 1", "a level in the order of its texture")
+mistake("pass/pvr_pass_targets.c", "again || state->target[i].starts == PVR_START_IMAGE", "state->target[i].starts == PVR_START_IMAGE", "a tile cleared for the second time")
+mistake("pass/pvr_pass_targets.c", "\tpvr_view_components((enum pvr_format_view)t->image->format->view, seen.swizzle);\n", "", "a target loaded through its swizzle")
+mistake("pass/pvr_pass_targets.c", "target->stores, MM_USE_TARGET, i);", "false, MM_USE_TARGET, i);", "a target nobody waits for")
+mistake("pass/pvr_pass_bind.c", "last->bytes == from->size && memcmp(last->data, from->cpu, from->size) == 0", "last->bytes == from->size", "bytes of the draw before")
+mistake("pass/pvr_pass_bind.c", "\t\t*changed = *changed || other;\n", "", "a buffer the encoder is not told of")
+mistake("pass/pvr_pass_bind.c", "(wants->written_textures & given->written) >> i & 1", "false", "a texture a kernel writes")
+mistake("pass/pvr_pass_draw.c", "(uint16_t)MIN2((uint64_t)s[1] + s[3], pass->height)", "(uint16_t)(s[1] + s[3])", "a scissor past the target")
+mistake("pass/pvr_pass_draw.c", "const bool depth = zs->set && pass->has_depth,", "const bool depth = zs->set,", "a depth test without depth")
+mistake("pass/pvr_pass_draw.c", "from = MIN2((uint64_t)p->slot_stride[slot] * d->vertex_start, size);", "", "vertices before the first one")
+mistake("pass/pvr_pass_draw.c", "\t\tpass->pipeline = NULL;\n\t\tpass->encoder.changed = PVR_CHANGED_ALL;\n", "", "a refused draw that takes the next one's changes with it")
+mistake("pass/pvr_pass_compute.c", "pvr_pass_lend(pass, each * PVR_CDM_GROUPS)", "pvr_pass_lend(pass, each)", "memory for one group of many")
+mistake("pass/pvr_pass_compute.c", "pass->drawn.draws != 0 ? pvr_grid_barrier", "false ? pvr_grid_barrier", "dispatches side by side")
+# what a job waits for
+mistake("gpu/pvr_order.c", "(r->written || past->range[k].written) &&", "", "two that only read, one behind the other")
+mistake("gpu/pvr_order.c", "(r->written || past->range[k].written) &&", "past->range[k].written &&", "what is written over while it is read")
+mistake("gpu/pvr_order.c", "r->gpu < past->range[k].to &&", "r->gpu <= past->range[k].to &&", "neighbours that wait for each other")
+mistake("gpu/pvr_order.c", "return place > over ? PVR_USER_JOB(queue, place) : 0;", "return 0;", "a job so long ago that it is forgotten")
+mistake("gpu/pvr_order.c", "\t\torder->last[work->job.queue] = place;\n", "", "nobody waits for anything")
+mistake("gpu/pvr_order.c", "over[PVR_USER_COMPUTE], &work->uses);", "over[PVR_USER_COMPUTE], &work->early);", "a texture pixels need before a kernel has made it")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

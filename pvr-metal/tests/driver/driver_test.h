@@ -30,5 +30,7 @@ void test_images(void);
 void test_states(void);
 /* cache: an empty directory for compiled shaders */
 void test_pipelines(const char *cache);
+void test_pictures_drawn(void);
+void test_passes_in_order(void);
 
 #endif /* DRIVER_TEST_H */
