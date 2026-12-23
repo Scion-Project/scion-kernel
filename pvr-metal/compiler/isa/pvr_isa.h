@@ -162,7 +162,7 @@ enum pvr_field {
 	PVR_FETCH,             /* texels are counted, not from 0 to 1, and nothing is filtered: a read */
 	PVR_COMPARES,          /* ... what the texels are compared with */
 	PVR_SAMPLE_NUMBER,     /* ... which of a texel's samples: of an image that has several */
-	PVR_OF_FRAGMENT,       /* not understood: the stock driver's fragment shaders have it for all they look at, its kernels never */
+	PVR_OF_FRAGMENT,       /* not understood: measured in fragment shaders, there in every one of more than one word; in no other stage */
 	PVR_AXES,              /* how many coordinates less one, without the layer */
 	PVR_MORE,              /* a hint: another one comes soon */
 	PVR_HAS_X,             /* which coordinates of a texel are there. The third is a depth, a layer or a side */

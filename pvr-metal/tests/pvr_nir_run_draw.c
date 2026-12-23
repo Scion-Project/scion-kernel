@@ -89,6 +89,7 @@ run_storage(const struct run_area *area, uint32_t at, uint32_t sample)
 static void
 run_fragment_start(struct run *run, const struct run_area *area, struct pvr_sim *sim, uint32_t i, uint32_t sample)
 {
+	static const uint32_t none[1][3];
 	uint32_t x, y, at = run_pixel(area, i, &x, &y);
 
 	run_instance(run, sim, i);
@@ -97,8 +98,9 @@ run_fragment_start(struct run *run, const struct run_area *area, struct pvr_sim 
 	pvr_sim_give(&sim->special[PVR_SPECIAL_FRONT], area->back ? 0 : 0x100u);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_LAYER], area->layer);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_SAMPLES], area->covered == NULL || area->covered[at]);
-	sim->coefficient = area->coefficient;
-	sim->coefficients = run->program.fragment.coefficients;
+	/* a fragment without inputs has a place for them, with nothing in it */
+	sim->coefficient = area->coefficient != NULL ? area->coefficient : none;
+	sim->coefficients = area->coefficient != NULL ? run->program.fragment.coefficients : 0;
 	sim->pixel = area->pixel + run_storage(area, at, sample) * area->pixel_words;
 	if (area->samples != 0) {
 		/* more than its number is in the register */
