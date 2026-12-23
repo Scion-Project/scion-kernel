@@ -17,6 +17,7 @@
 
 #define MM_MAX_BUFFER_LENGTH (256ull << 20) /* what one GPU address range below 4 GB gives a buffer here */
 #define MM_LINEAR_ALIGN 64 /* a texture's base and rows over a buffer or a surface: what the driver's own use */
+#define MM_IMAGES_IN_ROWS 1 /* every image is rows of texels: Mesa's linear layout (an AFBC one the CPU never reads) */
 #define MM_MAX_TEXTURE_SIDE 16384
 #define MM_THREADS_PER_GROUP 256 /* compute: Bifrost runs 256 threads a workgroup at any register count */
 #define MM_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */

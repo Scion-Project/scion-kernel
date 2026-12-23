@@ -113,9 +113,11 @@ mistake target '(uint32_t)s->word << 23' '(uint32_t)s->word << 24' 'another targ
 mistake target '(s->averages ? 1u << 29 : 0)' '0' 'samples not averaged'
 mistake target '(s->halves ? 0 : 2u)' '2u' 'halves taken for bytes'
 mistake target 'i + 1 < n ? 0x000010aau : 0x000050aau' '0x000050aau' 'the tile over after its first image'
+mistake target 's->width != 0 ? s->width : width' 'width' 'the picture'\''s order in a larger image'
+mistake pass 'd->height != 0 ? d->height : p->height' 'p->height' '... in a larger depth'
 mistake target '(10 + 3 * i)' '(10 + 4 * i)' 'components mixed up'
 mistake target '(uint64_t)y << 29' '(uint32_t)(y << 29)' 'the side of a high image cut off'
-mistake target '(s->stride == 0 ? 1u << x : s->stride) - 1' 's->stride == 0 ? width - 1 : s->stride - 1' 'a row as long as the image'
+mistake target '(s->stride == 0 ? 1u << x : s->stride) - 1' 's->stride == 0 ? (s->width != 0 ? s->width : width) - 1 : s->stride - 1' 'a row as long as the image'
 mistake target 'side <= 1 ? 0 : 32u - (uint32_t)__builtin_clz(side - 1)' '31u - (uint32_t)__builtin_clz(side)' 'sides rounded down'
 # the jobs
 mistake pass '(p->vertex_shared + 63) / 64 << 16' 'p->vertex_shared / 64 << 16' 'too few shared registers for vertices'

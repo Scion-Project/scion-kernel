@@ -7,6 +7,8 @@
 
 #include "mali_metal.h"
 #include "mesa/air_function.h"
+#include "mesa/air_translate.h"
+#include "mesa/pipe_format.h"
 #include "mesa/shader_cache.h"
 #include "support/bo_cache.h"
 #include "support/uses.h"
@@ -331,7 +333,6 @@ bool mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *
                            const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
                            const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
                            unsigned num_linked, struct mm_shader *out);
-enum pipe_format mm_pipe_format(uint64_t mtl_format);
 /* mm_pipe_format's formats and the 2D ASTC ones (LDR, sRGB, HDR): what a sampled image takes; never a target */
 enum pipe_format mm_texture_pipe_format(uint64_t mtl_format);
 /* MM_DEPTH on: Z16_UNORM, Z32_FLOAT or S8_UINT for Depth16Unorm, Depth32Float, Stencil8; NONE otherwise or off */

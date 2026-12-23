@@ -6,7 +6,7 @@
  * kernel headers and no floats, so that the kernel makes them itself (tools/pvr_graphics_test.c).
  *
  * The first four words of both commands are the kernel's and stay zero here: which picture it is and where its lists
- * grow from.
+ * grow from. So are two more of the first: the word and its value that say the second job has let go of the same lists.
  *
  * Sources: measured on the commands the stock driver sends for passes with one setting changed at a time; what most
  * values are for, from Mesa's src/imagination (Imagination Technologies, MIT; see NOTICE) for the older cores.
@@ -43,6 +43,7 @@ struct pvr_pass_depth {
 	enum pvr_depth_kind kind;
 	struct pvr_plane depth, stencil;
 	uint64_t va, stencil_va;        /* the same when both are in one image */
+	uint32_t width, height;         /* of the image's level; 0: the picture's */
 	uint32_t bytes;                 /* of the image, or of both */
 	uint32_t clear;                 /* as the image has it: a float's bits, or 16 or 24 bits */
 	uint8_t clear_stencil;
@@ -161,7 +162,6 @@ pvr_pass_geometry(uint32_t w[PVR_GEOMETRY_WORDS], const struct pvr_pass *p)
 	w[0x23] = p->samples_log2 == 2 ? 5 : (1u << p->samples_log2) - 1;
 	w[0x24] = 3;
 	pvr_scratch_words(&w[0x26], p->vertex_scratch);
-	w[0x28] = 0x1010;
 }
 
 static inline void
@@ -169,7 +169,8 @@ pvr_pass_depth_words(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
 {
 	const struct pvr_pass_depth *d = &p->depth;
 	const struct pvr_plane *z = &d->depth, *s = &d->stencil;
-	const uint32_t log2 = pvr_target_log2(p->width) << 24, log2_y = pvr_target_log2(p->height);
+	const uint32_t log2 = pvr_target_log2(d->width != 0 ? d->width : p->width) << 24;
+	const uint32_t log2_y = pvr_target_log2(d->height != 0 ? d->height : p->height);
 	const bool plain = (!z->here || (!z->loads && z->stores)) && (!s->here || (!s->loads && s->stores));
 
 	if (!z->here && !s->here) {

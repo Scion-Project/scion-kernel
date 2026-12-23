@@ -3,8 +3,8 @@
 #include <stdlib.h>
 
 #include "mm_image.h"
-#include "mm_private.h"
 #include "mm_state.h"
+#include "mesa/pipe_format.h"
 
 #include "util/format/u_format.h"
 

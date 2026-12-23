@@ -38,6 +38,9 @@ bool pvr_layout_make(struct pvr_layout *l, enum pvr_pixel pixel, struct pvr_size
 /* the byte a texel starts at, or the block it is in, from the start of its layer */
 uint64_t pvr_layout_texel(const struct pvr_layout *l, uint32_t level, uint32_t x, uint32_t y, uint32_t z);
 
+/* how many bytes a level has, padding and all */
+uint64_t pvr_layout_level_bytes(const struct pvr_layout *l, uint32_t level);
+
 /* how large one side is in a level: half of the one before, rounded down, 1 at least */
 static inline uint32_t
 pvr_level_side(uint32_t side, uint32_t level)
