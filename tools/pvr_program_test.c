@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pvr_core_model.h"
+#include "hakios.pvr_launch.h"
 #include "hakios.pvr_store_job.h"
 
 #define RESERVED        0x90000000u
@@ -53,7 +54,62 @@ refused(struct pvr_dispatch d)
 {
 	uint32_t w[8];
 	memset(w, 0x55, sizeof(w));
-	return pvr_cdm_dispatch(w, &d) == -1 && w[0] == 0x55555555 && w[7] == 0x55555555;
+	return pvr_cdm_dispatch(w, &d) == 0 && w[0] == 0x55555555 && w[7] == 0x55555555;
+}
+
+/* workgroups of many sizes, as the stock driver had them: size, memory of their own, whether they meet; words 0 and 6 */
+static void
+test_cdm_groups(struct pvr_dispatch d)
+{
+	static const struct { uint32_t local; int own, meets; uint32_t first, seventh; } g[] = {
+		{ 1, 1, 0, 0x2085, 0x04001001 }, { 4, 0, 0, 0x2085, 0x40001000 }, { 4, 1, 0, 0x2085, 0x10001001 }, { 16, 1, 0, 0x2085, 0x40001001 },
+		{ 32, 0, 0, 0x2085, 0x00001000 }, { 32, 1, 0, 0x2085, 0x80001001 }, { 48, 1, 0, 0x2085, 0xc0001001 }, { 64, 1, 0, 0x2085, 0x00001001 },
+		{ 100, 1, 0, 0x2085, 0x00001001 }, { 128, 0, 0, 0x102085, 0x00001000 }, { 128, 1, 0, 0x102085, 0x00001001 },
+		{ 129, 0, 0, 0x2085, 0x00001000 }, { 129, 1, 1, 0x102085, 0x00001001 }, { 256, 0, 0, 0x102085, 0x00001000 },
+		{ 256, 1, 1, 0x102085, 0x00001001 }, { 1024, 1, 1, 0x102085, 0x00001001 },
+	};
+	uint32_t w[8];
+
+	d.inputs = 4;
+	for (unsigned i = 0; i < sizeof(g) / sizeof(g[0]); i++) {
+		d.local[0] = g[i].local; d.own = g[i].own; d.meets = g[i].meets;
+		CHECK(pvr_cdm_dispatch(w, &d) == 8 && w[0] == g[i].first && w[6] == g[i].seventh && w[7] == (g[i].local - 1) << 20);
+	}
+	d.local[0] = 4; d.own = 1; d.meets = 0; d.arguments = 0x8000380000; d.groups[0] = 0;
+	memset(w, 0x55, sizeof(w));
+	CHECK(pvr_cdm_dispatch(w, &d) == 7 && w[0] == 0x20002085 && w[1] == 0x1d780 && w[2] == 0x1d700 && w[3] == 0x80 && w[4] == 0x380000);
+	CHECK(w[5] == 0x10001001 && w[6] == 0x00300000 && w[7] == 0x55555555);
+	pvr_cdm_once(w, 0x1f000, 0x1d680, 9, 47, 0);
+	CHECK(w[0] == 6 && w[1] == 0x1f002 && w[2] == 0x1d680 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x02000003 && w[7] == 0);
+	pvr_cdm_once(w, 0x1ee80, 0x1ef00, 6, 8, PVR_CDM_AFTER_SHADERS);
+	CHECK(w[0] == 4 && w[1] == 0x1ee8a && w[2] == 0x1ef00 && w[6] == 0x02000001);
+	pvr_cdm_link(w, 0x8000382800);
+	CHECK(w[0] == 0x40000080 && w[1] == 0x382800);
+}
+
+/* the programs that start a workgroup's instances, set it up, and fill shared registers */
+static void
+test_group_programs(void)
+{
+	const struct pvr_group_start own = { .shader = 0x4124a0 << 2, .temps = 4, .ids = true, .meets = true, .own = true, .setup = 0x4124db << 2, .setup_temps = 4 };
+	const struct pvr_group_start plain = { .shader = 0x4124a0 << 2, .ids = true, .setup = 0x4124a8 << 2 };
+	const struct pvr_group_start none = { .shader = 0x4124a0 << 2, .setup = 0x4124a5 << 2 };
+	static const uint32_t kept[14] = { 0x80000347, 0, 0x4124db, 4, 0x80000043, 0, 0x404124a0, 4,
+		0xdcb40003, 0xf0000301, 0xf400080a, 0xf0002301, 0xf800281a, 0xd2800000 };
+	static const uint32_t bare[13] = { 0, 0, 0x4124a8, 0, 0x80000043, 0, 0x4124a0, 0,
+		0xdcb40002, 0xf400080a, 0xf0002301, 0xf800281a, 0xd2800000 };
+	static const uint32_t once[10] = { 0x20700, 0x80, 0x90000008, 0, 0x40eaa0, 0, 0, 0, 0xf0001000, 0xf4001812 };
+	const struct pvr_load load = { 0x8000020700, 0, 8 };
+	uint32_t w[PVR_GROUP_PIECE_WORDS];
+	struct pvr_piece p = pvr_group_piece(w, &own);
+
+	CHECK(p.words == 14 && p.data_words == 8 && pvr_piece_code(&p) == 8 && memcmp(w, kept, sizeof(kept)) == 0 && pvr_group_inputs(&own) == 4);
+	p = pvr_group_piece(w, &plain);
+	CHECK(p.words == 13 && memcmp(w, bare, sizeof(bare)) == 0 && pvr_group_inputs(&plain) == 2);
+	p = pvr_group_piece(w, &none);
+	CHECK(p.words == 12 && w[4] == 0 && w[8] == 0xdcb40002 && w[10] == 0xf800281a && pvr_group_inputs(&none) == 0);
+	p = pvr_shared_shader_piece(w, &load, 0x40eaa0 << 2, 0);
+	CHECK(p.words == 10 && p.data_words == 6 && memcmp(w, once, sizeof(once)) == 0);
 }
 
 static void
@@ -61,19 +117,19 @@ test_cdm(void)
 {
 	struct pvr_dispatch d = { .data = 0x1d780, .code = 0x1d700, .data_words = 8, .inputs = 0, .groups = { 1, 1, 1 }, .local = { 1, 1, 1 } }, b;
 	uint32_t w[8];
-	CHECK(pvr_cdm_dispatch(w, &d) == 0);
+	CHECK(pvr_cdm_dispatch(w, &d) == PVR_CDM_WORDS);
 	CHECK(w[0] == 0x85 && w[1] == 0x1d780 && w[2] == 0x1d700 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x10001000 && w[7] == 0);
 	b = d;
 	b.data_words = 9; b.inputs = 5;
 	b.groups[0] = 7; b.groups[1] = 1; b.groups[2] = 0x10000;
 	b.local[0] = 4; b.local[1] = 2; b.local[2] = 1;
-	CHECK(pvr_cdm_dispatch(w, &b) == 0);
+	CHECK(pvr_cdm_dispatch(w, &b) == PVR_CDM_WORDS);
 	CHECK(w[0] == 0x3087 && w[3] == 6 && w[4] == 0 && w[5] == 0xffff && w[6] == 0x80001000 && w[7] == 0x00300400);
 	b.local[0] = 8; b.local[1] = 4; b.local[2] = 4;
-	CHECK(pvr_cdm_dispatch(w, &b) == 0 && w[6] == 0x1000 && w[7] == 0x00700c03);    /* 128 and more are said as 0 */
+	CHECK(pvr_cdm_dispatch(w, &b) == PVR_CDM_WORDS && w[0] == 0x103087 && w[6] == 0x1000 && w[7] == 0x00700c03);  /* 128 and more are said as 0 */
 	b.local[0] = 24; b.local[1] = 1; b.local[2] = 1;
-	CHECK(pvr_cdm_dispatch(w, &b) == 0 && w[6] == 0x1000 && w[7] == 0x01700000);
-	b.local[0] = 8; b.local[1] = 4; b.local[2] = 5;
+	CHECK(pvr_cdm_dispatch(w, &b) == PVR_CDM_WORDS && w[6] == 0x1000 && w[7] == 0x01700000);
+	b.local[0] = 32; b.local[1] = 32; b.local[2] = 2;
 	CHECK(refused(b));
 	b.local[0] = 2; b.local[1] = 0x80000000u; b.local[2] = 1;
 	CHECK(refused(b));
@@ -84,6 +140,9 @@ test_cdm(void)
 	b = d; b.inputs = 255; CHECK(refused(b));
 	b = d; b.groups[1] = 0; CHECK(refused(b));
 	b = d; b.local[2] = 0; CHECK(refused(b));
+	b = d; b.arguments = 0x8000380002; CHECK(refused(b));
+	b = d; b.arguments = 1ull << 48; CHECK(refused(b));
+	test_cdm_groups(d);
 	pvr_cdm_fence(w, 0x19a80, 0x19b00, 0);
 	CHECK(w[0] == 0xc8000002 && w[1] == 0x19a84 && w[2] == 0x19b00 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x10000000 && w[7] == 0);
 	pvr_cdm_fence(w, 0x19a80, 0x19b00, 1);
@@ -108,8 +167,8 @@ test_body(void)
 	b.scratch = 0x4b8; CHECK(pvr_compute_body(w, &b) == -1);
 	b.scratch = 16; CHECK(pvr_compute_body(w, &b) == -1);
 	b.scratch = PVR71_SCRATCH_MOST + 16; CHECK(pvr_compute_body(w, &b) == -1);
-	CHECK(pvr_compute_scratch(0) == 0 && pvr_compute_scratch(4) == 592 && pvr_compute_scratch(593) == 608 && pvr_compute_scratch(1200) == 1200);
-	CHECK(pvr_compute_scratch(PVR71_SCRATCH_MOST) == PVR71_SCRATCH_MOST && pvr_compute_scratch(PVR71_SCRATCH_MOST + 1) == 0);
+	CHECK(pvr_scratch(0) == 0 && pvr_scratch(4) == 592 && pvr_scratch(593) == 608 && pvr_scratch(1200) == 1200);
+	CHECK(pvr_scratch(PVR71_SCRATCH_MOST) == PVR71_SCRATCH_MOST && pvr_scratch(PVR71_SCRATCH_MOST + 1) == 0);
 	b = good; b.list = 0; CHECK(pvr_compute_body(w, &b) == -1);
 	b = good; b.list += 16; CHECK(pvr_compute_body(w, &b) == -1);
 	b = good; b.stack = 0; CHECK(pvr_compute_body(w, &b) == -1);
@@ -200,6 +259,7 @@ main(void)
 	test_usc();
 	test_pds();
 	test_cdm();
+	test_group_programs();
 	test_body();
 	test_job();
 	free(mem);

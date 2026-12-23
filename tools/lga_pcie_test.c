@@ -77,6 +77,17 @@ pads(void)
 	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "its input let in, the drive strength kept");
 	CHECK(lga_pad_input(&b, 3) && padreg[3][0] == 0x135 && pad_writes == 1, "already let in: nothing written");
 	CHECK(!lga_pad_input(&b, 4) && pad_writes == 1, "nor on a pad there is not");
+	/* a shared wire: driven low or let go, never driven high, whatever was driven before */
+	padreg[3][2] = 0xe;             /* driven high, pulled up */
+	pad_writes = 0;
+	CHECK(lga_pad_open_drain(&b, 3, false) && padreg[3][2] == 0xa && pad_writes == 1, "a shared wire driven low in one write, the pull kept");
+	padreg[3][2] = 0xe;
+	CHECK(lga_pad_open_drain(&b, 3, true) && padreg[3][2] == 0x2 && pad_writes == 2, "and let go: no level left to drive");
+	CHECK(lga_pad_pull(&b, 3, LGA_PAD_PULL_NONE) && padreg[3][2] == 0x0 && lga_pad_pull(&b, 3, LGA_PAD_PULL_UP) && padreg[3][2] == 0x2, "its pull");
+	padreg[3][2] = 0xffffffff;
+	CHECK(lga_pad_pull(&b, 3, 1) && padreg[3][2] == 0xd, "its pull alone: what it drives stays, bits this kernel does not know do not");
+	pad_writes = 0;
+	CHECK(!lga_pad_pull(&b, 3, 4) && !lga_pad_pull(&b, 4, 2) && !lga_pad_open_drain(&b, 4, false) && pad_writes == 0, "a pull or a pad there is not");
 	padreg[3][1] = 0;
 	padreg[3][2] = 0;
 }

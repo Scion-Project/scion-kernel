@@ -9,7 +9,7 @@
  *
  * The files, lowest first: hakios.ssp_power.c (pins, clocks, power), hakios.ssp_link.c (SSI frames, packets, RPCs),
  * hakios.ssp_fw.c (the ROM's version, the firmware patch), hakios.ssp_proto.c (SSP), hakios.ssp_samples.c (samples,
- * their units, the queue), hakios.ssp_dev.c (/dev/hakios-sensors, rates), hakios.ssp_screen.c (shub_lcd),
+ * their units), hakios.ssp_dev.c (the rates programs ask for), hakios.ssp_screen.c (shub_lcd),
  * hakios.ssp_gnss.c (/dev/hakios-gnss), hakios.ssp_console.c (the USB console), and hakios.ssp.c (the boot-args, the
  * bring-up and the hub thread).
  */
@@ -26,6 +26,7 @@
 #include "hakios.ssp_baro.h"
 #include "hakios.ssp_light.h"
 #include "hakios.ssp_prox.h"
+#include "hakios.sensor_feed.h"
 
 #define SSP_SYM_STR2(x)         #x
 #define SSP_SYM_STR(x)          SSP_SYM_STR2(x)
@@ -52,16 +53,8 @@
 #define GNSS_REC_SSP            'S'     /* the answer to a raw SSP request: id = the command, flags 1 = answered */
 #define GNSS_REC_SENT           'A'     /* a raw RPC sent: id = the RPC, flags 1 = acknowledged (or sent, if plain) */
 
-#define QUEUE 256                               /* samples /dev/hakios-sensors holds for its readers */
-
-#ifndef HAKIOS_SENSOR_RATE_OFF
-struct hakios_sensor_rate {             /* one write() record; the same in userland/src/hakios.sensors.h */
-	uint32_t type;                  /* HAKIOS_SENSOR_* */
-	uint32_t period_ms;             /* HAKIOS_SENSOR_RATE_OFF, HAKIOS_SENSOR_RATE_BOOT, or 5-1000 */
-};
-#define HAKIOS_SENSOR_RATE_OFF  0
-#define HAKIOS_SENSOR_RATE_BOOT 0xffffffffu
-#endif
+/* what the console says of the samples /dev/hakios-sensors lost: the feed counts them now */
+#define q_lost hakios_sensor_feed_lost()
 
 struct ssp_link {
 	uint8_t tx_seq, tx_rel;                 /* next to send */
@@ -211,15 +204,9 @@ void send_board_setup(void) SSP_SYM(send_board_setup);
 
 /* hakios.ssp_samples.c */
 extern lck_grp_t shub_lck_grp SSP_SYM(shub_lck_grp);
-extern lck_mtx_t shub_lock SSP_SYM(shub_lock);          /* last[], the queue: hub thread and readers */
+extern lck_mtx_t shub_lock SSP_SYM(shub_lock);          /* last[], the tallies, the rates, the GNSS queue */
 extern struct ssp_last last[SSP_SENSORS] SSP_SYM(last);
 extern uint32_t say_s SSP_SYM(say_s);
-extern struct hakios_sensor_sample queue[QUEUE] SSP_SYM(queue);
-extern uint32_t q_head SSP_SYM(q_head);
-extern uint32_t q_tail SSP_SYM(q_tail);
-extern uint32_t q_lost SSP_SYM(q_lost);
-extern bool q_waiting SSP_SYM(q_waiting);
-extern int q_readers SSP_SYM(q_readers);
 extern volatile int32_t fake_v[3] SSP_SYM(fake_v);
 extern volatile uint64_t fake_until_ns SSP_SYM(fake_until_ns);
 void tally_say(uint32_t seconds) SSP_SYM(tally_say);

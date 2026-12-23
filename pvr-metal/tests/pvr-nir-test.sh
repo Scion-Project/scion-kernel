@@ -43,10 +43,10 @@ import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
 flags = shlex.split(open(out + "/mali-metal.cflags").read())
 libs = shlex.split(open(out + "/mali-metal.libs").read())
-flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Itests"]
+flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Istream", "-I../drivers/gpu/pvr/program", "-Itests"]
 parts = ["isa", "sim", "ir", "back", "nir", "graphics"]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + glob.glob("tests/pvr_nir_*.c"))
+sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + ["stream/pvr_pixel_store.c"] + glob.glob("tests/pvr_nir_*.c"))
 pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
 
 def compile_one(source, to, extra, root="compiler"):
@@ -185,6 +185,13 @@ mistakes = [
     ("graphics/pvr_storage.c", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, false);", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, true);\n\t\ts->format = PVR_PIXEL_UNORM8;", "ten bits stored as eight"),
     ("nir/pvr_nir_memory.c", "pvr_ir_number(&c->ir, (uint32_t)nir_intrinsic_base(in)), PVR_ZERO));\n\t}\n\treturn place;", "PVR_ZERO, PVR_ZERO));\n\t}\n\treturn place;", "always the first table"),
     ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
+    ("graphics/pvr_start.c", "(int)rt * 16)", "0)", "every target cleared to the first one's colour"),
+    ("graphics/pvr_start.c", "tex->texture_index = rt;", "tex->texture_index = 0;", "every target loaded from the first image"),
+    ("graphics/pvr_start.c", "== PVR_BEGINS_COLOR ?", "!= PVR_BEGINS_COLOR ?", "loading and clearing mixed up"),
+    ("graphics/pvr_start.c", " || state->target[rt].begins == PVR_BEGINS_ANYHOW", "", "a target that may begin anyhow started all the same"),
+    ("../stream/pvr_pixel_store.c", "[PVR_PIXEL_RG8_SRGB] = { PVR_PACK_8_8, true, true, true }", "[PVR_PIXEL_RG8_SRGB] = { PVR_PACK_8_8, true, true, false }", "the end of a tile reads bytes where the shader left halves"),
+    ("../stream/pvr_pixel_store.c", "store->swizzle[0] = 0;", ";", "a lone alpha looked for where alpha is"),
+    ("../stream/pvr_pixel_store.c", "swizzle[i] = (uint8_t)k;", "swizzle[i] = (uint8_t)i;", "red and blue the wrong way round"),
 ]
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)

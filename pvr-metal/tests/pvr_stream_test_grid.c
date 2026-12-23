@@ -1,0 +1,218 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* Compute lists: thousands of dispatches and barriers at random, read back with every register of each. */
+#include "pvr_stream_test.h"
+
+#include "hakios.pvr_scratch.h"
+#include "pvr_tiny.h"
+
+#define KERNELS         9u
+#define DISPATCHES      4000u
+
+static struct pvr_rooms rooms;
+static struct fake fakes[KERNELS];
+static struct pvr_shader shader[KERNELS];
+static struct pvr_kernel kernel[KERNELS];
+static struct pvr_grid_parts parts;
+static struct pvr_grid grid;
+static uint32_t groups_at[KERNELS];
+
+struct asked {
+	uint32_t kernel, seed;
+	struct pvr_dispatch_state s;
+	bool barrier;                           /* one in front of it that has something to wait for */
+};
+static struct asked *asked;
+
+static void
+kernels_make(void)
+{
+	/* registers before how many groups there are, and all of them; 0 and 0: nobody asks */
+	static const uint32_t place[KERNELS][2] = {
+		{ 0, 0 }, { 0, 10 }, { 1, 0 }, { 1, 70 }, { 65, 480 }, { 63, 66 }, { 128, 200 }, { 477, 480 }, { 1, 480 },
+	};
+	enum pvr_result result;
+
+	WITH_ROOM(&rooms, result, pvr_grid_parts_make(&parts, &rooms, say));
+	CHECK(result == PVR_OK);
+	for (uint32_t i = 0; i < KERNELS; i++) {
+		struct pvr_program *p = &fakes[i].program;
+		const bool own = i == 3 || i == 6;
+
+		groups_at[i] = place[i][0] != 0 ? place[i][0] - (place[i][0] == 1) : 480;
+		if (groups_at[i] == 480) {
+			fake_make(&fakes[i], 20 * i + 7, place[i][1]);
+		} else {
+			/* numbers alone, with the groups' in the middle of them */
+			const uint32_t n = place[i][1] != 0 ? place[i][1] : 3;
+
+			fake_make(&fakes[i], 20 * i + 7, 0);
+			p->shared_words = n;
+			p->shared[p->n_shared++] = (struct pvr_shared){ .kind = PVR_SHARED_GROUPS, .at = groups_at[i], .words = 3 };
+			if (own) {
+				p->shared[p->n_shared++] = (struct pvr_shared){ .kind = PVR_SHARED_GROUP_MEMORY, .at = groups_at[i] + 4, .words = 2 };
+				p->shared[p->n_shared++] = (struct pvr_shared){ .kind = PVR_SHARED_GROUP_BYTES, .at = groups_at[i] + 6, .words = 1 };
+			}
+			for (uint32_t at = 0; at < n; at++) {
+				if (at < groups_at[i] || at >= groups_at[i] + (own ? 7 : 3)) {
+					p->shared[p->n_shared++] = (struct pvr_shared){ .kind = PVR_SHARED_NUMBER, .index = at * i, .at = at, .words = 1 };
+				}
+			}
+		}
+		p->group_bytes = own ? 500 : 0;
+		p->local_ids = i % 2 == 0;
+		p->meets = i == 5;
+		p->scratch_bytes = i == 7 ? 4000 : i == 8 ? 900 : 0;
+		WITH_ROOM(&rooms, result, pvr_shader_place(&shader[i], p, &rooms, say));
+		CHECK(result == PVR_OK);
+		WITH_ROOM(&rooms, result, pvr_kernel_make(&kernel[i], &shader[i], &parts, &rooms, say));
+		CHECK(result == PVR_OK);
+	}
+}
+
+static void
+random_dispatch(struct asked *a)
+{
+	static const uint32_t sizes[][3] = { { 1, 1, 1 }, { 8, 8, 1 }, { 128, 1, 1 }, { 4, 4, 4 }, { 1024, 1, 1 }, { 5, 3, 2 }, { 1, 300, 1 }, { 32, 32, 1 } };
+
+	*a = (struct asked){ .kernel = random_below(KERNELS), .seed = random_below(50) };
+	a->s = (struct pvr_dispatch_state){ .kernel = &kernel[a->kernel],
+		.groups = { 1 + random_below(9), 1 + random_below(1000), 1 + random_below(3) }, .group_memory = 0xb9123456000ull + 0x10000ull * a->seed,
+		.group_bytes = 512 + 16 * random_below(200) };
+	memcpy(a->s.size, sizes[random_below(8)], sizeof(a->s.size));
+}
+
+static void
+look(const struct seen_dispatch *seen, uint32_t n, void *with)
+{
+	const struct asked *a = &asked[n];
+	const struct fake *fake = &fakes[a->kernel];
+	const struct pvr_program *p = &fake->program;
+	const uint32_t at = groups_at[a->kernel], instances = a->s.size[0] * a->s.size[1] * a->s.size[2];
+	static struct pvr_bindings b;
+	uint32_t setup[PVR_TINY_WORDS];
+
+	CHECK(n < *(const uint32_t *)with);
+	CHECK(seen->fences == a->barrier && seen->flushes == a->barrier);
+	CHECK(seen->shared_blocks == (p->shared_words != 0) && seen->shared.n >= p->shared_words);
+	CHECK(memcmp(seen->groups, a->s.groups, 12) == 0 && memcmp(seen->size, a->s.size, 12) == 0 && seen->arguments == a->s.arguments);
+	CHECK(seen->shader == shader[a->kernel].code && seen->temps_high == (p->temps + 1) / 2 * 2);
+	CHECK(seen->ids == p->local_ids && seen->meets == p->meets && seen->own == (p->group_bytes != 0));
+	CHECK((seen->block[0] >> 20 & 1) == (instances % 128 == 0 || (p->meets && instances > 128)));
+	if (seen->own) {
+		const uint32_t words = pvr_tiny_group(setup, at + 4, at + 6);
+
+		CHECK(memcmp(memory_in(PVR_ROOM_SHADERS, seen->setup, words), setup, words * 4) == 0 && seen->setup_temps_high == 4);
+	} else {
+		CHECK(seen->setup == parts.nothing && seen->setup_temps_high == 0);
+	}
+	fake_bindings(&b, a->seed);
+	fake_look(&seen->shared, fake, &shader[a->kernel], &b);
+	if (at != 480) {
+		CHECK(memcmp(&seen->shared.word[at], a->s.groups, 12) == 0);
+	}
+	if (seen->own) {
+		CHECK(seen->shared.word[at + 4] == (uint32_t)a->s.group_memory && seen->shared.word[at + 5] == a->s.group_memory >> 32 &&
+		    seen->shared.word[at + 6] == a->s.group_bytes);
+	}
+}
+
+static void
+test_many(uint32_t n)
+{
+	static struct pvr_bindings b;
+	struct pvr_say say_, *say = &say_;
+	struct pvr_user_job job;
+	enum pvr_result result;
+	uint32_t made = 0, fences = 0;
+	bool waits = false;
+
+	pvr_grid_begin(&grid, &rooms, &parts);
+	while (made < n) {
+		struct asked *a = &asked[made];
+		struct pvr_dispatch_state s;
+
+		for (uint32_t again = random_below(6); again < 2; again++) {    /* two of them are one */
+			WITH_ROOM(&rooms, result, pvr_grid_barrier(&grid, say));
+			CHECK(result == PVR_OK);
+			waits |= made != 0;
+		}
+		random_dispatch(a);
+		a->barrier = waits;
+		fake_bindings(&b, a->seed);
+		a->s.bindings = &b;
+		s = a->s;
+		if (random_below(5) == 0) {     /* nothing in one direction: nothing at all */
+			s.groups[random_below(3)] = 0;
+			CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_OK);
+			s = a->s;
+		}
+		if (random_below(3) == 0) {     /* what is said here does not count then */
+			s.arguments = a->s.arguments = memory_put(a->s.groups, 3);
+			memset(s.groups, 0xee, sizeof(s.groups));
+		}
+		WITH_ROOM(&rooms, result, pvr_grid_dispatch(&grid, &s, say));
+		CHECK(result == PVR_OK);
+		waits = false;
+		made++;
+	}
+	if (n == 30) {
+		WITH_ROOM(&rooms, result, pvr_grid_barrier(&grid, say));
+	}
+	WITH_ROOM(&rooms, result, pvr_grid_end(&grid, &job, say));
+	CHECK(result == PVR_OK && job.queue == PVR_USER_COMPUTE && job.size == sizeof(job));
+	CHECK(walk_grid(job.grid.list, &parts, look, &n, &fences) == n);
+	CHECK(fences == (n == 0 ? 1u : 2u));
+	CHECK(n < 1000 || job.grid.scratch == 4000);
+}
+
+static void
+test_refused(void)
+{
+	static struct pvr_bindings b;
+	const struct pvr_dispatch_state good = { .kernel = &kernel[3], .bindings = &b, .groups = { 1, 1, 1 }, .size = { 8, 1, 1 },
+		.group_memory = 0xb900000000ull, .group_bytes = 512 };
+	struct pvr_say say_ = { 0 }, *say = &say_;
+	struct pvr_dispatch_state s = good;
+	enum pvr_result result;
+
+	pvr_grid_begin(&grid, &rooms, &parts);
+#define REFUSED(change) do { s = good; change; say->why = NULL; \
+	CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_NO && say->why != NULL && !grid.running); } while (0)
+	REFUSED(s.group_memory = 0);
+	REFUSED(s.group_bytes = 496);
+	REFUSED(s.group_bytes = 520);
+	REFUSED(s.size[0] = 1025);
+	REFUSED(s.size[1] = 0);
+	REFUSED((s.size[0] = 64, s.size[1] = 17));
+	REFUSED(s.arguments = 0xb800000002ull);
+	REFUSED(s.arguments = 1ull << 40);
+	REFUSED(s.kernel = &kernel[7]);
+	s = good;
+	WITH_ROOM(&rooms, result, pvr_grid_dispatch(&grid, &s, say));
+	CHECK(result == PVR_OK && grid.running);
+
+	/* memory of its own, and nobody is told where */
+	struct fake lone;
+	struct pvr_shader placed;
+	struct pvr_kernel made;
+
+	fake_make(&lone, 1, 0);
+	lone.program.group_bytes = 64;
+	WITH_ROOM(&rooms, result, pvr_shader_place(&placed, &lone.program, &rooms, say));
+	CHECK(result == PVR_OK && pvr_kernel_make(&made, &placed, &parts, &rooms, say) == PVR_NO);
+}
+
+void
+test_grids(void)
+{
+	memory_begin(&rooms);
+	asked = calloc(DISPATCHES, sizeof(*asked));
+	CHECK(asked != NULL);
+	kernels_make();
+	test_many(0);
+	test_many(1);
+	test_many(30);
+	test_many(DISPATCHES);
+	test_refused();
+	free(asked);
+}

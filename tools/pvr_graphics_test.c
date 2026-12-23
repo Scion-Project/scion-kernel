@@ -47,6 +47,14 @@ test_states(void)
 		snprintf(name, sizeof(name), "state %u", i);
 		same(name, w, n, ppp_rows[i].w, ppp_rows[i].n);
 	}
+	/* a shader that stores to memory itself runs for hidden fragments too */
+	struct pvr_ppp early = ppp_rows[0].state;
+
+	pvr_ppp_block(w, &early);
+	CHECK(w[1] == ppp_rows[0].w[1] && w[1] != 0x2ff10000);
+	early.stores_early = true;
+	pvr_ppp_block(w, &early);
+	CHECK(w[1] == 0x2ff10000);
 	pvr_ppp_end(w, 4, 3);
 	CHECK(w[0] == 0x2000000 && w[1] == 0xc0002 && w[2] == 0);
 }
@@ -67,7 +75,7 @@ list_make(uint32_t *w, const struct list_setting *s)
 	p = pvr_vdm_state(p, s->state, 23);
 	p = pvr_vdm_vertices(p, &s->vertex, s->outputs, s->inputs);
 	p = pvr_vdm_primitive(p, s->kind, s->numbered, s->restart);
-	p = pvr_vdm_draw(p, s->kind, s->link, s->indexed, s->numbers);
+	p = pvr_vdm_draw(p, s->kind, s->indexed ? PVR_LINK_INDEXED : PVR_LINK_PLAIN, s->link, s->numbers);
 	p = pvr_vdm_end(p, s->end);
 	return (uint32_t)(p - w);
 }
@@ -87,8 +95,13 @@ test_lists(void)
 	/* addresses our own heaps have, and not only those of the stock driver's */
 	p = pvr_vdm_state(w, 0xb923456780ull, 25);
 	CHECK(p == w + 2 && w[0] == 0x48d159e0 && w[1] == (0x01000000 | 25 << 14 | 0x2e));
-	p = pvr_vdm_draw(w, PVR_LINES, 0xb923456780ull, true, 0xbfffffffc0ull);
+	p = pvr_vdm_draw(w, PVR_LINES, PVR_LINK_INDEXED, 0xb923456780ull, 0xbfffffffc0ull);
 	CHECK(p == w + 4 && w[0] == 0x2468acf0 && w[1] == 0x01000017 && w[2] == 0xfffffff0 && w[3] == 0x0100002f);
+	/* both halves of one with its arguments in a buffer */
+	pvr_vdm_draw(w, PVR_TRIANGLES, PVR_LINK_INDICES, 0x80003b5170ull, 0x80003b5160ull);
+	CHECK(w[0] == 0x76a2e && w[1] == 0x00800010 && w[2] == 0xed458 && w[3] == 0x00fc0020);
+	pvr_vdm_draw(w, PVR_TRIANGLES, PVR_LINK_ARGUMENTS, 0x80003b5178ull, 0x8000372000ull);
+	CHECK(w[0] == 0x76a2f && w[1] == 0x00800010 && w[2] == 0xdc800 && w[3] == 0x00fc0020);
 }
 
 static void
@@ -98,19 +111,23 @@ test_list_memory(void)
 	const struct pvr_indices x = { .va = 0x8000378000ull, .bytes = 24, .wide = true };
 	uint32_t w[PVR_VDM_INDEXED_WORDS];
 
-	pvr_vdm_link_plain(w);
+	pvr_vdm_link(w, PVR_LINK_PLAIN);
 	CHECK(w[0] == 0 && w[1] == 0x10000000 && w[2] == 0 && w[3] == 0);
-	pvr_vdm_link_indexed(w);
+	pvr_vdm_link(w, PVR_LINK_INDEXED);
 	CHECK(w[0] == 0 && w[1] == 0 && w[2] == 4 && w[3] == 0x20000000);
-	pvr_vdm_link_indices(w);
-	CHECK(w[0] == 0 && w[1] == 0 && w[2] == 0 && w[3] == 0x20000000);
+	pvr_vdm_link(w, PVR_LINK_INDICES);
+	CHECK(w[0] == 0 && w[1] == 0);
+	pvr_vdm_link(w, PVR_LINK_ARGUMENTS);
+	CHECK(w[0] == 0 && w[1] == 0x20000000);
 	pvr_vdm_numbers(w, &n);
 	CHECK(w[0] == 6 && w[1] == 7 && w[2] == 2 && w[3] == 9);
 	pvr_vdm_indexed(w, &x, &n, -8);
 	CHECK(w[0] == 0x378000 && w[1] == 0x80 && w[2] == 24 && w[3] == 1);
 	CHECK(w[4] == 6 && w[5] == 7 && w[6] == 2 && w[7] == 0xfffffff8 && w[8] == 9);
-	pvr_vdm_list(w, 0x2000, 14);
+	pvr_vdm_entry(w, 0x2000, 14);
 	CHECK(w[0] == 0x400 && w[1] == 14);
+	pvr_vdm_count(w, 3);
+	CHECK(w[0] == 0 && w[1] == 0 && w[2] == 3 && w[3] == 0);
 	pvr_vdm_root(w, 0x80003b71b0ull, 0x80003b71c0ull);
 	CHECK(w[0] == 0x76e36 && w[1] == 0x2010 && w[2] == 0x3b71c0 && w[3] == 0x10080 && (w[4] | w[5] | w[6] | w[7]) == 0);
 }
@@ -131,13 +148,13 @@ test_batches(void)
 	for (uint32_t i = 0; i < COUNT(some); i++) {
 		const struct pvr_batch b = pvr_vdm_batch(some[i].outputs);
 
-		CHECK(b.vertices == some[i].vertices && b.remembered == some[i].remembered);
+		CHECK(b.remembered == some[i].remembered && b.together == some[i].together);
 	}
 	for (uint32_t n = PVR_VDM_OUTPUTS_FEWEST + 1; n <= PVR_VDM_OUTPUTS_MOST; n++) {
 		const struct pvr_batch b = pvr_vdm_batch(n);
 
-		CHECK(b.vertices >= 2 && b.vertices <= before && (b.remembered & 3) == 3);
-		before = b.vertices;
+		CHECK(b.remembered >= 2 && b.remembered <= before && (b.together & 3) == 3);
+		before = b.remembered;
 	}
 }
 
@@ -146,7 +163,9 @@ test_launches(void)
 {
 	uint32_t w[PVR_ITERATES_WORDS];
 	struct pvr_piece p;
-	const struct pvr_load loads[3] = { { 0x80003b5000ull, 0, 64 }, { 0x80003b5110ull, 64, 1 }, { 0x9012345678ull, 65, 7 } };
+	const struct pvr_load loads[PVR_LOADS_MOST] = { { 0x80003b5000ull, 0, 64 }, { 0x80003b5110ull, 64, 1 }, { 0x9012345678ull, 65, 7 },
+		{ 0x9112345678ull, 72, 64 }, { 0x9212345678ull, 136, 64 }, { 0x9312345678ull, 200, 64 }, { 0x9412345678ull, 264, 64 },
+		{ 0x9512345678ull, 328, 3 } };
 	static const uint32_t one[] = { 0x3b5000, 0x80, 0x90000040, 0, 0xf4001000 };
 	static const uint32_t two[] = { 0x3b5000, 0x80, 0x10000040, 0x90080001, 0x3b5110, 0x80, 0, 0, 0xf0001000, 0xf4001810 };
 	static const uint32_t three[] = { 0x3b5000, 0x80, 0x10000040, 0x10080001, 0x3b5110, 0x80, 0x12345678, 0x90, 0x90082007, 0, 0, 0,
@@ -155,14 +174,24 @@ test_launches(void)
 	static const uint32_t bases[] = { 0x43, 0, 0x4124a0, 2, 0x8000040c, 0, 0, 0, 0xf0002301, 0xf0004001, 0xfc00281a };
 	static const uint32_t fragment[] = { 0x4124c0, 9, 0, 0, 0, 0, 0, 0, 0xf4001002 };
 
-	p = pvr_shared_piece(w, loads, 1);
-	CHECK(p.data_words == 3 || p.data_words == 4);
-	same("one load", w, p.words, one, COUNT(one));
-	p = pvr_shared_piece(w, loads, 2);
-	CHECK(p.data_words == 6 && pvr_piece_code(&p) == 8);
-	same("two loads", w, p.words, two, COUNT(two));
-	p = pvr_shared_piece(w, loads, 3);
-	same("three loads", w, p.words, three, COUNT(three));
+	for (uint32_t n = 1; n <= PVR_LOADS_MOST; n++) {
+		uint32_t code[PVR_SHARED_CODE_WORDS];
+		const uint32_t *want = n == 1 ? one : n == 2 ? two : three, at = (pvr_shared_data_words(n) + 3) & ~3u;
+
+		memset(w, 0, sizeof(w));
+		CHECK(pvr_shared_data(w, loads, n) == pvr_shared_data_words(n) && pvr_shared_data_words(n) <= PVR_SHARED_DATA_WORDS);
+		CHECK(pvr_shared_code(code, n) == n);
+		if (n <= 3) {
+			same("loads", w, at, want, at);
+			same("loads' code", code, n, &want[at], n);
+		}
+		/* none over another, and each found by its own instruction */
+		for (uint32_t i = 0; i < n; i++) {
+			CHECK(w[pvr_shared_address(i)] == (uint32_t)loads[i].va && w[pvr_shared_address(i) + 1] == loads[i].va >> 32);
+			CHECK((w[pvr_shared_control(i)] & 0xffffff) == (loads[i].first << 13 | loads[i].count));
+			CHECK(w[pvr_shared_control(i)] >> 31 == (i + 1 == n));
+		}
+	}
 
 	p = pvr_vertex_piece(w, 0x1049280, 3, false);
 	CHECK(p.data_words == 4 && pvr_vertex_inputs(false) == 2);
@@ -172,6 +201,8 @@ test_launches(void)
 	same("a vertex with the draw's numbers", w, p.words, bases, COUNT(bases));
 	p = pvr_fragment_piece(w, 0x1049300, 7, true);
 	same("a fragment", w, p.words, fragment, COUNT(fragment));
+	p = pvr_background_piece(w, 0x1049300, 7, false, 0x3);
+	CHECK(w[1] == (0x30000u | 8) && p.words == COUNT(fragment) && w[8] == fragment[8]);
 
 	for (uint32_t i = 0; i < COUNT(iterate_rows); i++) {
 		p = pvr_iterate_piece(w, iterate_rows[i].step, iterate_rows[i].steps);
@@ -219,12 +250,26 @@ static void
 test_passes(void)
 {
 	uint32_t got[PVR_FRAGMENT_WORDS], want[PVR_FRAGMENT_WORDS];
+	static const struct { uint8_t samples_log2, words; uint32_t w; } at_once[] = {
+		{ 0, 1, 0x47540 }, { 0, 2, 0x47540 }, { 0, 4, 0x47540 }, { 0, 5, 0x37540 }, { 1, 1, 0x47540 }, { 1, 2, 0x47540 },
+		{ 1, 4, 0x37540 }, { 1, 5, 0x17540 }, { 2, 2, 0x47540 }, { 2, 4, 0x37540 }, { 2, 5, 0x17540 }, { 3, 1, 0x47540 },
+		{ 3, 2, 0x47540 }, { 3, 4, 0x37540 }, { 3, 5, 0x17540 },
+	};
 
+	for (uint32_t i = 0; i < COUNT(at_once); i++) {
+		const struct pvr_pass p = { .width = 128, .height = 96, .samples_log2 = at_once[i].samples_log2,
+			.pixel_words = at_once[i].words, .everywhere = true };
+
+		pvr_pass_fragment(got, &p);
+		CHECK(got[0x13] == at_once[i].w && got[0x14] == at_once[i].w);
+	}
 	for (uint32_t i = 0; i < COUNT(pass_rows); i++) {
 		struct pvr_pass p = pass_rows[i].pass;
 
-		for (uint32_t k = 0; k < p.images; k++) {
-			pvr_target_image(p.image[k], &pass_rows[i].store[k], p.width, p.height);
+		p.spill.images = p.pixel_words != 0 && p.end.images == 0 ? 1 : p.end.images;
+
+		for (uint32_t k = 0; k < p.end.images; k++) {
+			pvr_target_image(p.end.image[k], &pass_rows[i].store[k], p.width, p.height);
 		}
 		CHECK(pvr_pass_valid(&p));
 		memset(want, 0, sizeof(want));
@@ -240,6 +285,41 @@ test_passes(void)
 		pvr_pass_fragment(got, &p);
 		same(pass_rows[i].name, got, PVR_FRAGMENT_WORDS, want, PVR_FRAGMENT_WORDS);
 	}
+}
+
+/* what is stored when a picture is too large for the core's lists, and is not stored at the end: a second command with
+ * these words changed, measured for a pass with and without a depth that is kept */
+static void
+test_spills(void)
+{
+	const struct pvr_store store = { .swizzle = { 0, 1, 2, 3 } };
+	struct pvr_pass p = { .width = 128, .height = 96, .pixel_words = 1, .end.program = 0x1f040, .spill.program = 0x1d800, .spill.images = 1,
+		.depth = { .depth = { true, false, false }, .stencil = { true, false, false }, .va = 0x9000000000ull } };
+	uint32_t end[PVR_FRAGMENT_WORDS], spill[PVR_FRAGMENT_WORDS];
+
+	pvr_target_image(p.spill.image[0], &store, 128, 96);
+	pvr_pass_fragment(end, &p);
+	pvr_pass_fragment_spill(spill, &p);
+	CHECK(end[0x18] == 0x400001 && end[0x88] == 0x80180 && end[0x15] == 0x1f040 && (end[0x3e] | end[0x40] | end[0x41]) == 0);
+	CHECK(spill[0x18] == 0x3001 && spill[0x88] == 0x80180 && spill[0x15] == 0x1d800);
+	CHECK(spill[0x3e] == 0xe75a2100 && spill[0x40] == 0x5f && spill[0x41] == 0x7f);
+	for (uint32_t i = 0; i < PVR_FRAGMENT_WORDS; i++) {
+		CHECK(end[i] == spill[i] || i == 0x15 || i == 0x18 || (i >= 0x3e && i < 0x3e + PVR_IMAGE_JOB_WORDS));
+	}
+}
+
+/* what shaders with memory of their own were measured to get: two sizes, each of them for either half of the picture */
+static void
+test_scratch(void)
+{
+	const struct pvr_pass p = { .width = 128, .height = 96, .vertex_scratch = 800, .fragment_scratch = 1200 };
+	uint32_t w[PVR_FRAGMENT_WORDS];
+
+	CHECK(pvr_pass_valid(&p));
+	pvr_pass_geometry(w, &p);
+	CHECK(w[0x26] == 20 && w[0x27] == 800);
+	pvr_pass_fragment(w, &p);
+	CHECK(w[0x8c] == 13 && w[0x8d] == 1200);
 }
 
 /* the kernel has no floats: its division is right for every side a picture can have */
@@ -262,7 +342,7 @@ test_floats(void)
 static void
 test_refusals(void)
 {
-	const struct pvr_pass good = { .width = 1, .height = 8192, .samples_log2 = 3, .pixel_words = 8, .images = 8 };
+	const struct pvr_pass good = { .width = 1, .height = 8192, .samples_log2 = 3, .pixel_words = 8, .end.images = 8 };
 	struct pvr_pass p = good;
 
 	CHECK(pvr_pass_valid(&p));
@@ -273,7 +353,13 @@ test_refusals(void)
 	REFUSED(height, 8193);
 	REFUSED(samples_log2, 4);
 	REFUSED(pixel_words, 9);
-	REFUSED(images, 9);
+	REFUSED(end.images, 9);
+	REFUSED(spill.images, 9);
+	/* scratch comes in sixteens, no less than the stock driver's least and no more than a cluster has for 128 */
+	REFUSED(vertex_scratch, 600);
+	REFUSED(vertex_scratch, 16400);
+	REFUSED(fragment_scratch, 16);
+	REFUSED(fragment_scratch, 600);
 }
 
 int
@@ -287,6 +373,8 @@ main(void)
 	test_records();
 	test_tile_ends();
 	test_passes();
+	test_spills();
+	test_scratch();
 	test_floats();
 	test_refusals();
 	printf("pvr_graphics_test: %u checks, %u failed\n", checks, failed);

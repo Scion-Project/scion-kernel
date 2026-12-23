@@ -323,6 +323,14 @@ jobs:
         run: sh tools/gnss-meif-test.sh
       - name: The Galaxy S9's sensor hub samples decode field by field, and its light, proximity, compass and barometer as iOS's HID events (hakios.shub_hid.h) agree with what the hub logged and send nothing for an invalid reading (sanitizers)
         run: sh tools/shub-hid-test.sh
+      - name: A phone's sensor samples on their way to iOS (drivers/input/sensors/hakios.sensor_feed.c), with the Galaxy S9's driver as the source, print to the letter what the S9's driver printed before that way was shared, and twenty-two mistakes each caught (sanitizers)
+        run: sh tools/sensor-feed-test.sh
+      - name: The software I2C master (drivers/soc/i2c/hakios.soft_i2c.h) against a chip that sees only the two wires and a rule for each of their times, with refusals, a held clock and a chip stuck in a byte, and fourteen mistakes each caught (sanitizers)
+        run: sh tools/soft-i2c-test.sh
+      - name: The Pixel 10's sensor chips (drivers/input/sensors/chips - ICM-45631, MMC5616WA, SPL07-003, TMD3743) each against a model of it on its two wires, from the first register to a sample in iOS's units, and fifty-eight mistakes each caught (sanitizers)
+        run: sh tools/sensor-chips-test.sh
+      - name: The Pixel 10's sensor driver (drivers/input/sensors/lga) on a made-up phone - no power without leave, only what somebody takes, a chip that goes and comes back, the wires given up to the AoC - in seventeen boots, and thirty-seven mistakes each caught (sanitizers)
+        run: sh tools/lga-sensors-test.sh
       - name: "The S9's iOS 27 camera library (cam.dylib) builds, plain arm64, with no warning from userland/src/camera_*.c (needs Xcode's iPhoneOS SDK: skips, saying so, without one)"
         run: sh tools/ios27/camera/build-test.sh
       - name: The S9's iOS 27 camera runs without capture audio that cannot start ('nope', -10868 the format not supported) and still passes on any other audio failure (tools/ios27/camera/camera_audio.h, sanitizers)
@@ -429,11 +437,11 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and twenty-six mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_sensor_rail.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and thirty-five mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h) against a model of it, no command but three and no key slot but one
         run: sh tools/lga-gsa-test.sh
-      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h, hakios.lga_pcie_phy_table.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and thirty-eight mistakes each caught (sanitizers)
+      - name: The Pixel 10's pads and PCIe ports as this kernel drives them (hakios.lga_pad.h, hakios.lga_pcie_seq.h, hakios.lga_pcie_ports.h, hakios.lga_pcie_phy_table.h) against a made-up pin controller and a model of a port that counts what a real one would not forgive, and forty-four mistakes each caught (sanitizers)
         run: sh tools/lga-pcie-test.sh
       - name: The Pixel 10's radio as brcmfmac takes it (hakios.bcm4383.h, wifi/lx/brcmfmac/lx_tcm_window.h, hakios.mac_scrub.h), its memory's window against a model of the bridge, and eighteen mistakes each caught (sanitizers)
         run: sh tools/bcm4383-test.sh
@@ -487,9 +495,9 @@ jobs:
         run: sh tools/pvr-queue-test.sh
       - name: The Pixel 10's GPU given memory and work, and brought back after a hang, a silence or a refusal (hakios.lga_gpu_work.h), a shader run on a model of the core and what it stored looked at (hakios.lga_gpu_compute.h), and thirty-five mistakes each caught (sanitizers)
         run: sh tools/lga-gpu-work-test.sh
-      - name: The programs and lists a PowerVR core runs (hakios.pvr_usc.h, hakios.pvr_pds.h, hakios.pvr_cdm.h, hakios.pvr_fwif_71_compute.h, hakios.pvr_store_job.h) compared word for word and run on a model of the core, and twenty-nine mistakes each caught (sanitizers)
+      - name: The programs and lists a PowerVR core runs (hakios.pvr_usc.h, hakios.pvr_pds.h, hakios.pvr_cdm.h, hakios.pvr_scratch.h, hakios.pvr_fwif_71_compute.h, hakios.pvr_store_job.h) compared word for word and run on a model of the core, and forty-five mistakes each caught (sanitizers)
         run: sh tools/pvr-program-test.sh
-      - name: What a PowerVR core is told of a picture (hakios.pvr_vdm.h, hakios.pvr_ppp.h, hakios.pvr_launch.h, hakios.pvr_target.h, hakios.pvr_pass.h) - lists, states, small programs, the ends of tiles, both jobs - against measured words for hundreds of settings, and eighty-nine mistakes each caught (sanitizers)
+      - name: What a PowerVR core is told of a picture (hakios.pvr_vdm.h, hakios.pvr_ppp.h, hakios.pvr_launch.h, hakios.pvr_target.h, hakios.pvr_pass.h) - lists, states, small programs, the ends of tiles, both jobs - against measured words for hundreds of settings, and a hundred mistakes each caught (sanitizers)
         run: sh tools/pvr-graphics-test.sh
       - name: The instructions of the Pixel 10's GPU (pvr-metal/compiler/isa) made and read against measured ones, random words, what must be refused, and a mistake in every row of the tables and seven in the code each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-isa-test.sh
@@ -497,6 +505,8 @@ jobs:
         run: sh pvr-metal/tests/pvr-state-test.sh
       - name: One shader instance of the Pixel 10's GPU simulated (pvr-metal/compiler/sim) and whole instructions made for it (compiler/isa/pvr_make.h, pvr_constants.h) - small shaders against the same sums in C, everything that has to stop a run, and thirty-one mistakes each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-sim-test.sh
+      - name: Whole pictures and grids of compute for the Pixel 10's GPU (pvr-metal/stream) - hundreds of random ones walked as the core walks them, with every program, address and register looked at when it is used, and eighty-five mistakes each caught (sanitizers)
+        run: sh pvr-metal/tests/pvr-stream-test.sh
       - name: The interrupt of the Pixel 10's GPU firmware (hakios.pvr_irq.h) taken back before anybody looks, none lost between a look and a sleep, a line that stays up given up, and ten mistakes each caught (sanitizers)
         run: sh tools/pvr-irq-test.sh
       - name: The link to Trusty, the Pixel 10's secure side (hakios.trusty_smc.h, _ffa.h, _vring.h, _tipc.h, _link.h) against a model of Trusty that takes FF-A's descriptions apart, runs the two queues from its side and has services that echo, refuse and stay silent, and sixty-nine mistakes each caught (sanitizers)

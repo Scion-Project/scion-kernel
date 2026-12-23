@@ -43,7 +43,7 @@ enum pvr_shape { PVR_SHAPE_TRIANGLE = 0, PVR_SHAPE_LINE = 1, PVR_SHAPE_POINT = 4
 /* how much is known of a fragment before its shader ran */
 enum pvr_seen {
 	PVR_SEEN_OPAQUE = 0,            /* what is behind it need not be coloured */
-	PVR_SEEN_THROUGH = 1,           /* what is behind it matters: blended, some colours kept, may be given up */
+	PVR_SEEN_THROUGH = 1,           /* what is behind it matters: blended, some colours kept, may be given up, or it stores to memory */
 	PVR_SEEN_HOLES = 2,             /* the shader says whether it is there, and only then its depth is kept */
 	PVR_SEEN_LATE = 5,              /* the shader gives the depth, or stores to memory if it is seen */
 };
@@ -70,6 +70,7 @@ struct pvr_ppp {
 	bool clamps_depth;              /* not cut off at near and far; the shader has to give the depth between them */
 	bool numbered;                  /* fragments ask for the primitive's number */
 	bool reads_depth;               /* ... for their own depth */
+	bool stores_early;              /* they store to memory, and only those that are seen run at all */
 
 	struct pvr_viewport viewport;
 	uint16_t tile_x0, tile_y0, tile_x1, tile_y1;    /* nothing is drawn in other tiles; x1 < x0: nothing at all */
@@ -126,7 +127,7 @@ pvr_ppp_block(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s)
 	uint32_t n = 0;
 
 	w[n++] = 0x00ff0d87u | (s->stencil ? 0x10u : 0) | (sides ? 0x08u : 0);
-	w[n++] = 0x20110000u | (s->bias ? 0x20000u : 0) | (s->stencil ? 0x40000u : 0) | (sides ? 0x80000u : 0);
+	w[n++] = (s->stores_early ? 0x2ff10000u : 0x20110000u) | (s->bias ? 0x20000u : 0) | (s->stencil ? 0x40000u : 0) | (sides ? 0x80000u : 0);
 	w[n++] = front;
 	w[n++] = front_stencil;
 	if (sides) {
