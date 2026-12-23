@@ -549,8 +549,8 @@ test_caps_edges(void)
 	pic_make(&s, M2M_FMT_420F, 64, 64, 0);
 	pic_make(&d, M2M_FMT_420F, 64, 64, 0);
 	struct m2m_job j = { 0 };
-	j.src = s.im; j.dst = d.im; j.dst.format = M2M_FOURCC('B', 'G', 'R', 'A');
-	CHECK(m2m_check(&j) == M2M_EFORMAT, "BGRA refused");
+	j.src = s.im; j.dst = d.im; j.dst.format = M2M_FOURCC('2', 'v', 'u', 'y');
+	CHECK(m2m_check(&j) == M2M_EFORMAT, "2vuy refused");
 	j.dst = d.im; j.dx = 1; j.dw = 32; j.dh = 32;
 	CHECK(m2m_check(&j) == M2M_ERECT, "odd destination origin refused");
 	j.dx = 0; j.sx = 40u << 16; j.sw = 32u << 16; j.sh = 32u << 16;
