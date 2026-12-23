@@ -644,8 +644,8 @@ def fetch():
 
 
 def plan():
-    """What to test now: main's newest head, then open PRs: merge trains first, then by update time (newest first);
-    after a main run one PR goes first."""
+    """What to test now: main's newest head, then open PRs: merge trains first, then ready ones before drafts,
+    then whichever has waited longest; after a main run one PR goes first."""
     fetch()
     res = results()
     queue = []
@@ -664,14 +664,15 @@ def plan():
             if s not in res:
                 record(s, {"state": "superseded", "superseded": True, "ref": "main", "summary": f"superseded by {main[:8]}",
                            "time": dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"})
-    # merge trains (one CI run for a batch of PRs, title "MERGE TRAIN ...") go before single PRs; then the head that has
-    # waited longest (first seen by this poller, then GitHub's updated_at), so PRs pushed often cannot starve older ones
+    # merge trains (one CI run for a batch of PRs, title "MERGE TRAIN ...") go before single PRs; then ready PRs, which
+    # someone waits to merge, before drafts; then the head that has waited longest (first seen by this poller, then
+    # GitHub's updated_at), so PRs pushed often cannot starve older ones
     prs = open_prs()
     now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
     old_seen = load("queue-seen.json", {})
     seen = {p["head"]["sha"]: old_seen.get(p["head"]["sha"], now) for p in prs}
     save("queue-seen.json", seen)
-    prs.sort(key=lambda p: (not p["title"].startswith("MERGE TRAIN"), seen[p["head"]["sha"]], p["updated_at"]))
+    prs.sort(key=lambda p: (not p["title"].startswith("MERGE TRAIN"), bool(p.get("draft")), seen[p["head"]["sha"]], p["updated_at"]))
     save("prs.json", [{"number": p["number"], "sha": p["head"]["sha"], "title": p["title"], "updated": p["updated_at"],
                        "branch": p["head"]["ref"], "draft": p.get("draft")} for p in prs])
     drafts = {}

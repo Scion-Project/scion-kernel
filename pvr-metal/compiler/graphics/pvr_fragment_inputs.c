@@ -105,7 +105,7 @@ pvr_fragment_count(nir_builder *b, nir_intrinsic_instr *in, void *data)
 	switch (in->intrinsic) {
 	case nir_intrinsic_load_frag_coord_z: pvr_fragment_wants(rows, PVR_INPUT_DEPTH, 0, 1); return false;
 	case nir_intrinsic_load_frag_coord_w: pvr_fragment_wants(rows, PVR_INPUT_OVER_W, 0, 1); return false;
-	case nir_intrinsic_load_point_coord: pvr_fragment_wants(rows, PVR_INPUT_LINEAR, VARYING_SLOT_PNTC, 2); return false;
+	case nir_intrinsic_load_point_coord: pvr_fragment_wants(rows, PVR_INPUT_POINT, VARYING_SLOT_PNTC, 2); return false;
 	case nir_intrinsic_load_interpolated_input:
 	case nir_intrinsic_load_input: break;
 	default: return false;
@@ -209,7 +209,7 @@ pvr_fragment_place_input(nir_builder *b, nir_intrinsic_instr *in, void *data)
 	switch (in->intrinsic) {
 	case nir_intrinsic_load_frag_coord_z: is = pvr_fragment_varying(b, 1, rows->at[PVR_INPUT_DEPTH][0], false); break;
 	case nir_intrinsic_load_frag_coord_w: is = pvr_fragment_varying(b, 1, rows->at[PVR_INPUT_OVER_W][0], false); break;
-	case nir_intrinsic_load_point_coord: is = pvr_fragment_varying(b, 2, rows->at[PVR_INPUT_LINEAR][VARYING_SLOT_PNTC], false); break;
+	case nir_intrinsic_load_point_coord: is = pvr_fragment_varying(b, 2, rows->at[PVR_INPUT_POINT][VARYING_SLOT_PNTC], false); break;
 	case nir_intrinsic_load_interpolated_input:
 	case nir_intrinsic_load_input: is = pvr_fragment_input(b, in, rows); break;
 	default: return false;

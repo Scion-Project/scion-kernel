@@ -81,6 +81,7 @@ pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 		/* a SIMD-group is in one task */
 		if (nir_intrinsic_execution_scope(in) > SCOPE_SUBGROUP) {
 			pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
+			c->program->meets = true;
 		}
 		pvr_nir_fence(c);
 	}

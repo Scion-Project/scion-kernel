@@ -4,7 +4,7 @@
  * (32 bits a pixel, 10-bit extended-range blue, green, red), drawn and sampled as MTLPixelFormatBGR10_XR (554); every
  * one was refused ("texture over iosurface ... fmt 554 ... refused"). Such a texture is held in an RGBA16Float shadow
  * now: the surface's codes are converted into it before a pass that reads it, and back after a pass that writes it
- * (src/objects.c, mo_texture_new_xr). The surfaces here are page-aligned memory imported as no-copy buffers, as the
+ * (xr.c, mo_texture_new_xr). The surfaces here are page-aligned memory imported as no-copy buffers, as the
  * frontend imports an IOSurface's pages.
  */
 #include <math.h>
@@ -1124,7 +1124,7 @@ mm_test_n12_planes(void)
  * The references here are the test's own: chroma by bilinear interpolation at the texel's centre (clamped to the
  * plane) rounded to a code, colour by the BT.601/709/2020 equations in floating point (video range: luma (Y - 64) / 876,
  * chroma (C - 512) / 896 in 10-bit units; full range: Y / (2^b - 1), (C - 512) / 1024), the sRGB curve in double; the
- * driver's integer arithmetic (src/ycbcr.h) must land within a few 1/2048 steps of them. Each check has a twin: the
+ * driver's integer arithmetic (held/ycbcr.h) must land within a few 1/2048 steps of them. Each check has a twin: the
  * same reference under another matrix, another range, or red and blue swapped must NOT fit. */
 enum { YW = 13, YH = 7, YLUMA = 4096, YMEM = 65536 };
 
