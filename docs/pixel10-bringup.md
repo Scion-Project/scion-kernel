@@ -600,6 +600,11 @@ daemon are written and host-tested; the chip's firmware comes through the modem 
 [pixel10-thermal.md](pixel10-thermal.md): the sensors belong to the CPM, which is asked four to ten times a second (`lga_thermal=1` to `4`, off by default; needs `lga_cpm=3`). When it
 is hot the largest cores are left idle and iOS is told; at the stock limit the phone shuts down. Written and host-tested, not run on a phone.
 
+## Calls, texts and mobile data
+
+[pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
+the modem and the texts' coding are written and tested against a made-up modem; the daemon and iOS's side are not written yet. No emergency calls.
+
 ## The speakers and microphones
 
 [pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
