@@ -60,6 +60,12 @@ static const struct {
 	    { 0xf8060299, 0x00007c01, 0x00383000, 0x60000080, 0x402 } },
 	{ "the last level", { PVR_IMAGE_2D, PVR_PIXEL_RGBA8_UNORM, 64, 32, 1, 1, false, 5, 4, 1, 0, RGBA, ADDRESS },
 	    { 0xf8060299, 0x00007c01, 0x00383000, 0x60000080, 0x004 } },
+	{ "2 samples", { PVR_IMAGE_2D, PVR_PIXEL_RGBA8_UNORM, 64, 32, 1, 1, false, 1, 0, 1, 0, RGBA, ADDRESS, 1 },
+	    { 0xf8060299, 0x00007c01, 0x00383000, 0x40000080, 0x040 } },
+	{ "4 samples", { PVR_IMAGE_2D, PVR_PIXEL_RGBA8_UNORM, 64, 32, 1, 1, false, 1, 0, 1, 0, RGBA, ADDRESS, 2 },
+	    { 0xf8060299, 0x00007c01, 0x00383000, 0x40000080, 0x080 } },
+	{ "8 samples", { PVR_IMAGE_2D, PVR_PIXEL_RGBA8_UNORM, 64, 32, 1, 1, false, 1, 0, 1, 0, RGBA, ADDRESS, 3 },
+	    { 0xf8060299, 0x00007c01, 0x00383000, 0x40000080, 0x0c0 } },
 	{ "ASTC", { PVR_IMAGE_2D, PVR_PIXEL_ASTC_4X4, 64, 32, 1, 1, false, 1, 0, 1, 0, RGBA, ADDRESS },
 	    { 0xf8310299, 0x00007c01, 0x00383000, 0x40000080, 0, 0, 0, 0x10000 } },
 };
@@ -127,6 +133,13 @@ test_images_refused(void)
 	REFUSED(swizzle[2] = 6);
 	REFUSED(address = ADDRESS + 16);
 	REFUSED(address = 1ull << 40);
+	REFUSED(samples_log2 = 4);
+	REFUSED(samples_log2 = 2, image.address = ADDRESS + 2048);
+	REFUSED(samples_log2 = 2, image.levels = 2);
+	REFUSED(samples_log2 = 2, image.array = true);
+	REFUSED(samples_log2 = 2, image.pixel = PVR_PIXEL_ASTC_4X4);
+	REFUSED(samples_log2 = 2, image.type = PVR_IMAGE_3D);
+	REFUSED(samples_log2 = 2, image.type = PVR_IMAGE_LINEAR, image.stride = 64);
 #undef REFUSED
 }
 
@@ -276,6 +289,16 @@ test_layouts(void)
 #undef REFUSED
 }
 
+/* measured: colours of 2 (1 x 2), 4 (2 x 2) and 8 (2 x 4) samples need this or less */
+static void
+test_samples(void)
+{
+	CHECK(pvr_layout_samples_bytes(PVR_PIXEL_RGBA8_UNORM, 64, 32, 2) == 64 * 32 * 4 * 4, "samples: 4");
+	CHECK(pvr_layout_samples_bytes(PVR_PIXEL_RGBA8_UNORM, 65, 1, 1) == 96 * 32 * 4 * 2, "samples: odd sides");
+	CHECK(pvr_layout_samples_bytes(PVR_PIXEL_RGBA16_FLOAT, 16384, 16384, 3) == 16384ull * 16384 * 8 * 8, "samples: the largest");
+	CHECK(pvr_layout_samples_bytes(PVR_PIXEL_NONE, 64, 64, 2) == 0, "samples: of nothing");
+}
+
 int
 main(void)
 {
@@ -283,6 +306,7 @@ main(void)
 	test_images_refused();
 	test_samplers();
 	test_layouts();
+	test_samples();
 	printf("pvr_state_test: %u checks, %u failed\n", checks, failed);
 	return failed != 0;
 }

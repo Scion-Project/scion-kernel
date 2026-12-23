@@ -12,6 +12,8 @@
 #include "pvr_pixel.h"
 
 #define PVR_IMAGE_WORDS 8u
+#define PVR_SAMPLES_LOG2_MOST   3u
+#define PVR_SAMPLES_ALIGN       4096u   /* bytes: where an image of several samples may start */
 
 enum pvr_image_type {
 	PVR_IMAGE_1D,
@@ -32,6 +34,7 @@ struct pvr_image {
 	uint32_t stride;                /* texels from one row to the next: PVR_IMAGE_LINEAR only, else 0 */
 	uint8_t swizzle[4];             /* enum pvr_component: what a shader gets as red, green, blue and alpha */
 	uint64_t address;               /* of the first layer it sees */
+	uint32_t samples_log2;          /* 0: a texel is one. PVR_IMAGE_2D only: 1 to 3, one level, no array */
 };
 
 /* false: nothing the core can be told, and no word is written */
