@@ -20,8 +20,8 @@
  *
  * What it does not do, and why (docs/pixel10-gnss.md has the whole of it):
  *   - it does not start the chip. The chip has no firmware of its own: Google's phone hands it over through the modem
- *     (the S5400 loads and starts it over a link of its own), and its reset is the modem's too. Until a driver for that
- *     modem has done this, the chip's line stays low and a write ends in ETIMEDOUT
+ *     (the S5400 loads and starts it over a link of its own), and its reset is the modem's too. Until the modem's
+ *     driver has done this (drivers/modem/s5400, s5400=7), the chip's line stays low and a write ends in ETIMEDOUT
  *   - it switches no supply. Both are the PMIC's (LDO9S the core, LDO12S the pads). When the PMIC says one of them is off,
  *     open() stops there: the pads of a chip without power must not be driven
  *   - it takes no interrupt. The chip's line is looked at from a thread, only while the device is open: every 2 ms for a

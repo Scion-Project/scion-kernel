@@ -49,17 +49,17 @@ read_toc(void)
 		say("cp: RADIO's first block could not be read (error %d)\n", error);
 		return false;
 	}
-	cp.ntoc = shannon_toc_parse(head, cp.toc, SHANNON_TOC_MAX);
+	cp.ntoc = sipc_toc_parse(head, cp.toc, SHANNON_TOC_MAX);
 	for (uint32_t i = 0; i < cp.ntoc; i++) {
 		const struct toc_entry *e = &cp.toc[i];
 
 		say("cp: RADIO (%llu bytes) entry %u: %s at %#x in the partition, for the CP at %#x, %u bytes, CRC %#x\n", size,
 		    i, e->name, e->offset, e->address, e->size, e->crc);
 	}
-	cp.boot = shannon_toc_find(cp.toc, cp.ntoc, "BOOT");
-	cp.main = shannon_toc_find(cp.toc, cp.ntoc, "MAIN");
-	cp.vss = shannon_toc_find(cp.toc, cp.ntoc, "VSS");
-	cp.nv = shannon_toc_find(cp.toc, cp.ntoc, "NV");
+	cp.boot = sipc_toc_find(cp.toc, cp.ntoc, "BOOT");
+	cp.main = sipc_toc_find(cp.toc, cp.ntoc, "MAIN");
+	cp.vss = sipc_toc_find(cp.toc, cp.ntoc, "VSS");
+	cp.nv = sipc_toc_find(cp.toc, cp.ntoc, "NV");
 	if (!shannon_toc_usable(cp.toc, cp.ntoc, cp.boot, cp.main, size)) {
 		say("cp: RADIO's table of contents is not the one this driver knows: nothing is loaded\n");
 		return false;
@@ -110,7 +110,7 @@ copy_entry(const struct toc_entry *e)
 		}
 		done += n;
 	}
-	crc = shannon_crc32(dst, e->size);
+	crc = sipc_crc32(dst, e->size);
 	say("cp: %s: %u bytes of RADIO at %#x copied to the CP's memory at %#x in %llu ms; read back, their CRC is %#x, "
 	    "the table's %#x: %s\n", e->name, e->size, e->offset, at, now_ms() - t0, crc, e->crc,
 	    crc == e->crc ? "THE SAME" : "DIFFERENT");
@@ -170,7 +170,7 @@ nv_from_efs(uint32_t size)
 	}
 	cp.nv_ram_size = size;
 	say("cp: NV: EFS's /nv_data.bin read READ-ONLY (EFS %llu bytes, ext4 blocks of %u; the file %u bytes, CRC-32 %04x..., "
-	    "%llu ms): kept in RAM only\n", part, fs.block_size, size, shannon_crc32(cp.nv_ram, size) >> 16, now_ms() - t0);
+	    "%llu ms): kept in RAM only\n", part, fs.block_size, size, sipc_crc32(cp.nv_ram, size) >> 16, now_ms() - t0);
 	return true;
 }
 

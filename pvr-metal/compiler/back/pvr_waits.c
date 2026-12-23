@@ -12,6 +12,14 @@
  * wait is for everybody who told a counter. Those two each tell for themselves: nothing says that they come in order. So
  * do inputs, with the counter of stores, which few fragments have, results with theirs too and colours with that of loads.
  *
+ * A unit of its own takes the wait along: the texture waits, and what is behind it does not. So what a load, a store or
+ * a texture waited for is waited for again by whoever needs it next. FreeSilicon's Mesa driver learned that on a CXTP-48-1536
+ * from texture coordinates that were different each time (github.com/freesilicon/mesa, pull request 309); for units
+ * other than the textures' it is only the careful reading.
+ *
+ * A fragment's result waits for itself, as the vendor's compiler has it: with a wait behind it instead a core stopped
+ * for good, depending on where in memory the two were (the same pull request).
+ *
  * At the end of a block, and before the levels of the instances change, everything is waited for.
  */
 #include "pvr_back.h"
@@ -62,6 +70,19 @@ pvr_waits_unit_of(const struct pvr_instruction *in)
 	}
 }
 
+/* a wait on one of the two counters of arithmetic is this instruction's alone */
+static bool
+pvr_waits_alone(const struct pvr_instruction *in)
+{
+	return in->kind != PVR_FLOW && in->kind != PVR_MASK && pvr_waits_unit_of(in) >= PVR_UNIT_MEMORY;
+}
+
+static bool
+pvr_waits_is_fragment(const struct pvr_instruction *in)
+{
+	return in->kind == PVR_RESULT && in->field[PVR_OP] != PVR_RESULT_WORD && in->field[PVR_OP] != PVR_RESULT_LAST_WORD;
+}
+
 static bool
 pvr_waits_is_end(const struct pvr_instruction *in)
 {
@@ -85,8 +106,8 @@ pvr_waits_counter(struct pvr_waits *w, const struct pvr_instruction *in)
 	case PVR_UNIT_TEXEL: return PVR_ISSUE_FINE1;
 	case PVR_UNIT_PIXEL:
 	case PVR_UNIT_TEXTURE: return PVR_ISSUE_FINE0;
-	case PVR_UNIT_VARYING:
-	case PVR_UNIT_RESULT: return PVR_ISSUE_FINE2;
+	case PVR_UNIT_RESULT: return pvr_waits_is_fragment(in) ? PVR_ISSUE_FINE1 : PVR_ISSUE_FINE2;
+	case PVR_UNIT_VARYING: return PVR_ISSUE_FINE2;
 	default: return in->field[PVR_OP] == PVR_MEMORY_STORE || in->field[PVR_OP] == PVR_MEMORY_STORE_TEXEL ? PVR_ISSUE_FINE2 : PVR_ISSUE_FINE0;
 	}
 }
@@ -130,6 +151,9 @@ pvr_waits_for(struct pvr_waits *w, unsigned at, unsigned made, enum pvr_waits_un
 		list[list[at].kind == PVR_FLOW ? at : at - 1].field[PVR_WAIT_FINE] |= 1u << (counter - PVR_ISSUE_FINE0);
 	} else {
 		list[at].field[PVR_WAIT_SYNC] |= 1u << (counter - PVR_ISSUE_SYNC0);
+		if (pvr_waits_alone(&list[at])) {
+			return;
+		}
 	}
 	w->through[unit] = tells;
 }
@@ -226,6 +250,10 @@ pvr_waits_instruction(struct pvr_waits *w, unsigned at)
 	}
 	if (unit >= PVR_UNIT_TEXTURE) {
 		in->field[PVR_ISSUE] = pvr_waits_counter(w, in);
+	}
+	if (pvr_waits_is_fragment(in)) {
+		in->field[PVR_WAIT_FINE] |= 1u << (in->field[PVR_ISSUE] - PVR_ISSUE_FINE0);
+		w->through[unit] = at + 1u;
 	}
 }
 

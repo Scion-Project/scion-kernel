@@ -147,9 +147,9 @@ test_toc(void)
 	uint32_t n, t, a, s;
 	const uint64_t size = 64u << 20;
 
-	CHECK(shannon_crc32((const uint8_t *)"123456789", 9) == 0xcbf43926u);
-	CHECK(shannon_crc32((const uint8_t *)"", 0) == 0);
-	CHECK(shannon_crc32((const uint8_t *)"a", 1) == 0xe8b7be43u);
+	CHECK(sipc_crc32((const uint8_t *)"123456789", 9) == 0xcbf43926u);
+	CHECK(sipc_crc32((const uint8_t *)"", 0) == 0);
+	CHECK(sipc_crc32((const uint8_t *)"a", 1) == 0xe8b7be43u);
 
 	memset(head, 0, sizeof(head));
 	entry(head, 0, "TOC", 0, 0, 0x200);
@@ -157,15 +157,15 @@ test_toc(void)
 	entry(head, 2, "MAIN", 0x10000, 0x40010000u, 0x400000);
 	entry(head, 3, "NV", 0, 0x44900000u, 0x100000);
 	entry(head, 4, "OFFSETXXXXXXYY", 0, 0, 0);              /* a name of 12 bytes, unended */
-	n = shannon_toc_parse(head, toc, SHANNON_TOC_MAX);
+	n = sipc_toc_parse(head, toc, SHANNON_TOC_MAX);
 	CHECK(n == 5);
 	CHECK(strcmp(toc[4].name, "OFFSETXXXXX") == 0);         /* ended in its last byte */
 	CHECK(toc[1].offset == 0x200 && toc[1].address == 0x40000000u && toc[1].size == 0x8000 && toc[1].crc == 0x12345678u);
-	boot = shannon_toc_find(toc, n, "BOOT");
-	mainx = shannon_toc_find(toc, n, "MAIN");
+	boot = sipc_toc_find(toc, n, "BOOT");
+	mainx = sipc_toc_find(toc, n, "MAIN");
 	CHECK(boot == &toc[1] && mainx == &toc[2]);
-	CHECK(shannon_toc_find(toc, n, "VSS") == NULL);
-	CHECK(shannon_toc_find(toc, n, "BOO") == NULL);
+	CHECK(sipc_toc_find(toc, n, "VSS") == NULL);
+	CHECK(sipc_toc_find(toc, n, "BOO") == NULL);
 	CHECK(shannon_toc_usable(toc, n, boot, mainx, size));
 	CHECK(!shannon_toc_usable(toc, n, boot, NULL, size));
 	CHECK(!shannon_toc_usable(toc, n, boot, mainx, 0x10000 + 0x400000 - 1));   /* MAIN past the partition */
@@ -185,11 +185,11 @@ test_toc(void)
 	CHECK(!shannon_toc_usable(toc, 0, boot, mainx, size));
 
 	memset(head, 0, sizeof(head));
-	CHECK(shannon_toc_parse(head, toc, SHANNON_TOC_MAX) == 0);
+	CHECK(sipc_toc_parse(head, toc, SHANNON_TOC_MAX) == 0);
 	for (uint32_t i = 0; i < SHANNON_TOC_MAX; i++) {
 		entry(head, i, "X", i, i, i);
 	}
-	CHECK(shannon_toc_parse(head, toc, SHANNON_TOC_MAX) == SHANNON_TOC_MAX);
+	CHECK(sipc_toc_parse(head, toc, SHANNON_TOC_MAX) == SHANNON_TOC_MAX);
 
 	/* the memory table, 0xA0 into BOOT at 0x200: "MEM1", sizes, count 2, (tag, offset, size) */
 	memset(head, 0, sizeof(head));

@@ -62,6 +62,21 @@ property(const char *node, const char *name, const uint8_t **value, uint32_t *le
 }
 
 bool
+hakios_lga_abl_property(const char *node, const char *name, const uint8_t **value, uint32_t *length)
+{
+	return property(node, name, value, length);
+}
+
+bool
+hakios_lga_abl_word(const char *key, const uint8_t **value, size_t *length)
+{
+	const uint8_t *line;
+	uint32_t n;
+
+	return property("/chosen", "bootargs", &line, &n) && lga_abl_word(line, n, key, value, length);
+}
+
+bool
 hakios_lga_abl_address(const char *name, uint8_t address[6])
 {
 	const uint8_t *value;

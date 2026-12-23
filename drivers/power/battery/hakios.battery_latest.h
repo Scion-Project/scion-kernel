@@ -26,6 +26,8 @@ struct battery_reading {
 	int32_t present, external;
 	int32_t status;                 /* Linux's POWER_SUPPLY_STATUS_*: 1 charging, 2 discharging, 3 not charging, 4 full */
 	int32_t charge_uah, full_uah;   /* 0 when not known */
+	int32_t usb_type;               /* Linux's POWER_SUPPLY_USB_TYPE_*: 1 SDP, 2 DCP, 3 CDP; what is on the cable */
+	int32_t usb_uv, usb_ua;         /* what it offers; 0 when not known */
 };
 
 struct battery_latest {
@@ -42,7 +44,16 @@ struct battery_shown {
 	unsigned charge_mah, full_mah;  /* 0 when not known */
 	int temperature_centi;
 	int external, charging, full;
+	int adapter;                    /* BATTERY_ADAPTER_* */
+	unsigned adapter_ma, adapter_mv;        /* offered, not taken; 0 with no cable */
 };
+
+/* what is on the cable, numbered as the power source's own publishAdapter() takes it */
+#define BATTERY_ADAPTER_NONE    0
+#define BATTERY_ADAPTER_SDP     1               /* a computer's port */
+#define BATTERY_ADAPTER_CDP     2               /* a computer's port made for charging */
+#define BATTERY_ADAPTER_DCP     3               /* a charger */
+#define BATTERY_ADAPTER_OTHER   5
 
 static inline int
 battery_latest_ok(const struct battery_reading *r)
@@ -50,6 +61,20 @@ battery_latest_ok(const struct battery_reading *r)
 	return r->present == 1 &&
 	       r->voltage_uv >= BATTERY_LATEST_UV_MIN && r->voltage_uv <= BATTERY_LATEST_UV_MAX &&
 	       r->percent_hundredths >= 0 && r->percent_hundredths <= 10000;
+}
+
+static inline int
+battery_latest_adapter(const struct battery_reading *r)
+{
+	if (r->external != 1) {
+		return BATTERY_ADAPTER_NONE;
+	}
+	switch (r->usb_type) {
+	case 1: return BATTERY_ADAPTER_SDP;
+	case 2: return BATTERY_ADAPTER_DCP;
+	case 3: return BATTERY_ADAPTER_CDP;
+	default: return BATTERY_ADAPTER_OTHER;
+	}
 }
 
 /* 1 if the reading was kept */
@@ -85,6 +110,9 @@ battery_latest_get(const struct battery_latest *l, uint64_t now_s, struct batter
 	s->external = r->external == 1;
 	s->full = s->external && (r->status == 4 || s->percent >= 100);
 	s->charging = s->external && r->status == 1 && !s->full;
+	s->adapter = battery_latest_adapter(r);
+	s->adapter_ma = s->external && r->usb_ua > 0 ? (unsigned)(r->usb_ua / 1000) : 0;
+	s->adapter_mv = s->external && r->usb_uv > 0 ? (unsigned)(r->usb_uv / 1000) : 0;
 	return 1;
 }
 

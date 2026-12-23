@@ -130,6 +130,15 @@ void hakios_s6sy761_init(void) {}
 void hakios_exynos_sd_init(void);
 void hakios_exynos_sd_init(void) {}
 #endif
+#ifndef HAKIOS_LGA_USBC
+void hakios_lga_usbc_console(const char *arg);
+void hakios_lga_usbc_console(__unused const char *arg) {}
+void hakios_lga_usbc_no_host(void);
+void hakios_lga_usbc_no_host(void) {}
+struct typec_offer;
+bool hakios_typec_offer(struct typec_offer *offer);
+bool hakios_typec_offer(__unused struct typec_offer *offer) { return false; }
+#endif
 #ifndef HAKIOS_MAX77705
 void hakios_max77705_init(void) {}
 void hakios_max77705_usb_console(const char *arg);

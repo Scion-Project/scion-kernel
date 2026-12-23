@@ -115,7 +115,7 @@ fragment_says(uint32_t there, bool order)
 		put(pvr_make_order(PVR_ORDER_PIXEL));
 	}
 	put_with(pvr_make_integer_compare(PVR_COMPARE_ZERO, PVR_TYPE_U32, temp(0), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
-	put_with(pvr_make_fragment(false, temp(1), PVR_NOWHERE), PVR_ISSUE_FINE2, 0, 1);
+	put_with(pvr_make_fragment(false, temp(1), PVR_NOWHERE), PVR_ISSUE_FINE1, 2, 1);
 }
 
 static struct pvr_instruction
@@ -140,8 +140,14 @@ test_result(void)
 	fragment_says(1, false);
 	stops("a fragment's result before it is its turn");
 	fragment_says(1, true);
-	put_with(pvr_make_fragment(false, PVR_NOWHERE, PVR_NOWHERE), PVR_ISSUE_FINE2, 0, 1);
+	put_with(pvr_make_fragment(false, PVR_NOWHERE, PVR_NOWHERE), PVR_ISSUE_FINE1, 2, 1);
 	stops("a fragment's result twice");
+	fragment(1, (const uint32_t[1]){ 1 });
+	put(pvr_make_order(PVR_ORDER_RESULT));
+	put_with(pvr_make_integer_compare(PVR_COMPARE_ZERO, PVR_TYPE_U32, temp(0), PVR_ZERO), PVR_ISSUE_SYNC0, 0, 0);
+	put_with(pvr_make_fragment(false, PVR_NOWHERE, PVR_NOWHERE), PVR_ISSUE_FINE1, 0, 1);
+	finish(2, 0);
+	stops("a fragment's result that does not wait for itself");
 	fragment(2, (const uint32_t[2]){ 0, 0 });
 	put_with(pvr_make_pixel(PVR_PIXEL_UNORM8, 4, 1, temp(0), true), PVR_ISSUE_FINE0, 0, 0);
 	stops("a pixel's colours before it is its turn");

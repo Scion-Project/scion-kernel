@@ -216,6 +216,11 @@ phone yet.** With the trace on and the library in the app, Camera.app says each 
 and its answer for each preset: `trace: app: Front Camera has N format(s)`, `trace: app: ... takes AVCaptureSessionPresetPhoto:
 yes`. `NONE` there means cameracaptured still found none of the plist's formats.
 
+The plist is the one of the phone the system says it is. `camera_formats.c` has the rows of two: N104's (the iPhone 11) and D73's
+(the iPhone 14 Pro, for the Pixel 10), and takes D73's where the system has `CMCapture.framework/D73/AVCaptureSession.plist`. After
+an update of iOS, `python3 -I tools/ios27/camera/formats-check.py .../CMCapture.framework/D73/AVCaptureSession.plist` on the build
+machine compares every row with the new plist. Both agree with 27.3's.
+
 ### The third cause: cameracaptured never sees the app in the foreground (17 November, 21:30)
 
 With the formats (above), phone 1's next boot had the cameras with formats (the back camera 16), the Photo preset taken
