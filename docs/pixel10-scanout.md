@@ -132,6 +132,14 @@ time. There the GPU has just drawn the surface, so its lines are not in the proc
 Writing a surface's cache lines back (`dc cvac`, what scan-out costs instead) took 0.06 ms on the M1 whether anything was in the
 caches or not: about a cycle a line, so that core probably does nothing for it. **That number is of no use for the phone.**
 
+## What was run
+
+Whole `FRANKEL` and `STARLTE` kernels were built with the fork's half. The `FRANKEL` one was started twice in QEMU with the Pixel's root over UFS and
+ordinary memory where the controller would be: without these arguments, and with `disp_scanout=2 disp_idle_hz=60 sweetfb_damage=1`. Both
+reached backboardd and ran on for minutes without a panic; in the second the four surfaces were made in one piece and the core took the display service on.
+**No surface was offered in either**: iOS made no swap in that root (backboardd looked for a GPU that QEMU has not). So the way of a real surface, its giving
+back and the way back to the copy are tested in the host's model only, and the fork's half of them is compiled and not run.
+
 ## What only a phone can say
 
 - the SMMU's state: the line `lga_dpu: its SMMU: read: cr0 … gbpa …`;
