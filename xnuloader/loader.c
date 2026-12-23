@@ -1440,6 +1440,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	int torch_requested = 0;
 	/* "cam=5" there too: the phone's wide camera is Darwin's (drivers/camera/hakios.camera.c) */
 	int camera_requested = 0;
+	/* "lga_camera=8": the Pixel 10's four cameras are Darwin's, the front one with them (drivers/camera/lga) */
+	int front_camera = 0;
 	/* (the loader stays for run after run: what the last run's arguments said must not hold for this one) */
 	gamut_p3 = 0;
 	adt_layer_s9 = 0;
@@ -1477,6 +1479,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		    (c[9] == 0 || c[9] == ' ');
 		torch_requested |= starts_with(c, "torch=") && (c == pi.cmdline || c[-1] == ' ') && c[6] >= '1' && c[6] <= '9';
 		camera_requested |= starts_with(c, "cam=5") && (c == pi.cmdline || c[-1] == ' ') && (c[5] == 0 || c[5] == ' ');
+		front_camera |= starts_with(c, "lga_camera=8") && (c == pi.cmdline || c[-1] == ' ') && (c[12] == 0 || c[12] == ' ');
 		if (c == pi.cmdline || c[-1] == ' ') {
 			/*
 			 * core0=1: this core the kernel's once it no longer needs the loader (core0=2: as soon as it is offered, for a
@@ -1898,7 +1901,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	 * it Control Center has no flashlight); with cam=5 the node itself, for a camera there is (with it
 	 * MobileGestalt's video-camera). The rest of the iPhone's camera is not here, nor said to be.
 	 */
-	if (torch_requested || camera_requested) {
+	if (torch_requested || camera_requested || front_camera) {
 		dt_begin(&w, "camera");
 		if (torch_requested) {
 			dt_identity_one(&w, identity_camera, sizeof(identity_camera) / sizeof(identity_camera[0]), identity_camera_data, "flash");
@@ -2032,11 +2035,14 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	/*
 	 * With cam=5, where MobileGestalt looks for the cameras (IODeviceTree:/arm-io/isp, its still-camera and
 	 * rear-facing-camera, by which SpringBoard shows Camera.app): the iPhone's ISP node, of its
-	 * properties only the camera at the back. Neither a compatible nor a device_type: no driver matches it.
+	 * properties only the cameras there are: the one at the back, and with lga_camera=8 the front one. Neither a compatible nor a device_type: no driver matches it.
 	 */
-	if (camera_requested) {
+	if (camera_requested || front_camera) {
 		dt_begin(&w, "isp");
 		dt_prop_u32(&w, "camera-rear", 1);
+		if (front_camera) {
+			dt_prop_u32(&w, "camera-front", 1);
+		}
 		dt_end(&w);
 	}
 	dt_begin(&w, "gic");
