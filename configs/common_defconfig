@@ -2466,7 +2466,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (10)
+# Loader (11)
 #
 
 # read by loader.c (loader)
@@ -2484,6 +2484,9 @@ CONFIG_MODEM_AGAIN=y
 # read by loader.c (loader)
 # CONFIG_GAMUT is not set
 
+# all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
+# CONFIG_LGA_CAMERA is not set
+
 # read by loader.c, wdt_exynos.c (loader)
 # CONFIG_RECOVERY is not set
 
@@ -2500,7 +2503,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (390)
+# User space (389)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3060,9 +3063,6 @@ CONFIG_MODEM_AGAIN=y
 
 # the sensor's own flat colours, to learn the order of its colours
 # CONFIG_LGA_CAM_TEST is not set
-
-# all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
-# CONFIG_LGA_CAMERA is not set
 
 # not started (the boot loader's picture stays, as before this driver)
 # CONFIG_LGA_DISPLAY is not set

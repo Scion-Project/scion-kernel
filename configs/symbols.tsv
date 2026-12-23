@@ -433,7 +433,7 @@ LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, th
 LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through
 LGA_CAM_TELE	arg	lga_cam_tele	User space	k	hakios.lga_cam_live.c	
 LGA_CAM_TEST	arg	lga_cam_test	User space	k	hakios.lga_cam_capture.c	the sensor's own flat colours, to learn the order of its colours
-LGA_CAMERA	arg	lga_camera	User space	k	hakios.lga_camera.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
+LGA_CAMERA	arg	lga_camera	Loader	kl	hakios.lga_camera.c,loader.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_cpufreq.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 LGA_CPUFREQ	arg	lga_cpufreq	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
 LGA_CPUFREQ_LOG	arg	lga_cpufreq_log	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
