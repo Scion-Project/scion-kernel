@@ -498,6 +498,7 @@ drivers/power/thermal/hakios.thermal_provider.c bsd/dev/hakios.thermal_provider.
 drivers/power/thermal/hakios.thermal_provider.h bsd/dev/hakios.thermal_provider.h
 # the Pixel 10's CPU speed (lga_cpufreq=), under a ceiling made of those temperatures; its law is hakios.scion_gov.c above
 drivers/power/cpufreq/lga/hakios.lga_cpufreq.c bsd/dev/hakios.lga_cpufreq.c optional scion_frankel
+drivers/power/cpufreq/lga/hakios.lga_speed_battery.h bsd/dev/hakios.lga_speed_battery.h
 drivers/power/cpufreq/lga/hakios.lga_speed_ceiling.h bsd/dev/hakios.lga_speed_ceiling.h
 drivers/power/cpufreq/lga/hakios.lga_speed_table.h bsd/dev/hakios.lga_speed_table.h
 drivers/power/cpufreq/hakios.core_mhz.h bsd/dev/hakios.core_mhz.h

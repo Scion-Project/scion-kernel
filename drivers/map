@@ -617,6 +617,7 @@ power/cpufreq   bsd/dev/hakios.scion_gov.c
 power/cpufreq   bsd/dev/hakios.scion_gov.h
 power/cpufreq   bsd/dev/hakios.core_mhz.h
 power/cpufreq/lga bsd/dev/hakios.lga_cpufreq.c
+power/cpufreq/lga bsd/dev/hakios.lga_speed_battery.h
 power/cpufreq/lga bsd/dev/hakios.lga_speed_ceiling.h
 power/cpufreq/lga bsd/dev/hakios.lga_speed_table.h
 power/idle   bsd/dev/hakios.idle_down.h
