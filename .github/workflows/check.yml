@@ -70,6 +70,7 @@ jobs:
           if [ "$(uname)" != Linux ] && ! command -v mkfs.hfsplus >/dev/null; then echo "skipped: no hfsprogs on macOS"; exit 0; fi
           command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
           python3 tools/ios27/s9/hfs-own-test.py
+          python3 tools/ios27/pixel/hfs-sync-owners-test.py    # the same for the Pixel's root, made without sudo
       - name: "The build Mac's inputs outside the repository (Xcode, KDK, donor ADT, template, inject record, firmware, loader) found in one place, a missing one named (tools/ios27/s9/stable-inputs.sh)"
         run: bash tools/ios27/s9/stable-inputs-test.sh
       - name: The S9 boot image's sweetinject= is the kernel's built-in three and exactly the libraries the root build recorded, or refused
@@ -117,6 +118,8 @@ jobs:
         run: bash tools/ios27/fullroot/storage-step-test.sh
       - name: "Root step 84-ca-software: CoreAnimation's asynchronous drawing off for backboardd on the Pixel only (and undone) on a synthetic root"
         run: bash tools/ios27/fullroot/ca-software-step-test.sh
+      - name: The steps of the Pixel's iOS root (the counter's rate, thermald, Wi-Fi, camera, Metal off by default) on a made-up root
+        run: bash tools/ios27/fullroot/frankel-steps-test.sh
       - name: "Root step 99-var-temp: a booted root's leftover temp (/private/var/dirs_cleaner, folders/*/*/T, tmp) emptied, the directories, caches and the rest kept, on a synthetic root"
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
       - name: "Root switches and time zone: mtl2-env.required written by step 83 and enforced by mtl2-env-check.sh; step 41 sets Europe/Dublin (synthetic root)"
