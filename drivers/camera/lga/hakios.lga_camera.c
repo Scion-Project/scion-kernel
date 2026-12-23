@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The Pixel 10's four cameras, as far as this driver goes: each powered up in the stock order, its sensor asked who it is,
- * and powered down. No picture yet. The order and the supplies are plain C beside this file (sensor/, power/), run on a
- * computer against a model of the chips (tools/lga-cam-test.sh); hakios.lga_cam_board.c is the hardware under them; this
- * file is the steps and the policy.
+ * a raw frame of it stored in memory and described in the log, and powered down. The orders are plain C beside this file
+ * (power/, sensor/, link/, frontend/), run on a computer against models of the chips and the receiver
+ * (tools/lga-cam-test.sh, tools/lga-cam-raw-test.sh); hakios.lga_cam_board.c is the hardware under a sensor,
+ * hakios.lga_cam_hw.h what a frame needs, hakios.lga_cam_capture.c the frames; this file is the steps and the policy.
  *
  *   lga_camera=1   a look, reading only and through the power-management processor alone: the state of the two groups of
  *                  serial blocks, of the cameras' five pads of the main power chip and of their interface supply
@@ -12,11 +13,17 @@
  *   lga_camera=3   ... one camera (lga_cam=0 main, 1 ultra-wide, 2 telephoto, 3 front; default 1): powered up, its number
  *                  read, powered down
  *   lga_camera=4   ... all four, one after another
- * Nothing is touched without lga_camera=. From 2 on supplies are switched, so lga_cam_power=1 has to be there too
- * (hakios.cpm_cam.h: which, and at which voltages), and lga_cpm=3, lga_gpio=2 and lga_i2c=3. Whatever fails, everything
- * that is on goes off, and the run ends there.
+ *   lga_camera=5   no camera at all, nor any of its supplies: the front end behind them powered up and reset, the state of
+ *                  its SMMU said, off again
+ *   lga_camera=6   ... and its own picture generator's flat colours stored in memory and checked
+ *   lga_camera=7   one camera (lga_cam=): powered up, its number read, a frame of it stored and described; with
+ *                  lga_cam_test=1 the sensor's flat colours instead of what the lens sees
+ * Nothing is touched without lga_camera=. 2, 3, 4 and 7 switch supplies, so lga_cam_power=1 has to be there too
+ * (hakios.cpm_cam.h: which, and at which voltages), and lga_cpm=3, lga_gpio=2 and lga_i2c=3; 5 and 6 need lga_cpm=3.
+ * Whatever fails, everything that is on goes off, and the run ends there.
  *
- * Not done: the calibration memories are neither read nor written; the lens chips are not spoken to.
+ * Not done: iOS gets no picture yet (/dev/hakios-camera); the calibration memories are neither read nor written; the lens
+ * chips are not spoken to.
  *
  * Sources: hakios.lga_cam_parts.h says where each fact is from. Not run on a phone.
  */
@@ -30,12 +37,13 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cam_board.h"
+#include "hakios.lga_cam_capture.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_i2c.h"
 
 #define START_WAIT_MS           2000            /* after the buses' own start, and the flash's look on the same bus */
 
-enum { STEP_LOOK = 1, STEP_SUPPLIES, STEP_ONE, STEP_ALL };
+enum { STEP_LOOK = 1, STEP_SUPPLIES, STEP_ONE, STEP_ALL, STEP_FRONT_END, STEP_PICTURE, STEP_FRAME };
 
 static thread_call_t start_call;
 static uint32_t step, only = LGA_CAM_ULTRAWIDE;
@@ -113,9 +121,9 @@ supplies(struct lga_cam_power *p)
 	return why;
 }
 
-/* one camera up, asked, and down */
+/* one camera up, asked, used if there is something to use it for, and down */
 static const char *
-identify(struct lga_cam_board *board, unsigned cam)
+identify(struct lga_cam_board *board, unsigned cam, const char *(*use)(struct lga_cam_board *board, unsigned cam))
 {
 	const struct lga_cam_part *part = lga_cam_part(cam);
 	struct lga_cam_state state = { 0, 0 };
@@ -131,6 +139,9 @@ identify(struct lga_cam_board *board, unsigned cam)
 	}
 	say("lga_camera: %s (%s), bus %u at %x: number %x, expected %x: %s\n", part->name, part->sensor, part->bus, part->addr, id,
 	    part->id, why != NULL ? why : "it is there");
+	if (why == NULL && use != NULL) {
+		why = use(board, cam);
+	}
 	down = lga_cam_down(board, part, &state);
 	if (down != NULL) {
 		say("lga_camera: %s: powering down: %s\n", part->name, down);
@@ -141,11 +152,18 @@ identify(struct lga_cam_board *board, unsigned cam)
 static const char *
 run(struct lga_cam_board *board)
 {
-	const char *why = look();
+	const char *why;
+	if (step == STEP_FRONT_END || step == STEP_PICTURE) {
+		return hakios_lga_cam_generated(step == STEP_PICTURE);
+	}
+	why = look();
 	if (why != NULL || step < STEP_SUPPLIES) {
 		return why;
 	}
-	why = hakios_lga_i2c_ready(LGA_CAM_POWER_BUS);
+	why = step == STEP_FRAME ? hakios_lga_cam_prepare(only) : NULL;
+	if (why == NULL) {
+		why = hakios_lga_i2c_ready(LGA_CAM_POWER_BUS);
+	}
 	if (why == NULL) {
 		why = hakios_lga_cam_board_rest();
 	}
@@ -158,7 +176,7 @@ run(struct lga_cam_board *board)
 	}
 	for (unsigned cam = 0; why == NULL && step >= STEP_ONE && cam < LGA_CAMS; cam++) {
 		if (step == STEP_ALL || cam == only) {
-			why = identify(board, cam);
+			why = identify(board, cam, step == STEP_FRAME ? hakios_lga_cam_capture : NULL);
 		}
 	}
 	return why;
@@ -191,7 +209,7 @@ lga_camera_init(void)
 	}
 	(void)PE_parse_boot_argn("lga_cam", &only, sizeof(only));
 	start_call = thread_call_allocate(start, NULL);
-	if (step > STEP_ALL || only >= LGA_CAMS || start_call == NULL) {
+	if (step > STEP_FRAME || only >= LGA_CAMS || start_call == NULL) {
 		say("lga_camera: no such step or camera, or no call to start from: nothing done\n");
 		return;
 	}

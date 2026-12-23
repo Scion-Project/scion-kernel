@@ -368,6 +368,8 @@ call_tests(void)
 	CHECK(cpm_clock_auto(&c, 5, 3, true, POLLS) == NULL && k.last[1] == 0x00030502u && k.last[2] == 2, "a clock the CPM may gate by itself");
 	CHECK(cpm_clock_auto(&c, 5, 3, false, POLLS) == NULL && k.last[1] == 0x01030502u && k.last[2] == 2, "and may not");
 	CHECK(cpm_domain(&c, CPM_PD_HSIO_N, CPM_PD_HSIO_PCIE, true, POLLS) == NULL && k.last[1] == 0x01010201u && k.last[2] == 0, "a power domain inside a subsystem on");
+	CHECK(cpm_level(&c, CPM_LPCM_ISPFE, 0, POLLS) == NULL && k.last[1] == 0x00001a00u && k.last[2] == 0, "a block at its fastest");
+	CHECK(cpm_level(&c, CPM_LPCM_ISPFE, 5, POLLS) == NULL && k.last[1] == 0x00051a00u, "and at another level");
 	CHECK(cpm_domain(&c, CPM_PD_HSIO_S, CPM_PD_HSIO_PCIE, false, POLLS) == NULL && k.last[1] == 0x00010101u, "and one off");
 	k.lpcm_result = -8;
 	CHECK(IS(cpm_reset(&c, 9, 9, true, POLLS), "invalid arguments"), "LPCM's refusal named");

@@ -296,6 +296,24 @@ drivers/camera/lga/power/hakios.rt6160.h bsd/dev/hakios.rt6160.h
 drivers/camera/lga/power/hakios.lga_cam_rails.h bsd/dev/hakios.lga_cam_rails.h
 drivers/camera/lga/sensor/hakios.lga_cam_parts.h bsd/dev/hakios.lga_cam_parts.h
 drivers/camera/lga/sensor/hakios.lga_cam_seq.h bsd/dev/hakios.lga_cam_seq.h
+drivers/camera/lga/hakios.lga_cam_capture.c bsd/dev/hakios.lga_cam_capture.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_fe.c bsd/dev/hakios.lga_cam_fe.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_memory.c bsd/dev/hakios.lga_cam_memory.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_vendor.c bsd/dev/hakios.lga_cam_vendor.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_capture.h bsd/dev/hakios.lga_cam_capture.h
+drivers/camera/lga/hakios.lga_cam_hw.h bsd/dev/hakios.lga_cam_hw.h
+drivers/camera/lga/hakios.lga_cam_shoot.h bsd/dev/hakios.lga_cam_shoot.h
+drivers/camera/lga/frontend/hakios.lga_fe.h bsd/dev/hakios.lga_fe.h
+drivers/camera/lga/frontend/hakios.lga_fe_judge.h bsd/dev/hakios.lga_fe_judge.h
+drivers/camera/lga/frontend/hakios.lga_fe_ring.h bsd/dev/hakios.lga_fe_ring.h
+drivers/camera/lga/frontend/hakios.lga_fe_smmu.h bsd/dev/hakios.lga_fe_smmu.h
+drivers/camera/lga/frontend/hakios.lga_fe_stream.h bsd/dev/hakios.lga_fe_stream.h
+drivers/camera/lga/link/hakios.lga_cam_link.h bsd/dev/hakios.lga_cam_link.h
+drivers/camera/lga/link/hakios.lga_cam_phy.h bsd/dev/hakios.lga_cam_phy.h
+drivers/camera/lga/sensor/hakios.lga_cam_mode.h bsd/dev/hakios.lga_cam_mode.h
+drivers/camera/lga/sensor/hakios.lga_cam_run.h bsd/dev/hakios.lga_cam_run.h
+drivers/camera/lga/sensor/hakios.lga_cam_search.h bsd/dev/hakios.lga_cam_search.h
+drivers/camera/lga/sensor/hakios.lga_cam_table.h bsd/dev/hakios.lga_cam_table.h
 # the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
 drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h

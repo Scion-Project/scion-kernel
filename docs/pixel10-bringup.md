@@ -492,12 +492,11 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 | 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/i2c/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
 | 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | written, tested on a computer, not run on a phone: `lga_camera=2`, [pixel10-camera.md](pixel10-camera.md) |
 | 3 | Each camera's supplies in the stock tree's order, its clock and reset, its ID over its own I2C bus; everything off again | written, tested on a computer, not run on a phone: `lga_camera=3` and `4`; the first rail writes, so with the owner present |
-| 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |
+| 4 | CSI-2 receive: raw frames of each sensor into memory, and of the receiver's own test picture | written, tested on a computer, not run on a phone: `lga_camera=5` to `7` |
 | 5 | The ISP, or raw frames demosaiced on the CPU as the S9's first frames were, then iOS's capture interface | research |
 
-Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
-exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
-vendor partition are the owner's files, not ours to publish).
+Step 4 needed what only Google's camera HAL holds. A separate reader wrote the facts down; the long sensor tables stay on the
+phone's own vendor partition, where the driver reads them at run time.
 
 ## USB: the phone as a device (`lga_usb=`)
 

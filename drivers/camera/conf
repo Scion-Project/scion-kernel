@@ -29,11 +29,16 @@ driver LGA_FLASH
 driver LGA_CAMERA
 	file    bsd/dev/hakios.lga_camera.c
 	file    bsd/dev/hakios.lga_cam_board.c
-	requires LGA_I2C
+	file    bsd/dev/hakios.lga_cam_capture.c
+	file    bsd/dev/hakios.lga_cam_fe.c
+	file    bsd/dev/hakios.lga_cam_memory.c
+	file    bsd/dev/hakios.lga_cam_vendor.c
+	requires LGA_I2C VENDOR_FILE
 	default n
-	help    the Pixel 10's four cameras, so far only powered up, identified and powered down (lga_camera=N: 1 a look, reading
-	help    only; 2 the supplies all cameras share and the two power chips' numbers; 3 one camera, lga_cam=; 4 all four). From
-	help    2 on it needs lga_cam_power=1, because it switches supplies, and lga_i2c=3. Not run on a phone
+	help    the Pixel 10's four cameras, so far as raw frames in memory (lga_camera=N: 1 a look, reading only; 2 the supplies all
+	help    cameras share and the two power chips' numbers; 3 one camera identified, lga_cam=; 4 all four; 5 the front end behind
+	help    them on and reset; 6 its own test picture stored; 7 frames of one camera stored). Not a camera for iOS yet. 2, 3, 4 and
+	help    7 need lga_cam_power=1, because they switch supplies, and lga_i2c=3. Not run on a phone
 
 driver CAMERA_CORE
 	file    bsd/dev/hakios.camera_ring.c

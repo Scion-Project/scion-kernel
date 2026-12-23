@@ -82,6 +82,13 @@ cpm_reset(struct cpm_client *c, uint8_t lpcm, uint8_t id, bool released, uint32_
 	return cpm_lpcm(c, CPM_LPCM_SET_RST, lpcm, id, released ? 1 : 0, 0, polls);
 }
 
+/* how fast a block runs: 0 is the fastest; the CPM sets the voltage that goes with it */
+static inline const char *
+cpm_level(struct cpm_client *c, uint8_t lpcm, uint8_t level, uint32_t polls)
+{
+	return cpm_lpcm(c, CPM_LPCM_SET_LEVEL, lpcm, level, 0, 0, polls);
+}
+
 /* a power domain inside a subsystem: `group` is LPCM's own number of the subsystem (CPM_PD_*), not the LPB's */
 static inline const char *
 cpm_domain(struct cpm_client *c, uint8_t group, uint8_t id, bool on, uint32_t polls)

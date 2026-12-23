@@ -150,6 +150,19 @@ hakios_lga_cpm_domain(uint8_t group, uint8_t id, bool on)
 }
 
 const char *
+hakios_lga_cpm_ispfe_fast(void)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("the front end's level", cpm_level(&client, CPM_LPCM_ISPFE, 0, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
 hakios_lga_cpm_reset(uint8_t block, uint8_t id, bool released)
 {
 	const char *why;

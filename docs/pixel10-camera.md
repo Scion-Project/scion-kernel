@@ -1,7 +1,7 @@
 # The Pixel 10's cameras
 
-**Where it is: each of the four cameras can be powered up, asked who it is and powered down. There is no picture yet.** Written and
-tested on a computer against a model of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
+**Where it is: each of the four cameras can be powered up, asked who it is, and a few raw frames of it stored in memory and described in the
+log. iOS gets no picture yet.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
 camera shares is in [camera-core.md](camera-core.md), and the flashlight is `drivers/camera/flash/`.
 
 ## What is there
@@ -25,6 +25,26 @@ image CP3A.261005.005). The power chips' and the CPM's registers and messages: f
 code. The sensors' names, their numbers and where those are read: read from the phone's own camera library, by a separate reader who
 wrote the facts down; nobody who wrote the driver has opened it.
 
+## From a sensor to memory
+
+No firmware takes part. The front end of the picture path ("ISP FE", `0x0f000000`) holds the links' PHYs and hosts, a receiver, and a memory
+writer for each of the receiver's streams; the processor writes all of its registers. Everything behind it (the picture processors Google's own
+camera uses) stays off: iOS wants raw frames.
+
+| | main | ultra-wide | telephoto | front |
+|---|---|---|---|---|
+| Picture, 30 a second, raw 10 | 4000 x 3000 | 4208 x 3120 | 3976 x 2736 | 3840 x 2736 |
+| Link | 1: C-PHY, 3 trios, 2740 Msym/s | 4: D-PHY, 4 lanes, 1106 Mb/s | 6: D-PHY, 4 lanes, 1665 Mb/s | 6, the same port |
+| Settings from the phone's `/vendor` | 5397, and 392 for its mode | none | 371 | 364 |
+
+A sample takes 16 bits in memory. The long lists of settings are not in this repository: the driver finds them in the phone's own
+`/vendor/apex/com.google.pixel.camera.hal.apex` by how they begin, and takes a list only if it also ends where it should
+(`sensor/hakios.lga_cam_table.h`). The root has to be on the phone's own storage for that. The ultra-wide needs none.
+
+**Sources.** The front end's place, power and SMMU: the stock device tree and Google's GPL-2.0 kernel (facts, no code). Its registers, the PHYs'
+settings and the sensors' modes: read from the phone's own camera library by the same separate reader. The SMMU's registers: Arm's
+published architecture. That the links are 1, 4 and 6 is the reader's inference from the ports' letters; the log says whether the lanes agree.
+
 ## The arguments
 
 | Argument | What |
@@ -33,15 +53,20 @@ wrote the facts down; nobody who wrote the driver has opened it.
 | `lga_camera=2` | the supplies all cameras share switched on; the power chips' numbers and the limits the SLG51002 holds for each LDO; off again. No sensor has power |
 | `lga_camera=3` | ... then one camera powered up, its number read, powered down: `lga_cam=0` main, `1` ultra-wide (the default), `2` telephoto, `3` front |
 | `lga_camera=4` | ... all four, one after another |
-| **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2 to 4 stop without it |
+| `lga_camera=5` | no camera and none of its supplies: the front end powered up through the power-management processor and reset; the state of its SMMU said; off again |
+| `lga_camera=6` | ... and its own picture generator run, 4208 x 3120 in four flat colours, stored in memory and checked |
+| `lga_camera=7` | one camera (`lga_cam=`) powered up, its number read, eight frames stored, the last one described, powered down |
+| `lga_cam_test=1` | with step 7: the sensor's own flat colours in place of what the lens sees. They tell the order of its colours: red `768`, the green on red's lines `512`, the other green `384`, blue `256` |
+| `lga_cam_smmu=1` | with steps 5 to 7: if the front end's SMMU refuses everything after power-up, one bit of it is changed so that addresses pass. Without this argument such a run ends |
+| **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4 and 7 stop without it |
 
-All need `lga_cpm=3`; from step 2 on also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
+All need `lga_cpm=3`; steps 2, 3, 4 and 7 also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
 the drivers; iOS 27's kernel for this phone always has it.
 
 ## The first runs, one image each
 
-**From run 2 on these switch supplies nobody has switched from this kernel before: only with the phone's owner there and agreeing.** Go on only
-when the run before said what it should.
+**Runs 2, 3, 4 and 7 switch supplies nobody has switched from this kernel before: only with the phone's owner there and agreeing.** Runs 5 and 6 touch
+no camera, and do not depend on 2 to 4. Go on only when the run before said what it should.
 
 | Run | What the log should say | What it tells, if not |
 |---|---|---|
@@ -49,6 +74,11 @@ when the run before said what it should.
 | **2** `lga_cpm=3 lga_gpio=2 lga_i2c=3 lga_cam_power=1 lga_camera=2` | `the power chip's number is b13103, the converter's` a number that starts with `a`; seven LDOs, each `wanted` value between its two limits | `the CPM does not allow this kernel that of the PMIC`: this way is closed. `not numbered as this kernel numbers them`: LDO 22 has another number, and nothing was written. `afda01`: the early revision, which this driver leaves alone. A wanted voltage outside the limits: the tree and the chip disagree, and that camera is not to be powered |
 | **3** the same with `lga_camera=3` | `ultra-wide (Sony IMX712), bus 13 at 1a: number 712, expected 712: it is there` | `a line of the bus is low`: the interface supply or the pads' settings. `a camera supply did not come up`: that LDO. No answer with all of that good: the clock's pad (below) |
 | **4** the same with `lga_camera=4` | the same line for all four, and `step 4 is over` | which camera, and at which step it stopped |
+| **5** `lga_cpm=3 lga_camera=5` | `the front end's SMMU lets addresses through`, `the front end is on and reset` | `the CPM ...`: its subsystem or a domain is not this kernel's to switch. A reset that does not finish: a clock is missing. `refuses everything`: repeat with `lga_cam_smmu=1` |
+| **6** the same with `lga_camera=6` | `generated: 8 frames`, `0 lost`, both error words 0; which ten bits of a sample are used; whether its writes are seen through the caches; `the four colours asked for, in every line` | `no frame arrived`: the generator or the writer is set up wrongly, before any sensor is in question. `lines not written`: the writes do not reach memory |
+| **7** run 3's arguments with `lga_camera=7` | `link 4: lanes at rest`, `8 frames`, four rows of least, most and mean, and a map of 8 x 6 patches that gets darker where a hand covers the lens | `NOT AT REST`: another link number, or the sensor does not drive its lanes. At rest but no frame: the PHYs' settings |
+| **8** the same with `lga_cam_test=1` | four flat values | which of the four places is red: the order of the colours |
+| **9** run 7 with `lga_cam=2`, `3`, then `0` | first `settings are at` a place in the package, then as run 7 | `are not in the phone's camera package`: Android's update moved or changed them; the log and its version are needed |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -59,6 +89,9 @@ when the run before said what it should.
 - **Write any other register of the power chips**, or switch the SLG51002's LDO 8, which nothing on this phone is on.
 - **Stay on after a failure.** Whatever fails, what is on goes off, in the stock order, and the run ends.
 - **Touch the calibration memories or the lens chips.**
+- **Write outside the front end's own blocks that are named in `frontend/hakios.lga_fe.h`**, or give its writer an address that is not one of this
+  driver's own pieces of memory. That memory is never given back, and a front end whose writer did not stop keeps its power.
+- **Send a sensor a list of settings that does not begin and end as it should.** Then nothing at all is sent.
 
 ## What only a phone can answer
 
@@ -67,7 +100,10 @@ when the run before said what it should.
   here the pad is only handed over.
 - Does the main sensor answer over plain I2C? The stock phone runs its bus as I3C; its tree keeps settings for I2C, and those are used here.
 
+- Is the front end's SMMU open after power-up, and are its writes seen through the caches? (runs 5 and 6)
+- Are the ten bits of a sample the low or the high ones, and which of the four places is which colour? (runs 6 and 8)
+- Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
+
 ## What is next
 
-Raw frames from one sensor into memory, the ultra-wide first (its tables are the shortest), then the other three; focus, exposure and white balance; and
-iOS's four cameras over the shared core.
+The cameras behind `/dev/hakios-camera` for iOS, with exposure and white balance; focus; the flash.
