@@ -10,6 +10,7 @@
 #include <string.h>
 #include "hakios.idle_exynos9810.h"
 #include "hakios.idle_lga.h"
+#include "hakios.lga_idle_guard.h"
 
 static unsigned checks, failed;
 #define CHECK(c, ...) do { \
@@ -265,9 +266,31 @@ phone_tests(void)
 	CHECK(p.calls > 0 && p.reached == 0, "the wrong format: %u calls, %u taken", p.calls, p.reached);
 }
 
+/* the Pixel's guard: nothing but a fork with the rules and a shim that says what it does */
+static void
+guard_tests(void)
+{
+	static const uint64_t no[] = { 0, 1, 0x5346, 0x53460000, 0x53460002, 0x5346fffe, 0x53430001, 0xffffffff, ~0ull, 0xC6005346, 0x153460001ull,
+		                       0x100005346ull, (uint64_t)-2 };
+
+	for (unsigned i = 0; i < sizeof(no) / sizeof(no[0]); i++) {
+		const char *why = lga_idle_guard(true, no[i]);
+		CHECK(why != NULL && strstr(why, "boot shim") != NULL, "a shim that answers %llx", (unsigned long long)no[i]);
+		why = lga_idle_guard(false, no[i]);
+		CHECK(why != NULL && strstr(why, "XNU fork") != NULL, "neither, a shim that answers %llx", (unsigned long long)no[i]);
+	}
+	const char *why = lga_idle_guard(false, 0x53460001);
+	CHECK(why != NULL && strstr(why, "XNU fork") != NULL, "a fork without the rules");
+	CHECK(lga_idle_guard(true, 0x53460001) == NULL, "both there");
+	CHECK(lga_idle_guard(true, 0x53460003) == NULL, "both there, and a shim that can more");
+	/* a fast call, 64 bit, of the vendor's hypervisor, and not the shim's other one */
+	CHECK(LGA_SHIM_FEATURES >> 16 == 0xC600 && LGA_SHIM_FEATURES != 0xC6005343, "the shim's number");
+}
+
 int
 main(void)
 {
+	guard_tests();
 	table_tests();
 	refuse_tests();
 	mask_tests();

@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1213 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1214 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (104)
+# Drivers built in (105)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -198,6 +198,9 @@ CONFIG_HAKIOS_MAX77705=y
 
 # the Pixel 10's battery: the fuel gauge and the charger's state of its MAX77779, read over the SPMI bus (lga_spmi=2) ... [hakios.max77779.c; requires CONFIG_HAKIOS_LGA_SPMI, CONFIG_HAKIOS_BATTERY]
 # CONFIG_HAKIOS_MAX77779 is not set
+
+# the Pixel 10's idle cores held on, whatever sweetc2= asks, in a kernel or behind a boot shim that cannot bring a ... [hakios.lga_idle_guard.c]
+# CONFIG_HAKIOS_LGA_IDLE_GUARD is not set
 
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
@@ -3361,7 +3364,7 @@ CONFIG_MODEM_AGAIN=y
 # read-only PM6150 polling every 30 seconds; voltage-derived SOC is an UNCALIBRATED estimate, not a replacement for ...
 # CONFIG_SWEETBATTERY is not set
 
-# read by sweet_c2.c (kernel)
+# read by hakios.lga_idle_guard.c, sweet_c2.c (kernel)
 # CONFIG_SWEETC2 is not set
 
 # only logical CPU N (one of those sweetc2 allows), for the first tests

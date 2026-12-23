@@ -118,6 +118,9 @@ drivers/power/exynos/suspend/hakios.sweet_suspend_hw.h osfmk/arm64/hakios.sweet_
 drivers/power/idle/hakios.idle_down.h osfmk/arm64/hakios.idle_down.h
 drivers/power/idle/exynos/hakios.idle_exynos9810.h osfmk/arm64/hakios.idle_exynos9810.h
 drivers/power/idle/lga/hakios.idle_lga.h osfmk/arm64/hakios.idle_lga.h
+# ... and what holds the Pixel 10's cores on when the fork or the boot shim cannot bring one back
+drivers/power/idle/lga/hakios.lga_idle_guard.c bsd/dev/hakios.lga_idle_guard.c optional scion_frankel
+drivers/power/idle/lga/hakios.lga_idle_guard.h bsd/dev/hakios.lga_idle_guard.h
 drivers/power/exynos/cpufreq/hakios.exynos_cpufreq_ceiling.h bsd/dev/hakios.exynos_cpufreq_ceiling.h
 drivers/power/exynos/suspend/hakios.quiet_diag.h bsd/dev/hakios.quiet_diag.h
 drivers/power/exynos/suspend/hakios.screen_off.h bsd/dev/hakios.screen_off.h

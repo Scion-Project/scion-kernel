@@ -568,6 +568,8 @@ power/cpufreq   bsd/dev/hakios.perfctl.c
 power/idle   bsd/dev/hakios.idle_down.h
 power/idle/exynos   bsd/dev/hakios.idle_exynos9810.h
 power/idle/lga   bsd/dev/hakios.idle_lga.h
+power/idle/lga   bsd/dev/hakios.lga_idle_guard.c
+power/idle/lga   bsd/dev/hakios.lga_idle_guard.h
 power/thermal   bsd/dev/hakios.thermal.c
 power/thermal   bsd/dev/hakios.thermal_provider.c
 power/thermal   bsd/dev/hakios.thermal_provider.h
