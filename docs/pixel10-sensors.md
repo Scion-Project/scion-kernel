@@ -70,7 +70,7 @@ Sound needs the AoC (`lga_aoc=4` and up), and **the AoC's firmware takes the sen
 | `drivers/input/sensors/lga/hakios.lga_sensor_wires.c` | the Pixel's three pairs of pads as buses |
 | `drivers/input/sensors/lga/hakios.lga_sensors.c` | what is on this phone, the arguments, the steps, the thread |
 | `drivers/soc/i2c/hakios.soft_i2c.h` | I2C made in software, for any phone |
-| `drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h` | the two supplies |
+| `drivers/soc/lga/cpm/hakios.cpm_rail_on.h` | the two supplies (and the USB repeater's two) |
 
 ### Samples
 

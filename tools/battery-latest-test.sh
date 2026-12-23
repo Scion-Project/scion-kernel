@@ -67,4 +67,10 @@ mistake 's->full = s->external && (r->status == 4 || s->percent >= 100);' 's->fu
 mistake 's->charging = s->external && r->status == 1 && !s->full;' 's->charging = r->status == 1 && !s->full;' 'charging with no cable'
 mistake 's->charging = s->external && r->status == 1 && !s->full;' 's->charging = s->external && !s->full;' 'a cable taken for charging while the charger holds off'
 mistake 's->charging = s->external && r->status == 1 && !s->full;' 's->charging = s->external && r->status == 1;' 'charging and full at once'
+mistake '	case 2: return BATTERY_ADAPTER_DCP;
+	case 3: return BATTERY_ADAPTER_CDP;' '	case 2: return BATTERY_ADAPTER_CDP;
+	case 3: return BATTERY_ADAPTER_DCP;' 'a charger and a charging port of a computer swapped'
+mistake '	if (r->external != 1) {' '	if (r->external > 1) {' 'something on a cable that is not there'
+mistake 's->adapter_ma = s->external && r->usb_ua > 0' 's->adapter_ma = r->usb_ua > 0' 'a current offered with no cable'
+mistake 's->adapter_mv = s->external && r->usb_uv > 0 ? (unsigned)(r->usb_uv / 1000) : 0;' 's->adapter_mv = s->external ? (unsigned)(r->usb_uv / 1000) : 0;' 'an unknown voltage turned into a huge one'
 echo "battery-latest-test: all $n mistakes were caught"

@@ -92,6 +92,56 @@ pads(void)
 	padreg[3][2] = 0;
 }
 
+/* a pad's interrupt: its four registers, in the order that lets nothing old through */
+static uint32_t irq_order[12][2];
+static unsigned irq_writes;
+
+static void
+irq_wr(void *ctx, uint32_t off, uint32_t v)
+{
+	if (irq_writes < 12) {
+		irq_order[irq_writes][0] = off;
+		irq_order[irq_writes][1] = v;
+	}
+	irq_writes++;
+	if (off % LGA_PAD_STRIDE <= 0x1c) {
+		pad_wr(ctx, off, v);
+	}
+}
+
+static uint32_t
+irq_rd(void *ctx, uint32_t off)
+{
+	return pad_rd(ctx, off);
+}
+
+static void
+pad_irqs(void)
+{
+	static const uint32_t want[6][2] = { { 0x2020, 0 }, { 0x2010, 0xffffff09 }, { 0x2014, 1 }, { 0x2018, 1 }, { 0x201c, 1 }, { 0x2020, 1 } };
+	struct lga_pads b = { irq_rd, irq_wr, NULL, 4 };
+	padreg[2][1] = 1;               /* a plain pad */
+	padreg[2][2] = 0x2;
+	padreg[2][4] = 0xffffff0f;      /* high, some other trigger, and bits this kernel does not know */
+	irq_writes = 0;
+	CHECK(lga_pad_low_irq(&b, 2) && irq_writes == 6 && memcmp(irq_order, want, sizeof(want)) == 0,
+	    "a pad's interrupt on while it is low: masked, the trigger, the old cleared, caught, let through");
+	irq_writes = 0;
+	CHECK(lga_pad_irq_done(&b, 2) && irq_writes == 2 && irq_order[0][0] == 0x2014 && irq_order[0][1] == 1 && irq_order[1][0] == 0x2018 &&
+	    irq_order[1][1] == 1, "cleared: both of its registers");
+	irq_writes = 0;
+	CHECK(lga_pad_no_irq(&b, 2) && irq_writes == 2 && irq_order[0][0] == 0x2020 && irq_order[0][1] == 0 && irq_order[1][0] == 0x201c &&
+	    irq_order[1][1] == 0, "off: masked first");
+	irq_writes = 0;
+	padreg[2][1] = 2;
+	CHECK(!lga_pad_low_irq(&b, 2), "not for a pad a block has");
+	padreg[2][1] = 1;
+	padreg[2][2] = 0xa;
+	CHECK(!lga_pad_low_irq(&b, 2), "nor for one that is driven from here");
+	CHECK(!lga_pad_low_irq(&b, 4) && !lga_pad_irq_done(&b, 4) && !lga_pad_no_irq(&b, 4) && irq_writes == 0, "nor for one there is not");
+	memset(padreg, 0, sizeof(padreg));
+}
+
 /* the AoC's controller: where the second pages of its shared pads are, every register of its 91 pads */
 static void
 second_pages(void)
@@ -518,6 +568,7 @@ int
 main(void)
 {
 	pads();
+	pad_irqs();
 	second_pages();
 	facts();
 	corrections();

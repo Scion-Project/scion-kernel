@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/spmi/hakios.smartdv_spmi.h on a computer (tools/smartdv-spmi-test.sh, under the sanitizers): a model
+ * drivers/soc/spmi/hakios.smartdv_spmi.h and the write beside it (hakios.smartdv_spmi_write.h) on a computer
+ * (tools/smartdv-spmi-test.sh, under the sanitizers): a model
  * of SmartDV's SPMI master in front of sixteen devices of which one, at address 6, has registers. The model ends a
  * command a number of polls after it was given, and counts what a real bus would not forgive or this kernel has
- * promised not to do: a command that is not a read, a command given with the master disabled or with an old answer
+ * promised not to do: a write that was not asked for, a command given with the master disabled or with an old answer
  * still in the data registers, the master left enabled, an interrupt left unmasked.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "hakios.smartdv_spmi.h"
+#include "hakios.smartdv_spmi_write.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -23,6 +26,7 @@ is(const char *why, const char *text)
 /* the bus's two reads as the block numbers them, said here again: the header's own numbers are what is tested */
 #define OP_READ 3u
 #define OP_READ_LONG 5u
+#define OP_WRITE 2u
 
 struct model {
 	uint32_t control, irq_enable, irq_status, data[4], rd_status;
@@ -32,6 +36,7 @@ struct model {
 	uint32_t end_status;            /* what the command under way will end with */
 	uint32_t fault;                 /* an error every command ends with */
 	bool stale;                     /* DONE standing from before */
+	bool may_write;                 /* the test asked for one */
 	/* seen */
 	unsigned commands, writes, disabled, dirty, reads_of_data_early;
 	uint32_t last_cmd;
@@ -56,7 +61,8 @@ command(struct model *m, uint32_t cmd)
 	unsigned op = (cmd >> 2) & 0x1f, dev = (cmd >> 7) & 0xf, n = ((cmd >> 11) & 0xf) + 1, addr = (cmd >> 15) & 0xffff;
 	m->commands++;
 	m->last_cmd = cmd;
-	if (op != OP_READ && op != OP_READ_LONG) {
+	bool write = op == OP_WRITE && m->may_write;
+	if (op != OP_READ && op != OP_READ_LONG && !write) {
 		m->writes++;
 		return;
 	}
@@ -64,7 +70,7 @@ command(struct model *m, uint32_t cmd)
 		m->disabled++;
 		return;                         /* nothing happens: the command never ends */
 	}
-	if (m->data[0] || m->data[1] || m->data[2] || m->data[3] || m->rd_status) {
+	if (!write && (m->data[0] || m->data[1] || m->data[2] || m->data[3] || m->rd_status)) {
 		m->dirty++;
 	}
 	if (m->latency == ~0u) {
@@ -74,6 +80,10 @@ command(struct model *m, uint32_t cmd)
 	m->end_status = SDV_SPMI_IRQ_DONE | m->fault;
 	if (dev != DEVICE) {
 		m->end_status |= SDV_SPMI_IRQ_NO_RESPONSE;
+	} else if (write) {
+		for (unsigned i = 0; i < n && !(m->end_status & SDV_SPMI_IRQ_ERRORS); i++) {
+			m->reg[(addr + i) & 0xffff] = (uint8_t)(m->data[i / 4] >> (8 * (i % 4)));
+		}
 	} else if (!(m->end_status & SDV_SPMI_IRQ_ERRORS)) {
 		for (unsigned i = 0; i < n; i++) {
 			m->data[i / 4] |= (uint32_t)m->reg[(addr + i) & 0xffff] << (8 * (i % 4));
@@ -280,12 +290,58 @@ failures(void)
 	CHECK(smartdv_spmi_read(&s, DEVICE, 0x06, buf, 2) == NULL, "a command that ends at the last look is taken");
 }
 
+static void
+writes(void)
+{
+	uint8_t bytes[16], was[256];
+	model_init(&m);
+	struct smartdv_spmi s = bus();
+	smartdv_spmi_start(&s);
+	m.may_write = true;
+	for (unsigned n = 1; n <= 16; n++) {
+		for (unsigned i = 0; i < n; i++) {
+			bytes[i] = (uint8_t)(0xa0 + 5 * i + n);
+		}
+		memcpy(was, m.reg, sizeof(was));
+		uint8_t *exact = malloc(n);     /* the sanitizer sees a byte past it */
+		memcpy(exact, bytes, n);
+		const char *why = smartdv_spmi_write(&s, DEVICE, 0x40, exact, n);
+		free(exact);
+		CHECK(why == NULL && memcmp(m.reg + 0x40, bytes, n) == 0, "1 to 16 bytes arrive in order");
+		CHECK(memcmp(m.reg, was, 0x40) == 0 && memcmp(m.reg + 0x40 + n, was + 0x40 + n, sizeof(was) - 0x40 - n) == 0, "and nothing beside them");
+		CHECK(((m.last_cmd >> 2) & 0x1f) == OP_WRITE && ((m.last_cmd >> 7) & 0xf) == DEVICE && ((m.last_cmd >> 11) & 0xf) == n - 1 &&
+		    ((m.last_cmd >> 15) & 0xffff) == 0x40 && (m.last_cmd & 3) == 3, "as one extended write of that device, count and address");
+	}
+	CHECK(smartdv_spmi_write(&s, DEVICE, 0xff, bytes, 1) == NULL && m.reg[0xff] == bytes[0], "the last register");
+	CHECK(clean(), "the master enabled for the command alone");
+	CHECK(smartdv_spmi_read(&s, DEVICE, 0x40, was, 16) == NULL && memcmp(was, m.reg + 0x40, 16) == 0 && clean(), "a read after a write is a clean one");
+
+	unsigned before = m.commands;
+	CHECK(is(smartdv_spmi_write(&s, 16, 0, bytes, 1), "no such SPMI device"), "device 16 is refused");
+	CHECK(is(smartdv_spmi_write(&s, DEVICE, 0, bytes, 0), "not a write one SPMI command holds") &&
+	    is(smartdv_spmi_write(&s, DEVICE, 0, bytes, 17), "not a write one SPMI command holds") &&
+	    is(smartdv_spmi_write(&s, DEVICE, 0xff, bytes, 2), "not a write one SPMI command holds"), "none, 17 and past the end are refused");
+	s.poll_us = 0;
+	CHECK(is(smartdv_spmi_write(&s, DEVICE, 0, bytes, 1), "the SPMI bus has no poll interval"), "no poll interval is refused");
+	s.poll_us = 10;
+	CHECK(m.commands == before, "and none of them reached the bus");
+	CHECK(is(smartdv_spmi_write(&s, 3, 0x40, bytes, 1), "no device answered at that address"), "a device that is not there");
+	m.fault = SDV_SPMI_IRQ_NACK;
+	memcpy(was, m.reg, sizeof(was));
+	bytes[0] = (uint8_t)~m.reg[0x40];
+	CHECK(is(smartdv_spmi_write(&s, DEVICE, 0x40, bytes, 1), "the device refused the command") && memcmp(m.reg, was, sizeof(was)) == 0, "a refusal is said");
+	m.fault = 0;
+	m.latency = ~0u;
+	CHECK(is(smartdv_spmi_write(&s, DEVICE, 0x40, bytes, 1), "the SPMI command did not end") && clean(), "and one that never ends");
+}
+
 int
 main(void)
 {
 	settings();
 	reads();
 	failures();
+	writes();
 	printf("smartdv_spmi_test: %d checks, %d failed\n", checks, failed);
 	return failed != 0;
 }
