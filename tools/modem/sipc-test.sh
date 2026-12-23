@@ -56,8 +56,8 @@ mistake hakios.sipc_mem.h '	if (sync != NULL) {
 	if (sync != NULL) {
 		sync();
 	}' 'the head moved before the barrier'
-mistake hakios.sipc_mem.h 'all ? head : (tail + n) % q->size' '!all ? head : (tail + n) % q->size' 'everything taken when only some was asked for, and the other way round'
-mistake hakios.sipc_mem.h 'all ? head : (tail + n) % q->size' 'all ? head : tail + n' 'a tail left past the end of the buffer'
+mistake hakios.sipc_mem.h '(tail + (all ? have : n)) % q->size' '(tail + (!all ? have : n)) % q->size' 'everything taken when only some was asked for, and the other way round'
+mistake hakios.sipc_mem.h '(tail + (all ? have : n)) % q->size' 'tail + (all ? have : n)' 'a tail left past the end of the buffer'
 mistake hakios.sipc_mem.h '(have = sipc_q_used(q, head, tail)) < n || n == 0' '(have = sipc_q_used(q, head, tail)) < n - 1 || n == 0' 'a byte read that was never written'
 mistake hakios.sipc_mem.h '#define SIPC_MEM_RAW_TX_TAIL    28' '#define SIPC_MEM_RAW_TX_TAIL    24' 'the tail word on top of the head word'
 echo "sipc-test: $n mistakes, all caught"

@@ -94,6 +94,7 @@ queues(void)
 	    "eight bytes in: the bytes, the barrier, then the head");
 	CHECK(sipc_mem_rd32(mem, q.tail) == 0, "the writer never moves the tail");
 	CHECK(sipc_q_get(&q, out, 9, false) == 0 && sipc_mem_rd32(mem, q.tail) == 0, "nine asked of eight: nothing taken");
+	CHECK(sipc_q_peek(&q, out, 2) == 8 && memcmp(out, data, 2) == 0 && sipc_mem_rd32(mem, q.tail) == 0 && sipc_q_peek(&q, out, 9) == 0, "a look takes nothing");
 	CHECK(sipc_q_get(&q, out, 3, false) == 8 && memcmp(out, data, 3) == 0 && sipc_mem_rd32(mem, q.tail) == 3, "three taken, eight were there");
 	CHECK(sipc_q_get(&q, out, 2, true) == 5 && out[0] == 4 && sipc_mem_rd32(mem, q.tail) == 8, "two read and everything taken");
 	CHECK(sipc_mem_rd32(mem, q.head) == 8, "the reader never moves the head");
