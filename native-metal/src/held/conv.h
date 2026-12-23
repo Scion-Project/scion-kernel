@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * G1: the held formats' conversions on the GPU. The XR formats (550-555 over 'w30r' and 'b3a8' memory, 576-579) and
- * the two-plane YCbCr formats (500-545, '_RB4' 542 included) are held in an RGBA16Float shadow (objects.c, N11-N13).
+ * the two-plane YCbCr formats (500-545, '_RB4' 542 included) are held in an RGBA16Float shadow (xr.c, ycbcr.c: N11-N13).
  * Their CPU conversions are replaced by fragment passes chained into the command buffer that uses the texture:
  *
  *   load:  the planes, read as integer textures, into the shadow, rendered as RGBA16Uint (the half bits);
  *   store: the shadow, read as RGBA16Uint, into the planes, rendered as integer targets (the codes' bits).
  *
- * The arithmetic is integer only: the CPU path's own tables (objects.c, mo_conv_lut_fill) in one R16Uint texture,
- * the lookup atlas, and src/ycbcr.h's fixed-point maths over 32-bit lanes, so a GPU result is the CPU path's, bit for
- * bit. src/conv_body.h holds the arithmetic once; src/convert.c builds it as NIR (the built-in fragment function
+ * The arithmetic is integer only: the CPU path's own tables (tables.c, mo_conv_lut_fill) in one R16Uint texture,
+ * the lookup atlas, and held/ycbcr.h's fixed-point maths over 32-bit lanes, so a GPU result is the CPU path's, bit for
+ * bit. held/conv_body.h holds the arithmetic once; src/mesa/convert.c builds it as NIR (the built-in fragment function
  * MM_FS_CONVERT) and as C (mm_conv_emulate, which the tests run against the CPU path).
  *
  * Textures of a conversion pass, the fragment stage's: 0 the atlas, 1 the first source (a plane, or the shadow), 2 the
@@ -80,7 +80,7 @@ uint64_t mm_conv_emulate(const struct mm_conv_key *key, const struct mm_conv_pla
                          const struct mm_conv_plane rt[2], const uint32_t push[4]);
 
 /* Test mutations (0: none): 1 the luma's rounding term dropped, 2 an XR store's red and blue swapped, 3 the chroma
- * filter's far weight 0 (the arithmetic: both builds take it); 4 a converted use's flags kept (objects.c: the CPU
+ * filter's far weight 0 (the arithmetic: both builds take it); 4 a converted use's flags kept (shadow.c: the CPU
  * converts too and the command buffer runs synced); 5 no shadow counted current (a load before every reading pass);
  * 6 two held textures over the same planes not seen as sharing them (an _sRGB twin reads before the other's store).
  * Mutation-twin tests only. */
@@ -89,11 +89,10 @@ extern unsigned mm_conv_mutation;
 /* Targets and their formats (MTLPixelFormat) for a key; the count. */
 unsigned mm_conv_targets(const struct mm_conv_key *key, uint64_t formats[2]);
 
-struct mm_device;
-struct mm_shader;
-struct pan_varying_layout;
-/* The NIR of the key's fragment function, compiled for the device (encoder.c: a pipeline's MM_FS_CONVERT) */
-bool mm_conv_compile(struct mm_device *dev, const struct mm_conv_key *key, const struct pan_varying_layout *vs_layout,
-                     struct mm_shader *out);
+struct nir_shader;
+struct nir_shader_compiler_options;
+/* The NIR of the key's fragment function (a pipeline's MM_FS_CONVERT), for the back end's compiler; NULL with the error
+ * set */
+struct nir_shader *mm_conv_nir(const struct mm_conv_key *key, const struct nir_shader_compiler_options *options);
 
 #endif
