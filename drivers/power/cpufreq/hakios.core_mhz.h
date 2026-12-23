@@ -6,7 +6,8 @@
  * cycles: 0.1 to 0.6 ms.
  * Back on any core afterwards. Not from interrupt context, and only for a core the scheduler has.
  *
- * It was measure_mhz() of the Galaxy S9's governor; the Pixel 10's uses it too.
+ * The method is measure_mhz()'s of the Galaxy S9's governor (hakios.exynos_cpufreq.c), which still has its own copy: that file
+ * is left alone until it is next changed for the S9.
  */
 #ifndef HAKIOS_CORE_MHZ_H
 #define HAKIOS_CORE_MHZ_H

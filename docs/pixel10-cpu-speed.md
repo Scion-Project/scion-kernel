@@ -113,7 +113,7 @@ One step at a time, each from a cool phone, with the log read before the next. E
   writes or breaks, and two minutes of full load. Every write of every scene is checked to be a usable level. Then forty-seven mistakes, one at a
   time in a copy; each is caught.
 - `tools/lga-cpm-test.sh`: the question for the tables against a model of the CPM.
-- The whole iOS 27 kernel built for the Pixel 10 and for the Galaxy S9, which shares the law and the way a clock is measured, and the
+- The whole iOS 27 kernel built for the Pixel 10 and for the Galaxy S9, which shares the law, and the
   Pixel 10's booted in QEMU. QEMU has none of these registers: that shows only that the kernel starts and the driver keeps away.
 
 ## What only a phone can answer

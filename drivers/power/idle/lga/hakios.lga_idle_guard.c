@@ -6,6 +6,8 @@
  * sweet_c2.c arms itself, which is once every core runs. Without sweetc2= nothing is asked. docs/pixel10-idle.md.
  */
 
+#if __has_include(<arm64/sweet_c2.h>)   /* the iOS 16.5 base has no sweetc2=, so nothing to hold back */
+
 #include <stdint.h>
 #include <arm64/sweet_c2.h>
 #include <kern/startup.h>
@@ -51,3 +53,5 @@ lga_idle_guard_init(void)
 	say("lga_idle: sweetc2=%u REFUSED, no core is switched off: %s\n", mode, why);
 }
 STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, lga_idle_guard_init);
+
+#endif
