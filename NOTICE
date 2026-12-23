@@ -134,6 +134,14 @@ In the repository:
   is what shows that core taking the bus, are findings of the same port on a Pixel 10 Pro (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The chip's protocol and who has the bus were read in Google's published modules (GPL-2.0:
   touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, for hakios.tbn_msg.h too, facts only). No code of either is here.
+- The Pixel 10's sensors (docs/pixel10-sensors.md, drivers/input/sensors/lga/, drivers/input/sensors/chips/,
+  drivers/soc/lga/cpm/hakios.cpm_sensor_rail.h): that the main CPU can read the chips over the pads while the always-on core
+  is idle, on which pads they are, that both supplies are off after the boot loader, the chips' IDs, and how to tell that the
+  magnetometer has stopped measuring are findings of the same port on a Pixel 10 Pro (MIT, Anders Madsen). The registers are
+  facts from MEMSIC's data sheet of the MMC5616WA, Goermicro's of the SPL07-003, TDK's register headers of the ICM-45686 and
+  ICM-45605 (BSD-3-Clause) and ams's data sheet of the TMD3719; those of the TMD3743, the ICM-45631's reset and filter
+  settings and how the chips sit come from the phone's own firmware and settings, described by a separate reader. No code
+  or text of any of them is here.
 - Google's panel drivers for the Pixel 10 (google-modules/display, panels/muzel/panel-gs-flea.c and panel-gs-fleb.c, and
   common/gs_panel/; MIT, each file's SPDX line, Copyright 2023 Google LLC, read at github.com/azagramac/pixel10-kernel-aosp
   6f689be7fa23): drivers/display/panel/lga/hakios.gs_panels.h holds their panels' modes, DSC slices, DSI clocks and brightness

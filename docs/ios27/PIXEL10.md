@@ -91,7 +91,8 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
 | The always-on core | the phone's own firmware for it, read from its vendor partition, checked by its security processor, started, its services for other drivers (`lga_aoc=`, [pixel10-aoc.md](../pixel10-aoc.md)); sound and sensors are behind it | stock device tree, Google's GPL-2.0 modules (facts), the 10 Pro's port (facts) | written and host-tested, not run on a phone |
 | Speakers, microphones | through that core to the two CS35L43 amplifiers, to iOS by `/dev/hakios-audio` and `/dev/hakios-mic` (`lga_sound=`, [pixel10-audio.md](../pixel10-audio.md)) | Google's Apache-2.0 header and GPL-2.0 modules, the Fold's Linux (facts) | written and host-tested, not run on a phone |
-| Sensors, thermal, sleep | none | | missing |
+| Sensors | the ICM-45631, MMC5616WA, SPL07-003 and TMD3743 read by the main CPU over their pads (`lga_sensors=`, with `lga_sensors_power=1`), and the S9's HID services and rotation behind them ([pixel10-sensors.md](../pixel10-sensors.md)); not together with the AoC | the phone's sensor settings and firmware through a separate reader, public data sheets, MIT, Anders Madsen (facts) | written and host-tested, not run on a phone |
+| Thermal, sleep | none | | missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel
