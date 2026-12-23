@@ -4,6 +4,7 @@
 
 struct pvr_fragment_own {
 	nir_def *depth, *samples;
+	bool covered;                   /* it asks which samples the triangle covers */
 	const char **wrong;
 };
 
@@ -13,6 +14,7 @@ pvr_fragment_take(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
 	struct pvr_fragment_own *own = data;
 
+	own->covered |= in->intrinsic == nir_intrinsic_load_sample_mask_in;
 	if (in->intrinsic != nir_intrinsic_store_output) {
 		return false;
 	}
@@ -49,9 +51,6 @@ pvr_fragment_lower(nir_shader *nir, const struct pvr_fragment_state *state, stru
 	nir_builder b;
 
 	pvr_stage_begin(nir);
-	if (nir->info.fs.uses_sample_shading && !nir->info.fs.uses_fbfetch_output) {
-		return pvr_stage_stop(wrong, "a shader for each sample");
-	}
 	pvr_fragment_kill(nir, program, &gone);
 	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_fragment_take, nir_metadata_control_flow, &own);
 	b = nir_builder_at(nir_after_block(pvr_stage_last(nir)));
@@ -70,5 +69,12 @@ pvr_fragment_lower(nir_shader *nir, const struct pvr_fragment_state *state, stru
 	if (program->gives_result) {
 		pvr_fragment_say(&b, nir_b2b32(&b, nir_inot(&b, nir_load_var(&b, gone))), PVR_STAGE_THERE);
 	}
-	return *wrong == NULL && pvr_fragment_inputs(nir, program, wrong) && pvr_fragment_colors(nir, state, program, wrong);
+	if (*wrong != NULL || !pvr_fragment_inputs(nir, state, program, wrong) || !pvr_fragment_colors(nir, state, program, wrong)) {
+		return false;
+	}
+	/* whether the core says all of them then, or just the one, has not been looked at */
+	if (state->samples_log2 != 0 && own.covered && (program->each_sample || program->reads_pixel)) {
+		return pvr_stage_stop(wrong, "the samples a triangle covers, asked for once for each sample");
+	}
+	return true;
 }

@@ -40,7 +40,7 @@ nir_block *pvr_stage_last(nir_shader *nir);
 /* those that are there no longer go on without a trace; whether one is, for the end (pvr_fragment_kill.c) */
 void pvr_fragment_kill(nir_shader *nir, struct pvr_fragment_program *program, nir_variable **gone);
 /* coefficients given to everything that comes from the triangle (pvr_fragment_inputs.c) */
-bool pvr_fragment_inputs(nir_shader *nir, struct pvr_fragment_program *program, const char **wrong);
+bool pvr_fragment_inputs(nir_shader *nir, const struct pvr_fragment_state *state, struct pvr_fragment_program *program, const char **wrong);
 /* colours blended where the core cannot, and turned into what is stored (pvr_fragment_colors.c) */
 bool pvr_fragment_colors(nir_shader *nir, const struct pvr_fragment_state *state, struct pvr_fragment_program *program, const char **wrong);
 

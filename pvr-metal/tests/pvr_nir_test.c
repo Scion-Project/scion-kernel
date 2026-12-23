@@ -122,7 +122,8 @@ int
 main(int argc, char **argv)
 {
 	/* each with random numbers of its own: a new test in one does not change what the others see */
-	static void (*const tests[])(void) = { test_operations, test_memory, test_simd, test_textures, test_images, test_vertex, test_fragment, test_colors, test_starts };
+	static void (*const tests[])(void) = { test_operations, test_memory, test_simd, test_textures, test_images, test_vertex, test_fragment, test_colors, test_starts,
+		test_samples };
 
 	glsl_type_singleton_init_or_ref();
 	for (unsigned i = 0; i < ARRAY_SIZE(tests); i++) {

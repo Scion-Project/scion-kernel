@@ -32,6 +32,11 @@ pvr_draw_pipeline(struct mm_pass *pass, const struct mm_pipeline *p)
 			return false;
 		}
 	}
+	if (p->samples_log2 != pass->samples_log2) {
+		mm_set_error(MM_DRIVER ": not supported: a pipeline for %u samples a pixel, in a pass that has %u", 1u << p->samples_log2,
+		    1u << pass->samples_log2);
+		return false;
+	}
 	pass->pipeline = p;
 	pass->encoder.pipeline = &p->pipeline;
 	return true;

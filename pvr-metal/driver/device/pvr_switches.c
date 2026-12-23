@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* What native-metal asks of every back end before it takes a descriptor (mm_log.h). Depth, stencil and Metal's visible
- * functions need no switch here; several samples a pixel are refused, as the compiler has no words for them yet. */
+ * functions need no switch here; passes of several samples a pixel have one, and it is off until a phone has drawn them. */
 #include "mm_log.h"
+#include "pvr_device.h"
 
 #include <pthread.h>
 
 static struct pvr_switches {
 	uint32_t pass_limit;            /* MM_PASS_LIMIT: passes sent to the GPU, for finding the one that stops it */
+	bool msaa;                      /* MM_MSAA=1: passes and pipelines of 4 samples a pixel */
 	unsigned hang_reports;          /* MM_HANG_REPORTS: jobs that did not finish, described in the log */
 } pvr_switches;
 
@@ -15,6 +17,7 @@ mm_switches_reread(void)
 {
 	mm_log_open();
 	pvr_switches.pass_limit = mm_env_uint("MM_PASS_LIMIT", UINT32_MAX, UINT32_MAX);
+	pvr_switches.msaa = mm_env_uint("MM_MSAA", 0, 1) == 1;
 	pvr_switches.hang_reports = mm_env_uint("MM_HANG_REPORTS", 1, 1000);
 }
 
@@ -58,5 +61,12 @@ mm_switch_visible(void)
 bool
 mm_switch_msaa(void)
 {
-	return false;
+	return pvr_switches_read()->msaa;
+}
+
+bool
+pvr_device_samples(uint32_t count, uint8_t *log2)
+{
+	*log2 = count == 4 ? 2 : 0;
+	return count <= 1 || (count == 4 && mm_switch_msaa());
 }

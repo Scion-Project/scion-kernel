@@ -20,16 +20,17 @@ pvr_sim_plane_at(struct pvr_sim *sim, uint32_t coefficient, uint32_t plane, uint
 }
 
 static bool
-pvr_sim_there(struct pvr_sim *sim, uint32_t coefficient, float *out)
+pvr_sim_there(struct pvr_sim *sim, uint32_t coefficient, uint32_t place, float *out)
 {
+	const float *beside = sim->beside[place];
 	uint32_t by_x, by_y, at;
 
 	if (!pvr_sim_plane_at(sim, coefficient, PVR_PLANE_X, &by_x) || !pvr_sim_plane_at(sim, coefficient, PVR_PLANE_Y, &by_y) ||
 	    !pvr_sim_plane_at(sim, coefficient, PVR_PLANE_AT, &at)) {
 		return false;
 	}
-	*out = pvr_sim_as_float(sim->special[PVR_SPECIAL_X].value) * pvr_sim_as_float(by_x) +
-	    pvr_sim_as_float(sim->special[PVR_SPECIAL_Y].value) * pvr_sim_as_float(by_y) + pvr_sim_as_float(at);
+	*out = (pvr_sim_as_float(sim->special[PVR_SPECIAL_X].value) + beside[0]) * pvr_sim_as_float(by_x) +
+	    (pvr_sim_as_float(sim->special[PVR_SPECIAL_Y].value) + beside[1]) * pvr_sim_as_float(by_y) + pvr_sim_as_float(at);
 	return true;
 }
 
@@ -39,14 +40,14 @@ pvr_sim_varying(struct pvr_sim *sim, const struct pvr_instruction *in)
 	const uint32_t *f = in->field;
 	float w = 1.0f, is;
 
-	if (f[PVR_HALF] != 0 || f[PVR_PLACE] != PVR_PLACE_MIDDLE || f[PVR_PERSPECTIVE] > PVR_PERSPECTIVE_ONE || f[PVR_ROWS] < 1 || f[PVR_ROWS] > 4) {
+	if (f[PVR_HALF] != 0 || f[PVR_PLACE] > PVR_PLACE_CENTROID || f[PVR_PERSPECTIVE] > PVR_PERSPECTIVE_ONE || f[PVR_ROWS] < 1 || f[PVR_ROWS] > 4) {
 		return pvr_sim_stop(sim, "an input worked out in a way that is not known");
 	}
-	if (f[PVR_PERSPECTIVE] == PVR_PERSPECTIVE_ONE && !pvr_sim_there(sim, f[PVR_W], &w)) {
+	if (f[PVR_PERSPECTIVE] == PVR_PERSPECTIVE_ONE && !pvr_sim_there(sim, f[PVR_W], f[PVR_PLACE], &w)) {
 		return false;
 	}
 	for (uint32_t i = 0; i < f[PVR_ROWS]; i++) {
-		if (!pvr_sim_there(sim, f[PVR_SRC] + i, &is) ||
+		if (!pvr_sim_there(sim, f[PVR_SRC] + i, f[PVR_PLACE], &is) ||
 		    !pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST] + i, pvr_sim_as_bits(is / w), PVR_SIM_VARYING)) {
 			return false;
 		}

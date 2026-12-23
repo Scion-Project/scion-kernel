@@ -17,13 +17,14 @@
 #define HEIGHT  8u
 #define PIXELS  (WIDTH * HEIGHT)
 #define TARGETS 4u
+#define SAMPLES 8u              /* as many as a pixel can have */
 #define BEFORE  0x5a5a5a5au
 
 static struct run run;
 
 /* random texels, floats among them that are numbers */
 static void
-start_fill(unsigned n, enum pipe_format format)
+start_fill(unsigned n, enum pipe_format format, uint32_t samples_log2)
 {
 	const bool numbers = util_format_is_pure_integer(format);
 
@@ -31,13 +32,15 @@ start_fill(unsigned n, enum pipe_format format)
 	for (unsigned i = 0; i < test_formats_n; i++) {
 		run.image[n].pixel = test_formats[i].format == format ? test_formats[i].pixel : run.image[n].pixel;
 	}
-	for (unsigned i = 0; i < PIXELS; i++) {
+	run.image[n].samples_log2 = samples_log2;
+	for (unsigned i = 0; i < PIXELS << samples_log2; i++) {
+		const unsigned at = i >> samples_log2;
 		uint32_t color[4];
 
 		for (unsigned k = 0; k < 4; k++) {
 			color[k] = numbers ? (uint32_t)test_number(32) : fui(test_float(0, 1));
 		}
-		util_format_pack_rgba(format, test_texel(&run, n, 0, i % WIDTH, i / WIDTH, 0, 0), color, 1);
+		util_format_pack_rgba(format, test_sample(&run, n, at % WIDTH, at / WIDTH, i - (at << samples_log2)), color, 1);
 	}
 }
 
@@ -65,9 +68,11 @@ start_look(enum pipe_format format, const uint32_t *got, const uint8_t *texel, c
 static void
 start_test(void)
 {
-	struct pvr_start_state state = { 0 };
-	struct run_area area = { .width = WIDTH, .height = HEIGHT };
-	uint32_t coefficient[128][3], storage[PIXELS * 16];
+	static uint32_t storage[PIXELS * SAMPLES * 16];
+	struct pvr_start_state state = { .samples_log2 = (uint8_t)(test_random() % 4) };
+	const unsigned samples = 1u << state.samples_log2;
+	struct run_area area = { .width = WIDTH, .height = HEIGHT, .samples = samples > 1 ? samples : 0 };
+	uint32_t coefficient[128][3];
 	const unsigned n = 1 + test_random() % TARGETS;
 	unsigned words = 0, gives = 0;
 
@@ -80,9 +85,9 @@ start_test(void)
 		state.target[rt].begins = (enum pvr_begins)(test_random() % 3);
 		words += pvr_storage_words(format);
 		gives += state.target[rt].begins != PVR_BEGINS_ANYHOW;
-		start_fill(rt, format);
+		start_fill(rt, format, state.samples_log2);
 		/* the colour given is the first texel's */
-		util_format_unpack_rgba(format, color, test_texel(&run, rt, 0, 0, 0, 0, 0), 1);
+		util_format_unpack_rgba(format, color, test_sample(&run, rt, 0, 0, 0), 1);
 	}
 	memset(storage, 0x5a, sizeof(storage));
 	memset(coefficient, 0x7f, sizeof(coefficient));
@@ -97,7 +102,9 @@ start_test(void)
 	/* nobody works out coefficients for it: it has no triangle */
 	test_check(run.program.fragment.n_inputs == 0, "start: inputs", run.program.fragment.n_inputs, 0);
 	test_check(run_fragments(&run, &area), run.wrong != NULL ? run.wrong : "start: run", 0, 1);
-	for (unsigned i = 0; i < PIXELS; i++) {
+	for (unsigned i = 0; i < PIXELS * samples; i++) {
+		const unsigned at = i / samples;
+
 		for (unsigned rt = 0; rt < n; rt++) {
 			const enum pipe_format format = state.target[rt].format;
 			const uint32_t *got = storage + i * words + state.target[rt].at;
@@ -107,7 +114,8 @@ start_test(void)
 				test_check(got[0] == BEFORE, "start: a target left alone", got[0], BEFORE);
 				continue;
 			}
-			start_look(format, got, test_texel(&run, rt, 0, loads ? i % WIDTH : 0, loads ? i / WIDTH : 0, 0, 0), util_format_name(format));
+			start_look(format, got, test_sample(&run, rt, loads ? at % WIDTH : 0, loads ? at / WIDTH : 0, loads ? i % samples : 0),
+			    util_format_name(format));
 		}
 	}
 	pvr_program_end(&run.program);

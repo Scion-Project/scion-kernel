@@ -39,6 +39,7 @@ pvr_key_fragment(blake3_hash key, const struct pvr_source *source, const struct 
 	if (vertex != NULL) {
 		mm_air_hash_outputs(&b, vertex);
 	}
+	_mesa_blake3_update(&b, &state->samples_log2, sizeof(state->samples_log2));
 	for (unsigned i = 0; i < PVR_TARGETS_MOST; i++) {
 		const nir_lower_blend_rt *t = &state->target[i].blend;
 		const uint32_t target[] = { t->format, state->target[i].at, t->colormask, t->rgb.func, t->rgb.src_factor, t->rgb.dst_factor,

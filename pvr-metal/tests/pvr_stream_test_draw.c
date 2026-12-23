@@ -418,6 +418,31 @@ test_short(void)
 	CHECK(result == PVR_OK && list.at - first == 12);
 }
 
+/* the core starts a fragment shader once for each sample when it reads the pixel or says that it has to; else once */
+static void
+test_each_sample(void)
+{
+	struct pvr_fragment_program *f = &fragments[0].program.fragment;
+	struct pvr_pipeline_state state = { .vertex = &vertex[0], .fragment = &fragment[0] };
+	const struct pvr_fragment_program was = *f;
+
+	for (unsigned i = 0; i < 8; i++) {
+		struct pvr_pipeline made;
+		enum pvr_result result;
+		const uint32_t *w;
+
+		state.samples_log2 = (i & 1) != 0 ? 2 : 0;
+		f->each_sample = (i & 2) != 0;
+		f->reads_pixel = (i & 4) != 0;
+		WITH_ROOM(&rooms, result, pvr_pipeline_make(&made, &state, &rooms, say));
+		CHECK(result == PVR_OK);
+		w = memory_in(PVR_ROOM_RECORDS, made.record * PVR_RECORD_BYTES, PVR_RECORD_WORDS);
+		w = memory_in(PVR_ROOM_PROGRAMS, (w[0] & 0x7ffffff) << 4, PVR_FRAGMENT_PIECE_WORDS);
+		CHECK((w[1] & 1) == ((i & 1) != 0 && (i & 6) != 0));
+	}
+	*f = was;
+}
+
 void
 test_draws(void)
 {
@@ -430,6 +455,7 @@ test_draws(void)
 	test_many(DRAWS);
 	CHECK(list.vertex_shared == 480 && list.vertex_scratch == 704 && list.fragment_scratch == 3008);
 	test_short();
+	test_each_sample();
 	test_refused();
 	free(asked);
 }

@@ -19,9 +19,9 @@ pvr_target_no(const char *what, unsigned i, const char *why)
 	return false;
 }
 
-/* what is wrong with an attachment of any kind; NULL: nothing */
+/* what is wrong with the shape of an image a pass writes; NULL: nothing */
 static const char *
-pvr_target_refusal(const struct mm_pass_desc *desc, const struct mm_image *image, uint32_t load, uint32_t store)
+pvr_target_shape_refusal(const struct mm_pass_desc *desc, const struct mm_image *image)
 {
 	uint32_t width, height;
 
@@ -32,11 +32,28 @@ pvr_target_refusal(const struct mm_pass_desc *desc, const struct mm_image *image
 	if (image->seen.type == PVR_IMAGE_1D || image->seen.type == PVR_IMAGE_3D || image->layers != 1) {
 		return "it is not one layer of a 2D texture";
 	}
-	if (store == MM_STORE_RESOLVE) {
+	return NULL;
+}
+
+/* what is wrong with an attachment of any kind; NULL: nothing */
+static const char *
+pvr_target_refusal(const struct mm_pass_desc *desc, const struct mm_image *image, uint32_t load, uint32_t store)
+{
+	const bool many = desc->sample_count > 1;
+	const char *why = pvr_target_shape_refusal(desc, image);
+
+	if (why != NULL) {
+		return why;
+	}
+	if (store == MM_STORE_RESOLVE && !many) {
 		return "samples made one, of a pass with one sample a pixel";
 	}
-	if (image->base == 0 && (load == MM_LOAD_LOAD || store != MM_STORE_DONT_CARE)) {
-		return "a memoryless texture that is loaded or stored";
+	/* a texture of several samples is as one without memory, always (mm_image_new_msaa) */
+	if (image->base != 0 && many) {
+		return "a texture of one sample, in a pass of several a pixel";
+	}
+	if (image->base == 0 && (load == MM_LOAD_LOAD || store == MM_STORE_STORE)) {
+		return many ? "samples loaded or stored, which are in tiles only" : "a memoryless texture that is loaded or stored";
 	}
 	return NULL;
 }
@@ -61,23 +78,49 @@ pvr_target_order(const struct mm_image *image, uint32_t *width, uint32_t *height
 
 /* -- colours -- */
 
+static struct pvr_target_place
+pvr_target_in_memory(const struct mm_image *image, uint64_t gpu)
+{
+	struct pvr_target_place place = { .address = gpu, .stride = image->row / pvr_pixel_info(image->seen.pixel)->bytes };
+
+	if (place.stride == 0) {
+		pvr_target_order(image, &place.width, &place.height);
+	}
+	return place;
+}
+
+/* Memory for the samples of a target, in an order only the core knows: the texture's, or some of the pass's. They are in it
+ * where the triangles are more than the core can sort at once, and no longer than the pass */
+static uint64_t
+pvr_target_samples(struct mm_pass *pass, const struct mm_image *image, unsigned slot, uint64_t *bytes)
+{
+	*bytes = pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);
+	if (image->samples == 0) {
+		return pvr_pass_lend(pass, *bytes);
+	}
+	mm_uses_add(&pass->uses, image->samples, *bytes, true, MM_USE_TARGET, slot);
+	return image->samples;
+}
+
 /* where a target is; one that lives in tiles only gets memory too, for when the triangles are more than the core can sort at
  * once (struct pvr_picture_state.again) */
 static bool
-pvr_target_place(struct mm_pass *pass, struct pvr_pass_target *t, struct pvr_target_place *place)
+pvr_target_place(struct mm_pass *pass, struct pvr_pass_target *t, unsigned slot, struct pvr_target_place *place)
 {
 	const uint32_t bytes = pvr_pixel_info(t->image->seen.pixel)->bytes;
+	uint64_t all;
 
+	if (pass->samples_log2 != 0) {
+		*place = (struct pvr_target_place){ .address = pvr_target_samples(pass, t->image, slot, &all) };
+		return place->address != 0;
+	}
 	if (t->memoryless) {
 		const uint32_t row = (pass->width + PVR_LENT_ROW - 1) & ~(PVR_LENT_ROW - 1);
 
 		*place = (struct pvr_target_place){ .address = pvr_pass_lend(pass, (uint64_t)row * pass->height * bytes), .stride = row };
 		return place->address != 0;
 	}
-	*place = (struct pvr_target_place){ .address = t->extent.gpu, .stride = t->image->row / bytes };
-	if (place->stride == 0) {
-		pvr_target_order(t->image, &place->width, &place->height);
-	}
+	*place = pvr_target_in_memory(t->image, t->extent.gpu);
 	return true;
 }
 
@@ -92,8 +135,9 @@ pvr_target_texture(struct mm_pass *pass, const struct pvr_pass_target *t, const 
 
 	pvr_view_components((enum pvr_format_view)t->image->format->view, seen.swizzle);
 	if (t->memoryless || place->stride != 0) {
-		seen = (struct pvr_image){ .type = PVR_IMAGE_LINEAR, .pixel = seen.pixel, .width = pass->width, .height = pass->height, .depth = 1,
-			.layers = 1, .levels = 1, .level_count = 1, .stride = place->stride, .address = place->address,
+		seen = (struct pvr_image){ .type = pass->samples_log2 != 0 ? PVR_IMAGE_2D : PVR_IMAGE_LINEAR, .pixel = seen.pixel,
+			.width = pass->width, .height = pass->height, .depth = 1, .layers = 1, .levels = 1, .level_count = 1,
+			.stride = place->stride, .samples_log2 = pass->samples_log2, .address = place->address,
 			.swizzle = { seen.swizzle[0], seen.swizzle[1], seen.swizzle[2], seen.swizzle[3] } };
 	}
 	if (!pvr_image_state(&seen, word)) {
@@ -125,6 +169,31 @@ pvr_target_clear(uint32_t word[4], const float clear[4], enum pipe_format format
 	}
 }
 
+/* the image that gets the average of each pixel's samples when the tile ends */
+static bool
+pvr_pass_resolve(struct mm_pass *pass, const struct mm_pass_desc *desc, unsigned i, struct pvr_target_place *place)
+{
+	const struct mm_image *to = desc->colors[i].resolve;
+	const struct mm_image *from = desc->colors[i].image;
+	const char *why = to == NULL ? "samples made one, and no texture for it" : pvr_target_shape_refusal(desc, to);
+	struct pvr_extent extent;
+
+	if (why == NULL && to->base == 0) {
+		why = "samples made one in a memoryless texture";
+	} else if (why == NULL && to->format->mtl != from->format->mtl) {
+		why = "samples made one in a texture of another format";
+	} else if (why == NULL && util_format_is_pure_integer(mm_pipe_format(from->format->mtl))) {
+		why = "whole numbers have no average";
+	}
+	if (why != NULL) {
+		return pvr_target_no("colour", i, why);
+	}
+	extent = pvr_image_level_extent(to, 0);
+	*place = pvr_target_in_memory(to, extent.gpu);
+	mm_uses_add(&pass->uses, extent.gpu, extent.bytes, true, MM_USE_TARGET, i);
+	return true;
+}
+
 static bool
 pvr_pass_color(struct mm_pass *pass, const struct mm_pass_desc *desc, unsigned i, struct pvr_picture_target *target)
 {
@@ -140,16 +209,35 @@ pvr_pass_color(struct mm_pass *pass, const struct mm_pass_desc *desc, unsigned i
 	target->pixel = c->image->seen.pixel;
 	target->starts = pvr_target_starts(c->load);
 	target->stores = c->store == MM_STORE_STORE;
-	if (!pvr_target_place(pass, t, &target->image)) {
+	if (!pvr_target_place(pass, t, i, &target->image)) {
 		return false;
 	}
 	if (!t->memoryless) {
 		mm_uses_add(&pass->uses, t->extent.gpu, t->extent.bytes, target->stores, MM_USE_TARGET, i);
 	}
-	return true;
+	return c->store != MM_STORE_RESOLVE || pvr_pass_resolve(pass, desc, i, &target->resolved);
 }
 
 /* -- depth and stencil: two images, as the shared layer has them -- */
+
+/* Memory of a plane, and how large the core is to take it for. One without any gets some here, as a colour does */
+static struct pvr_extent
+pvr_plane_place(struct mm_pass *pass, const struct mm_image *image, unsigned slot, uint32_t *width, uint32_t *height)
+{
+	struct pvr_extent extent = pvr_image_level_extent(image, 0);
+
+	*width = *height = 0;
+	if (pass->samples_log2 != 0) {
+		extent.gpu = pvr_target_samples(pass, image, slot, &extent.bytes);
+		return extent;
+	}
+	pvr_target_order(image, width, height);
+	extent.bytes = mm_image_level_bytes(image, 0);
+	if (extent.gpu == 0) {
+		extent.gpu = pvr_pass_lend(pass, extent.bytes);
+	}
+	return extent;
+}
 
 static bool
 pvr_pass_plane(struct mm_pass *pass, const struct mm_pass_desc *desc, bool stencil, struct pvr_picture_state *state)
@@ -168,20 +256,19 @@ pvr_pass_plane(struct mm_pass *pass, const struct mm_pass_desc *desc, bool stenc
 	if ((why = pvr_target_refusal(desc, zs->image, zs->load, zs->store)) != NULL) {
 		return pvr_target_no(what, 0, why);
 	}
+	if (zs->store == MM_STORE_RESOLVE) {
+		return pvr_target_no(what, 0, "samples made one, which only colours are");
+	}
 	if (mm_zs_format_kind(zs->image->format->mtl) != (stencil ? 2u : 1u) || zs->image->row != 0) {
 		return pvr_target_no(what, 0, zs->image->row != 0 ? "a texture in rows" : "another format");
 	}
-	pvr_target_order(zs->image, &width, &height);
+	extent = pvr_plane_place(pass, zs->image, MM_MAX_COLORS + stencil, &width, &height);
 	if (state->depth_width != 0 && (state->depth_width != width || state->depth_height != height)) {
 		return pvr_target_no(what, 0, "it is of another size than the depth attachment");
 	}
 	state->depth_width = width;
 	state->depth_height = height;
-	extent = pvr_image_level_extent(zs->image, 0);
-	if (extent.gpu == 0) {
-		extent.bytes = mm_image_level_bytes(zs->image, 0);
-		extent.gpu = pvr_pass_lend(pass, extent.bytes);
-	} else {
+	if (zs->image->base != 0) {
 		mm_uses_add(&pass->uses, extent.gpu, extent.bytes, zs->store == MM_STORE_STORE, MM_USE_TARGET, MM_MAX_COLORS + stencil);
 	}
 	*plane = (struct pvr_picture_plane){ .here = true, .starts = pvr_target_starts(zs->load), .stores = zs->store == MM_STORE_STORE };
@@ -208,6 +295,7 @@ pvr_pass_start(struct mm_pass *pass, const struct pvr_picture_state *state, bool
 	bool gives = false;
 
 	memset(&s, 0, sizeof(s));
+	s.samples_log2 = pass->samples_log2;
 	for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
 		if (state->target[i].pixel == PVR_PIXEL_NONE) {
 			continue;
@@ -266,10 +354,11 @@ pvr_pass_targets(struct mm_pass *pass, const struct mm_pass_desc *desc)
 	struct pvr_say say = { 0 };
 	enum pvr_result result;
 
-	if (desc->sample_count > 1) {
-		mm_set_error(MM_DRIVER ": not supported: a pass of %u samples a pixel", desc->sample_count);
+	if (!pvr_device_samples(desc->sample_count, &pass->samples_log2)) {
+		mm_set_error(MM_DRIVER ": not supported: a pass of %u samples a pixel (MM_MSAA=1: 4)", desc->sample_count);
 		return false;
 	}
+	state.samples_log2 = pass->samples_log2;
 	pass->width = desc->width;
 	pass->height = desc->height;
 	for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
