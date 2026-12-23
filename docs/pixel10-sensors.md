@@ -32,7 +32,7 @@ reset and filter settings) and `sensors.usf.so` (the display's own light). Facto
 
 **(a) Through the AoC.** Its firmware (24.8 MB, signed by Google) is loaded and started, then its sensor service is asked over the mailbox. That
 is Android's way and the one that uses least power. It needs: the loader and the security processor's check of the image, the supplies, the
-service's messages, whose format is known only in part, and the per-phone calibration it expects. None of that runs here yet
+service's messages, and the sensors' settings and calibration that Android's side hands to it at every start. None of that runs here yet
 ([pixel10-audio.md](pixel10-audio.md) has the loader's state).
 
 **(b) Straight from the main CPU.** While the AoC does not run, its pads are plain pads that the main CPU can move, so the chips are read over
@@ -52,7 +52,10 @@ Sound needs the AoC (`lga_aoc=4` and up), and **the AoC's firmware takes the sen
   just changed hands. A pad's own level counts only while it is a plain one, so the wire should not see them.
 - When the AoC runs for sound, the samples have to come from it: a second source beside this one, behind the same interface
   (`struct hakios_sensor_source`). Everything from the sample to iOS stays. What is missing for it is a client of its sensor
-  service: messages are FlatBuffers, and the meaning of about half the fields of a request is not known yet.
+  service. There is an open one to learn from: omamobile's sensor package (MIT, `packages/omamobile-sensors` in github.com/omamobile/omamobile) speaks to the same
+  service on the Pixel 7 Pro, where its authors report motion, light, proximity and compass with the phone in daily use. It has the messages (FlatBuffers), the order,
+  and two things to mind: Android's registry has to be loaded into the AoC first, and the AoC has to be told the display's state and refresh rate, or
+  the sensor under the display gives nothing. Whether the Pixel 10's firmware takes the same messages has not been tried.
 - The two supplies are the same ones the AoC's load needs, and are turned on by the same function (`hakios_lga_cpm_sensor_rails_on()`).
 
 ## What is written
@@ -140,6 +143,10 @@ All need `lga_cpm=3 lga_gpio=2`. Without `lga_sensors=` nothing is touched.
 
 - **The two supplies**, only with `lga_sensors_power=1`, and only those two: the code has no way to name another one, so no camera supply either. It turns on and never sets
   a voltage. Each has to be set to its stock voltage already, or nothing is written; one that is on is left alone; both stay on until the phone is switched off.
+  Which supply a number means was in doubt: the phone's boot loader counts the second power chip's supplies three higher than Google's kernel does, and in its count our two
+  numbers would be `L4S_SPARE` and `L2S_CSI`, a camera's. The kernel's count is the right one on the Pixel 10 Pro: asked with these numbers, the power processor gave the voltage steps
+  of 1.8 V and 3.3 V, and turned on they woke the motion chip². And should it be otherwise here, nothing is written: both are read before either is
+  turned on, and `L2S_CSI` cannot be set to 3.3 V (its range in the stock device tree ends at 1.4 V).
 - **Six pads**, only while they are plain ones: pulled up, and pulled low or let go, never driven high. At the end they are left as they were found.
 - **The chips' registers** from step 2 on. Nothing in any chip that outlasts its power is written.
 
@@ -207,5 +214,5 @@ likely for the TMD3743, which has no public data sheet.
 
 Public: MEMSIC's data sheet of the MMC5616WA (1.7), Goermicro's of the SPL07-003 (1.0), TDK's register headers of the ICM-45686 and ICM-45605 (BSD-3-Clause) and the
 ICM-45631's product brief, ams's data sheet of the TMD3719 (an older part whose trigger register is the same), the phone's stock device tree, Google's
-published kernel modules (GPL-2.0, facts only) and Anders Madsen's Pixel 10 Pro port (MIT). Closed, through the separate reader: the
+published kernel modules (GPL-2.0, facts only), Anders Madsen's Pixel 10 Pro port (MIT) and omamobile's sensor package (MIT, its description only). Closed, through the separate reader: the
 three files named under the first table. No code, text or file of any of them is here. [`NOTICE`](../NOTICE) has the credits.
