@@ -137,7 +137,6 @@ lga_gpu_clients_submit(struct lga_gpu_clients *g, struct pvr_client *c, struct p
 		return PVR_CLIENT_ENDED;
 	}
 	why = pvr_client_submit(c, &w->boot->share, job);
-	hw->flush(hw->share.ctx);
 	/* the first job of its kind, or the first of its size, has made memory: the sooner that holds the better */
 	if (lga_gpu_clients_forget(g) || why == 0) {
 		hw->ring(hw->share.ctx);
@@ -201,7 +200,6 @@ lga_gpu_clients_look(struct lga_gpu_clients *g)
 		at = &c->next;
 	}
 	(void)lga_gpu_clients_forget(g);
-	hw->flush(hw->share.ctx);
 	if (hw->share.rd32(hw->share.ctx, s->kccb_ctl + PVR71_CCB_WRITE) != before) {
 		hw->ring(hw->share.ctx);
 	}

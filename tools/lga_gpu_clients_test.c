@@ -117,6 +117,13 @@ test_well(void)
 	CHECK(submit(0, &j) == 0);
 	CHECK(looks(1000) < 60 && pvr_client_job(&c[0], P(2)) == PVR_USER_DONE && draw.grown > 0 && draw.answers == draw.grown && work.heard == draw.grown && phone.said == 0);
 	CHECK(work.recovery.generation == 1 && work.recovery.mends == 0);
+	/* ... also when nothing else is sent in the same breath */
+	draw.want = 6000;
+	CHECK(submit(0, &j) == 0);
+	for (uint32_t before = draw.grown; draw.grown == before; ) { nap(NULL); if (draw.grown == before) (void)lga_gpu_clients_look(&all); }
+	phone.rung = false;
+	CHECK(lga_gpu_work_listen(&work) && phone.rung);
+	CHECK(looks(1000) < 60 && pvr_client_job(&c[0], P(3)) == PVR_USER_DONE);
 	draw.want = 0;
 	/* one goes in the middle of its work, the others stay */
 	CHECK(submit(1, &j) == 0 && submit(0, &j) == 0);
@@ -228,6 +235,15 @@ test_still(void)
 	CHECK(phone.starts == 3);
 	fw.stubborn = false;
 	CHECK(looks(100) < 50 && gone_count == 1);
+	/* or it says it does not know that context: nothing to wait for */
+	CHECK(submit(1, &j) == 0 && looks(100) < 50 && all.stills == 2);
+	fw.confused = true;
+	lga_gpu_clients_end(&all, &c[1]);
+	start = phone.now;
+	while (phone.starts == 3 && phone.now - start < 1000) { (void)lga_gpu_clients_look(&all); nap(NULL); }
+	CHECK(phone.starts == 4 && all.stills == 2);
+	fw.confused = false;
+	CHECK(looks(100) < 50 && gone_count == 2);
 	the_end();
 	/* a message about a list nobody has: only a restart helps */
 	fresh_clients(true);

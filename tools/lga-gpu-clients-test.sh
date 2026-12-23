@@ -59,8 +59,6 @@ mistake $C '	if (!pvr_recovery_may_send(&w->recovery)) {
 		return PVR_CLIENT_ENDED;
 	}
 	why = pvr_client_submit' '	why = pvr_client_submit' 'a job for a GPU that is lost'
-mistake $C '	why = pvr_client_submit(c, &w->boot->share, job);
-	hw->flush(hw->share.ctx);' '	why = pvr_client_submit(c, &w->boot->share, job);' 'a job announced before it is all in memory'
 mistake $C '	if (lga_gpu_clients_forget(g) || why == 0) {
 		hw->ring(hw->share.ctx);' '	if (lga_gpu_clients_forget(g) || why == 0) {' 'a job without the ring'
 mistake $C '		stuck |= c->stuck;' '' 'a context the firmware does not know left at that'

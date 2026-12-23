@@ -140,7 +140,7 @@ mistake pvr_client 'c->hangs >= PVR_CLIENT_HANGS' 'false' 'hangs without an end'
 mistake pvr_client 'job->size != sizeof(*job) || ' '' 'a job of another size'
 mistake pvr_client 'place > c->line[q].over ? PVR_USER_NOT_YET : ' '' 'done before it is'
 mistake pvr_client 'pvr_line_failed(&c->line[q], place) ? PVR_USER_FAILED : PVR_USER_DONE' 'PVR_USER_DONE' 'no word of what failed'
-mistake pvr_client '		(void)pvr_draw_tidy(&c->draw, s);
+mistake pvr_client '		draw = pvr_draw_tidy(&c->draw, s);
 ' '' 'places given up and never gone'
 mistake pvr_client 'c->draw.geometry.dead || c->draw.fragment.dead || c->ending' 'c->ending' 'a queue that hung for ever'
 mistake pvr_client 'c->draw.geometry.dead || c->draw.fragment.dead || c->ending' 'c->draw.geometry.dead || c->draw.fragment.dead' 'the queues of a program that went'

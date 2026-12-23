@@ -37,6 +37,7 @@ static struct {
 	uint32_t target[FW_CONTEXTS];           /* of the job that runs in each */
 	uint32_t cleaned[4096][2], n_cleaned;   /* what it let go of: the kind and the block */
 	bool stubborn;                          /* never lets go */
+	bool confused;                          /* does not know what it is to let go of */
 } fw;
 
 static uint32_t m(uint32_t off) { return mem[off / 4]; }
@@ -258,7 +259,7 @@ fw_run(const struct pvr_share *s)
 			fw_kick(cmd + 0x1c);
 			break;
 		case 0x2abc0069:
-			answer = fw_clean_up(m(cmd + 8), fw_at(m(cmd + 12), 0x100));
+			answer = fw.confused ? 1u << 3 : fw_clean_up(m(cmd + 8), fw_at(m(cmd + 12), 0x100));
 			break;
 		case 0x2abc006c:
 		case 0x2abc006d:

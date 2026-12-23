@@ -205,18 +205,20 @@ pvr_draw_place(struct pvr_draw *d, const struct pvr_share *s, uint32_t width, ui
 	return 0;
 }
 
-/* places that are being given up carried on with, the caller rings. true: one is still on its way */
-static inline bool
+/* places that are being given up carried on with, the caller rings. A PVR_LET_GO_ number: LATER as long as one is still
+ * on its way */
+static inline int
 pvr_draw_tidy(struct pvr_draw *d, const struct pvr_share *s)
 {
-	bool on_its_way = false;
+	int all = PVR_LET_GO_DONE;
 
 	for (uint32_t i = 0; i < PVR_DRAW_TILES; i++) {
 		if (d->tiles[i].phase > PVR_TILES_OPEN) {
-			on_its_way |= pvr_tiles_left(&d->tiles[i], s) != PVR_LET_GO_DONE;
+			const int why = pvr_tiles_left(&d->tiles[i], s);
+			all = why < all ? why : all;
 		}
 	}
-	return on_its_way;
+	return all;
 }
 
 /* the commands, once the pass has everything */
@@ -324,7 +326,7 @@ pvr_draw_asks(struct pvr_draw *d, const struct pvr_share *s)
 
 	switch (d->phase) {
 	case PVR_DRAW_TILES_GO:
-		return pvr_draw_tidy(d, s) ? PVR_LET_GO_LATER : PVR_LET_GO_DONE;
+		return pvr_draw_tidy(d, s);
 	case PVR_DRAW_LIST_GOES:
 		return pvr_let_go(&d->go, io, s, PVR71_CLEAN_LIST, d->everyone.block, d->vm->mmu.flush);
 	case PVR_DRAW_GEOMETRY_GOES:
@@ -353,7 +355,7 @@ pvr_draw_left(struct pvr_draw *d, const struct pvr_share *s)
 		}
 		return why == PVR_LET_GO_NEVER ? why : PVR_LET_GO_LATER;
 	}
-	gone = !pvr_draw_tidy(d, s) && pvr_freelist_left(&d->everyone);
+	gone = pvr_draw_tidy(d, s) == PVR_LET_GO_DONE && pvr_freelist_left(&d->everyone);
 	for (uint32_t i = 0; i < PVR_DRAW_PIECES; i++) {
 		gone = pvr_vm_gone(d->vm, &d->piece[i]) && gone;
 	}

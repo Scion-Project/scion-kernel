@@ -265,7 +265,7 @@ test_no_room(void)
 		CHECK((place != NULL) == (most == enough + 24 + 1));    /* 96 pages, and less than 16 KiB for tiles */
 		if (place == NULL) {                    /* what there was memory for is given back, the rest goes on */
 			for (int i = 0; i < 4; i++) { (void)pvr_draw_tidy(&d, &share); settle(); }
-			CHECK(!pvr_draw_tidy(&d, &share) && groups_out == enough && d.tiles[PVR_DRAW_TILES - 1].phase == PVR_TILES_NONE);
+			CHECK(pvr_draw_tidy(&d, &share) == PVR_LET_GO_DONE && groups_out == enough && d.tiles[PVR_DRAW_TILES - 1].phase == PVR_TILES_NONE);
 		}
 		(void)end(true);
 	}
@@ -286,6 +286,23 @@ test_no_room(void)
 		settle();
 		CHECK(pvr_draw_left(&d, &share) == PVR_LET_GO_DONE && groups_out == 0);
 		CHECK(pool.taken - hole <= 40 && fw.wrong == 0);         /* page tables stay */
+	}
+	/* ... and for a place, which may fail with some of it mapped: it is there again for the next one */
+	for (uint32_t left = 0, done = 0; !done; left++) {
+		static uint32_t at[8192];
+		uint32_t n = 0;
+		opened();
+		while (n < 8192 && (at[n] = pvr_pool_take(&pool, 1)) != 0) n++;
+		CHECK(n > 1000 && n < 8192);
+		for (uint32_t i = 0; i < left; i++) CHECK(pvr_pool_give(&pool, at[--n], 1) == 0);
+		place = NULL;
+		why = pvr_draw_place(&d, &share, 3000, 3000, 0, &place);
+		done = why == 0;
+		CHECK(why == 0 || why == PVR_DRAW_NO_ROOM);
+		for (int i = 0; i < 4; i++) { settle(); why = pvr_draw_tidy(&d, &share); }
+		CHECK(why == PVR_LET_GO_DONE && d.tiles[PVR_DRAW_TILES - 1].phase == (done ? PVR_TILES_OPEN : PVR_TILES_NONE));
+		while (n != 0) CHECK(pvr_pool_give(&pool, at[--n], 1) == 0);
+		(void)end(true);
 	}
 }
 
@@ -365,11 +382,11 @@ test_places(void)
 	CHECK(pvr_draw_place(&d, &share, 100, 100, 0, &u) == 0 && u == t[1]);
 	CHECK(u->next == 1 && u->times[0] == 1 && u->times[1] == 0 && t[0]->next == 0 && t[0]->times[1] == 1);
 	/* all in use and all too small: later, nothing given up; and once they rest one makes room */
-	CHECK(send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == PVR_DRAW_LATER && !pvr_draw_tidy(&d, &share));
+	CHECK(send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == PVR_DRAW_LATER && pvr_draw_tidy(&d, &share) == PVR_LET_GO_DONE);
 	run();
-	CHECK(send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == PVR_DRAW_LATER && pvr_draw_tidy(&d, &share));
-	for (int i = 0; i < 10 && pvr_draw_tidy(&d, &share); i++) { run(); settle(); }
-	CHECK(!pvr_draw_tidy(&d, &share) && fw.n_cleaned == 2 && send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == 0 && n == 8);
+	CHECK(send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == PVR_DRAW_LATER && pvr_draw_tidy(&d, &share) == PVR_LET_GO_LATER);
+	for (int i = 0; i < 10 && pvr_draw_tidy(&d, &share) == PVR_LET_GO_LATER; i++) { run(); settle(); }
+	CHECK(pvr_draw_tidy(&d, &share) == PVR_LET_GO_DONE && fw.n_cleaned == 2 && send(3000, 3000, 0, false, NO_WAITS, NO_WAITS, &n) == 0 && n == 8);
 	(void)end(true);
 	/* of two that rest the smaller, wherever it is. The halves have regions of their own, before the ends they share */
 	opened();

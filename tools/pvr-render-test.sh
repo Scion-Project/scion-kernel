@@ -140,7 +140,7 @@ mistake $D '	pvr_tiles_taken(place, *number);
 mistake $D '	(void)pvr_queue_kill(&d->geometry);
 ' '' 'one of two contexts killed'
 mistake $D '(!known || d->fragment.sent == 0) {' '(1) {' 'the contexts'\'' memory given back under the firmware'
-mistake $D '	gone = !pvr_draw_tidy(d, s) && pvr_freelist_left(&d->everyone);' '	gone = pvr_freelist_left(&d->everyone);' 'the places forgotten at the end'
+mistake $D '	gone = pvr_draw_tidy(d, s) == PVR_LET_GO_DONE && pvr_freelist_left(&d->everyone);' '	gone = pvr_freelist_left(&d->everyone);' 'the places forgotten at the end'
 mistake $D '		d->io->give(d->io->ctx, &d->memory);' '		;' 'the contexts'\'' memory lost'
 mistake $D 'PVR71_CLEAN_LIST, d->everyone.block' 'PVR71_CLEAN_CONTEXT, d->everyone.block' 'a list called a context'
 echo "pvr-render-test: $n mistakes, all caught"

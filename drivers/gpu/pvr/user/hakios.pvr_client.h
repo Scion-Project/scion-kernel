@@ -359,7 +359,7 @@ pvr_client_look(struct pvr_client *c, const struct pvr_share *s)
 	if (c->draw.phase == PVR_DRAW_OPEN) {
 		(void)pvr_draw_look(&c->draw);
 		pvr_line_done(&c->line[PVR_USER_PICTURES], c->draw.fragment.done);
-		(void)pvr_draw_tidy(&c->draw, s);
+		draw = pvr_draw_tidy(&c->draw, s);
 		if (c->draw.geometry.dead || c->draw.fragment.dead || c->ending) {
 			pvr_draw_leave(&c->draw, true);
 		}
