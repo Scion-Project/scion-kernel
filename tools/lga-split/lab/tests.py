@@ -14,7 +14,7 @@ import lab
 import layout
 
 HAS, TAKE = 0.2, 0.59           # GiB for iOS on the small disk: when /data is made, and after more is taken
-SMALL = dict(least_user=1, least_ios=1)
+SMALL = dict(least_user=1, least_ios=1, drop_ai=True)      # only a /data of userdata alone can change its size
 
 
 def make_data(t):
@@ -62,7 +62,7 @@ def take_from(d, dev, t):
     """On the mounted volume; the table after it."""
     new, size, _ = layout.split(t, TAKE, **SMALL)
     if lab.size(dev) > size:
-        lab.shrink(size - layout.SEGMENT)       # the kernel keeps what the volume had past its last whole segment
+        lab.shrink(dev, size - layout.SEGMENT)  # the kernel keeps what the volume had past its last whole segment
     lab.settle(dev)
     if lab.size(dev) > size:
         raise RuntimeError('the volume is still too large')
@@ -247,16 +247,16 @@ def cuts(first=0, last=1 << 30):
 
 
 def whole(gib=16):
-    """On a disk as large as the phone's: gib GiB more taken for iOS after the first split, once, without cuts, and given back."""
+    """On a disk as large as the phone's, the AI partition dropped: gib GiB more taken for iOS after the first split, once, without cuts, and given back."""
     d = lab.Disk(lab.DISK)
-    gpt.change(d, layout.split(gpt.read(d), layout.ROOM)[0])
+    gpt.change(d, layout.split(gpt.read(d), layout.ROOM, drop_ai=True)[0])
     t = gpt.read(d)
     dev = make_data(t)
     lab.mount(dev)
     files = lab.fill(300, 7)
     new, size, _ = layout.split(t, layout.ROOM + gib)
     at = time.monotonic()
-    lab.shrink(size - layout.SEGMENT)
+    lab.shrink(dev, size - layout.SEGMENT)
     print('shrunk in %.1f s to %d, with %d for Android' % (time.monotonic() - at, lab.size(dev), size))
     lab.settle(dev)
     gpt.change(d, new)

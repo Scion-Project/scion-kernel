@@ -52,9 +52,12 @@ mistake $G "if raw[92:512] == array[92:512] else raw[92:]" "" "the bytes after t
 mistake $G "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, 1," "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, disk.blocks - 1," "a backup that does not name the primary"
 mistake $G "if len(self.parts) > HALF:" "if len(self.parts) > 1:" "a phone's number of partitions refused"
 mistake $L "if b.end != t.header.last:" "if False:" "space after the last partition not noticed"
-mistake $L "if a.end + 1 != b.start:" "if False:" "room between the last partitions not noticed"
+mistake $L "if any(a.end + 1 != b.start for a, b in zip(last, last[1:])):" "if False:" "room between the last partitions not noticed"
 mistake $L "n.lower().startswith(('ios', 'darwin', 'scion', USER))" "False" "another tool's iOS partition not noticed"
-mistake $L "if not ours and names[-2:] != [AI, USER]:" "if False:" "a table with another end taken"
+mistake $L "if names[-len(e):] == e)" "if names[-1:] == e[-1:])" "a table with another end taken"
+mistake $L "([ai] if ai and not drop_ai else [])" "[]" "the AI partition dropped without being told to"
+mistake $L "size, bool(ai or not i)" "size, not i" "a later change with the AI partition said to need no wipe"
+mistake $L "new.find(AI).raw != old.find(AI).raw:" "False:" "an AI partition that changes let through"
 mistake $L "// MIB * MIB" "" "a border that is not on a whole MiB"
 mistake $L "if size < least_user:" "if False:" "Android left without room"
 mistake $L "if want < least_ios:" "if False:" "too little for iOS"
@@ -90,6 +93,8 @@ mistake $L "if (now[0].guid, now[0].first, now[0].last) != (old.header.guid, old
 mistake $S "if set(sums) != {ENDS, USER, USER8} or any(" "if any([] and " "a damaged save taken" wrong
 mistake $S "put(os.path.join(where, n), b)" "put(os.path.join(where, n), b[:-1])" "a save that is short" wrong
 mistake $S "        os.rmdir(where)" "        pass" "half a save left behind" full
+mistake $S "== f2fs.MAGIC:" "!= f2fs.MAGIC:" "whether the AI packages are there said the wrong way round" full
+mistake $S "layout.split(old, a.ios, a.drop_ai)[0]" "layout.split(old, a.ios, True)[0]" "the AI partition dropped by the command" wrong
 mistake $S "    if a.yes != plan:" "    if False:" "any number taken for the plan's" wrong
 mistake $S "    if a.yes is None:" "    if False:" "written without being told to" wrong
 mistake $S "raise Refused('the phone\\'s table is not the saved one')" "pass" "a rehearsal on another table" wrong
