@@ -197,6 +197,15 @@ mistake("kernel/pvr_kernel.c", "\twhile (k->n != 0) {\n\t\tpvr_kernel_give_back(
 mistake("gpu/pvr_open.c", " || strcmp(loader, \"starbite\") == 0", "", "the phone's GPU not known by the frontend's name")
 mistake("kernel/pvr_kernel.c", "->status->over[queue]", "->status->over[0]", "one queue taken for the other")
 mistake("kernel/pvr_kernel.c", "\t*state = wait.state;\n", "", "a wait that says nothing")
+# surfaces others see
+mistake("kernel/pvr_kernel_surfaces.c", "only_written && !range[i].written", "false", "a surface that is only read held back")
+mistake("kernel/pvr_kernel_surfaces.c", "(next == 0 || surface < next)", "true", "surfaces left out")
+mistake("kernel/pvr_kernel_surfaces.c", "&k->status->drawing, __ATOMIC_ACQUIRE) == 0", "&k->status->drawing, __ATOMIC_ACQUIRE) == 99", "questions when nobody else draws")
+mistake("kernel/pvr_kernel_surfaces.c", "drawn.ns = late ? 0 : PVR_SURFACE_PATIENCE;", "drawn.ns = 0;", "a surface used while it is drawn")
+mistake("kernel/pvr_kernel_surfaces.c", "late ? 0 : drawn.surface, __ATOMIC_RELAXED", "drawn.surface, __ATOMIC_RELAXED", "a surface that was late once is never waited for")
+mistake("kernel/pvr_kernel_surfaces.c", "__atomic_load_n(&k->late, __ATOMIC_RELAXED);", "0;", "every job waits for one that hangs")
+mistake("gpu/pvr_submit.c", "if (taken && gpu->ops->surfaces_behind", "if (gpu->ops->surfaces_behind", "a surface held back for a job that never was")
+mistake("kernel/pvr_kernel.c", "\tk->surfaces -= gone.surface != 0;\n", "\tk->surfaces = 0;\n", "surfaces forgotten when one goes")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

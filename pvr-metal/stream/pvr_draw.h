@@ -57,6 +57,7 @@ struct pvr_list {
 	uint32_t pieces;
 	uint32_t vertex_shared;         /* registers: the most any vertex shader had */
 	uint32_t vertex_scratch, fragment_scratch;      /* ... and what the hungriest of each needed (pvr_scratch()) */
+	bool fragment_atomics;          /* one of the fragment shaders changes memory with atomics */
 	uint64_t link[PVR_LINKS];       /* pvr_vdm_link()'s words, once they are there */
 
 	/* what the last draw said: it holds until it is said again */

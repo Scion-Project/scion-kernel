@@ -128,6 +128,7 @@ struct pvr_program {
 	unsigned scratch_bytes;         /* memory an instance needs for itself, or 0 */
 	bool local_ids;                 /* input 0 is the instance's x in its group, input 1 its y and, from bit 16 on, its z */
 	bool meets;                     /* a group is in several tasks, which wait for each other: what starts it has to say so */
+	bool atomics;                   /* it changes memory with atomics, a group's own too: the kernel is told which jobs do */
 	struct pvr_vertex_program vertex;       /* these two: of such a shader */
 	struct pvr_fragment_program fragment;
 	const char *wrong;              /* why there is no program */

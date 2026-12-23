@@ -64,21 +64,14 @@ test_behind(const nir_builder *b, const struct run *run)
 	}
 }
 
-/* the words are done with; what the program said of itself is not */
 static bool
 test_done(nir_builder *b, struct run *run, bool good)
 {
-	struct pvr_program about = run->program;
-
 	if (!good) {
 		fprintf(stderr, "%s: %s\n", b->shader->info.name, run->wrong);
 	}
 	test_check(good, "it runs", good, true);
-	pvr_program_end(&run->program);
-	about.words = NULL;
-	about.shared = NULL;
-	about.tables = NULL;
-	run->program = about;
+	test_words_done(run);
 	ralloc_free(b->shader);
 	return good;
 }

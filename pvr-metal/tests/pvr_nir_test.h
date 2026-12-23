@@ -18,6 +18,8 @@ void test_check(bool good, const char *what, uint64_t got, uint64_t want);
 nir_builder test_shader(const char *name, unsigned x, unsigned y, unsigned z);
 /* compiles b's shader and runs it for the groups of `run`; the shader is gone afterwards */
 bool test_run(nir_builder *b, struct run *run);
+/* the program's words are done with; what it said of itself is not */
+void test_words_done(struct run *run);
 nir_def *test_load(nir_builder *b, unsigned words, unsigned bits, unsigned buffer, nir_def *offset);
 void test_store(nir_builder *b, nir_def *value, unsigned buffer, nir_def *offset);
 
