@@ -27,7 +27,8 @@ m.library = lambda: ctypes.CDLL(sys.argv[2] + '/cable.so')
 m.main(['usb-disk.py', sys.argv[2] + '/image'])
 PY
 }
-cable tools/usb-disk.py | tail -1
+cable tools/usb-disk.py >"$tmp/said" || { tail -1 "$tmp/said"; exit 1; }
+tail -1 "$tmp/said"
 served() { # served <text as it is> <text with the mistake> <what it is>
 	python3 - tools/usb-disk.py "$tmp/bad.py" "$1" "$2" <<'PY'
 import sys

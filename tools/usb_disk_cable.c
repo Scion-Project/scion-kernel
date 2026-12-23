@@ -26,6 +26,7 @@ static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t moved = PTHREAD_COND_INITIALIZER;
 static uint8_t question[USBD_HEAD], answer_at[USBD_HEAD + USBD_MOST];
 static bool asked, answered, pulled, started;
+static uint32_t room;
 static int answer_len, opens, claims, exchanges, pulls, slow;
 static uint8_t *disk;
 static long size;
@@ -59,6 +60,7 @@ exchange(void *ctx, const uint8_t ask[USBD_HEAD], uint32_t most, const uint8_t *
 	(void)ctx;
 	pthread_mutex_lock(&mtx);
 	exchanges++;
+	room = (most + 511) / 512 * 512;
 	if (exchanges % 50 == 0) {              /* pulled, and back a little later */
 		pulled = true;
 		pulls++;
@@ -170,7 +172,8 @@ libusb_bulk_transfer(void *dev, unsigned char ep, unsigned char *data, int len, 
 		*got = len / 2;
 		e = LATE;
 	} else {
-		CHECK(len <= (int)sizeof(answer_at) && len % 512 != 0, "%d bytes: without a short packet the phone waits on", len);
+		/* the phone's transfer ends with a short packet or when its room, whole packets, is full */
+		CHECK(len <= (int)sizeof(answer_at) && (len % 512 != 0 || len == (int)room), "%d bytes: the phone waits on", len);
 		memcpy(answer_at, data, (size_t)len);
 		answer_len = *got = len;
 		answered = true;
