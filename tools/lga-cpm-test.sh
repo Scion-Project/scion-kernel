@@ -3,7 +3,7 @@
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
 # clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it, hakios.cpm_thermal.h
-# temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings, hakios.cpm_speed.h the speed tables; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -95,4 +95,14 @@ mistake $S '(uint32_t)v[6] << 16 | (uint32_t)v[7] << 24, polls);' '(uint32_t)v[7
 mistake $S 'CPM_THERMAL_SET_TRIP_HYST, zone, s->hyst_c' 'CPM_THERMAL_SET_TRIP_HYST, zone, s->trip_c' 'the trips as their hysteresis'
 mistake hakios.cpm_thermal_stock.h '{ 20, 80, 85, 95, 97, 107, 102, 115 }' '{ 20, 80, 85, 95, 97, 107, 102, 120 }' 'the last trip of the big core raised'
 mistake hakios.cpm_thermal_stock.h '{ "BIG", 5, PI_ALL,' '{ "BIG", 5, PI_ALL | 0x04,' 'a table asked for that nobody gave'
+V=hakios.cpm_speed.h
+mistake $V '(uint32_t)step << 24 | (uint32_t)domain << 16' '(uint32_t)domain << 24 | (uint32_t)step << 16' 'the domain where the step is'
+mistake $V '(uint16_t)(word & 0x3fff)' '(uint16_t)(word & 0x7fff)' 'the usable bit taken for speed'
+mistake $V '(word >> 14 & 1) != 0' '(word >> 30 & 1) != 0' 'a speed that is fused off taken for usable'
+mistake $V 'i + 1 < t->steps' 'i < t->steps' 'a step past the end of the table'
+mistake $V 't->step[i] = cpm_speed_step_of(r[1]);' 't->step[i] = cpm_speed_step_of(r[2]);' 'every speed in its neighbour'"'"'s place'
+mistake $V 'domains = r[0] & 0xff;' 'domains = r[1] & 0xff;' 'the count looked for in another word'
+mistake $V 't[i].steps == 0 || t[i].steps > CPM_SPEED_STEPS' 't[i].steps == 0 || t[i].steps > CPM_SPEED_STEPS + 1' 'more steps than there is room for'
+mistake $V 'domains == 0 || domains > CPM_SPEED_DOMAINS' 'domains > CPM_SPEED_DOMAINS' 'no clock domain at all believed'
+mistake $V '		t[i].found = false;' '		(void)t;' 'a table of an earlier answer taken for one that is there'
 echo "lga-cpm-test: $n mistakes, all caught"

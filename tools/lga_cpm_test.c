@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
  * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h and
- * hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h on a computer
+ * hakios.cpm_thermal.h with hakios.cpm_thermal_set.h and _stock.h and hakios.cpm_speed.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -13,6 +13,7 @@
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
+#include "hakios.cpm_speed.h"
 #include "hakios.cpm_thermal_set.h"
 
 static int checks, failed;
@@ -46,6 +47,8 @@ struct cpm {
 	int8_t thermal_status;
 	int notice_waits;                       /* a notice at every wait */
 	int notices;                            /* thermal notices of its own put in before each response, and at each wait */
+	uint32_t speed_domains, speed_steps[4], speed_step[4][40];      /* its clock domains; 0x4000: usable */
+	const char *speed_name[4];
 	int thermal_refuses;                    /* refuse the request after this many good ones; < 0 never */
 	/* what it saw */
 	uint32_t told[256][3];                  /* what the thermal service was told (not asked), in order */
@@ -149,6 +152,17 @@ cpm_take(struct cpm *k)
 		default: k->pmic_sets++;
 		}
 		put(k, hdr, k->pmic_status << 24 | (m[1] & 0xffffff), v, 0);
+	} else if (svc == 0x0e && ap == 0 && (m[1] & 0xff) == 3 && m[2] == 0 && m[3] == 0) {    /* speed tables, by hand from the sources */
+		uint32_t what = m[1] >> 8 & 0xff, dom = m[1] >> 16 & 0xff, at = m[1] >> 24;
+		uint32_t w[2] = { 0, 0 };
+		if (what == 1) {
+			strncpy((char *)w, k->speed_name[dom], 8);
+			put(k, hdr, 0xabcdef00u | k->speed_steps[dom], w[0], w[1]);
+		} else if (what == 2 && at % 2 == 0) {
+			put(k, hdr, 0xabcdef00u, k->speed_step[dom][at], k->speed_step[dom][at + 1]);
+		} else {
+			put(k, hdr, what == 0 ? 0xabcdef00u | k->speed_domains : 0, 0, 0);
+		}
 	} else if (svc == 0x15 && ap == 0x6f) {         /* the thermal service, by hand from the sources */
 		uint32_t cmd = m[1] & 0xff, which = m[1] >> 16 & 0xff, v = 0;
 		int8_t stat = k->thermal_status;
@@ -594,6 +608,47 @@ thermal_set_tests(void)
 	CHECK(IS(cpm_thermal_set_stock(&c, 4, POLLS), "no response from the CPM") && !c.started && k.ntold == 0, "no answer: the client stops");
 }
 
+static void
+speed_tests(void)
+{
+	struct cpm k;
+	struct cpm_client c;
+	struct cpm_speed_table t[3] = { { .name = "cpu1g0" }, { .name = "gone", .found = true }, { .name = "fabhbwxy" } };
+	make(&k, &c);
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing asked before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.speed_domains = 3;
+	k.speed_name[0] = "gmc";
+	k.speed_name[1] = "cpu1g0";
+	k.speed_name[2] = "fabhbwxy";           /* all eight characters, no end */
+	k.speed_steps[0] = 9;
+	k.speed_steps[1] = 5;
+	k.speed_steps[2] = 32;
+	k.speed_step[1][0] = 0x43e80bebu;       /* 3051 MHz, 1000 mV, fused off: only the bit nobody asks about */
+	k.speed_step[1][1] = 0x03e84b2cu;       /* 2860 MHz, 1000 mV, usable */
+	k.speed_step[1][4] = 0x02584133u;       /* 307 MHz, 600 mV */
+	k.speed_step[1][5] = 0xffffffffu;       /* past the end of the table */
+	k.speed_step[2][31] = 0x01f44064u;      /* 100 MHz, 500 mV */
+	CHECK(cpm_speed_read(&c, t, 3, POLLS) == NULL && k.requests == 1 + 3 + 3 + 16, "the count, each name, and only the steps of the two that are there");
+	CHECK(t[0].found && t[0].domain == 1 && t[0].steps == 5 && !t[1].found && t[2].found && t[2].domain == 2 && t[2].steps == 32, "which are there");
+	CHECK(t[0].step[0].mhz == 3051 && !t[0].step[0].usable, "a step that is fused off keeps its place and is not usable");
+	CHECK(t[0].step[1].mhz == 2860 && t[0].step[1].mv == 1000 && t[0].step[1].usable, "a step, by hand");
+	CHECK(t[0].step[4].mhz == 307 && t[0].step[4].mv == 600 && t[0].step[4].usable && t[0].step[5].mhz == 0, "an odd number of steps: the last read, nothing past it");
+	CHECK(t[2].step[31].mhz == 100 && t[2].step[31].usable, "the last of a full table");
+	k.speed_steps[1] = 33;
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "a clock domain with no believable number of steps") && !t[0].found && c.started, "more steps than there can be");
+	k.speed_steps[1] = 0;
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "a clock domain with no believable number of steps"), "none");
+	k.speed_domains = 0;
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "the CPM named no believable number of clock domains"), "no domain");
+	k.speed_domains = 49;
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "the CPM named no believable number of clock domains"), "too many");
+	k.speed_domains = 3;
+	k.speed_steps[1] = 5;
+	k.no_response = true;
+	CHECK(IS(cpm_speed_read(&c, t, 3, POLLS), "no response from the CPM") && !c.started, "no answer: said, and the client stops");
+}
+
 int
 main(void)
 {
@@ -604,6 +659,7 @@ main(void)
 	notice_tests();
 	thermal_read_tests();
 	thermal_set_tests();
+	speed_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }
