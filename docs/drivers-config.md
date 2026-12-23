@@ -54,7 +54,7 @@ The 25 drivers there are now, by subsystem:
 | input | `VIRTIO_INPUT`, `GOODIX`, `BUTTONS` | `hakios.input.c` |
 | storage | `UFS`, `VIRTIO_BLK` | `hakios.image.c`, `hakios.sparse.c`, `hakios.apfs_check.c` |
 | gpu | `ADRENO` | |
-| camera | `CAMERA`, `TORCH`, `CAMERA_CORE`, `EXYNOS_CAMERA` (requires EXYNOS_HSI2C, CAMERA_CORE) | |
+| camera | `CAMERA`, `TORCH`, `CAMERA_CORE`, `EXYNOS_CAMERA` (requires EXYNOS_HSI2C, CAMERA_CORE), `LGA_CAMERA` (requires LGA_I2C) | |
 | haptic | `HAPTIC` | |
 | audio | `ADSP`, `SPEAKER`, `GUARD`, `SOUND` (requires ADSP, SPEAKER, GUARD), `MIC` (requires ADSP, SOUND), `VIRTIO_SOUND`, `EXYNOS_ABOX` (requires GUARD, EXYNOS_ACPM) | `hakios.audio.c` |
 | power | `BATTERY`, `CPUFREQ`, `THERMAL`, `PMIC`, `BATTGUARD` | |

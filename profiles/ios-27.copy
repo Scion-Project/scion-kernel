@@ -222,6 +222,7 @@ drivers/soc/lga/cpm/hakios.cpm_ops.h bsd/dev/hakios.cpm_ops.h
 drivers/soc/lga/cpm/hakios.cpm_pmic.h bsd/dev/hakios.cpm_pmic.h
 drivers/soc/lga/cpm/hakios.cpm_bt_pad.h bsd/dev/hakios.cpm_bt_pad.h
 drivers/soc/lga/cpm/hakios.cpm_rail_on.h bsd/dev/hakios.cpm_rail_on.h
+drivers/soc/lga/cpm/hakios.cpm_cam.h bsd/dev/hakios.cpm_cam.h
 # the Pixel 10's security processor (lga_gsa=): its mailbox client, for the flash's encryption keys and the always-on core's firmware
 drivers/soc/lga/gsa/hakios.lga_gsa.c bsd/dev/hakios.lga_gsa.c optional scion_frankel
 drivers/soc/lga/gsa/hakios.lga_gsa.h bsd/dev/hakios.lga_gsa.h
@@ -286,6 +287,15 @@ drivers/soc/i2c/hakios.soft_i2c.h bsd/dev/hakios.soft_i2c.h
 # the Pixel 10's camera flash as a flashlight (lga_flash=): the LM3644 on I2C bus 7, /dev/hakios-torch for iOS
 drivers/camera/flash/hakios.lga_flash.c bsd/dev/hakios.lga_flash.c optional scion_frankel
 drivers/camera/flash/hakios.lm3644.h bsd/dev/hakios.lm3644.h
+# the Pixel 10's four cameras (lga_camera=): powered, identified, off again
+drivers/camera/lga/hakios.lga_camera.c bsd/dev/hakios.lga_camera.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_board.c bsd/dev/hakios.lga_cam_board.c optional scion_frankel
+drivers/camera/lga/hakios.lga_cam_board.h bsd/dev/hakios.lga_cam_board.h
+drivers/camera/lga/power/hakios.slg51002.h bsd/dev/hakios.slg51002.h
+drivers/camera/lga/power/hakios.rt6160.h bsd/dev/hakios.rt6160.h
+drivers/camera/lga/power/hakios.lga_cam_rails.h bsd/dev/hakios.lga_cam_rails.h
+drivers/camera/lga/sensor/hakios.lga_cam_parts.h bsd/dev/hakios.lga_cam_parts.h
+drivers/camera/lga/sensor/hakios.lga_cam_seq.h bsd/dev/hakios.lga_cam_seq.h
 # the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
 drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h

@@ -440,6 +440,9 @@ lga_aoc_restart	k
 lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
+lga_cam	k
+lga_cam_power	k
+lga_camera	k
 lga_cpm	k
 lga_display	k
 lga_dpu	k

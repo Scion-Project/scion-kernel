@@ -437,7 +437,7 @@ jobs:
         run: sh tools/ufshc-upiu-test.sh
       - name: A PCI function's configuration space and the DesignWare PCIe core's common part (hakios.pci_cfg.h, hakios.dwc_pcie.h) against a made-up endpoint and a model of the core, both iATU layouts, and ten mistakes each caught (sanitizers)
         run: sh tools/pci-dwc-test.sh
-      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and forty-two mistakes each caught (sanitizers)
+      - name: The Pixel 10's power-management processor as this kernel talks to it (hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h, hakios.cpm_rail_on.h, hakios.cpm_cam.h) against a model of the CPM that answers at once, late, never, wrongly or by starting over, and fifty-one mistakes each caught (sanitizers)
         run: sh tools/lga-cpm-test.sh
       - name: The Pixel 10's security processor as this kernel talks to it (hakios.gsa_msg.h, hakios.gsa_call.h, hakios.gsa_aoc.h) against a model of it, no command but four, no key slot but one and no memory but the always-on core's, and fifty-six mistakes each caught
         run: sh tools/lga-gsa-test.sh
@@ -471,6 +471,8 @@ jobs:
         run: sh tools/camera-core-test.sh
       - name: The LM3644 flash chip as the Pixel 10's flashlight (hakios.lm3644.h) against a model that works out each LED's current after every write, every value of every register tried against the list of writes ever made, and twenty-nine mistakes each caught (sanitizers)
         run: sh tools/lm3644-test.sh
+      - name: The Pixel 10's four cameras powered up, asked who they are and powered down (hakios.slg51002.h, hakios.rt6160.h, hakios.lga_cam_rails.h, hakios.lga_cam_parts.h, hakios.lga_cam_seq.h) against a model of their power chips, pads and sensors, every step failed in turn, and thirty-one mistakes each caught (sanitizers)
+        run: sh tools/lga-cam-test.sh
       - name: The CS35L43 speaker amplifier as the Pixel 10's (hakios.cs35l43.h) against a model that works out how loud the chip could be after every message, every gain, volume and block setting tried against the caps, and fifty-three mistakes each caught (sanitizers)
         run: sh tools/cs35l43-test.sh
       - name: The FT3683U touch chip as the Pixel 10's (hakios.ft3683u.h, hakios.ft3683u_touch.h) against a model that counts anything but a read, with bad checksums, silence and reports that make no sense, fingers followed through both report formats, and forty-two mistakes each caught (sanitizers)

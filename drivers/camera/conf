@@ -26,6 +26,15 @@ driver LGA_FLASH
 	help    /dev/hakios-torch, lga_flash_ma an LED at full level, 100 at most, lga_flash_max_s at a time). Torch mode
 	help    only: never the flash mode. Needs lga_i2c=3. Not run on a phone
 
+driver LGA_CAMERA
+	file    bsd/dev/hakios.lga_camera.c
+	file    bsd/dev/hakios.lga_cam_board.c
+	requires LGA_I2C
+	default n
+	help    the Pixel 10's four cameras, so far only powered up, identified and powered down (lga_camera=N: 1 a look, reading
+	help    only; 2 the supplies all cameras share and the two power chips' numbers; 3 one camera, lga_cam=; 4 all four). From
+	help    2 on it needs lga_cam_power=1, because it switches supplies, and lga_i2c=3. Not run on a phone
+
 driver CAMERA_CORE
 	file    bsd/dev/hakios.camera_ring.c
 	file    bsd/dev/hakios.camera_node.c

@@ -3,7 +3,8 @@
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
 # clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it,
-# hakios.cpm_rail_on.h the few supplies ever turned on; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# hakios.cpm_rail_on.h the few supplies ever turned on, hakios.cpm_cam.h the cameras' pads, supply and
+# clocks; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -91,4 +92,13 @@ mistake $T '#define CPM_PMIC_RAIL_SWITCH    2' '#define CPM_PMIC_RAIL_SWITCH    
 mistake $T '| rail, 1, 0 };' '| rail, 0, 0 };' 'turned off'
 mistake $T '		why = cpm_pmic_status(r[0] >> 24);' '		(void)r;' 'a refusal taken for done'
 mistake $T 'return why != NULL || on ? why :' 'return true ? why :' 'a supply that stays off taken for on'
+mistake hakios.cpm_cam.h 'pad == CPM_CAM_PAD_BUCK;' 'pad == 10 || pad == CPM_CAM_PAD_BUCK;' "a pad that is not the cameras'"
+mistake hakios.cpm_cam.h 'why = cpm_cam_set(c, CPM_PMIC_PAD, CPM_CAM_PAD_DIRECTION, pad, 1, polls);' 'why = NULL;' 'the level of an input set'
+mistake hakios.cpm_cam.h 'if (why == NULL && (!is.output || is.high != high)) {' 'if (0) {' 'a pad that did not move not noticed'
+mistake hakios.cpm_cam.h 'selector != CPM_PMIC_LDO1S_STEP' 'selector == 0' "another supply set, its number three off"
+mistake hakios.cpm_cam.h '#define CPM_CAM_IO_SELECTOR     65' '#define CPM_CAM_IO_SELECTOR     75' 'the interface supply at 1.95 V'
+mistake hakios.cpm_cam.h 'return "the cameras'"'"' interface supply is on at another voltage: left alone";' ';' 'its voltage changed while it is on'
+mistake hakios.cpm_cam.h 'why = "the cameras'"'"' interface supply did not take 1.85 V: not switched on";' '' 'switched on at a voltage it did not take'
+mistake hakios.cpm_cam.h '#define CPM_CAM_MCLK_HZ         24576000u' '#define CPM_CAM_MCLK_HZ         24000000u' "the sensors' clock at the usual rate, not this phone's"
+mistake hakios.cpm_cam.h 'case 6: id = 0x2c; break;' 'case 6: id = 0x2b; break;' "the telephoto's clock the one before it"
 echo "lga-cpm-test: $n mistakes, all caught"
