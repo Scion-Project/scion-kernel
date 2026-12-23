@@ -120,7 +120,7 @@ driver LGA_I2C
 	help    the Pixel 10's I2C buses (the DesignWare I2C master, polled), for the kernel's other drivers
 	help    ("hakios.lga_i2c.h"): lga_i2c=1 a look; 2 each known bus powered, its set of pads put on I2C, both lines seen
 	help    high and the block found; 3 drivers may send messages. Bus 7 is the camera flash's and the cameras' power
-	help    chips', bus 10 the vibration motor's. Needs lga_cpm=3 and lga_gpio=2. Not run on a phone
+	help    chips', bus 10 the vibration motor's, 1, 3, 8 and 13 the cameras', started when their driver asks. Needs lga_cpm=3 and lga_gpio=2. Not run on a phone
 
 driver LGA_SPMI
 	file    bsd/dev/hakios.lga_spmi.c

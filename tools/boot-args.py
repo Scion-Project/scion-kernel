@@ -77,7 +77,7 @@ GROUPS = [
     ("GPU and display", r"hakios\.(adreno|gpu|s6e3ha8|mali|backlight)\.|MiniIO(Surface|MobileFramebuffer)|gl_osmesa|eagl\.c"),
     ("Security stand-ins", r"kern_minimac|miniamfi|SweetKeyStore"),
     ("Wi-Fi", r"hakios\.(wifi|wlfw|lx|sta|apple80211|exynos_pcie|brcmfmac)\.|^lx_[a-z0-9]+\.c$"),     # wifi/lx/*/lx_*.c: the Linux layer
-    ("Cellular", r"hakios\.(mpss|ipa|cell|nas|qmi)\."),
+    ("Cellular", r"hakios\.(mpss|ipa|cell|nas|qmi|s5400)(_\w+)?\."),
     ("Audio and battery", r"hakios\.(adsp|audio|sound|speaker|mic|virtio_sound|battery|battguard|max77705|max77705_guard|exynos_abox|max98506|max98512|cs47l93|guard)\."),
     ("Cameras", r"hakios\.(camera|exynos_camera)\."),
     ("Sensors", r"hakios\.(ssp|lga_gnss)\."),
@@ -86,7 +86,7 @@ GROUPS = [
     ("Network", r"hakios\.(net|virtio_net)\."),
     ("USB", r"hakios\.(dwc3|exynos_usb|lga_usbc?|usb_[a-z]+)\."),
     ("Haptics and torch", r"hakios\.(haptic|lga_haptic|torch|s2mpb02_torch)\."),
-    ("Chip, thermal and PMIC", r"hakios\.(socinfo|thermal|pmic|exynos_tmu|exynos_poweroff|lga_aoc)\."),
+    ("Chip, thermal and PMIC", r"hakios\.(socinfo|thermal|lga_thermal|lga_thermal_act|lga_thermal_watch|pmic|exynos_tmu|exynos_poweroff|lga_aoc)\."),
     ("Version", r"hakios\.version\."),
     ("CPU, memory and boot", r"hakios\.cpufreq\.|GenericARMPE|loader_return|\(patch\)"),
     ("Debugging", r"user_exception_trace"),
