@@ -15,6 +15,13 @@
 #include <unistd.h>
 #include "phone_loop.h"
 
+/* the kernel's device: whole messages, one read each. macOS has no SOCK_SEQPACKET here; its datagrams between two are the same but for the end */
+#ifdef __APPLE__
+#define ONE_BY_ONE      SOCK_DGRAM
+#else
+#define ONE_BY_ONE      SOCK_SEQPACKET
+#endif
+
 static unsigned checks;
 #define CHECK(x) do { checks++; if (!(x)) { fprintf(stderr, "loop_test: line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
@@ -69,9 +76,10 @@ static int
 come(void)
 {
 	struct sockaddr_un at = { .sun_family = AF_UNIX };
-	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0), room = 1 << 18;
 
 	strcpy(at.sun_path, path);
+	CHECK(setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &room, sizeof(room)) == 0);    /* (macOS gives 8 KiB by itself) */
 	CHECK(connect(fd, (struct sockaddr *)&at, sizeof(at)) == 0);
 	CHECK(fcntl(fd, F_SETFL, O_NONBLOCK) == 0);
 	around(1);
@@ -227,7 +235,7 @@ modem(void)
 	CHECK(phone_loop_write(&loop, m, 300) && recv(device, back_there, sizeof(back_there), 0) == 300);
 	while (phone_loop_write(&loop, m, 300)) {
 	}
-	CHECK(errno == EAGAIN);
+	CHECK(errno == EAGAIN || errno == ENOBUFS);
 }
 
 int
@@ -248,7 +256,7 @@ main(int argc, char **argv)
 	CHECK((door = phone_loop_door(path)) >= 0);
 	close(door);
 	CHECK((door = phone_loop_door(path)) >= 0);     /* the one of a daemon that crashed is in the way */
-	CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0 && pipe(bell) == 0);
+	CHECK(socketpair(AF_UNIX, ONE_BY_ONE, 0, pair) == 0 && pipe(bell) == 0);
 	device = pair[1];
 	phone_service_init(&service, &back, NULL, &the_host);
 	phone_loop_init(&loop, &service, &back, NULL, pair[0], door);

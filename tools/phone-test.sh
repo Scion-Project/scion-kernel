@@ -5,6 +5,7 @@
 # made-up programs and a made-up back end; tools/phone/loop_test.c, its sockets; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
 # one (tools/phone/modem.c). No radio, no network, no card.
 # Then the same tests against copies with one mistake in each: every one has to be caught.
+# On Linux and macOS (the checks of a pull request run it on the Mac).
 # usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
 set -e
 cd "$(dirname "$0")/.."
@@ -21,10 +22,13 @@ build() {       # build <sms|sit|service|loop> <sources> <output> [more flags]
 	# shellcheck disable=SC2086
 	cc -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
 }
-[ -n "$ONLY" ] || for t in sms service loop sit; do
+# macOS has no timeout(1), and a command that is not there fails like a mistake that is caught: so perl, which both have, and the right
+# code goes through it first and has to pass
+limited() { perl -e 'alarm shift; exec @ARGV or exit 127' 120 "$@"; }
+for t in sms service loop sit; do
 	build $t "$src" "$tmp/$t"
 	mkdir "$tmp/$t.d"
-	"$tmp/$t" "$tmp/$t.d"
+	limited "$tmp/$t" "$tmp/$t.d"
 done
 [ "$1" != quick ] || exit 0
 missed=0
@@ -43,7 +47,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$1" "$tmp/m" "$tmp/m/test" -w
-	if timeout 120 "$tmp/m/test" "$tmp/m" >/dev/null 2>&1; then
+	if limited "$tmp/m/test" "$tmp/m" >/dev/null 2>&1; then
 		echo "phone-test: NOT CAUGHT: $5" >&2
 		missed=1
 	else
