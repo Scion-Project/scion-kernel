@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1079 arguments**: 967 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1083 arguments**: 971 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -263,7 +263,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `soc_pas_mpss` | K | `hakios.mpss.c` | `CONFIG_SOC_PAS_MPSS` |  |
 | `soc_smem` | K | `hakios.mpss.c`, `hakios.socinfo.c` | `CONFIG_SOC_SMEM` |  |
 
-## Audio and battery (74)
+## Audio and battery (79)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -307,6 +307,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cs47l93_hp` | K | `hakios.cs47l93.c` | `CONFIG_CS47L93_HP` |  |
 | `cs47l93_hp_vol` | K | `hakios.cs47l93.c` | `CONFIG_CS47L93_HP_VOL` |  |
 | `cs47l93_mic_vol` | K | `hakios.cs47l93.c` | `CONFIG_CS47L93_MIC_VOL` |  |
+| `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
+| `lga_sound` | K | `hakios.lga_sound.c` | `CONFIG_LGA_SOUND` |  |
+| `lga_sound_below` | K | `hakios.lga_sound.c` | `CONFIG_LGA_SOUND_BELOW` |  |
+| `lga_sound_mic` | K | `hakios.lga_sound.c` | `CONFIG_LGA_SOUND_MIC` |  |
+| `lga_sound_tone` | K | `hakios.lga_sound.c` | `CONFIG_LGA_SOUND_TONE` |  |
 | `max77705` | K | `hakios.max77705.c` | `CONFIG_MAX77705` |  |
 | `max77705_afc` | K | `hakios.max77705_guard.h` | `CONFIG_MAX77705_AFC` |  |
 | `max77705_chg` | K | `hakios.max77705_guard.h` | `CONFIG_MAX77705_CHG` |  |
@@ -798,7 +803,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (369)
+## User space (368)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -973,7 +978,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `keystore_entcheck` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_ENTCHECK` |  |
 | `keystore_kdf_kib` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_KDF_KIB` |  |
 | `keystore_real` | K | `MiniAppleKeyStore.cpp` | `CONFIG_KEYSTORE_REAL` |  |
-| `lga_amp` | K | `hakios.lga_amp.c` | `CONFIG_LGA_AMP` |  |
 | `lga_bt` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT` |  |
 | `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
 | `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |

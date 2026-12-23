@@ -41,6 +41,13 @@ driver LGA_TOUCH
 	help    3 to iOS; lga_touch_trace=N). Reads the chip only; switches no supply and drives no reset. Not in one kernel
 	help    with S6SY761: both have kern.hakios.touch_events. Not run on a phone
 
+driver LGA_TOUCH_BUS
+	file    bsd/dev/hakios.lga_touch_bus.c
+	requires LGA_TOUCH LGA_AOC
+	default n
+	help    the bus of the Pixel 10's touch screen, asked of the always-on core once its firmware runs (lga_aoc=5) and again
+	help    after each of its restarts; for LGA_TOUCH, nothing of its own. Not run on a phone
+
 driver SSP
 	file    bsd/dev/hakios.ssp.c
 	file    bsd/dev/hakios.ssp_power.c

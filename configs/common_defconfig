@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1176 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1182 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (98)
+# Drivers built in (100)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -51,6 +51,9 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 
 # the Pixel 10's two speaker amplifiers (CS35L43s on SPI bus 18), their control alone (lga_amp=N: 1 a look, 2 set up ... [hakios.lga_amp.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_AMP is not set
+
+# the Pixel 10's speakers and microphones, through the always-on core's own firmware (lga_sound=N: 1 a look, 2 one ... [hakios.lga_sound.c, hakios.lga_sound_ctl.c, hakios.lga_sound_play.c, hakios.lga_sound_mic.c; requires CONFIG_HAKIOS_LGA_AOC, CONFIG_HAKIOS_LGA_AMP, CONFIG_HAKIOS_GUARD]
+# CONFIG_HAKIOS_LGA_SOUND is not set
 
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
@@ -132,6 +135,9 @@ CONFIG_HAKIOS_S6SY761=y
 
 # the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log, 3 to ... [hakios.lga_touch.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_TOUCH is not set
+
+# the bus of the Pixel 10's touch screen, asked of the always-on core once its firmware runs (lga_aoc=5) and again ... [hakios.lga_touch_bus.c; requires CONFIG_HAKIOS_LGA_TOUCH, CONFIG_HAKIOS_LGA_AOC]
+# CONFIG_HAKIOS_LGA_TOUCH_BUS is not set
 
 # the Galaxy S9's sensors behind its sensor hub, the MCU of the BCM4775 GNSS chip on USI_CHUB00's SPI: powered, its ... [hakios.ssp.c, hakios.ssp_power.c, hakios.ssp_link.c, hakios.ssp_fw.c, hakios.ssp_proto.c, hakios.ssp_samples.c, hakios.ssp_dev.c, hakios.ssp_screen.c, hakios.ssp_gnss.c, hakios.ssp_console.c; requires CONFIG_HAKIOS_EXYNOS_SPI, CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_SSP is not set
@@ -1482,7 +1488,7 @@ CONFIG_GPU=y
 # CONFIG_VBLUR is not set
 
 #
-# Audio and battery (73)
+# Audio and battery (78)
 #
 
 # the audio DSP; the battery level in the UI and charging state come through it [needs fw-audio/ from the phone]
@@ -1607,6 +1613,21 @@ CONFIG_SOUND=4
 
 # IN3L's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x9A (0x90: +8 dB); a larger value
 # CONFIG_CS47L93_MIC_VOL is not set
+
+# a look: out of reset, each chip's ID, revision and state read and said
+# CONFIG_LGA_AMP is not set
+
+# a look: whether the AoC has the services, and how large they are
+# CONFIG_LGA_SOUND is not set
+
+# step 5: how far the amplifiers' volume stays under their cap, in eighths of a dB; 96 (12 dB) if not given
+# CONFIG_LGA_SOUND_BELOW is not set
+
+# the microphones too: hakios.lga_sound_mic.c
+# CONFIG_LGA_SOUND_MIC is not set
+
+# read by hakios.lga_sound.c (kernel)
+# CONFIG_LGA_SOUND_TONE is not set
 
 # read by hakios.max77705.c (kernel)
 # CONFIG_MAX77705 is not set
@@ -2386,7 +2407,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (370)
+# User space (369)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2907,9 +2928,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_KEYSTORE_REAL is not set
-
-# a look: out of reset, each chip's ID, revision and state read and said
-# CONFIG_LGA_AMP is not set
 
 # a look: the serial port's subsystem and the chip's two power lines, read
 # CONFIG_LGA_BT is not set
