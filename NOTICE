@@ -89,6 +89,11 @@ In the repository:
   Imagination Technologies Ltd.", MIT; ppp.xml, pbestate.xml and the job's registers). None of its code is here. The values were
   measured: the stock driver was given pictures of this project's own with one setting changed at a time, on a computer, and
   what it would have told the GPU was compared (tools/pvr_graphics_words.h).
+- Pictures and compute for the Pixel 10's GPU (pvr-metal/stream/, drivers/gpu/pvr/program/hakios.pvr_scratch.h and _cdm.h):
+  the order of the lists and most values were measured the same way. Names of a few compute fields, that one size of scratch
+  memory goes for every program that shares a buffer, that a list's piece must stay small, and what has to be stored and loaded
+  when a picture runs out of memory half way are findings of the FreePVR project (github.com/freesilicon: its Mesa branch, MIT,
+  and its specification, Apache-2.0). Facts only; none of its code or text is here.
 - The Pixel 10's GPU instructions (pvr-metal/compiler/isa/): the way to measure them, and the first of them (float add and
   multiply, loads, stores, waits, the end), are the same port's native/metal/isa (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The tables here were measured again for all kinds and share no code with it. The
