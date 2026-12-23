@@ -68,28 +68,29 @@ dwc3_stop(void)
 int
 dwc3_dma_alloc(void)
 {
+	const uint32_t size = usb_disk_on() ? DMA_SIZE_DISK : DMA_SIZE;
 	vm_offset_t va = 0;
 
 	if (dwc3.glue->dma_pa != 0) {
 		/* the glue's own window: no page of the kernel's, so nothing of it is in a cache */
-		if (dwc3.glue->dma_size < round_page(DMA_SIZE)) {
+		if (dwc3.glue->dma_size < round_page(size)) {
 			return ENOMEM;
 		}
 		dwc3.dma_pa = dwc3.glue->dma_pa;
-	} else if (kmem_alloc_contig(kernel_map, &va, round_page(DMA_SIZE), PAGE_MASK, 0, 0,
+	} else if (kmem_alloc_contig(kernel_map, &va, round_page(size), PAGE_MASK, 0, 0,
 	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return ENOMEM;
 	} else {
 		/* Any address: the 9810's DWC3 takes 64-bit TRB and event-buffer pointers, and RAM sits above 4 GB
 		 * (0x880000000 seen on the S9). */
-		FlushPoC_DcacheRegion(va, round_page(DMA_SIZE));
+		FlushPoC_DcacheRegion(va, round_page(size));
 		dwc3.dma_pa = kvtophys(va);
 	}
-	dwc3.dma = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)dwc3.dma_pa, round_page(DMA_SIZE), VM_WIMG_WCOMB);
+	dwc3.dma = (volatile uint8_t *)ml_io_map_unmappable((vm_offset_t)dwc3.dma_pa, round_page(size), VM_WIMG_WCOMB);
 	if (dwc3.dma == NULL) {
 		return ENOMEM;
 	}
-	for (uint32_t i = 0; i < DMA_SIZE; i += 4) {
+	for (uint32_t i = 0; i < size; i += 4) {
 		*(volatile uint32_t *)(dwc3.dma + i) = 0;
 	}
 	return 0;
@@ -148,7 +149,7 @@ dwc3_core_init(void)
 	if (dwc3_depcmd(0, CMD_DEPSTARTCFG, 0, 0, 0, NULL) != 0) {
 		return EIO;
 	}
-	for (int p = 0; p < NPEPS; p++) {
+	for (int p = 0; p < dwc3.npeps; p++) {
 		if (dwc3_depcmd(p, CMD_SETTRANSFRESOURCE, DEPXFERCFG_NUM_XFER_RES(1), 0, 0, NULL) != 0) {
 			return EIO;
 		}
@@ -158,6 +159,7 @@ dwc3_core_init(void)
 	}
 	wr(DALEPENA, 3);
 	usbacm_init(&usb_fn.acm);
+	usb_fn.acm.disk = usb_disk_on();
 	dwc3_ep0_start();
 	if (dwc3.ep0_state != EP0_SETUP) {
 		return EIO;

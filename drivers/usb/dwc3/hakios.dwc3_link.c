@@ -113,7 +113,7 @@ link_down(void)
 {
 	int phase = usb_shot_phase();
 
-	for (int p = 0; p < NPEPS; p++) {
+	for (int p = 0; p < dwc3.npeps; p++) {
 		if (p != 4) {
 			dwc3_end_xfer(p);
 		}

@@ -184,26 +184,41 @@ not an A520/A725/X4: no errata), the panel, every timing.
 
 ## The iOS 27 root for the Pixel
 
-The S9's recipe, `tools/ios27/fullroot/build-full-root.sh`, with `DEVICE=frankel`. The script itself has not been run for the Pixel; the
-root QEMU runs was made by hand, without the overlay, from the iPhone 14 Pro's 27.3 (24C69) images (the owner's own IPSW), the
-closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 45, 47, 50, 70, 75, 76, 84, 87, 88, 89, 99.
+[`tools/ios27/pixel/build-root.sh`](../../tools/ios27/pixel/build-root.sh): the steps of the S9's recipe (`tools/ios27/fullroot/steps.d`) with
+`DEVICE=frankel`, `SCION_ARCH=arm64e`, 16 KB pages, on a Mac and as an ordinary user. It stages the iPhone 14 Pro's 27.3 (24C69) images
+(the owner's own IPSW; the closest iPhone in shape with a Dynamic Island) on a case-sensitive HFS+ volume with owners off, runs the steps,
+writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs the offline checks (`check-root.sh`, `check-root-frankel.sh`,
+`fsck_hfs`) on the finished image. Built on the mini on 23 December; it is what QEMU ran below.
 
-- **No cache pipeline**: the stock `dyld_shared_cache_arm64e*` is staged as is (no a64e/LSE/PACGA/AOT rewrite, no `fix-cs`).
-- **Skipped steps** (`lists/skip-frankel.list`): the PAC and LSE rewrites of Mach-Os and their repair (10, 85, 96), the Mali driver
-  (80 to 83), and what is made for the S9's own chips: sensors, Wi-Fi, audio and Bluetooth, modem, camera, video codec, GNSS (90 to 95,
-  97, 98).
-- **Kept**: `20-launchd` (the hardware daemon list needs a Pixel version: no Wi-Fi, BT, modem, camera, sensors), `40-prefs`,
-  `50-xpc-disable`, `60-sileo`, `70-lsd-extkit` (no trust cache on either phone), `86-coreimage-sw-context` (no Metal/GLES: CoreImage
-  needs its software context on the Pixel too).
-- **For the Pixel only**: `84-ca-software` (CoreAnimation without a GPU, below), and `92-bt` (iOS's Bluetooth, off unless `ENABLE_BT=1`:
-  [pixel10-bluetooth.md](../pixel10-bluetooth.md)).
-- **Overlay**: `$IOS27_PRIVATE/overlay-frankel`: the S9's minus the Mali GL/Metal pieces (`libOSMesa`, `libsbgl`, `StarbiteMetal`) and
-  the `cc_fips_test` stand-in (its reason, the PAC-rewritten corecrypto, does not apply). The brightness shim `b.dylib` is S9-only.
+- **No cache pipeline**: the stock `dyld_shared_cache_arm64e*` is staged as is (no a64e, LSE, PACGA or AOT rewrite, no `fix-cs`), but for
+  the counter's rate:
+- **`46-timebase`**: iOS has 24 MHz built in as constants; the Tensor's counter runs at 38.4 MHz as every document says. The step puts 625/24
+  in the places [TIMEBASE.md](TIMEBASE.md) lists. **The loader's first line prints `CNTFRQ=`**: another number there means building the root
+  again with `TIMEBASE_HZ=` that number; until then every clock and animation of iOS runs at the wrong speed.
+- **`93-thermald`**: iOS's `thermald` with a table for this phone, fed by the kernel's temperatures (`lga_thermal=`). It is iOS's own idea of heat (a dimmer
+  screen, fewer frames); the phone's protection is the kernel's and needs none of it.
+- **`94-camera`**: `/usr/lib/cam.dylib` built arm64e from the repository. It does something only with `lga_camera=8`, which also makes the loader
+  put the cameras' nodes under `/arm-io/isp`; and the kernel inserts it only if the boot image's line says so (`mkimage.sh -j`).
+- **`84-ca-software`**: everything drawn by the CPU. This is the default and the only thing the root draws with until the GPU was seen.
+- **Options, off**: `ENABLE_PVR_METAL=1` with a bundle built by `tools/ios27/metal/mk-bundle27.sh` (`79-pvr-metal`); `ENABLE_WIFI=1` (`91-wifid`: iOS's `wifid`; the
+  radio needs `lga_wifi=5`); `ENABLE_BT=1` (`92-bt`, [pixel10-bluetooth.md](../pixel10-bluetooth.md)); `ENABLE_SILEO=1`.
 - `flash` refuses for `DEVICE=frankel`: nothing in the repository writes to a Pixel.
 - **Display values**: the panel is 1080 x 2424. The identity is the iPhone 14 Pro's (1179 x 2556 at @3x, Dynamic Island): its device tree
   from the builder's own IPSW, turned into `identity.h` by `mkidentity.py`, never in git.
-- **Graphics**: CPU only (CoreAnimation software path) until there is a PowerVR driver; expect the S9's pre-GPU speed or slower at
-  first.
+- Where the image lives while the phone's storage is Android's: [pixel10-root.md](../pixel10-root.md).
+
+Left out for this phone (`lists/skip-frankel.list`), and why:
+
+| Step | Why not here |
+|---|---|
+| `10-macho-a64e`, `85-textdata-restore`, `96-macho-lse` | rewrite programs for a CPU without pointer authentication and LSE atomics, and mend what that broke. The Tensor has both |
+| `80` to `83` (Metal, its cache, the list of programs) | the Mali driver and what is built on it. The PowerVR's is `79-pvr-metal` |
+| `30-overlay` | the private overlay is the S9's; nothing has been found that the Pixel needs from it. `WITH_OVERLAY=1` takes one |
+| `86-coreimage-sw-context` | needs the list of a private directory that has none for this phone: a picture through Core Image stays black |
+| `90-sensors` | its library is arm64 and turns the S9's axes. The Pixel's driver speaks to iOS's HID services itself (`shub_hid=`) |
+| `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
+| `95-video`, `97-hevc-enc` | the S9's codec; the Pixel's decodes nothing yet |
+| `98-gnss` | the S9's receiver |
 
 ## First test (for the owner)
 
@@ -232,4 +247,4 @@ changes a Pixel by itself; the images below are made and have run in QEMU only.
   bytes: the version string's date and commit, twice) and `__CTF`. `__CTF` is not reproducible on its own: two builds of the very same
   integration commit (`sbase`, `sbase2`) differ in 853540 of its bytes and in nothing else. Tool: `~/s9/agents/p10-ios27-port/kcmp.py`.
 - scion-soc-lga shim: `make audit` passes with the key change.
-- Not tested: anything on a phone; the DW UART path; the `lga` UFS entry on this base; the root recipe's `DEVICE=frankel` build.
+- Not tested: anything on a phone; the DW UART path; the `lga` UFS entry on this base.

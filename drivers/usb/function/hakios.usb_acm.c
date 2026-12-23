@@ -84,6 +84,7 @@ usb_acm_down(void)
 	dwc3_end_xfer(PEP_IN);
 	dwc3_end_xfer(PEP_NOTIFY);
 	dwc3_ep_disable(BULK_EPS);
+	usb_disk_down();
 }
 
 void
@@ -97,6 +98,7 @@ usb_acm_up(void)
 		return;
 	}
 	dwc3_ep_enable(BULK_EPS);
+	usb_disk_up();
 	if (dwc3.steps >= 5) {
 		(void)dwc3_start_xfer(PEP_OUT, dwc3.dma_pa + OUT_OFF, mps, TRBCTL_NORMAL);
 		usb_acm_pump();

@@ -113,6 +113,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **17** run 15 with `lga_cam_factory=2`: each camera held close before an evenly lit white wall or a sheet of paper, moved a little every second, ten seconds; then the grey card again | `the gn8's factory measurements: its lights taken, its shading taken`, then once per camera `raw frames have 1.0 of the module's shading, after ... views: corrected`; the wall as bright in the corners as in the middle | about `0.0` and `not corrected any more`: the raw frames come corrected from the sensor already, or the grid is something else. Between `0.3` and `0.7`: something in between; send the line. No such line: every view was too bright, too dark or the same. Corners that get worse on one side: the grid is turned or mirrored; send a picture of the wall. `too far from the model's`: the module's lights and the published matrices disagree by more than a quarter |
 | **18** run 10 in the main camera: from a bright window to a dark corner and back, then the same with each camera | the picture gets to a usable brightness in about a second each time, both ways, and stays there; the Camera app's log line shows gains up to 44x on the main camera, 11x on the ultra-wide, 14x on the other two before the frames get longer | stays dark or bright: the exposure asked for never came back in the frames; send the log. Pumps up and down: the frames say an exposure they were not taken with (it counts on what was asked being seen three frames later) |
 | **19** run 10 in the main camera, a minute, then a photograph; the same with `cam_fast=0`; then both again with `lga_cam_full=1` | the picture looks the same both ways but for less noise and no jagged edges; every ten seconds or so the log says `300 pictures, ...: ... ms each`, under 20, and `made a second`, 30 for each kind of picture the app asked for; the photograph's `made of every pixel in ... ms` is several times less than with `cam_fast=0` (which has only that line). With `lga_cam_full=1` still 30 a second and the phone no hotter: then whole pictures can be the default | another colour or brightness than with `cam_fast=0`: send both pictures. Slower than the Mac's numbers below by more than five times: the frame's memory is slow to read, not the arithmetic |
+| **20** run 10 with each camera in a dim room, then by a bright window: hair or cloth, small print, something red on grey; the same with `cam_clean=0` and `cam_clean=2` | dim: less grain and hardly any coloured specks, with the print as legible; bright: edges a little clearer. The log's `ms each` at most a quarter more than with `cam_clean=0` | smeared, like a painting: the noise is less than it was taken for, the two numbers of a sensor stand the wrong way round or mean something else; send the raw noise (`camera_test noise all`). Grain as before: it is more than that. Bright lines beside dark edges: too much sharpening, use `cam_clean=2` |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -204,6 +205,28 @@ all cores, the median and the best. Thirty pictures a second leave 33.
 
 On one core the first line's best is 10.5. The Pixel's cores are slower and iOS wants two pictures of most frames, so whole pictures stay behind
 `lga_cam_full=1` until run 19 has been seen. The BGRA pictures some apps ask for are still made by `camera_isp.c`.
+
+**Noise and edges.** `userland/src/camera_clean.c` goes over the finished lines once. How much of a difference between neighbours is noise is worked out for each
+brightness from the sensor's two numbers, the frame's gain, the white balance, the colour matrix, the curve and the number of samples in a pixel; towards the
+corners it is more, by the shading's correction. Below that a pixel's brightness is drawn to its neighbours' and its colour to that of the sixteen around it that are like
+it; above it, it is an edge and raised a little, less in the dark. `cam_clean=1` is the default for sensors with a row in `camera_sensor.h`, `cam_clean=2` takes the noise out and
+leaves edges as they are, `cam_clean=0` does nothing. It needs `cam_fast=`'s pictures. **That a sensor's two numbers are its noise is a guess**, and with it how strong this is.
+
+With frames made to have that noise (`tools/camera-clean-test.sh`), the noise worked out is the noise in the picture, to within a factor of 1.6 at worst, and of it 0.58 is left in Y and
+0.42 in the colours. A whole frame's work as `camera_device.c` does it, one step after another, on the **Mac mini, not the phone**, with 30 other jobs waiting for its 8 cores
+(milliseconds, the median and the best):
+
+| | 4000 x 3000 | 2000 x 1500 |
+|---|---|---|
+| the samples copied | 0.8, 0.3 | 0.2, 0.1 |
+| exposure and white balance measured | 3.0, 1.2 | 1.0, 0.3 |
+| sharpness measured, for the focus | 0.8, 0.8 | 0.7, 0.2 |
+| two pictures, 1920 x 1440 and 1440 x 1080, `cam_clean=0` | 28.6, 8.0 | 25.9, 8.9 |
+| ... `cam_clean=1` | 30.6, 9.2 | 25.8, 10.8 |
+| **the whole frame, `cam_clean=1`** (33.3 are there) | **35.2, 11.6** | **27.6, 11.3** |
+
+So it fits three times over on a machine that has the time, and the noise costs one or two of those milliseconds; on one as busy as that, a whole frame did not fit in the median.
+What the copy costs on the phone, whose frames come from the camera's own memory, and what the kernel does for a frame are not in it.
 
 **The same on the graphics chip.** Not yet: the project's own Metal driver for it runs compute kernels on a host only, and on the phone it is off. When it does run
 there, this is the place and the shape:

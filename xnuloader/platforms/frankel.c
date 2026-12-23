@@ -37,7 +37,29 @@ static const struct platform platform_frankel = {
 	 * Kept out of UEFI's and XNU's memory whatever the boot loader's memory map says of a region that is reserved but mapped.
 	 */
 	.ram_console = 0x95200000, .ram_console_size = 0x200000,
-	.keep_out = { { 0x95200000, 0x400000, "ramoops: the logs Android's pstore shows" } },
+	/*
+	 * RAM that belongs to somebody else on this phone for as long as it is on: the stock device tree's reserved-memory nodes with
+	 * an address in DRAM, neighbours put together (tools/lga-keep-out-test.sh has them one by one). The boot shim reads the same
+	 * nodes out of the tree the boot loader hands over and offers none of them; this is the second lock on the same door, for a tree
+	 * that says less. XNU's window is in the high bank (0x880000000 and up), far from all of it.
+	 */
+	.keep_out = {
+		{ 0x8b200000, 0x00600000, "the CPUs' counters, traces, the secure monitor's log" },
+		{ 0x8cdf4000, 0x0040c000, "the power controller's traces" },
+		{ 0x8d200000, 0x03000000, "the always-on core" },
+		{ 0x90200000, 0x00600000, "Android's kernel log and crash notes" },
+		{ 0x91200000, 0x00400000, "Android's crash data" },
+		{ 0x951f8000, 0x00508000, "ramoops (the logs Android's pstore shows), the boot loader's log" },
+		{ 0x97000000, 0x00400000, "the USB host's buffers" },
+		{ 0x9fc00000, 0x065b4000, "firmware of the TPU, the video codec and the DSP; the security processor's memory" },
+		{ 0xb9f00000, 0x02100000, "the GPU's firmware" },
+		{ 0xbe000000, 0x01000000, "the boot loader" },
+		{ 0xc0000000, 0x09b00000, "face unlock's buffers" },
+		{ 0xe8000000, 0x02000000, "the modem" },
+		{ 0xea400000, 0x00c00000, "the modem's shared memory" },
+		{ 0xf6200000, 0x00001000, "the modem's doorbell" },
+		{ 0xf6fce000, 0x00032000, "the security chip's memory" },
+	},
 	/* CNTFRQ_EL0: set by the firmware (no clock-frequency in the timer's node) */
 	.timer_hz = 0,
 	/* the framebuffer is the boot loader's, wherever it is: not a way to tell this phone apart */

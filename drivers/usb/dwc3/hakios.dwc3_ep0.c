@@ -72,7 +72,8 @@ apply(const struct usbacm_reply *r)
 		}
 	}
 	if (r->effects & (USBACM_EFF_HALT | USBACM_EFF_CLEAR_HALT)) {
-		int p = r->ep == USBACM_EP_OUT ? PEP_OUT : r->ep == USBACM_EP_IN ? PEP_IN : PEP_NOTIFY;
+		int p = r->ep == USBACM_EP_OUT ? PEP_OUT : r->ep == USBACM_EP_IN ? PEP_IN : r->ep == USBACM_EP_DISK_OUT ? PEP_DISK_OUT :
+		    r->ep == USBACM_EP_DISK_IN ? PEP_DISK_IN : PEP_NOTIFY;
 
 		if (r->effects & USBACM_EFF_HALT) {
 			dwc3_end_xfer(p);

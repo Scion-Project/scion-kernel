@@ -2,6 +2,7 @@
  * hakios.ufs_dev.c: the devices: /dev/ufs_NAME and /dev/rufs_NAME of every partition, their open, close, strategy, ioctl and raw read and write.
  */
 #include "hakios.ufs_internal.h"
+#include "hakios.overlay_dev.h"
 
 static uint32_t ufs_bsize[BLOCK_MAX_PARTS];   /* the block size each device is counted in (spec_open sets 512) */
 
@@ -357,6 +358,11 @@ int hakios_ufs_dev_by_name(const char *name, dev_t *dev);
 int
 hakios_ufs_dev_by_name(const char *name, dev_t *dev)
 {
+	int error;
+
+	if (hakios_overlay_root(name, dev, &error)) {
+		return error;           /* ram:NAME, usb: a root that is only read, its writes in memory (hakios.overlay_dev.c) */
+	}
 	if (ufs_page == NULL || ufs_bmajor < 0) {
 		return ENODEV;
 	}
