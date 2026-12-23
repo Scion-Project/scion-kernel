@@ -351,6 +351,7 @@ modem/shannon bsd/dev/hakios.shannon_boot.c
 modem/shannon bsd/dev/hakios.shannon_link.c
 modem/shannon bsd/dev/hakios.shannon_fmt.c
 modem/shannon bsd/dev/hakios.shannon_rfs.c
+modem/shannon bsd/dev/hakios.shannon_pdp.c
 modem/shannon bsd/dev/hakios.shannon_data.c
 modem/shannon bsd/dev/hakios.shannon_sysctl.c
 modem    bsd/dev/hakios.ext4ro.h

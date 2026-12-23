@@ -191,7 +191,7 @@ kvtophys(vm_offset_t va)
 	return 0x880000000ull + (va & 0xffffff);
 }
 
-bool
+boolean_t
 pmap_valid_page(ppnum_t page)
 {
 	return set.memory_used && page == 0xe9c04000u >> PAGE_SHIFT;

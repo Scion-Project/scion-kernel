@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1192 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1192 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -155,9 +155,9 @@ CONFIG_HAKIOS_QMI=y
 CONFIG_HAKIOS_MODEM=y
 
 # what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c]
-# CONFIG_HAKIOS_CELL is not set
+CONFIG_HAKIOS_CELL=y
 
-# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
+# the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
 # CONFIG_HAKIOS_SHANNON is not set
 
 # the Pixel 10's modem, Samsung's S5400 on PCIe port 0. s5400=1 a look at its lines; 2 its files, read only, from the ... [hakios.s5400.c, hakios.s5400_hw.c, hakios.s5400_files.c, hakios.s5400_start.c, hakios.s5400_link.c, hakios.s5400_radio.c, hakios.s5400_gnss.c; requires CONFIG_HAKIOS_CELL, CONFIG_HAKIOS_UFS, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_PCIE]

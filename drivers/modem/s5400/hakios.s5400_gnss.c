@@ -5,6 +5,7 @@
  * that the chip talks for itself, over its own SPI (drivers/gnss/kepler). Anew after each start of the modem. Nothing here
  * says where the phone is: no message of this channel has it.
  */
+#include <kern/thread.h>
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include <sys/systm.h>

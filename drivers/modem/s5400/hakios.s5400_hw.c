@@ -71,6 +71,8 @@ s5400_sync(void)
 
 /* ---- the memory ---- */
 
+extern boolean_t pmap_valid_page(ppnum_t pn);
+
 /* true: no page of it is XNU's, and this kernel does not lie in it (the loader has to keep both out) */
 static bool
 is_free(uint64_t at, uint64_t size, const char *what)

@@ -33,6 +33,7 @@ typedef void *thread_call_t, *thread_call_param_t;
 typedef uintptr_t vm_offset_t;
 typedef size_t vm_size_t;
 typedef uint32_t ppnum_t, clock_nsec_t;
+typedef int boolean_t;
 typedef uint64_t clock_sec_t;
 typedef void *ifnet_t;
 #define KERN_SUCCESS    0
@@ -72,7 +73,7 @@ vm_offset_t ml_io_map(uint64_t pa, uint64_t size);
 uint32_t ml_io_read32(uintptr_t va);
 void ml_io_write32(uintptr_t va, uint32_t v);
 uint64_t kvtophys(vm_offset_t va);
-bool pmap_valid_page(ppnum_t page);
+boolean_t pmap_valid_page(ppnum_t page);
 vm_offset_t hakios_physmap_wc(uint64_t pa, uint64_t bytes);
 bool lga_board_is_phone(void);
 
