@@ -112,9 +112,6 @@ typedef uint64_t user_addr_t;
 #define SIOCADDMULTI 5
 #define SIOCDELMULTI 6
 #endif
-#ifndef SIOCAIFADDR
-#define SIOCAIFADDR 2
-#endif
 #ifndef RTM_VERSION
 #define RTM_VERSION 5
 #endif
@@ -312,10 +309,7 @@ static errno_t ifnet_attach(ifnet_t i, const struct sockaddr_dl *d) { (void)i; (
 static errno_t ifnet_release(ifnet_t i) { (void)i; return 0; }
 static errno_t ifnet_attach_protocol(ifnet_t i, protocol_family_t f, const struct ifnet_attach_proto_param *p) { (void)i; (void)f; (void)p; return 0; }
 static uint32_t ifnet_index(ifnet_t i) { (void)i; return 1; }
-static errno_t sock_socket(int a, int b, int c, void *d, void *e, socket_t *s) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)s; return EPERM; }
-static errno_t sock_ioctl(socket_t s, unsigned long c, void *a) { (void)s; (void)c; (void)a; return 0; }
-static void sock_close(socket_t s) { (void)s; }
-static errno_t sock_send(socket_t s, const struct msghdr *m, int f, size_t *n) { (void)s; (void)m; (void)f; (void)n; return 0; }
+#include "shannon_socket.h"
 
 /* ---- the driver ---- */
 
@@ -758,6 +752,24 @@ fmt_lengths(void)
 	}
 }
 
+/* an address that has gone is taken off the interface, once, and nothing waits for the next one */
+static void
+test_detach(void)
+{
+	static const uint8_t none[4], ours[4] = { 192, 0, 2, 7 };
+
+	sockets.there = pdp.addressed = pdp.routed = true;
+	memcpy(pdp.address, ours, 4);
+	pdp.head = pdp.tail + 3;
+	hakios_cell_pdp_detach(&pdp);
+	CHECK(sockets.request == SIOCDIFADDR && memcmp(sockets.address, ours, 4) == 0 && sockets.opened == 1 && sockets.closed == 1);
+	CHECK(!pdp.addressed && !pdp.routed && pdp.head == pdp.tail && memcmp(pdp.address, none, 4) == 0);
+	hakios_cell_pdp_detach(&pdp);
+	CHECK(sockets.opened == 1);
+	sockets.there = false;
+	pdp.head = pdp.tail = 0;
+}
+
 /* an IPv4/UDP packet to our address, checksums right */
 static uint32_t
 udp_packet(uint8_t *p, uint32_t payload)
@@ -1016,6 +1028,7 @@ main(int argc, char **argv)
 	rfs_short_write();
 	fmt_lengths();
 	data_path(iterations);
+	test_detach();
 	rings_noise(iterations);
 	boot_queue(iterations / 10);
 	radio_toc(iterations / 3);
