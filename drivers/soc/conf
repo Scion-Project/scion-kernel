@@ -68,10 +68,25 @@ driver LGA_GSA
 	file    bsd/dev/hakios.lga_gsa.c
 	default n
 	help    the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's
-	help    encryption keys alone ("hakios.lga_gsa.h"): three commands and one key slot, every other refused. lga_gsa=1 a
+	help    encryption keys ("hakios.lga_gsa.h"), three commands and one key slot, and for the check of the always-on
+	help    core's firmware, one command and one place in memory; every other is refused. lga_gsa=1 a
 	help    look, reading only; 2 a key made and thrown away, to see it answer; 3 the flash's encryption may ask it. 2 and
 	help    3 on a phone are for its owner to approve first. Needs LGA_CPM's mailbox code. The Pixel 10's alone; not run
 	help    on a phone
+
+driver LGA_AOC
+	file    bsd/dev/hakios.lga_aoc.c
+	file    bsd/dev/hakios.lga_aoc_hw.c
+	file    bsd/dev/hakios.lga_aoc_bells.c
+	file    bsd/dev/hakios.lga_aoc_ports.c
+	requires LGA_CPM LGA_GSA TRUSTY VENDOR_FILE
+	default n
+	help    the Pixel 10's always-on core (the AoC), which the speakers, the microphones and the sensors are behind.
+	help    lga_aoc=1 a look, reading only; 2 Trusty asked about the core; 3 the phone's own firmware read and looked at;
+	help    4 that firmware checked by the security processor and started; 5 its services open to other drivers. 4 and 5
+	help    need lga_cpm=3, trusty=2, the phone's storage, and lga_aoc_power=1 if its sensors' two supplies are off (they are
+	help    switched on at the voltage the phone sets). lga_aoc_restart=N starts it again up to N times after a crash. Off
+	help    until asked for. Not run on a phone (docs/pixel10-aoc.md)
 
 driver LGA_PCIE
 	file    bsd/dev/hakios.lga_pcie.c

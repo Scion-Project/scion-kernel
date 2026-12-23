@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1171 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1175 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (96)
+# Drivers built in (97)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -216,6 +216,9 @@ CONFIG_HAKIOS_EXYNOS_ACPM=y
 
 # the Pixel 10's security processor (the Tensor G5's GSA) through its mailbox block, polled, for the flash's ... [hakios.lga_gsa.c]
 # CONFIG_HAKIOS_LGA_GSA is not set
+
+# the Pixel 10's always-on core (the AoC), which the speakers, the microphones and the sensors are behind. lga_aoc=1 a ... [hakios.lga_aoc.c, hakios.lga_aoc_hw.c, hakios.lga_aoc_bells.c, hakios.lga_aoc_ports.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GSA, CONFIG_HAKIOS_TRUSTY, CONFIG_HAKIOS_VENDOR_FILE]
+# CONFIG_HAKIOS_LGA_AOC is not set
 
 # the Pixel 10's PCIe ports (Google's glue around a DesignWare core): port 0 the modem, port 1 Wi-Fi, chosen by ... [hakios.lga_pcie.c]
 # CONFIG_HAKIOS_LGA_PCIE is not set
@@ -2201,7 +2204,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (20)
+# Chip, thermal and PMIC (23)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2221,6 +2224,15 @@ CONFIG_MODEM_AGAIN=y
 
 # read by the patch to Apple's files, hakios.exynos_poweroff.c (kernel)
 # CONFIG_HALT_OFF is not set
+
+# a look, reading only: does its part of the chip have power, are the sensors' supplies on, its registers
+# CONFIG_LGA_AOC is not set
+
+# the sensors' two supplies may be switched on, at the voltages they are set to (hakios.lga_cpm.h)
+# CONFIG_LGA_AOC_POWER is not set
+
+# started again after a crash, at most N times; 0, the default: it stays off until the next boot
+# CONFIG_LGA_AOC_RESTART is not set
 
 # only the clock, not the inventory of every block
 # CONFIG_PMIC_LIST is not set

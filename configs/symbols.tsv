@@ -417,6 +417,9 @@ KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
 LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
+LGA_AOC	arg	lga_aoc	Chip, thermal and PMIC	k	hakios.lga_aoc.c,hakios.lga_gsa.c	a look, reading only: does its part of the chip have power, are the sensors' supplies on, its registers
+LGA_AOC_POWER	arg	lga_aoc_power	Chip, thermal and PMIC	k	hakios.lga_aoc.c	the sensors' two supplies may be switched on, at the voltages they are set to (hakios.lga_cpm.h)
+LGA_AOC_RESTART	arg	lga_aoc_restart	Chip, thermal and PMIC	k	hakios.lga_aoc.c	started again after a crash, at most N times; 0, the default: it stays off until the next boot
 LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsystem and the chip's two power lines, read
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
