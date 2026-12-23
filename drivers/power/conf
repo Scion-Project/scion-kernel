@@ -52,12 +52,24 @@ standard bsd/dev/hakios.scfb_battery.c
 
 driver EXYNOS_CPUFREQ
 	file    bsd/dev/hakios.exynos_cpufreq.c
-	file    bsd/dev/hakios.scion_gov.c
 	requires EXYNOS_ACPM
 	default n
 	help    the Galaxy S9's CPU frequency governor (cpufreq_gov=1): both clusters' rates moved with the load through ACPM's
 	help    DVFS, within the limits of Samsung's device tree for the M3s online, and lowered when the TMU reads them hot
 	help    (gov_policy=3: the scion governor, whose law is hakios.scion_gov.c)
+
+standard bsd/dev/hakios.scion_gov.c
+	help    the CPU governors' law, whichever phone: the speed for a load, the big cores online, the floor under a finger.
+	help    Arithmetic alone; EXYNOS_CPUFREQ and LGA_CPUFREQ measure and act on it
+
+driver LGA_CPUFREQ
+	file    bsd/dev/hakios.lga_cpufreq.c
+	requires LGA_CPM
+	default n
+	help    the Pixel 10's CPU speed: each cluster's level in the chip's own table (lga_cpm=3), under a ceiling that falls
+	help    with the temperature. lga_cpufreq=1 a look, reading only; 2 no cluster over 1200 MHz; 3 the speed follows the
+	help    load up to the stock device tree's soft limits; 4 up to Android's own. Over 1200 MHz only with lga_thermal=2 or
+	help    more. lga_cpufreq_max= only lowers a limit. Off by default; not run on a phone
 
 driver MAX77705
 	file    bsd/dev/hakios.max77705.c
@@ -76,6 +88,20 @@ driver MAX77779
 	help    (lga_spmi=2) and handed to HakiosBattery, the power source iOS reads: max77779=1 one reading in the log; 2 a
 	help    reading every max77779_s seconds (5). Read only: nothing of the gauge or the charger is written. Not run on
 	help    a phone
+
+driver LGA_IDLE_GUARD
+	file    bsd/dev/hakios.lga_idle_guard.c
+	default n
+	help    the Pixel 10's idle cores held on, whatever sweetc2= asks, in a kernel or behind a boot shim that cannot bring a core
+	help    back that was switched off: said in the log. Without sweetc2= it does nothing
+
+driver LGA_SUSPEND
+	file    bsd/dev/hakios.lga_suspend.c
+	requires LGA_GPIO LGA_CPM
+	default n
+	help    the Pixel 10's sleep, rehearsed (lga_suspend=1, with lga_gpio=1 and lga_cpm=3): which parts of the SoC have
+	help    power, and ten times what would have woken the phone within a minute, in the log. The kernel stays awake and
+	help    no register is written. Not run on a phone
 
 driver EXYNOS_TMU
 	file    bsd/dev/hakios.exynos_tmu.c

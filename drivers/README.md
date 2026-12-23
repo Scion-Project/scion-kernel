@@ -22,7 +22,7 @@ drivers/
 ├── camera/             the camera interface and the torch; exynos/ (CSIS, the sensors on it); flash/ (the LM3644, the Pixel 10's flashlight)
 ├── audio/              /dev/hakios-audio, the mic, the guard, Qualcomm's DSP; abox/, aoc/ (the Pixel 10's sound), codec/ (cs47l93/, max98/ (the S9's codec and amplifiers), cs35l43/ (the Pixel 10's))
 ├── input/              the event queue and buttons; touch/, ssp/ (the sensor hub: hub/ the link and firmware, sensors/ what each sensor's samples become); sensors/ (the way from any phone's sensors to iOS; chips/ one file a sensor chip; lga/ the Pixel 10's); the S9's keys
-├── power/              battery/, thermal/ (what phones share; lga/ the Pixel 10's), pmic/, cpufreq/; exynos/ (cpufreq/, thermal/, suspend/), max77705/, max77779/ (the Pixel 10's gauge)
+├── power/              battery/, thermal/ (what phones share; lga/ the Pixel 10's), pmic/, cpufreq/ (the speed governor; lga/ the Pixel 10's), idle/ (cores switched off when idle; exynos/, lga/), suspend/ (suspend to idle; lga/ the Pixel 10's rehearsal); exynos/ (cpufreq/, thermal/, suspend/), max77705/, max77779/ (the Pixel 10's gauge)
 ├── storage/            ufs/ (host/ UFSHCI with per-SoC hooks, disk/ the block device, partition/ the GPT, guard/ what may be written), ext4, sparse and image devices
 ├── wifi/               the station and Apple80211 surface; lx/ (the Linux-driver layer), brcmfmac/ (BCM4361 on Exynos PCIe)
 ├── bluetooth/          bcm4361/, the WCN6750's first step

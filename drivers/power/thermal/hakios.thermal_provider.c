@@ -49,6 +49,18 @@ hakios_thermal_max_mc(void)
 	return provider != NULL ? *provider->max_mc : HAKIOS_THERMAL_NOT_READ_MC;
 }
 
+bool
+hakios_thermal_state(int *max_mc, int *pressure, int *reads)
+{
+	if (provider == NULL || provider->pressure == NULL) {
+		return false;
+	}
+	*reads = *provider->reads;      /* first: a reading that arrives meanwhile is then seen again, not missed */
+	*max_mc = *provider->max_mc;
+	*pressure = *provider->pressure;
+	return true;
+}
+
 /* arg2: which name. Read only: the same int or string the driver's own SYSCTL_INT/SYSCTL_STRING gave. */
 enum { MAX_MC, HOTTEST, SENSORS, READS, RUNNING, PRESSURE, TABLE };
 

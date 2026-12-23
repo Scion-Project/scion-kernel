@@ -104,6 +104,8 @@ In the repository:
 - What the Pixel 10's GPU is told about images and samplers, and where texels are (pvr-metal/state/): measured the same way.
   The vendor's driver was asked for images and samplers of this project's choice and the numbers it wrote were read. The words
   in pvr-metal/tests/pvr_state_test.c and pvr_state_pixels.h are those numbers.
+- Numbers, not code, for the Pixel 10's camera colours (userland/src/camera_sensor.h): the two colour matrices of each of its four
+  cameras, as published by zidage/AltRaw (Apache-2.0; github.com/zidage/AltRaw), which took them from the profiles of Adobe's DNG Converter.
 - The Pixel 10's camera flash (drivers/camera/flash/hakios.lm3644.h and hakios.lga_flash.c, and the flash's I2C bus in
   drivers/soc/lga/i2c/hakios.lga_i2c.c): that the bus's set of pads is left as a UART by the boot loader and has to be put on
   I2C, that the chip lights from its reset state by the torch writes used here at code 8, and the one-LED-at-a-time test,
