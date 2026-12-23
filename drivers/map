@@ -23,6 +23,19 @@ input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
 input/touch bsd/dev/hakios.ft3683u.h
 input/touch bsd/dev/hakios.ft3683u_touch.h
+input/sensors bsd/dev/hakios.sensor_feed.c
+input/sensors bsd/dev/hakios.sensor_feed.h
+input/sensors bsd/dev/hakios.sensor_queue.h
+input/sensors bsd/dev/hakios.sensor_poll.h
+input/sensors bsd/dev/hakios.sensor_text.h
+input/sensors/chips bsd/dev/hakios.sensor_chip.h
+input/sensors/chips bsd/dev/hakios.icm45631.h
+input/sensors/chips bsd/dev/hakios.mmc5616.h
+input/sensors/chips bsd/dev/hakios.spl07.h
+input/sensors/chips bsd/dev/hakios.tmd3743.h
+input/sensors/lga bsd/dev/hakios.lga_sensors.c
+input/sensors/lga bsd/dev/hakios.lga_sensor_wires.c
+input/sensors/lga bsd/dev/hakios.lga_sensor_wires.h
 input/ssp/hub bsd/dev/hakios.ssp.c
 input/ssp/hub bsd/dev/hakios.ssp_power.c
 input/ssp/hub bsd/dev/hakios.ssp_link.c
@@ -353,6 +366,7 @@ soc/lga/cpm bsd/dev/hakios.cpm_call.h
 soc/lga/cpm bsd/dev/hakios.cpm_ops.h
 soc/lga/cpm bsd/dev/hakios.cpm_pmic.h
 soc/lga/cpm bsd/dev/hakios.cpm_bt_pad.h
+soc/lga/cpm bsd/dev/hakios.cpm_sensor_rail.h
 soc/lga/gsa bsd/dev/hakios.lga_gsa.c
 soc/lga/gsa bsd/dev/hakios.lga_gsa.h
 soc/lga/gsa bsd/dev/hakios.gsa_msg.h
@@ -381,6 +395,7 @@ soc/lga/restart bsd/dev/hakios.lga_restart.h
 soc/pstore bsd/dev/hakios.pstore_ram.h
 soc/i2c bsd/dev/hakios.dw_i2c.h
 soc/i2c bsd/dev/hakios.dw_i2c_regs.h
+soc/i2c bsd/dev/hakios.soft_i2c.h
 soc/uart bsd/dev/hakios.dw_uart.h
 soc/uart bsd/dev/hakios.dw_uart_regs.h
 camera/flash bsd/dev/hakios.lga_flash.c
