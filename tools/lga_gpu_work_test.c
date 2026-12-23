@@ -32,7 +32,7 @@ test_well(void)
 		struct pvr_buffer b;
 		memset(&b, 0, sizeof(b));
 		CHECK(pvr_vm_reserve(&work.vm, &b, PVR_HEAP_USC, 0x4000, 0) == 0 && pvr_vm_back(&work.vm, &b, 0, 0x70000000, 0x4000, 0) == 0);
-		pvr_vm_unmap(&work.vm, &b);
+		pvr_vm_unmap(&work.vm, &b, true);
 		CHECK(!pvr_vm_settled(&work.vm) && !pvr_vm_release(&work.vm, &b));
 		CHECK(lga_gpu_work_restart(&work) == NULL && work.recovery.generation == 3 && fw.n_ran == 12 && pvr_vm_release(&work.vm, &b));
 	}

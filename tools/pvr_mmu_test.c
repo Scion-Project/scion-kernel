@@ -185,18 +185,28 @@ test_tables(unsigned shift)
 
 	/* no page left for a table: nothing half done */
 	{
-		uint32_t last = 0, p, prev = 0;
-		while ((p = pvr_pool_take(&pool, 1)) != 0) { prev = last; last = p; }
-		CHECK(pvr_mmu_map(&t, 0x1000000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL);
+		struct pvr_mmu other;
+		uint32_t last = 0, p, had = t.tables;
+		CHECK(pvr_mmu_init(&other, &pool, PA, false, watch_flush) == PVR_MMU_OK && had == 8);
+		while ((p = pvr_pool_take(&pool, 1)) != 0) last = p;
+		CHECK(pvr_mmu_map(&other, 0x1000000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL && pvr_pool_left(&pool) == 0);
 		CHECK(pvr_pool_give(&pool, last, 1) == 0);
 		taken = pool.taken;
-		CHECK(pvr_mmu_map(&t, 0x1000000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL && pool.taken == taken);
-		CHECK(pvr_mmu_map(&t, 0xb800200000 + 0x20000000, 0x70000000, page, shift, 0) == PVR_MMU_OK && pool.taken == taken + 1);
-		CHECK(prev != 0 && pvr_mmu_map(&t, 0xb800200000 + 0x24000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL);
+		CHECK(pvr_mmu_map(&other, 0x1000000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL && pool.taken == taken && other.tables == 0);
+		/* as many as are left for the others, and not one more: also when its directory is there */
+		for (uint32_t i = 1; i < had; i++) CHECK(pvr_pool_give(&pool, last - i * 0x1000, 1) == 0);
+		taken = pool.taken;
+		CHECK(pvr_mmu_map(&t, 0xb800200000 + 0x20000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL && pool.taken == taken);
+		CHECK(pvr_mmu_map(&other, 0x1000000000, 0x70000000, page, shift, 0) == PVR_MMU_OK && pool.taken == taken + 2 && other.tables == 2);
+		CHECK(pvr_pool_give(&pool, last - had * 0x1000, 1) == 0 && pvr_pool_give(&pool, last - (had + 1) * 0x1000, 1) == 0 && pvr_pool_give(&pool, last - (had + 2) * 0x1000, 1) == 0);
+		CHECK(pvr_mmu_map(&t, 0xb800200000 + 0x20000000, 0x70000000, page, shift, 0) == PVR_MMU_OK && t.tables == had + 1);
+		CHECK(pvr_mmu_map(&t, 0xb800200000 + 0x24000000, 0x70000000, page, shift, 0) == PVR_MMU_FULL);
+		pvr_mmu_destroy(&other);
+		CHECK(other.tables == 0);
 	}
 	taken = pool.taken;
 	pvr_mmu_destroy(&t);
-	CHECK(t.root == 0 && taken - pool.taken == 10);
+	CHECK(t.root == 0 && t.tables == 0 && taken - pool.taken == 10);
 	taken = pool.taken;
 	pvr_mmu_destroy(&t);
 	CHECK(taken == pool.taken && fw.wrong == 0);
@@ -214,11 +224,11 @@ test_heap(void)
 	CHECK(pvr_heap_take(&h, &r[2], 0x4000, 0x10000) == 0 && r[2].va == 0x10020000);
 	CHECK(pvr_heap_take(&h, &r[3], 0, 0) != 0 && pvr_heap_take(&h, &r[3], 0x4000, 0x6000) != 0 && pvr_heap_take(&h, &r[3], 0x100000, 0) != 0 && pvr_heap_take(&h, &r[3], ~0ull, 0) != 0);
 	CHECK(pvr_heap_give(&h, &r[1]) == 0 && pvr_heap_give(&h, &r[1]) != 0 && r[1].size == 0);
-	CHECK(pvr_heap_take(&h, &r[1], 0x4000, 0) == 0 && r[1].va == 0x10028000);               /* not the one just freed */
-	CHECK(pvr_heap_take(&h, &r[3], 0xc0000, 0) == 0 && r[3].va == 0x10030000);
-	CHECK(pvr_heap_take(&h, &r[4], 0x20000, 0) != 0);
-	CHECK(pvr_heap_take(&h, &r[4], 0x10000, 0) == 0 && r[4].va == 0x10008000);              /* round to the bottom, exactly up to the next */
-	CHECK(pvr_heap_take(&h, &r[5], 0x4000, 0) == 0 && r[5].va == 0x100f4000 && pvr_heap_take(&h, &r[6], 0x4000, 0) != 0);
+	CHECK(pvr_heap_take(&h, &r[1], 0x4000, 0) == 0 && r[1].va == 0x10008000);               /* the lowest that holds it */
+	CHECK(pvr_heap_take(&h, &r[3], 0xc0000, 0) == 0 && r[3].va == 0x10028000);
+	CHECK(pvr_heap_take(&h, &r[4], 0x18000, 0) != 0);
+	CHECK(pvr_heap_take(&h, &r[4], 0xc000, 0) == 0 && r[4].va == 0x10010000);               /* exactly up to the next */
+	CHECK(pvr_heap_take(&h, &r[5], 0x10000, 0) == 0 && r[5].va == 0x100ec000 && pvr_heap_take(&h, &r[6], 0x4000, 0) != 0);  /* and to the end */
 	for (int i = 0; i < 6; i++) CHECK(pvr_heap_give(&h, &r[i]) == 0);
 	CHECK(h.first == NULL);
 	/* many, in and out: never over each other, always a page between */
@@ -268,42 +278,62 @@ test_vm(const uint64_t *ranges, unsigned shift)
 	CHECK(fw.forgets == 1 && pvr_vm_settled(&vm) && !pvr_vm_release(&vm, &b));
 	/* a "forget" already on its way does not cover what is unmapped after it */
 	CHECK(pvr_forget_send(&forget, &share, watch_flush) == 1);
-	pvr_vm_unmap(&vm, &b);
+	pvr_vm_unmap(&vm, &b, true);
 	CHECK(gpu(root, b.range.va, shift, &e) == ~0ull && gpu(root, b.range.va + 0x8000, shift, &e) == ~0ull);
 	fw_run(&share);
 	CHECK(pvr_forget_done(&forget, 2) == 1 && !pvr_vm_release(&vm, &b) && !pvr_vm_settled(&vm) && vm.heap[0].first == &b.range);
 	CHECK(pvr_vm_back(&vm, &b, 0, 0x70000000, 0x4000, 0) == PVR_MMU_BAD);
 	e = b.gone_after;
-	pvr_vm_unmap(&vm, &b);                                          /* twice: nothing more */
+	pvr_vm_unmap(&vm, &b, true);                                          /* twice: nothing more */
 	CHECK(b.gone_after == e);
-	CHECK(pvr_forget_send(&forget, &share, watch_flush) == 2 && !pvr_vm_release(&vm, &b));
+	/* the cache emptied first, and once */
+	CHECK(forget.drop && fw.drops == 0 && pvr_forget_send(&forget, &share, watch_flush) == 3 && !forget.drop && !pvr_vm_release(&vm, &b));
 	fw_run(&share);
+	CHECK(fw.drops == 1 && fw.types[2] == 0x2abc0068 && fw.types[3] == 0x2abc0066 && !pvr_forget_wanted(&forget, vm.holds_after));
 	CHECK(pvr_vm_settled(&vm) && pvr_vm_release(&vm, &b) && b.state == PVR_BUFFER_NONE && vm.heap[0].first == NULL && !pvr_vm_release(&vm, &b));
 	/* a number that was never sent is not an answer */
 	mem[forget.word / 4] = forget.sent + 1;
 	CHECK(pvr_forget_done(&forget, 1) == -1 && !pvr_vm_settled(&vm));
 	mem[forget.word / 4] = forget.sent;
 	/* a full ring: not counted as sent */
-	mem[(share.kccb_ctl) / 4] = 2;
-	CHECK(pvr_forget_send(&forget, &share, watch_flush) < 0 && forget.sent == 3);
 	mem[(share.kccb_ctl) / 4] = 3;
-	/* the core without power: what was unmapped is forgotten without a command */
-	pvr_vm_unmap(&vm, &c);
+	CHECK(pvr_forget_send(&forget, &share, watch_flush) < 0 && forget.sent == 3);
+	forget.drop = true;
+	CHECK(pvr_forget_send(&forget, &share, watch_flush) < 0 && forget.sent == 3 && forget.drop);
+	mem[(share.kccb_ctl) / 4] = 2;                                  /* room for one of the two: both again, later */
+	CHECK(pvr_forget_send(&forget, &share, watch_flush) < 0 && forget.sent == 3 && forget.drop);
+	mem[(share.kccb_ctl) / 4] = 4;
+	forget.drop = false;
+	/* the core without power: what was unmapped is forgotten without a command, and its cache is empty */
+	pvr_vm_unmap(&vm, &c, true);
 	CHECK(!pvr_vm_release(&vm, &c) && !pvr_vm_destroy(&vm));
 	pvr_forget_power_lost(&forget);
-	CHECK(pvr_vm_release(&vm, &c));
+	CHECK(pvr_vm_release(&vm, &c) && !forget.drop);
+	/* jobs left that may still use it: the page tables now, the cache when they are over */
+	CHECK(!pvr_vm_drop(&vm, &c) && pvr_vm_reserve(&vm, &c, PVR_HEAP_USC, 0x4000, 0) == PVR_MMU_OK && !pvr_vm_drop(&vm, &c));
+	forget.drop = true;
+	pvr_vm_unmap(&vm, &c, false);
+	CHECK(forget.drop);                                             /* somebody else's */
+	forget.drop = false;
+	CHECK(pvr_forget_wanted(&forget, vm.holds_after) && !pvr_vm_drop(&vm, &c) && pvr_forget_send(&forget, &share, watch_flush) == 4 && !pvr_vm_drop(&vm, &c));
+	fw_run(&share);
+	CHECK(fw.drops == 1 && !pvr_forget_wanted(&forget, vm.holds_after) && pvr_vm_drop(&vm, &c));
+	CHECK(pvr_vm_settled(&vm) && !pvr_vm_release(&vm, &c) && pvr_forget_wanted(&forget, vm.holds_after));   /* work goes on meanwhile */
+	CHECK(pvr_forget_send(&forget, &share, watch_flush) == 6 && !pvr_vm_release(&vm, &c));
+	fw_run(&share);
+	CHECK(fw.drops == 2 && pvr_vm_release(&vm, &c));
 	/* numbers that go round */
 	forget.sent = 0xfffffffeu; mem[forget.word / 4] = 0xfffffffeu;
 	vm.holds_after = 0xfffffffeu;
 	CHECK(pvr_vm_reserve(&vm, &b, PVR_HEAP_GENERAL, 0x4000, 0) == PVR_MMU_OK && pvr_vm_back(&vm, &b, 0, 0x70000000, 0x4000, 0) == PVR_MMU_OK);
 	for (int i = 0; i < 3; i++) {
-		pvr_vm_unmap(&vm, &b);
-		CHECK(!pvr_vm_release(&vm, &b) && !pvr_vm_destroy(&vm) && pvr_forget_send(&forget, &share, watch_flush) == 3 + i);
+		pvr_vm_unmap(&vm, &b, true);
+		CHECK(!pvr_vm_release(&vm, &b) && !pvr_vm_destroy(&vm) && pvr_forget_send(&forget, &share, watch_flush) == 8 + 2 * i);
 		fw_run(&share);
 		CHECK(pvr_vm_release(&vm, &b) && pvr_vm_reserve(&vm, &b, PVR_HEAP_GENERAL, 0x4000, 0) == PVR_MMU_OK);
 	}
-	pvr_vm_unmap(&vm, &b);
-	CHECK(pvr_forget_send(&forget, &share, watch_flush) == 6);
+	pvr_vm_unmap(&vm, &b, true);
+	CHECK(pvr_forget_send(&forget, &share, watch_flush) == 14);
 	fw_run(&share);
 	CHECK(pvr_vm_release(&vm, &b) && pvr_vm_settled(&vm));
 	vm.holds_after++;
@@ -344,7 +374,7 @@ test_guarded(void)
 		CHECK((e >> 58) == 0x1f && gpu(first, 0xfa00000123ull, 12, &f) == 0x72000123ull && (f >> 58) == 0x1f && (f & 2) == 0);
 		CHECK(gpu(first, 0xf000000000ull, 12, &f) == 0x73000000ull && (f >> 58) == 0xf && (!two || gpu(second, 0xf000000000ull, 12, &f) == ~0ull));
 		CHECK(pvr_mmu_walk(&vm.mmu, 0xfa40002004ull, 12) == 0x71002004ull);
-		pvr_vm_unmap(&vm, &pages); pvr_vm_unmap(&vm, &keeps); pvr_vm_unmap(&vm, &other);
+		pvr_vm_unmap(&vm, &pages, true); pvr_vm_unmap(&vm, &keeps, true); pvr_vm_unmap(&vm, &other, true);
 		CHECK(pvr_forget_send(&forget, &share, watch_flush) >= 0);
 		fw_run(&share);
 		CHECK(pvr_vm_release(&vm, &pages) && pvr_vm_release(&vm, &keeps) && pvr_vm_release(&vm, &other));

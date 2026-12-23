@@ -25,7 +25,8 @@
  * nothing else but what both need. A firmware that does not do that has everything in the first (`guarded` is 0).
  *
  * Tables are kept until the whole address space goes: an empty one costs 4 KiB, a freed one the GPU still
- * remembers costs somebody else's memory.
+ * remembers costs somebody else's memory. All address spaces take theirs from one pool, so each gets at most as many as
+ * are left for the others: a program that wants them all ends with half, and the next one still has room.
  *
  * Sources: the entries' bits and the ranges' from the vendor's register headers (dual MIT/GPL), and the order from the
  * Pixel 10 Pro port's MMU.md (Anders Madsen, MIT; see NOTICE). No code of either is here. Not run on a phone.
@@ -65,7 +66,7 @@ enum {
 	PVR_MMU_OK = 0,
 	PVR_MMU_BAD = -1,       /* not aligned, out of range, or a page size this does not build */
 	PVR_MMU_TAKEN = -2,     /* something is mapped there already */
-	PVR_MMU_FULL = -3,      /* no page for a table */
+	PVR_MMU_FULL = -3,      /* no page for a table, or this address space has its share of them */
 	PVR_MMU_BROKEN = -4,    /* a table holds an entry that this did not write */
 };
 
@@ -82,6 +83,7 @@ struct pvr_mmu {
 	uint64_t reserved_pa;           /* the reserved range's start, as the GPU's memory accesses name it */
 	uint32_t root;                  /* the catalogue: an offset in it */
 	uint32_t guarded;               /* the second one, or 0 */
+	uint32_t tables;                /* below them */
 };
 
 /* a page's size as a shift, at `va`: 12, 14, .. 21, or 0: a size there is no such thing as */
@@ -265,6 +267,9 @@ pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, en
 		return PVR_MMU_OK;
 	}
 	/* no table there yet: built whole, then led to */
+	if (m->tables >= pvr_pool_left(m->pool)) {
+		return PVR_MMU_FULL;
+	}
 	pc = pvr_mmu_rd(m, pvr_mmu_pc_at(m, va));
 	pd = (pc & PVR_MMU_VALID) != 0 ? pvr_mmu_child(m, (uint64_t)(pc >> 4) << 12) : pvr_pool_take(m->pool, 1);
 	if (pd == 0) {
@@ -277,6 +282,7 @@ pvr_mmu_map_page(struct pvr_mmu *m, uint64_t va, uint64_t pa, uint32_t shift, en
 		}
 		return PVR_MMU_FULL;
 	}
+	m->tables += (pc & PVR_MMU_VALID) != 0 ? 1 : 2;
 	pvr_mmu_set(m, pvr_mmu_pt_at(pt, va, shift), entry);
 	m->flush(ctx);
 	pvr_mmu_set(m, pvr_mmu_pd_at(pd, va), (m->reserved_pa + pt) | PVR_MMU_VALID);
@@ -370,7 +376,7 @@ pvr_mmu_destroy(struct pvr_mmu *m)
 	if (m->guarded != 0) {
 		(void)pvr_pool_give(m->pool, m->guarded, 1);
 	}
-	m->root = m->guarded = 0;
+	m->root = m->guarded = m->tables = 0;
 }
 
 #endif /* _HAKIOS_PVR_MMU_H_ */

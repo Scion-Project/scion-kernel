@@ -24,7 +24,8 @@ static struct {
 	uint32_t ran[4096], n_ran;              /* jobs done: context id << 16 | number */
 	uint32_t context[FW_CONTEXTS], n_contexts, end[FW_CONTEXTS];
 	uint32_t forgets, types[4096], n_types;
-	bool hold_forget, hold_jobs, hold_write_back, deaf;      /* told to do nothing of one kind, or nothing at all */
+	uint32_t drops, ran_at_drop;            /* the cache emptied: how often, and how many jobs had run the last time */
+	bool hold_forget, hold_jobs, hold_write_back, hold_drop, deaf;      /* told to do nothing of one kind, or nothing at all */
 	uint32_t hang_job;                      /* the job (as in ran) that never finishes */
 	bool hung;
 	uint32_t reserved_pa;
@@ -245,7 +246,7 @@ fw_run(const struct pvr_share *s)
 	while (m(s->kccb_ctl + 4) != m(s->kccb_ctl)) {
 		const uint32_t slot = m(s->kccb_ctl + 4), cmd = s->kccb + slot * PVR71_SZ_KCCB_CMD;
 		fw.types[fw.n_types++ % 4096] = m(cmd);
-		if ((m(cmd) == PVR71_CMD_FORGET && fw.hold_forget) || (m(cmd) == 0x2abc0068 && fw.hold_write_back)) {
+		if ((m(cmd) == PVR71_CMD_FORGET && fw.hold_forget) || (m(cmd) == 0x2abc0068 && (m(cmd + 12) == 1 ? fw.hold_drop : fw.hold_write_back))) {
 			break;
 		}
 		answer = 0;
@@ -271,6 +272,12 @@ fw_run(const struct pvr_share *s)
 			fw.forgets++;
 			break;
 		case 0x2abc0068:
+			if (m(cmd + 12) == 1) {
+				fw.wrong += (m(cmd + 8) | m(cmd + 16) | m(cmd + 20) | m(cmd + 24) | m(cmd + 28)) != 0;
+				fw.drops++;
+				fw.ran_at_drop = fw.n_ran;
+				break;
+			}
 			fw.wrong += m(cmd + 12) != 0x100 || fw.n_contexts == 0 || fw_at(m(cmd + 8), PVR71_SZ_CONTEXT) == 0;
 			if (fw.write_back != NULL) {
 				fw.write_back();

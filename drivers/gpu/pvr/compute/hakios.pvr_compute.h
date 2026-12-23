@@ -130,7 +130,7 @@ pvr_compute_leave(struct pvr_compute *c, bool known)
 	}
 	if (c->phase == PVR_COMPUTE_LEAVING) {
 		for (uint32_t i = 0; i < PVR_COMPUTE_PIECES; i++) {
-			pvr_vm_unmap(c->vm, &c->piece[i]);
+			pvr_vm_unmap(c->vm, &c->piece[i], true);
 		}
 	}
 }

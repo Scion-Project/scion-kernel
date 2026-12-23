@@ -63,7 +63,7 @@ lga_gpu_compute_unmap(struct lga_gpu_work *w, struct lga_gpu_compute *c)
 	const char *why;
 
 	for (uint32_t i = 0; i < LGA_GPU_PIECES; i++) {
-		pvr_vm_unmap(&w->vm, &c->buffer[i]);
+		pvr_vm_unmap(&w->vm, &c->buffer[i], true);
 	}
 	if ((why = lga_gpu_work_settle(w)) != NULL) {
 		return why;

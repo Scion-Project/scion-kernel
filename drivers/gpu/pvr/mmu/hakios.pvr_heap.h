@@ -5,9 +5,9 @@
  * nothing else. Plain C with no kernel headers (tools/pvr_mmu_test.c).
  *
  * A heap is a list of what is in it, in order of address, whose entries are the callers' own (one in each buffer), so
- * there is no limit on their number here. A new one goes into the first gap that holds it behind the last one given
- * out, and from the bottom again after that, so an address just freed is not somebody else's at once. A page is left
- * unmapped behind each: an overrun faults instead of writing into the next.
+ * there is no limit on their number here. A new one goes into the lowest gap that holds it: page tables stay
+ * (hakios.pvr_mmu.h), so addresses are used again before new ones cost new tables. A page is left unmapped behind each:
+ * an overrun faults instead of writing into the next.
  */
 #ifndef _HAKIOS_PVR_HEAP_H_
 #define _HAKIOS_PVR_HEAP_H_
@@ -40,21 +40,20 @@ struct pvr_range {
 struct pvr_heap {
 	uint64_t base, size, page;
 	struct pvr_range *first;
-	uint64_t after;                 /* where the next search starts */
 };
 
 static inline void
 pvr_heap_init(struct pvr_heap *h, uint64_t base, uint64_t size, uint64_t page)
 {
-	*h = (struct pvr_heap){ .base = base, .size = size, .page = page, .after = base };
+	*h = (struct pvr_heap){ .base = base, .size = size, .page = page };
 }
 
-/* the first gap at or behind `from` for `need` bytes at a multiple of `align`; where in the list it goes in *link */
+/* the lowest gap for `need` bytes at a multiple of `align`; where in the list it goes in *link */
 static inline uint64_t
-pvr_heap_gap(struct pvr_heap *h, uint64_t from, uint64_t need, uint64_t align, struct pvr_range ***link)
+pvr_heap_gap(struct pvr_heap *h, uint64_t need, uint64_t align, struct pvr_range ***link)
 {
 	struct pvr_range **at = &h->first;
-	uint64_t va = (from + align - 1) & ~(align - 1);
+	uint64_t va = (h->base + align - 1) & ~(align - 1);
 
 	for (; *at != NULL; at = &(*at)->next) {
 		if ((*at)->va >= va && (*at)->va - va >= need) {
@@ -80,16 +79,12 @@ pvr_heap_take(struct pvr_heap *h, struct pvr_range *r, uint64_t size, uint64_t a
 		return -1;
 	}
 	size = (size + h->page - 1) & ~(h->page - 1);
-	va = pvr_heap_gap(h, h->after, size + h->page, align, &link);
-	if (va == 0) {
-		va = pvr_heap_gap(h, h->base, size + h->page, align, &link);
-	}
+	va = pvr_heap_gap(h, size + h->page, align, &link);
 	if (va == 0) {
 		return -1;
 	}
 	*r = (struct pvr_range){ .next = *link, .va = va, .size = size };
 	*link = r;
-	h->after = va + size + h->page;
 	return 0;
 }
 

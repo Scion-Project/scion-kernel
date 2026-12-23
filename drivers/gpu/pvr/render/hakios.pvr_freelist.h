@@ -156,7 +156,7 @@ pvr_freelist_open(struct pvr_freelist *l, struct pvr_vm *vm, const struct pvr_pa
 static inline void
 pvr_freelist_leave(struct pvr_freelist *l)
 {
-	pvr_vm_unmap(l->vm, &l->buffer);
+	pvr_vm_unmap(l->vm, &l->buffer, true);
 }
 
 /* true: its memory is given back. false: the core may still find the table */

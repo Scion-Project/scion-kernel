@@ -258,7 +258,7 @@ lga_gpu_work_memory(struct lga_gpu_work *w, const struct lga_gpu_work_hw *hw, st
 	if ((why = lga_gpu_work_settle(w)) != NULL) {
 		return why;
 	}
-	pvr_vm_unmap(&w->vm, &b);
+	pvr_vm_unmap(&w->vm, &b, true);
 	if (pvr_vm_release(&w->vm, &b)) {
 		return "memory was given back before the GPU had forgotten it";
 	}

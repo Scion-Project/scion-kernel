@@ -232,6 +232,14 @@ test_wrong(void)
 		const uint32_t start = phone.now;
 		CHECK(says(run(into_memory), "nothing of it is in memory") && clean() && phone.starts == 2 && phone.now - start < 3 * LGA_GPU_DRAW_MS);
 	}
+	/* ... and never emptied: the core is started again for it, and what lost its power has nothing left */
+	fresh_draw(true);
+	core.does = PAINT;
+	fw.hold_drop = true;
+	{
+		const uint32_t start = phone.now;
+		CHECK(run(into_memory) == NULL && clean() && phone.starts == 3 && phone.now - start < LGA_GPU_DRAW_MS);
+	}
 	/* no such place */
 	fresh_draw(true);
 	to = into_frame;

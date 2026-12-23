@@ -314,7 +314,7 @@ pvr_draw_leave(struct pvr_draw *d, bool known)
 		pvr_lists_remove(d->lists, &d->everyone);
 		pvr_freelist_leave(&d->everyone);
 		for (uint32_t i = 0; i < PVR_DRAW_PIECES; i++) {
-			pvr_vm_unmap(d->vm, &d->piece[i]);
+			pvr_vm_unmap(d->vm, &d->piece[i], true);
 		}
 	}
 }

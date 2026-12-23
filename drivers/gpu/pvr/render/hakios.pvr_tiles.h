@@ -203,8 +203,8 @@ pvr_tiles_leave(struct pvr_tiles *t, bool known)
 	if (t->phase == PVR_TILES_LEAVING) {
 		pvr_lists_remove(t->lists, &t->own);
 		pvr_freelist_leave(&t->own);
-		pvr_vm_unmap(t->vm, &t->keeps_at);
-		pvr_vm_unmap(t->vm, &t->memory_at);
+		pvr_vm_unmap(t->vm, &t->keeps_at, true);
+		pvr_vm_unmap(t->vm, &t->memory_at, true);
 	}
 }
 

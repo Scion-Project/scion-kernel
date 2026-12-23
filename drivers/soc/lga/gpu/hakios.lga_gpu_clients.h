@@ -114,7 +114,7 @@ lga_gpu_clients_forget(struct lga_gpu_clients *g)
 	bool sent = false;
 
 	for (struct pvr_client *c = g->first; c != NULL; c = c->next) {
-		while ((int32_t)(c->vm.holds_after - w->forget.sent) > 0) {
+		while (pvr_forget_wanted(&w->forget, c->vm.holds_after)) {
 			if (pvr_forget_send(&w->forget, &w->boot->share, w->hw->boot->flush) < 0) {
 				return sent;            /* no room in the ring: the next look */
 			}

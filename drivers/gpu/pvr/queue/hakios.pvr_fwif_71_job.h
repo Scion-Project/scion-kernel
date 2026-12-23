@@ -56,8 +56,9 @@
 #define PVR71_CMD_KICK          0x2abc0065u     /* context, new write offset, mask, how many cleanups (0) and those */
 #define PVR71_CMD_FORGET        0x2abc0066u     /* the MMU's memory of page tables: what, then an address and the value to put there */
 #define PVR71_FORGET_ALL        0x807u          /* tables, directories, catalogues, in every address space */
-#define PVR71_CMD_WRITE_BACK    0x2abc0068u     /* the GPU's cache to memory: a context, and of what */
+#define PVR71_CMD_WRITE_BACK    0x2abc0068u     /* the GPU's cache to memory: a context, of what, an address and how much */
 #define PVR71_WRITE_BACK_CONTEXT 0x100u         /* ... what that context's jobs wrote, kept in the cache as well */
+#define PVR71_WRITE_BACK_DROP   0x1u            /* ... and nothing kept; without a context and an address, of everything */
 #define PVR71_CMD_POWER         0x2abc00c8u     /* what, and whether it may be refused */
 #define PVR71_POWER_OFF         1u
 

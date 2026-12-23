@@ -103,15 +103,40 @@ mistake pvr_vm 'b->kind >= PVR_HEAP_KEEPS ? PVR_MMU_CORE :' 'b->kind >= PVR_HEAP
 mistake pvr_vm 'pool->io, vm->memctx + PVR71_MC_ROOT_PAGES_PA, reserved_pa + vm->mmu.guarded' 'pool->io, vm->memctx + PVR71_MC_ROOT_PAGES_PA, reserved_pa + vm->mmu.root' 'the first catalogue told as the second'
 mistake pvr_vm ' || vm->shift[kind] == 0) {' ') {' 'an address in a heap that is not there'
 mistake pvr_pool 'if (run == 0 && (pa / PVR_POOL_PAGE + page) % every != 0) {' 'if (run == 0 && page % every != 0) {' 'a start aligned in the range and not in memory'
-mistake pvr_heap '	uint64_t va = (from + align - 1) & ~(align - 1);' '	uint64_t va = from;' 'an address not aligned as asked'
-mistake pvr_heap 'va = pvr_heap_gap(h, h->after, size + h->page, align, &link);' 'va = pvr_heap_gap(h, h->after, size, align, &link);' 'no room kept for the empty page behind a buffer'
+mistake pvr_heap '	uint64_t va = (h->base + align - 1) & ~(align - 1);' '	uint64_t va = h->base;' 'an address not aligned as asked'
+mistake pvr_heap 'va = pvr_heap_gap(h, size + h->page, align, &link);' 'va = pvr_heap_gap(h, size, align, &link);' 'no room kept for the empty page behind a buffer'
 mistake pvr_heap 'h->size - (va - h->base) >= need ? va : 0;' 'h->size - (va - h->base) + h->page >= need ? va : 0;' 'a buffer over the heap'\''s end'
 mistake pvr_heap '	size = (size + h->page - 1) & ~(h->page - 1);' '' 'a size that is not whole pages'
 mistake pvr_heap '	*link = r;' '	h->first = r;' 'a list that forgets what came before'
-mistake pvr_heap '	h->after = va + size + h->page;' '' 'an address given out again at once'
+mistake pvr_mmu '	if (m->tables >= pvr_pool_left(m->pool)) {
+		return PVR_MMU_FULL;
+	}
+' '' 'one address space with every page for tables'
+mistake pvr_mmu '	m->tables += (pc & PVR_MMU_VALID) != 0 ? 1 : 2;' '	m->tables += 1;' 'directories not counted'
+mistake pvr_mmu '	m->root = m->guarded = m->tables = 0;' '	m->root = m->guarded = 0;' 'tables that are gone still counted'
+mistake pvr_pool 'return p->end - p->first - p->taken;' 'return p->end - p->first;' 'every page left for ever'
+mistake pvr_vm '	if (f->drop && (slot' '	if (0 && (slot' 'the cache not emptied before memory goes back'
+mistake pvr_vm '		f->drop = false;
+	}' '	}' 'the cache emptied again and again'
+mistake pvr_vm '	return f->drop || (int32_t)(holds_after' '	return (int32_t)(holds_after' 'nobody asked to empty the cache'
+mistake pvr_vm '	return f->drop || (int32_t)(holds_after - f->sent) > 0;' '	return f->drop;' 'nobody asked to forget'
+mistake pvr_vm '	f->drop = false;
+	f->io->wr32' '	f->io->wr32' 'the cache emptied that lost its power'
+mistake pvr_vm '	vm->forget->drop |= idle;' '	vm->forget->drop = idle;' 'one buffer still in use, and the others stay in the cache'
+mistake pvr_vm '	b->gone_after = vm->forget->sent + 1;           /* work' '	b->gone_after = vm->forget->sent;           /* work' 'the cache not waited for'
+mistake pvr_vm '	vm->forget->drop = true;
+	return true;' '	return true;' 'the cache forgotten when the last job is over'
+mistake pvr_vm '	if (b->state != PVR_BUFFER_LEAVING || pvr_forget_done(vm->forget, b->gone_after) != 1) {
+		return false;
+	}
+	b->gone' '	if (b->state != PVR_BUFFER_LEAVING) {
+		return false;
+	}
+	b->gone' 'the cache emptied while the page tables may be remembered'
 mistake pvr_vm 'PVR71_VA_UNCACHED | f->word, f->sent + 1 };' 'PVR71_VA_UNCACHED | f->word, f->sent };' 'a forget command with the last one'\''s number'
 mistake pvr_vm '	if (slot >= 0) {
 		f->sent++;
+		f->drop = false;
 	}' '	f->sent++;' 'a command that did not go out counted'
 mistake pvr_vm '	if ((int32_t)(f->sent - done) < 0) {
 		return -1;

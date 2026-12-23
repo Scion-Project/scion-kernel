@@ -10,7 +10,11 @@
  *   memory that was unmapped goes back to its owner, and its address to the heap, not before   pvr_vm_release()
  * A firmware that does not answer in time has not forgotten: the memory stays taken until it does or the core lost its power.
  *
- * That no job still uses a buffer when it is unmapped is the queue's business (hakios.pvr_queue.h), and the caller's.
+ * The GPU's cache is behind the page tables and knows only where memory is: a line written there and not yet out would be
+ * written over whatever the memory's next owner has there, and one read would be read again by a job of that owner's. So the
+ * cache is written out and emptied too before memory goes back, when no job is left that could still use it   pvr_vm_drop()
+ *
+ * When that is so is the queue's business (hakios.pvr_queue.h), and the caller's.
  */
 #ifndef _HAKIOS_PVR_VM_H_
 #define _HAKIOS_PVR_VM_H_
@@ -28,6 +32,7 @@ struct pvr_forget {
 	const struct pvr_share_io *io;
 	uint32_t word;                  /* an offset in the reserved range */
 	uint32_t sent;
+	bool drop;                      /* the next has the GPU's cache emptied before it */
 };
 
 enum pvr_heap_kind {
@@ -62,15 +67,22 @@ pvr_forget_init(struct pvr_forget *f, struct pvr_pool *pool)
 	return f->word != 0 ? 0 : -1;
 }
 
-/* the command sent; the slot it is in, or pvr_kccb_post()'s negative with nothing counted. The caller rings */
+/* the command sent, behind one for the cache when that is to be emptied: the firmware takes them in order, so the number
+ * answers for both. The slot it is in, or pvr_kccb_post()'s negative with nothing counted. The caller rings */
 static inline int
 pvr_forget_send(struct pvr_forget *f, const struct pvr_share *s, void (*flush)(void *ctx))
 {
 	const uint32_t cmd[3] = { PVR71_FORGET_ALL, PVR71_VA_UNCACHED | f->word, f->sent + 1 };
-	const int slot = pvr_kccb_post(f->io, s, PVR71_CMD_FORGET, cmd, 3, 0, flush);
+	const uint32_t all[6] = { 0, PVR71_WRITE_BACK_DROP };   /* of no context, and no address: everything */
+	int slot;
 
+	if (f->drop && (slot = pvr_kccb_post(f->io, s, PVR71_CMD_WRITE_BACK, all, 6, 0, flush)) < 0) {
+		return slot;
+	}
+	slot = pvr_kccb_post(f->io, s, PVR71_CMD_FORGET, cmd, 3, 0, flush);
 	if (slot >= 0) {
 		f->sent++;
+		f->drop = false;
 	}
 	return slot;
 }
@@ -87,11 +99,19 @@ pvr_forget_done(const struct pvr_forget *f, uint32_t n)
 	return (int32_t)(done - n) >= 0;
 }
 
+/* does anything wait for one more, in this address space or for the cache */
+static inline bool
+pvr_forget_wanted(const struct pvr_forget *f, uint32_t holds_after)
+{
+	return f->drop || (int32_t)(holds_after - f->sent) > 0;
+}
+
 /* the core was without power: it remembers nothing, and the commands not answered never will be */
 static inline void
 pvr_forget_power_lost(struct pvr_forget *f)
 {
 	f->sent++;                      /* also for what was changed since the last command */
+	f->drop = false;
 	f->io->wr32(f->io->ctx, f->word, f->sent);
 }
 
@@ -164,9 +184,10 @@ pvr_vm_back(struct pvr_vm *vm, const struct pvr_buffer *b, uint64_t off, uint64_
 	    b->kind >= PVR_HEAP_KEEPS ? PVR_MMU_CORE : read_only ? PVR_MMU_READS : PVR_MMU_ANY);
 }
 
-/* no page of it mapped any more; its memory and address stay taken until pvr_vm_release() */
+/* no page of it mapped any more; its memory and address stay taken until pvr_vm_release(). idle: no job is left that could
+ * use it. If not, pvr_vm_drop() once none is */
 static inline void
-pvr_vm_unmap(struct pvr_vm *vm, struct pvr_buffer *b)
+pvr_vm_unmap(struct pvr_vm *vm, struct pvr_buffer *b, bool idle)
 {
 	if (b->state != PVR_BUFFER_MAPPED) {
 		return;
@@ -174,6 +195,20 @@ pvr_vm_unmap(struct pvr_vm *vm, struct pvr_buffer *b)
 	(void)pvr_mmu_unmap(&vm->mmu, b->range.va, b->range.size, vm->shift[b->kind]);
 	b->gone_after = vm->holds_after = vm->forget->sent + 1;
 	b->state = PVR_BUFFER_LEAVING;
+	vm->forget->drop |= idle;
+}
+
+/* the last job that could use what was unmapped is over, and the page tables are forgotten: nothing of it gets into the
+ * cache any more. Now what is there goes. False: not yet forgotten */
+static inline bool
+pvr_vm_drop(struct pvr_vm *vm, struct pvr_buffer *b)
+{
+	if (b->state != PVR_BUFFER_LEAVING || pvr_forget_done(vm->forget, b->gone_after) != 1) {
+		return false;
+	}
+	b->gone_after = vm->forget->sent + 1;           /* work may go on: no page table changed */
+	vm->forget->drop = true;
+	return true;
 }
 
 /* true: the GPU cannot reach it, the memory is the caller's again. false: not yet, or never unmapped */

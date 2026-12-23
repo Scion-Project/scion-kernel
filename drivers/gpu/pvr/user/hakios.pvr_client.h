@@ -6,8 +6,8 @@
  *
  * Nothing here waits. pvr_client_look() takes one step of everything that takes time, whenever the firmware may have news:
  *   jobs           counted when done; a queue in which one hung is ended, and a new one made for the next job
- *   memory         given up by the program: its last jobs, then the page tables, then the GPU's memory of those, and only
- *                  then its owner has it back
+ *   memory         given up by the program: its last jobs, then the page tables, then the GPU's memory of those and the
+ *                  jobs sent meanwhile, which could still name it, then the GPU's cache; only then its owner has it back
  *   the end        the same for everything, until pvr_client_gone()
  * What cannot be done now says PVR_CLIENT_LATER, and is asked again after a look.
  *
@@ -46,7 +46,12 @@ struct pvr_client_io {
 	void *ctx;
 };
 
-enum pvr_memory_state { PVR_MEMORY_NONE, PVR_MEMORY_HELD, PVR_MEMORY_GOES };
+enum pvr_memory_state {
+	PVR_MEMORY_NONE, PVR_MEMORY_HELD,
+	PVR_MEMORY_GOES,                        /* mapped until its last jobs are gone */
+	PVR_MEMORY_LEFT,                        /* unmapped; those sent till then may still use it */
+	PVR_MEMORY_DROPPED,                     /* nothing uses it: the cache is being emptied */
+};
 
 struct pvr_client_memory {
 	struct pvr_buffer at;
@@ -104,15 +109,22 @@ pvr_client_held(struct pvr_client *c, uint32_t handle)
 	return handle != 0 && handle <= PVR_CLIENT_MEMORIES && c->memory[handle - 1].state == PVR_MEMORY_HELD ? &c->memory[handle - 1] : NULL;
 }
 
+/* on with it once every job sent so far is gone */
+static inline void
+pvr_client_after_all(const struct pvr_client *c, struct pvr_client_memory *m, enum pvr_memory_state state)
+{
+	m->state = state;
+	for (uint32_t i = 0; i < PVR_USER_QUEUES; i++) {
+		m->last[i] = c->line[i].sent;
+	}
+}
+
 static inline void
 pvr_client_goes(struct pvr_client *c, uint32_t handle)
 {
 	struct pvr_client_memory *m = &c->memory[handle - 1];
 
-	m->state = PVR_MEMORY_GOES;
-	for (uint32_t i = 0; i < PVR_USER_QUEUES; i++) {
-		m->last[i] = c->line[i].sent;
-	}
+	pvr_client_after_all(c, m, PVR_MEMORY_GOES);
 	m->next = c->goes;
 	c->goes = handle;
 	c->held--;
@@ -191,6 +203,22 @@ pvr_client_free(struct pvr_client *c, uint32_t handle)
 	return 0;
 }
 
+/* one step for memory on its way out. True: it is out */
+static inline bool
+pvr_client_memory_step(struct pvr_client *c, struct pvr_client_memory *m)
+{
+	const bool idle = m->last[PVR_USER_PICTURES] <= c->line[PVR_USER_PICTURES].gone &&
+	    m->last[PVR_USER_COMPUTE] <= c->line[PVR_USER_COMPUTE].gone;
+
+	if (m->state == PVR_MEMORY_GOES && idle) {
+		pvr_vm_unmap(&c->vm, &m->at, false);
+		pvr_client_after_all(c, m, PVR_MEMORY_LEFT);    /* also those sent since the program gave it up */
+	} else if (m->state == PVR_MEMORY_LEFT && idle && pvr_vm_drop(&c->vm, &m->at)) {
+		m->state = PVR_MEMORY_DROPPED;
+	}
+	return m->state == PVR_MEMORY_DROPPED && pvr_vm_release(&c->vm, &m->at);
+}
+
 /* those on their way out brought on */
 static inline void
 pvr_client_memory_look(struct pvr_client *c)
@@ -199,11 +227,7 @@ pvr_client_memory_look(struct pvr_client *c)
 		struct pvr_client_memory *m = &c->memory[*at - 1];
 		const uint64_t size = m->at.range.size;
 
-		if (m->at.state == PVR_BUFFER_MAPPED && m->last[PVR_USER_PICTURES] <= c->line[PVR_USER_PICTURES].gone &&
-		    m->last[PVR_USER_COMPUTE] <= c->line[PVR_USER_COMPUTE].gone) {
-			pvr_vm_unmap(&c->vm, &m->at);
-		}
-		if (!pvr_vm_release(&c->vm, &m->at)) {
+		if (!pvr_client_memory_step(c, m)) {
 			at = &m->next;
 			continue;
 		}

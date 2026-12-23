@@ -45,6 +45,12 @@ pvr_pool_is_used(const struct pvr_pool *p, uint32_t page)
 	return (int)((p->used[page / 32] >> (page % 32)) & 1u);
 }
 
+static inline uint32_t
+pvr_pool_left(const struct pvr_pool *p)
+{
+	return p->end - p->first - p->taken;
+}
+
 /* `pages` zeroed pages in a row, the first at a multiple of `every` pages in memory whose address is `pa` (the reserved
  * range's); their offset, or 0: there are not that many */
 static inline uint32_t

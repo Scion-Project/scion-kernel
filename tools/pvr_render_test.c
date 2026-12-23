@@ -282,7 +282,7 @@ test_no_room(void)
 		done = why == PVR_MMU_OK;
 		CHECK(why == PVR_MMU_OK || why == PVR_MMU_FULL);
 		pvr_draw_leave(&d, true);
-		pvr_vm_unmap(&vm, &d.piece[0]);
+		pvr_vm_unmap(&vm, &d.piece[0], true);
 		settle();
 		CHECK(pvr_draw_left(&d, &share) == PVR_LET_GO_DONE && groups_out == 0);
 		CHECK(pool.taken - hole <= 40 && fw.wrong == 0);         /* page tables stay */
