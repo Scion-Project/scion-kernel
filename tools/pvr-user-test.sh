@@ -136,7 +136,7 @@ mistake pvr_client '	if (!pvr_vm_settled(&c->vm)) {
 mistake pvr_client '	if (!pvr_vm_settled(&c->vm)) {
 		return PVR_CLIENT_LATER;
 	}
-	return pvr_client_answer(pvr_compute' '	return pvr_client_answer(pvr_compute' 'a grid before its memory is there'
+	flags = ' '	flags = ' 'a grid before its memory is there'
 mistake pvr_client '!pvr_scratch_valid(job->grid.scratch) ||' '' 'scratch for compute that is none'
 mistake pvr_client '	    (job->grid.flags & ~PVR_USER_GRID_FLAGS) != 0 || ' '	    ' 'what a grid cannot say'
 mistake pvr_client '(job->grid.flags & PVR_USER_GRID_ATOMICS) != 0 ? PVR71_CJ_ATOMICS : 0' 'false ? PVR71_CJ_ATOMICS : 0' 'atomics of a grid not told'
