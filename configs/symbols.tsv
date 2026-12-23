@@ -418,7 +418,7 @@ KEYSTORE_REAL	arg	keystore_real	User space	k	MiniAppleKeyStore.cpp
 KSAMPLE	arg	ksample	Debugging	k	user_exception_trace.c	
 KSAMPLE_US	arg	ksample_us	Debugging	k	user_exception_trace.c	
 KTRACE_BG	arg	ktrace-bg	CPU, memory and boot	k	(patch)	
-LGA_AMP	arg	lga_amp	User space	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
+LGA_AMP	arg	lga_amp	Audio and battery	k	hakios.lga_amp.c	a look: out of reset, each chip's ID, revision and state read and said
 LGA_AOC	arg	lga_aoc	Chip, thermal and PMIC	k	hakios.lga_aoc.c,hakios.lga_gsa.c	a look, reading only: does its part of the chip have power, are the sensors' supplies on, its registers
 LGA_AOC_POWER	arg	lga_aoc_power	Chip, thermal and PMIC	k	hakios.lga_aoc.c	the sensors' two supplies may be switched on, at the voltages they are set to (hakios.lga_cpm.h)
 LGA_AOC_RESTART	arg	lga_aoc_restart	Chip, thermal and PMIC	k	hakios.lga_aoc.c	started again after a crash, at most N times; 0, the default: it stays off until the next boot
@@ -470,6 +470,10 @@ LGA_SENSORS_MS	arg	lga_sensors_ms	User space	k	hakios.lga_sensors.c	how often th
 LGA_SENSORS_POWER	arg	lga_sensors_power	User space	k	hakios.lga_sensors.c	may turn the two supplies on. A write to the power-management chip, and after a cold start needed: the boot
 LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so many samples to the log (120 with step 2, none with 3) Nothing is touched without lga_sensors=.
 LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
+LGA_SOUND	arg	lga_sound	Audio and battery	k	hakios.lga_sound.c	a look: whether the AoC has the services, and how large they are
+LGA_SOUND_BELOW	arg	lga_sound_below	Audio and battery	k	hakios.lga_sound.c	step 5: how far the amplifiers' volume stays under their cap, in eighths of a dB; 96 (12 dB) if not given
+LGA_SOUND_MIC	arg	lga_sound_mic	Audio and battery	k	hakios.lga_sound.c	the microphones too: hakios.lga_sound_mic.c
+LGA_SOUND_TONE	arg	lga_sound_tone	Audio and battery	k	hakios.lga_sound.c	
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
 LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	one look: every sensor and what the CPM answers, in the log

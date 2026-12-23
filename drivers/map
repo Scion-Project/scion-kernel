@@ -19,6 +19,9 @@ input    bsd/dev/hakios.lga_keys.c
 input    bsd/dev/hakios.lga_keys.h
 input/touch bsd/dev/hakios.s6sy761.c
 input/touch bsd/dev/hakios.lga_touch.c
+input/touch bsd/dev/hakios.lga_touch_bus.c
+input/touch bsd/dev/hakios.lga_touch_bus.h
+input/touch bsd/dev/hakios.tbn_msg.h
 input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
 input/touch bsd/dev/hakios.ft3683u.h
@@ -252,9 +255,17 @@ audio/codec/cs47l93 bsd/dev/hakios.cs47l93_jack.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_mic.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_micd.h
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.c
+audio/codec/cs35l43 bsd/dev/hakios.lga_amp.h
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43.h
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43_regs.h
+audio/aoc bsd/dev/hakios.lga_sound.c
+audio/aoc bsd/dev/hakios.lga_sound_ctl.c
+audio/aoc bsd/dev/hakios.lga_sound_play.c
+audio/aoc bsd/dev/hakios.lga_sound_mic.c
+audio/aoc bsd/dev/hakios.lga_sound_internal.h
+audio/aoc bsd/dev/hakios.aoc_sound_cmd.h
 audio    bsd/dev/hakios.mic_level.h
+audio    bsd/dev/hakios.sound_feed.h
 audio    bsd/dev/hakios.mic_select.h
 
 power/battery    bsd/dev/hakios.battery.c

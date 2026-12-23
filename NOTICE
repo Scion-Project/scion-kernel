@@ -128,6 +128,10 @@ In the repository:
   amplifiers' control is the main CPU's and their samples and the microphones the always-on core's was worked out first by the
   same port (research/ios26-audio-r1/PLAN.md and its AoC notes, Anders Madsen). What is said here was read again in the phone's
   stock device tree and in Google's published modules (GPL-2.0, facts only); no code of either is here.
+- Facts, not code, for the Pixel 10's sound (drivers/audio/aoc/): the numbers and fields of the always-on core's commands from Google's
+  aoc-interface-lga.h (Apache-2.0); which are sent, in which order and with which values, from Google's aoc_alsa driver (GPL-2.0) and from
+  what ran on a Pixel 10 Pro Fold (github.com/omamobile/linux-omamobile, pull request 461, lga-aoc-audio.c and cs35l43.c, GPL-2.0). No code
+  of any of them is here.
 - The Pixel 10's always-on core (drivers/soc/lga/aoc/, drivers/soc/lga/gsa/hakios.gsa_aoc.h, docs/pixel10-aoc.md): the name of the
   trusted service that starts it, its messages, that the security processor takes the stock firmware from a kernel other than Android's,
   and where such a start stopped are findings of the same port on a Pixel 10 Pro (MIT, Anders Madsen; the files are named in the page). The
@@ -149,7 +153,7 @@ In the repository:
   hakios.lga_touch.c): that the main CPU can read the chip while the always-on core is idle, and that the data pad's function
   is what shows that core taking the bus, are findings of the same port on a Pixel 10 Pro (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The chip's protocol and who has the bus were read in Google's published modules (GPL-2.0:
-  touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, facts only). No code of either is here.
+  touch/focaltech/ft3683u, touch/common/touch_bus_negotiator.c, for hakios.tbn_msg.h too, facts only). No code of either is here.
 - The Pixel 10's sensors (docs/pixel10-sensors.md, drivers/input/sensors/lga/, drivers/input/sensors/chips/,
   drivers/soc/lga/cpm/hakios.cpm_rail_on.h): that the main CPU can read the chips over the pads while the always-on core
   is idle, on which pads they are, that both supplies are off after the boot loader, the chips' IDs, and how to tell that the

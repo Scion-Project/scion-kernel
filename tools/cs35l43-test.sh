@@ -109,7 +109,14 @@ mistake $H '		why = cs35l43_check(c);
 mistake $H '	if (why != NULL) {
 		(void)cs35l43_stop(c);
 	}
-	return why;' '	return why;' 'left on after a failure'
+	return why;' '	(void)c;
+	return why;' 'left on after a failure'
+mistake $H '		why = cs35l43_update(c, CS35L43_GLOBAL_EN, 1, 1);' '		why = cs35l43_update(c, CS35L43_BLOCK_EN, CS35L43_BLOCK_AMP, CS35L43_BLOCK_AMP);
+		if (why == NULL) {
+			why = cs35l43_update(c, CS35L43_GLOBAL_EN, 1, 1);
+		}' 'the output stage on with the first half'
+mistake $H 'const char *why = eighths > CS35L43_VOLUME_MAX || eighths < CS35L43_MUTE ? "a value this driver never gives the amplifier" :
+	    cs35l43_update' 'const char *why = cs35l43_update' 'the output stage on for a volume that is refused'
 mistake $H '	c->wait_us(c->ctx, 1000);
 	why = cs35l43_update(c, CS35L43_GLOBAL_EN, 1, 0);' '	why = cs35l43_update(c, CS35L43_GLOBAL_EN, 1, 0);' 'the chip off the moment its output stage is'
 mistake $H 'why = cs35l43_forget(c, CS35L43_EV_DOWN, 0);' 'why = NULL;' 'an old power-down taken for this one'

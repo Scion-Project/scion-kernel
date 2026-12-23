@@ -487,6 +487,10 @@ lga_sensors_ms	k
 lga_sensors_power	k
 lga_sensors_trace	k
 lga_sensors_vsync	k
+lga_sound	k
+lga_sound_below	k
+lga_sound_mic	k
+lga_sound_tone	k
 lga_spi	k
 lga_spmi	k
 lga_thermal	k
