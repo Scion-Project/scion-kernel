@@ -14,7 +14,8 @@ import uuid
 from gpt import BS, Refused, Table
 
 GIB = (1 << 30) // BS
-SEGMENT = 512                   # blocks of an f2fs segment (2 MiB): the borders lie on one, counted from userdata's start
+SEGMENT = 512                   # blocks of an f2fs segment (2 MiB). Google's userdata does not end on one either
+MIB = 256                       # blocks: iOS's partition begins on a whole MiB of the disk, as every one its kernel has run from
 AI, USER, IOS = 'userdata_exp.ai', 'userdata', 'ios'
 OURS = (AI, USER, IOS)
 LEAST_USER = 32 * GIB           # below this Android has no room to live and to take an update
@@ -79,11 +80,12 @@ def split(t, gib, least_user=LEAST_USER, least_ios=LEAST_IOS):
     begin, want = u.start if i else t.find(AI).start, int(gib * GIB)
     if want < least_ios:
         raise Refused('less than %d GiB for iOS' % (least_ios // GIB))
-    size = (t.header.last + 1 - want - begin) // SEGMENT * SEGMENT
+    border = (t.header.last + 1 - want) // MIB * MIB
+    size = border - begin
     if size < least_user:
         raise Refused('less than %d GiB would be left to Android' % (least_user // GIB))
-    user = u.but(start=begin, end=begin + size - 1)
-    new = i.but(start=begin + size) if i else u.but(name=IOS, type=HFS, guid=number(t, IOS), start=begin + size, end=t.header.last)
+    user = u.but(start=begin, end=border - 1)
+    new = i.but(start=border) if i else u.but(name=IOS, type=HFS, guid=number(t, IOS), start=border, end=t.header.last)
     return t.but([*t.parts[:-2], user, new]), size, not i
 
 

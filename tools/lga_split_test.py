@@ -146,7 +146,7 @@ def tables():
         t1, size, wipe = layout.split(t, 1, **k)
         u, s = t1.parts[-2:]
         need([u.name, s.name] == ['userdata', 'ios'] and not t1.find('userdata_exp.ai') and wipe, 'the first split')
-        need(u.start == t.find('userdata_exp.ai').start and u.blocks == size and size % 512 == 0 and u.end + 1 == s.start and
+        need(u.start == t.find('userdata_exp.ai').start and u.blocks == size and s.start % 256 == 0 and u.end + 1 == s.start and
              s.end == t.header.last and s.blocks >= layout.GIB, 'the sizes of a split')
         need(u.guid == t.find('userdata').guid != s.guid, 'the numbers of the partitions')
         need(layout.split(t, 1, **k)[0].array() == t1.array(), 'the same plan twice is not the same')
