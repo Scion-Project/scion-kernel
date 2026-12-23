@@ -17,9 +17,10 @@
  *     opened: the pads of a chip without power must not be driven
  *   - it takes no interrupt. The chip's is a pad of the always-on core's controller (aoc 65), and how long and which way
  *     it pulses is a setting of the chip's firmware that is not known. The report is read whether or not there is news
- *   - it does not ask the always-on core (AoC) for the bus. Nothing runs there in this kernel, and in Google's too the
- *     main CPU has the bus at the start and the AoC only after being given it. Should that change, the first sign is the
- *     data pad leaving its SPI function: then every finger is lifted and the bus is left alone for good
+ *   - it never gives the bus away. The always-on core (AoC) could read the chip while the screen is off; nothing here
+ *     wants that. When its firmware runs (lga_aoc=5) it is asked for the bus (hakios.lga_touch_bus.h). Whatever it answers,
+ *     the pads decide: the function a pad is on lets one side drive it and not the other. While the data pad is not on SPI
+ *     every finger is lifted and nothing is sent; the pads are put back on SPI only after the AoC has given the bus
  *
  * Sources: the phone's stock device tree, Google's factory image CP3A.261005.005 ("focaltech,ts" on the bus of
  * 0x0db33000, its supplies, reset and interrupt, the panel's 1080 by 2424); who has the bus is read from Google's
@@ -50,6 +51,7 @@
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_gpio.h"
 #include "hakios.lga_spi.h"
+#include "hakios.lga_touch_bus.h"
 #include "hakios.poll_thread.h"
 #include "hakios.touch_post.h"
 
@@ -81,6 +83,7 @@ static struct ft3683u_fingers fingers = { .panel = { 1080, 2424 } };
 static struct {
 	uint32_t reads, failed, failed_in_a_row, changes, event_low;
 	bool lost;
+	bool away;                              /* the bus is not the main CPU's */
 } seen;
 
 /* the same name as the S9's (hakios.s6sy761.c): the first-boot report reads it. A kernel has one of the two drivers */
@@ -88,6 +91,25 @@ static uint32_t touch_events;
 SYSCTL_DECL(_kern_hakios);
 SYSCTL_UINT(_kern_hakios, OID_AUTO, touch_events, CTLFLAG_RD | CTLFLAG_LOCKED, &touch_events, 0,
     "finger events read from the FT3683U");
+
+/* a kernel built without the always-on core's driver (CONFIG_HAKIOS_LGA_TOUCH_BUS): nobody runs there, nobody to ask */
+__attribute__((weak)) const char *
+hakios_lga_touch_bus_open(void)
+{
+	return "this kernel has no driver for the always-on core";
+}
+
+__attribute__((weak)) bool
+hakios_lga_touch_bus_unsettled(void)
+{
+	return false;
+}
+
+__attribute__((weak)) const char *
+hakios_lga_touch_bus_ask(void)
+{
+	return "there is no always-on core to ask for the bus";
+}
 
 static const char *
 touch_xfer(void *ctx __unused, const uint8_t *tx, uint8_t *rx, size_t n)
@@ -269,15 +291,47 @@ pause_ms(void)
 	return dark_poll_ms > POLL_MS && !ft3683u_any_down(&fingers) && SCREEN_DARK() ? dark_poll_ms : POLL_MS;
 }
 
-/* returns when the bus is no longer this kernel's */
+/* the always-on core asked for the bus; its pads put back on SPI if it had them. The end of it is what the pads say */
+static void
+get_bus(void)
+{
+	const char *why = hakios_lga_touch_bus_ask();
+	if (why == NULL && !bus_is_ours()) {
+		why = hakios_lga_spi_pads_back(TOUCH_BUS);
+	}
+	bool away = !bus_is_ours();
+	if (!away) {
+		say("lga_touch: the bus is the main CPU's%s%s\n", why != NULL ? " by its pads, though " : "", why != NULL ? why : "");
+	} else if (!seen.away) {
+		say("lga_touch: the data pad is not on SPI: every finger lifted, nothing read, the bus asked for every %u ms: %s\n",
+		    LOST_POLL_MS, why != NULL ? why : "it did not go back to SPI");
+	}
+	seen.away = away;
+}
+
+/* true: the bus may be used now */
+static bool
+have_bus(void)
+{
+	bool look = seen.away || seen.reads % OWNER_EVERY == 0 || seen.failed_in_a_row > 0;
+	bool unsettled = hakios_lga_touch_bus_unsettled();
+	if (unsettled || (look && !bus_is_ours())) {
+		lift_all();
+		get_bus();
+	} else if (look) {
+		seen.away = false;
+	}
+	return !seen.away;
+}
+
 static void
 watch(void)
 {
 	uint64_t last = now_ms(), said = last;
 	for (;;) {
-		if ((seen.reads % OWNER_EVERY == 0 || seen.failed_in_a_row > 0) && !bus_is_ours()) {
-			lift_all();
-			return;
+		if (!have_bus()) {
+			delay_for_interval(LOST_POLL_MS, NSEC_PER_MSEC);
+			continue;
 		}
 		uint64_t now = now_ms();
 		look_at_event_pad();
@@ -309,8 +363,11 @@ service(void *arg __unused, wait_result_t result __unused)
 	}
 	if (why == NULL && mode >= 2) {
 		say("lga_touch: read every %u ms, the fingers go to %s\n", POLL_MS, mode >= 3 ? "iOS" : "the log only");
+		const char *alone = hakios_lga_touch_bus_open();
+		if (alone != NULL) {
+			say("lga_touch: the bus is not shared: %s\n", alone);
+		}
 		watch();
-		why = "the data pad has another function now, as when the always-on core takes the bus: every finger lifted, no more reads";
 	}
 	if (why != NULL) {
 		say("lga_touch: %s\n", why);

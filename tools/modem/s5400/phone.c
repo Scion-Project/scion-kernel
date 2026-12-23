@@ -179,6 +179,7 @@ delay_for_interval(uint32_t n, uint64_t unit)
 	for (uint64_t ms = n * unit / NSEC_PER_MSEC; ms > 0; ms--) {
 		now_ms++;
 		modem_runs();
+		program_runs();
 	}
 	if (now_ms > end_ms) {
 		longjmp(ends, 1);

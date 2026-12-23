@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1217 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1225 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (105)
+# Drivers built in (107)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -51,6 +51,9 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 
 # the Pixel 10's two speaker amplifiers (CS35L43s on SPI bus 18), their control alone (lga_amp=N: 1 a look, 2 set up ... [hakios.lga_amp.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_AMP is not set
+
+# the Pixel 10's speakers and microphones, through the always-on core's own firmware (lga_sound=N: 1 a look, 2 one ... [hakios.lga_sound.c, hakios.lga_sound_ctl.c, hakios.lga_sound_play.c, hakios.lga_sound_mic.c; requires CONFIG_HAKIOS_LGA_AOC, CONFIG_HAKIOS_LGA_AMP, CONFIG_HAKIOS_GUARD]
+# CONFIG_HAKIOS_LGA_SOUND is not set
 
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
@@ -136,6 +139,9 @@ CONFIG_HAKIOS_S6SY761=y
 # the Pixel 10's touch screen, an FT3683U on SPI bus 20, polled (lga_touch=N: 1 a look, 2 the fingers to the log, 3 to ... [hakios.lga_touch.c; requires CONFIG_HAKIOS_LGA_SPI, CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_TOUCH is not set
 
+# the bus of the Pixel 10's touch screen, asked of the always-on core once its firmware runs (lga_aoc=5) and again ... [hakios.lga_touch_bus.c; requires CONFIG_HAKIOS_LGA_TOUCH, CONFIG_HAKIOS_LGA_AOC]
+# CONFIG_HAKIOS_LGA_TOUCH_BUS is not set
+
 # the Pixel 10's accelerometer, gyroscope, magnetometer, barometer, light and proximity sensors, read by the main CPU ... [hakios.lga_sensors.c, hakios.lga_sensor_wires.c; requires CONFIG_HAKIOS_LGA_CPM, CONFIG_HAKIOS_LGA_GPIO]
 # CONFIG_HAKIOS_LGA_SENSORS is not set
 
@@ -157,7 +163,7 @@ CONFIG_HAKIOS_QMI=y
 # the modem (modem=1): started, its file systems served from the flash, the IPA's data path as en1, the SIM and the ... [hakios.mpss.c, hakios.cell.c, hakios.nas.c, hakios.ipa.c; requires CONFIG_HAKIOS_QMI, CONFIG_HAKIOS_UFS]
 CONFIG_HAKIOS_MODEM=y
 
-# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c]
+# what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and ... [hakios.cell_pdp.c, hakios.cell_info.c, hakios.cell_dev.c]
 CONFIG_HAKIOS_CELL=y
 
 # the Galaxy S9's own modem, the Shannon CP inside the Exynos 9810 (cp=N): 1 a look at its PMU words, its mailbox and ... [hakios.shannon.c, hakios.shannon_ctl.c, hakios.shannon_load.c, hakios.shannon_boot.c, hakios.shannon_link.c, hakios.shannon_fmt.c, hakios.shannon_rfs.c, hakios.shannon_pdp.c, hakios.shannon_data.c, hakios.shannon_sysctl.c; requires CONFIG_HAKIOS_CELL]
@@ -1503,7 +1509,7 @@ CONFIG_GPU=y
 # CONFIG_VBLUR is not set
 
 #
-# Audio and battery (73)
+# Audio and battery (78)
 #
 
 # the audio DSP; the battery level in the UI and charging state come through it [needs fw-audio/ from the phone]
@@ -1628,6 +1634,21 @@ CONFIG_SOUND=4
 
 # IN3L's digital volume, 0x80 0 dB, 0.5 dB a step, at most 0x9A (0x90: +8 dB); a larger value
 # CONFIG_CS47L93_MIC_VOL is not set
+
+# a look: out of reset, each chip's ID, revision and state read and said
+# CONFIG_LGA_AMP is not set
+
+# a look: whether the AoC has the services, and how large they are
+# CONFIG_LGA_SOUND is not set
+
+# step 5: how far the amplifiers' volume stays under their cap, in eighths of a dB; 96 (12 dB) if not given
+# CONFIG_LGA_SOUND_BELOW is not set
+
+# the microphones too: hakios.lga_sound_mic.c
+# CONFIG_LGA_SOUND_MIC is not set
+
+# read by hakios.lga_sound.c (kernel)
+# CONFIG_LGA_SOUND_TONE is not set
 
 # read by hakios.max77705.c (kernel)
 # CONFIG_MAX77705 is not set
@@ -1892,7 +1913,7 @@ CONFIG_WIFI=y
 # CONFIG_WIFI_WIDE is not set
 
 #
-# Cellular (62)
+# Cellular (63)
 #
 
 # the modem beside the system: its firmware, file systems, IPA, SIM, NAS [needs fw-modem/ from the phone] [requires CONFIG_UFS=2]
@@ -2047,6 +2068,9 @@ CONFIG_MODEM_AGAIN=y
 
 # the link goes down while the modem's line is low, as on Android
 # CONFIG_S5400_SLEEP is not set
+
+# with s5400=8: the telephone is a program's (scion-phoned, docs/pixel10-cellular.md), through /dev/scion-modem
+# CONFIG_S5400_USER is not set
 
 # read by hakios.mpss.c (kernel)
 # CONFIG_SOC_CMD_DB is not set
@@ -2300,7 +2324,7 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.lga_thermal.c (kernel)
 # CONFIG_LGA_THERMAL_STOP is not set
 
-# with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+# with lga_thermal=2 to 4: a line a second in the log, every zone, the skin and how idle each core was
 # CONFIG_LGA_THERMAL_WATCH is not set
 
 # only the clock, not the inventory of every block
@@ -2653,6 +2677,9 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.ak737x.c (kernel)
 # CONFIG_CAM_AF_Y is not set
 
+# read by camera_tuning.c (user space)
+# CONFIG_CAM_COLOUR is not set
+
 # read by camera_colour.c (user space)
 # CONFIG_CAM_COLOUR_ANY is not set
 
@@ -2976,9 +3003,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by MiniAppleKeyStore.cpp (kernel)
 # CONFIG_KEYSTORE_REAL is not set
-
-# a look: out of reset, each chip's ID, revision and state read and said
-# CONFIG_LGA_AMP is not set
 
 # a look: the serial port's subsystem and the chip's two power lines, read
 # CONFIG_LGA_BT is not set

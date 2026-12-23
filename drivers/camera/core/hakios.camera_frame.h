@@ -16,6 +16,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/*
+ * In the header's reserved[]: the number the sensor itself gives, for a reader that has a table by it (userland's
+ * camera_sensor.h, CAMERA_MODEL). 0, as the core leaves it, where a back end does not say.
+ */
+#define CAM_HEADER_MODEL        0u
+
 /* how a picture is changed on its way to the reader; both bits are half a turn */
 #define CAM_TURN_MIRROR         1u              /* left and right swapped */
 #define CAM_TURN_FLIP           2u              /* top and bottom swapped */
