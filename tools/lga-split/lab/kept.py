@@ -15,6 +15,17 @@ import layout
 
 SEEN = '/mnt/ai'
 FITRIM, GC = 0xC0185879, 0x4004f506
+MB = 1 << 20
+
+
+def digest(f, start, size, every):
+    """sha256 of one MB in `every`, and of the last one. All of a partition of 8 GiB takes this machine many minutes each time."""
+    h, at = hashlib.sha256(), 0
+    while at < size:
+        f.seek(start + at)
+        h.update(f.read(min(MB, size - at)))
+        at += MB if at + MB >= size else min(every * MB, (size - at - 1) // MB * MB)
+    return h.hexdigest()
 
 
 @contextlib.contextmanager
@@ -36,10 +47,12 @@ def mounted(part, how='ro,norecovery'):
 
 
 class Packages:
-    """The AI partition's contents: every byte of it, and every file. A disk made without Google's image gets a volume of our own."""
+    """The AI partition's contents: the partition itself, and every file read through its own volume. Whole on a small disk, on a full one a
+    part of each; that not one byte changed there is untouched.py's to say. A disk made without Google's image gets a volume of our own."""
 
     def __init__(self, t):
         self.part = t.find(layout.AI)
+        self.every = 1 if self.part.blocks < layout.GIB else 32
         lab.forget(lab.DISK)
         d = lab.Disk(lab.DISK)
         empty = f2fs.u32(d.read(self.part.start), 1024) != f2fs.MAGIC
@@ -47,8 +60,8 @@ class Packages:
         if empty:
             self.make()
         self.sum, self.files = self.bytes(), self.each()
-        print('userdata_exp.ai: %s; %d files, %.2f GiB in them; sha256 of the partition %s' % (
-            'a volume of the test\'s' if empty else 'as it was put there', len(self.files), sum(n for n, _ in self.files.values()) / (1 << 30), self.sum))
+        print('userdata_exp.ai: %s; %d files, %.2f GiB in them; one MB in %d read' % (
+            'a volume of the test\'s' if empty else 'as it was put there', len(self.files), sum(n for n, _ in self.files.values()) / (1 << 30), self.every))
 
     def make(self):
         dev = lab.mapping('aimake', '0 %d linear %s %d' % (self.part.blocks * 8, lab.DISK, self.part.start * 8))
@@ -57,18 +70,12 @@ class Packages:
         with mounted(self.part, 'rw'):
             for i in range(100):
                 with open('%s/package%d' % (SEEN, i), 'wb') as f:
-                    f.write(os.urandom(1 << 20))
+                    f.write(os.urandom(MB))
 
     def bytes(self):
         lab.forget(lab.DISK)
-        h, left = hashlib.sha256(), self.part.blocks * gpt.BS
-        with open(lab.DISK, 'rb', buffering=0) as f:
-            f.seek(self.part.start * gpt.BS)
-            while left:
-                b = f.read(min(left, 4 << 20))
-                h.update(b)
-                left -= len(b)
-        return h.hexdigest()
+        with open(lab.DISK, 'rb') as f:
+            return digest(f, self.part.start * gpt.BS, self.part.blocks * gpt.BS, self.every)
 
     def each(self):
         out = {}
@@ -78,7 +85,7 @@ class Packages:
                     p = os.path.join(at, n)
                     if os.path.isfile(p) and not os.path.islink(p):
                         with open(p, 'rb') as f:
-                            out[os.path.relpath(p, SEEN)] = (os.path.getsize(p), hashlib.file_digest(f, 'sha256').hexdigest())
+                            out[os.path.relpath(p, SEEN)] = (os.path.getsize(p), digest(f, 0, os.path.getsize(p), self.every))
         return out
 
     def look(self, after):
@@ -87,7 +94,7 @@ class Packages:
             raise RuntimeError('userdata_exp.ai is not what it was, after ' + after)
         if self.each() != self.files:
             raise RuntimeError('files in userdata_exp.ai, after ' + after)
-        print('userdata_exp.ai: the same to the byte, and mounts, after ' + after)
+        print('userdata_exp.ai: the same, and mounts, after ' + after)
 
 
 def fill():
@@ -96,7 +103,7 @@ def fill():
     with contextlib.suppress(OSError):
         while True:
             with open('%s/full%d' % (lab.AT, k), 'wb') as f:
-                f.write(os.urandom(1 << 20) * 4)
+                f.write(os.urandom(MB) * 4)
                 os.fsync(f.fileno())
             k += 1
     for i in range(0, k + 1, 2):
@@ -126,6 +133,11 @@ def kept():
     files = lab.fill(40, 9)
     fill()
     ai.look('a full /data')
+    with mounted(ai.part, 'rw'):
+        lab.run('mount', '-o', 'remount,ro', SEEN)
+    print('Android\'s own way to mount the packages (to write, then read only): the partition is %s, its files %s' % (
+        'the same' if ai.bytes() == ai.sum else 'written to by that', 'right' if ai.each() == ai.files else 'WRONG'))
+    ai.sum = ai.bytes()
     new, size, wipe = layout.split(t, 0.5, least_user=1, least_ios=1)
     all_of_it = size + t.find(layout.AI).blocks
     try:
@@ -145,15 +157,16 @@ def kept():
         print('grow: REFUSED: %s' % e)
     v.f.close()
     lab.mount(dev)
-    for less in (0.2, 0.05, 0.9):       # what nobody may do on the phone
+    for less in (0.05, 0.2, 0.9):       # what nobody may do on the phone
+        print('asking the kernel all the same for %.2f GiB' % less)
         try:
             lab.ask(lab.size(dev) - int(less * layout.GIB))
             said = 'went through'
         except RuntimeError as e:
             said = str(e)
         lab.run('umount', lab.AT, ok=True)
-        print('the kernel asked all the same for %.2f GiB: %s; Android\'s check afterwards finds %s; wrong files after a restart: %s' % (
-            less, said, 'nothing' if lab.check(dev) else 'ERRORS', lab.wrong(files) if lab.start(dev)[0] else 'does not mount'))
+        print('  %s; Android\'s check afterwards finds %s; wrong files after a restart: %s' % (
+            said, 'nothing' if lab.check(dev) else 'ERRORS', lab.wrong(files) if lab.start(dev)[0] else 'does not mount'))
     ai.look('all that was asked of /data')
     lab.close_data()
     dev = lab.android_data(t, make=True)

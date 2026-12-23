@@ -19,15 +19,24 @@ Status: **works on disk images; never used on a phone.** The design is in scion-
 ## The layout
 
     Google's:  ... userdata_exp.ai (8 GiB) | userdata ...............................
-    ours:      ... userdata ................................... | ios (32 GiB)
+    ours:      ... userdata_exp.ai (8 GiB) | userdata ........ | ios (32 GiB)
 
-iOS gets one partition, because its kernel mounts one HFS volume with the root and all of its data (`ufs_root=ios ufs_native_allow=ios`).
+Google's AI partition stays: same place, same entry, and nothing here ever writes a block of it. Only the end of `userdata` moves. iOS gets one partition, because its kernel mounts one HFS volume with the root and all of its data (`ufs_root=ios ufs_native_allow=ios`).
 
 Android's `/data` is one f2fs volume over *two* partitions: `userdata`, and `userdata_exp.ai` as a file in it (f2fs calls it device
-aliasing). A volume like that gives nothing up: the kernel's shrink stops the whole filesystem (EIO), or, with the file deleted,
-takes at most a little under 8 GiB, at the AI partition's side. Without a partition of that name Android makes `/data` of
-`userdata` alone, and then its end can move. So the first split comes with a wipe of Android, and is done on an empty phone: no shrink, the table
-is written and Android makes a new `/data` in the smaller partition.
+aliasing). So the split comes with a wipe of Android, and is done on an empty phone: no shrink, the table is written and Android makes a new
+`/data` over the AI partition and the smaller `userdata`.
+
+**What the wipe does to the AI partition: nothing.** It holds an f2fs volume of its own, unencrypted, which Android mounts by the partition's name.
+Google's `make_f2fs` skips it when it empties the devices ("Skip Discarding as aliased") and only marks its room as used. In the lab, with
+Google's own image in the partition, not one block of it was written or discarded through all of it (`lab/untouched.py`).
+
+**What it costs: every later change of the size is a wipe of Android too.** A volume of two partitions gives nothing up: the kernel's shrink
+refuses (EINVAL), or, on a disk as large as the phone's, stopped the whole filesystem (EIO). `f2fs.py` refuses such a volume before anything is asked of the kernel (`one_device`), `grow` too, and
+`split.py` refuses a table that is already split another way. The way to another size is `restore`, then `split` with the new one.
+
+`--drop-ai` is the other choice: the partition's entry goes, its contents are lost, Android makes `/data` of `userdata` alone, and
+then its end can move without a wipe. The chapters on shrinking and growing below are about that case only.
 
 ## The order of the writes
 
@@ -36,7 +45,7 @@ entries instead of 128, the new entries are written beside the old ones, one wri
 place. Linux does not look at the backup when the primary is broken (`block/partitions/efi.c`, without `gpt` on its command line), so the primary may not be broken for a moment.
 A change started again looks at what is there and goes on; `restore` gives back the saved table to the byte from any of these moments.
 
-## What a shrink has to do after the kernel's
+## What a shrink has to do after the kernel's (only after `--drop-ai`)
 
 `F2FS_IOC_RESIZE_FS` moves what lies past the new end and writes the smaller size. Android's 6.12.81 can leave the volume so that it
 does not mount again: the last checkpoint still names a segment that no longer exists (`Wrong journal entry on segno`, error -117).

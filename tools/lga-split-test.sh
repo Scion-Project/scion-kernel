@@ -51,7 +51,7 @@ mistake $G "return [(x, b, 'the new entries, beside the old ones') for x, b in _
 mistake $G "if raw[92:512] == array[92:512] else raw[92:]" "" "the bytes after the backup's header made up"
 mistake $G "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, 1," "h.my, h.alt, h.array, h.count, h.arraycrc = disk.blocks - 1, disk.blocks - 1," "a backup that does not name the primary"
 mistake $G "if len(self.parts) > HALF:" "if len(self.parts) > 1:" "a phone's number of partitions refused"
-mistake $L "if b.end != t.header.last:" "if False:" "space after the last partition not noticed"
+mistake $L "if last[-1].end != t.header.last:" "if False:" "space after the last partition not noticed"
 mistake $L "if any(a.end + 1 != b.start for a, b in zip(last, last[1:])):" "if False:" "room between the last partitions not noticed"
 mistake $L "n.lower().startswith(('ios', 'darwin', 'scion', USER))" "False" "another tool's iOS partition not noticed"
 mistake $L "if names[-len(e):] == e)" "if names[-1:] == e[-1:])" "a table with another end taken"
