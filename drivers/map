@@ -439,6 +439,9 @@ camera/lga/sensor bsd/dev/hakios.lga_cam_mode.h
 camera/lga/sensor bsd/dev/hakios.lga_cam_run.h
 camera/lga/sensor bsd/dev/hakios.lga_cam_search.h
 camera/lga/sensor bsd/dev/hakios.lga_cam_table.h
+camera/lga/live bsd/dev/hakios.lga_cam_live.c
+camera/lga/live bsd/dev/hakios.lga_cam_live.h
+camera/lga/live bsd/dev/hakios.lga_cam_view.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu.c
 soc/lga/gpu bsd/dev/hakios.lga_gpu_seq.h
 soc/lga/gpu bsd/dev/hakios.lga_gpu_ta.h

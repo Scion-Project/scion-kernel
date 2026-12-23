@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1193 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1194 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -76,7 +76,7 @@ CONFIG_HAKIOS_S2MPB02_TORCH=y
 # the Pixel 10's flashlight: the camera flash's LM3644 on I2C bus 7, enabled by a pad (lga_flash=N: 1 a look, nothing ... [hakios.lga_flash.c; requires CONFIG_HAKIOS_LGA_I2C]
 # CONFIG_HAKIOS_LGA_FLASH is not set
 
-# the Pixel 10's four cameras, so far as raw frames in memory (lga_camera=N: 1 a look, reading only; 2 the supplies ... [hakios.lga_camera.c, hakios.lga_cam_board.c, hakios.lga_cam_capture.c, hakios.lga_cam_fe.c, hakios.lga_cam_memory.c, hakios.lga_cam_vendor.c; requires CONFIG_HAKIOS_LGA_I2C, CONFIG_HAKIOS_VENDOR_FILE]
+# the Pixel 10's four cameras (lga_camera=N: 1 a look, reading only; 2 the supplies all cameras share and the two ... [hakios.lga_camera.c, hakios.lga_cam_board.c, hakios.lga_cam_capture.c, hakios.lga_cam_fe.c, hakios.lga_cam_memory.c, hakios.lga_cam_vendor.c, hakios.lga_cam_live.c; requires CONFIG_HAKIOS_LGA_I2C, CONFIG_HAKIOS_VENDOR_FILE, CONFIG_HAKIOS_CAMERA_CORE]
 # CONFIG_HAKIOS_LGA_CAMERA is not set
 
 # what every phone's camera driver shares: /dev/hakios-camera, which iOS's capture stack reads, and the ring of frames ... [hakios.camera_ring.c, hakios.camera_node.c]
@@ -2395,7 +2395,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (383)
+# User space (384)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2932,6 +2932,9 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.lga_camera.c (kernel)
 # CONFIG_LGA_CAM is not set
 
+# read by hakios.lga_cam_live.c (kernel)
+# CONFIG_LGA_CAM_FULL is not set
+
 # with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
 # CONFIG_LGA_CAM_POWER is not set
 
@@ -2941,7 +2944,7 @@ CONFIG_MODEM_AGAIN=y
 # the sensor's own flat colours, to learn the order of its colours
 # CONFIG_LGA_CAM_TEST is not set
 
-# read by hakios.lga_camera.c (kernel)
+# all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
 # CONFIG_LGA_CAMERA is not set
 
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts

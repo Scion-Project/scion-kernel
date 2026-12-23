@@ -1,7 +1,7 @@
 # The Pixel 10's cameras
 
-**Where it is: each of the four cameras can be powered up, asked who it is, and a few raw frames of it stored in memory and described in the
-log. iOS gets no picture yet.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
+**Where it is: the four cameras can be powered up, asked who they are, their raw frames stored and described in the log, and given to iOS
+through `/dev/hakios-camera`, one camera at a time. No lens is moved yet.** Written and tested on a computer against models of the chips; not run on a phone. The driver is `drivers/camera/lga/`; what every phone's
 camera shares is in [camera-core.md](camera-core.md), and the flashlight is `drivers/camera/flash/`.
 
 ## What is there
@@ -45,6 +45,21 @@ A sample takes 16 bits in memory. The long lists of settings are not in this rep
 settings and the sensors' modes: read from the phone's own camera library by the same separate reader. The SMMU's registers: Arm's
 published architecture. That the links are 1, 4 and 6 is the reader's inference from the ports' letters; the log says whether the lanes agree.
 
+## From memory to iOS
+
+With `lga_camera=8` the driver is the back end of the shared camera core ([camera-core.md](camera-core.md)), and iOS's capture stack reads
+`/dev/hakios-camera` as on the Galaxy S9. It sets exposure and gain by what it sees, and does white balance and the picture itself.
+
+- **Nothing is powered until something reads**, and two seconds after the last read everything is off again. Another camera asked for: the one that
+  runs goes down first, then the other comes up. Only one ever has power.
+- **A frame is a copy.** The receiver writes into three places of its own; each finished picture is made a frame in ordinary memory, so nothing a program
+  does can meet the hardware's writes.
+- **Half size, by default:** each sample the mean of four of its colour: 2000 x 1500 main, 2104 x 1560 ultra-wide, 1988 x 1368 telephoto, 1920 x 1368 front.
+  That is what iOS's side works through in time on the S9 (2016 x 1512). `lga_cam_full=1` gives the whole pictures, up to 4032 x 3024, for a photograph's sake.
+- **The colours' order is asked of the sensor.** No source here has it. A camera's first stream begins with the sensor's own flat colours for a moment; their
+  places say which is which, and the log says so once per camera.
+- The black level is 64 of 1023, from the phone's own tuning files (by the separate reader). Shading at the corners is not corrected yet.
+
 ## The arguments
 
 | Argument | What |
@@ -56,16 +71,18 @@ published architecture. That the links are 1, 4 and 6 is the reader's inference 
 | `lga_camera=5` | no camera and none of its supplies: the front end powered up through the power-management processor and reset; the state of its SMMU said; off again |
 | `lga_camera=6` | ... and its own picture generator run, 4208 x 3120 in four flat colours, stored in memory and checked |
 | `lga_camera=7` | one camera (`lga_cam=`) powered up, its number read, eight frames stored, the last one described, powered down |
+| `lga_camera=8` | all four cameras behind `/dev/hakios-camera` |
+| `lga_cam_full=1` | with step 8: whole pictures instead of half-size ones |
 | `lga_cam_test=1` | with step 7: the sensor's own flat colours in place of what the lens sees. They tell the order of its colours: red `768`, the green on red's lines `512`, the other green `384`, blue `256` |
 | `lga_cam_smmu=1` | with steps 5 to 7: if the front end's SMMU refuses everything after power-up, one bit of it is changed so that addresses pass. Without this argument such a run ends |
-| **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4 and 7 stop without it |
+| **`lga_cam_power=1`** | **allows the camera's supplies to be switched**: five pads of the main power chip, one supply of the second at 1.85 V, the four sensor clocks. Steps 2, 3, 4, 7 and 8 stop without it |
 
-All need `lga_cpm=3`; steps 2, 3, 4 and 7 also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
+All need `lga_cpm=3`; steps 2, 3, 4, 7 and 8 also `lga_gpio=2 lga_i2c=3`. The kernel needs `CONFIG_HAKIOS_LGA_CAMERA=y` where its configuration chooses
 the drivers; iOS 27's kernel for this phone always has it.
 
 ## The first runs, one image each
 
-**Runs 2, 3, 4 and 7 switch supplies nobody has switched from this kernel before: only with the phone's owner there and agreeing.** Runs 5 and 6 touch
+**Runs 2, 3, 4 and 7 to 10 switch supplies nobody has switched from this kernel before: only with the phone's owner there and agreeing.** Runs 5 and 6 touch
 no camera, and do not depend on 2 to 4. Go on only when the run before said what it should.
 
 | Run | What the log should say | What it tells, if not |
@@ -79,6 +96,7 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 | **7** run 3's arguments with `lga_camera=7` | `link 4: lanes at rest`, `8 frames`, four rows of least, most and mean, and a map of 8 x 6 patches that gets darker where a hand covers the lens | `NOT AT REST`: another link number, or the sensor does not drive its lanes. At rest but no frame: the PHYs' settings |
 | **8** the same with `lga_cam_test=1` | four flat values | which of the four places is red: the order of the colours |
 | **9** run 7 with `lga_cam=2`, `3`, then `0` | first `settings are at` a place in the package, then as run 7 | `are not in the phone's camera package`: Android's update moved or changed them; the log and its version are needed |
+| **10** run 3's arguments with `lga_camera=8`, then the Camera app: the back camera, the front one, back again | `/dev/hakios-camera is there`; at the app's start `its flat colours are` four numbers and `order` 0 to 3; when it closes, how many frames and how many were lost | `NOT KNOWN`: the sensor changes its test colours; the four numbers say how. Many `lost`: the copy or the reader is too slow. A picture with wrong colours but an order: the log's four numbers. `stopped:` the step that failed |
 
 `NOT EVERYTHING WENT OFF`, or `powering down:` followed by a reason, in any run: switch the phone off, and do not go on.
 
@@ -102,8 +120,9 @@ no camera, and do not depend on 2 to 4. Go on only when the run before said what
 
 - Is the front end's SMMU open after power-up, and are its writes seen through the caches? (runs 5 and 6)
 - Are the ten bits of a sample the low or the high ones, and which of the four places is which colour? (runs 6 and 8)
+- Does the copy of a picture keep up with 30 frames a second, and iOS's side with four cameras' sizes? (run 10)
 - Does the receiver's reset state of the settings nobody writes (bus lengths, watermarks) do for a full picture?
 
 ## What is next
 
-The cameras behind `/dev/hakios-camera` for iOS, with exposure and white balance; focus; the flash.
+Focus; the ultra-wide and the telephoto camera in the Camera app's zoom; shading; the flash with a photograph; the stabilisers.

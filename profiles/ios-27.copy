@@ -314,6 +314,9 @@ drivers/camera/lga/sensor/hakios.lga_cam_mode.h bsd/dev/hakios.lga_cam_mode.h
 drivers/camera/lga/sensor/hakios.lga_cam_run.h bsd/dev/hakios.lga_cam_run.h
 drivers/camera/lga/sensor/hakios.lga_cam_search.h bsd/dev/hakios.lga_cam_search.h
 drivers/camera/lga/sensor/hakios.lga_cam_table.h bsd/dev/hakios.lga_cam_table.h
+drivers/camera/lga/live/hakios.lga_cam_live.c bsd/dev/hakios.lga_cam_live.c optional scion_frankel
+drivers/camera/lga/live/hakios.lga_cam_live.h bsd/dev/hakios.lga_cam_live.h
+drivers/camera/lga/live/hakios.lga_cam_view.h bsd/dev/hakios.lga_cam_view.h
 # the Pixel 10's power and volume keys (on unless lga_keys=0, once lga_gpio=1 lets pads be read), told to iOS through sweet_hid_key
 drivers/input/hakios.lga_keys.c bsd/dev/hakios.lga_keys.c optional scion_frankel
 drivers/input/hakios.lga_keys.h bsd/dev/hakios.lga_keys.h

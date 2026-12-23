@@ -6,7 +6,7 @@
  *   lga_cam_mode_set()      the settings; `table` is the phone's own list, checked by lga_cam_table_whole(), or NULL when
  *                           the mode needs none
  *   lga_cam_expose()        exposure and gain, held inside the mode's limits, all taken by the same frame
- *   lga_cam_test_colours()  flat colours in place of what the lens sees
+ *   lga_cam_test_colours()  flat colours in place of what the lens sees; lga_cam_test_over(): the lens's picture again
  *   lga_cam_stream()        go, or stop; the frame under way still comes
  *
  * Plain C, tested as hakios.lga_fe.h says; sources as hakios.lga_cam_mode.h. Not run on a phone.
@@ -167,6 +167,12 @@ lga_cam_test_colours(const struct lga_cam_board *b, const struct lga_cam_part *p
 		why = lga_cam_wr16(b, part, (uint16_t)(LGA_CAM_TEST + 2 * i), values[i]);
 	}
 	return why;
+}
+
+static inline const char *
+lga_cam_test_over(const struct lga_cam_board *b, const struct lga_cam_part *part)
+{
+	return lga_cam_wr16(b, part, LGA_CAM_TEST, 0);
 }
 
 #endif /* _HAKIOS_LGA_CAM_RUN_H_ */

@@ -121,3 +121,14 @@ hakios_lga_cam_pixels(unsigned slot, uint32_t bytes)
 	out_of_caches(place[slot], bytes);
 	return (const uint16_t *)place[slot];
 }
+
+uint16_t *
+hakios_lga_cam_frames(uint32_t bytes)
+{
+	static vm_offset_t frames;
+	static uint32_t got;
+	if (frames == 0 && kmem_alloc(kernel_map, &frames, round_page(bytes), KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
+		got = bytes;
+	}
+	return frames != 0 && bytes <= got ? (uint16_t *)frames : NULL;
+}

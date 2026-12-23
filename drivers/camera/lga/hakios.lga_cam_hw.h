@@ -21,6 +21,8 @@ const char *hakios_lga_cam_memory(struct lga_fe_ring *ring, unsigned slots, uint
 void hakios_lga_cam_fill(unsigned slot, uint32_t bytes);
 const uint16_t *hakios_lga_cam_pixels(unsigned slot, uint32_t bytes);
 bool hakios_lga_cam_coherent(unsigned slot);
+/* ordinary memory of the kernel's for the frames readers get, `bytes' of it, kept for the rest of the run; NULL: none */
+uint16_t *hakios_lga_cam_frames(uint32_t bytes);
 
 /* read once, then kept */
 const char *hakios_lga_cam_table(const struct lga_cam_table *want, const uint8_t **table);

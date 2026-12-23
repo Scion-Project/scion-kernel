@@ -18,12 +18,12 @@
  *   lga_camera=6   ... and its own picture generator's flat colours stored in memory and checked
  *   lga_camera=7   one camera (lga_cam=): powered up, its number read, a frame of it stored and described; with
  *                  lga_cam_test=1 the sensor's flat colours instead of what the lens sees
- * Nothing is touched without lga_camera=. 2, 3, 4 and 7 switch supplies, so lga_cam_power=1 has to be there too
+ *   lga_camera=8   all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
+ * Nothing is touched without lga_camera=. 2, 3, 4, 7 and 8 switch supplies, so lga_cam_power=1 has to be there too
  * (hakios.cpm_cam.h: which, and at which voltages), and lga_cpm=3, lga_gpio=2 and lga_i2c=3; 5 and 6 need lga_cpm=3.
  * Whatever fails, everything that is on goes off, and the run ends there.
  *
- * Not done: iOS gets no picture yet (/dev/hakios-camera); the calibration memories are neither read nor written; the lens
- * chips are not spoken to.
+ * Not done: the calibration memories are neither read nor written; the lens chips are not spoken to.
  *
  * Sources: hakios.lga_cam_parts.h says where each fact is from. Not run on a phone.
  */
@@ -38,12 +38,13 @@
 #include "hakios.cpm_msg.h"
 #include "hakios.lga_cam_board.h"
 #include "hakios.lga_cam_capture.h"
+#include "hakios.lga_cam_live.h"
 #include "hakios.lga_cpm.h"
 #include "hakios.lga_i2c.h"
 
 #define START_WAIT_MS           2000            /* after the buses' own start, and the flash's look on the same bus */
 
-enum { STEP_LOOK = 1, STEP_SUPPLIES, STEP_ONE, STEP_ALL, STEP_FRONT_END, STEP_PICTURE, STEP_FRAME };
+enum { STEP_LOOK = 1, STEP_SUPPLIES, STEP_ONE, STEP_ALL, STEP_FRONT_END, STEP_PICTURE, STEP_FRAME, STEP_LIVE };
 
 static thread_call_t start_call;
 static uint32_t step, only = LGA_CAM_ULTRAWIDE;
@@ -186,7 +187,13 @@ static void
 start(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
 {
 	struct lga_cam_board *board = hakios_lga_cam_board();
-	const char *why = run(board), *off = NULL;
+	const char *why, *off = NULL;
+	if (step == STEP_LIVE) {                        /* the board is its thread's from here on */
+		why = hakios_lga_cam_live();
+		say("lga_camera: %s\n", why != NULL ? why : "/dev/hakios-camera is there; a camera is switched on when it is read");
+		return;
+	}
+	why = run(board);
 	if (board->power->chip_open) {
 		off = lga_cam_rails_off(board->power);
 	}
@@ -209,7 +216,7 @@ lga_camera_init(void)
 	}
 	(void)PE_parse_boot_argn("lga_cam", &only, sizeof(only));
 	start_call = thread_call_allocate(start, NULL);
-	if (step > STEP_FRAME || only >= LGA_CAMS || start_call == NULL) {
+	if (step > STEP_LIVE || only >= LGA_CAMS || start_call == NULL) {
 		say("lga_camera: no such step or camera, or no call to start from: nothing done\n");
 		return;
 	}
