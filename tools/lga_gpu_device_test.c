@@ -472,7 +472,9 @@ main(void)
 	mem = malloc(PVR71_RAW_SIZE);
 	begin();
 	pieces_before = arena.pieces;
+	CHECK(!hakios_pvr_used());
 	test_one();
+	CHECK(hakios_pvr_used());                       /* nobody has it now: what was drawn is still to be read */
 	test_ends();
 	test_many();
 	LOCKED(CHECK(fw.wrong == 0 && draw.wrong == 0 && fw.unflushed == 0));

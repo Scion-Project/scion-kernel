@@ -62,6 +62,7 @@ static struct lga_gpu_clients all;
 static struct hakios_pvr_memory *returned;      /* to be given back once the lock is free */
 static struct pvr_shown shown;                  /* shown_lock's; its address is what those who ask for one sleep on */
 static uint32_t connections;
+static bool used;                               /* a program had the GPU, at any time */
 static uint32_t looks;                          /* its address: what everybody else sleeps on */
 
 /* -- the kernel's own pages for the GPU -- */
@@ -298,6 +299,7 @@ hakios_pvr_open(struct pvr_user_status *status, struct hakios_pvr_connection **o
 		lck_mtx_lock(&shown_lock);
 		tell_shown();
 		lck_mtx_unlock(&shown_lock);
+		os_atomic_store(&used, true, release);
 		*out = c;
 	} else {
 		connection_free(c);
@@ -450,6 +452,12 @@ hakios_pvr_written(struct hakios_pvr_connection *c, const struct pvr_user_writte
 	}
 	unlock();
 	return state < 0 ? answer(state) : state == PVR_USER_NOT_YET && !added ? slept : 0;
+}
+
+bool
+hakios_pvr_used(void)
+{
+	return os_atomic_load(&used, acquire);
 }
 
 bool

@@ -76,6 +76,8 @@ mistake $D '		if (c->status == NULL) {
 mistake $D '	returned = NULL;
 	lck_mtx_unlock(&lock);' '	returned = NULL;' 'memory given back with the lock held'
 mistake $D '	m->next = returned;' '	m->next = NULL;' 'only the last piece given back'
+mistake $D '		os_atomic_store(&used, true, release);
+' '' 'nobody told that the GPU was used'
 mistake $D '	connections--;' '' 'connections never fewer'
 mistake $D '	kmem_free(kernel_map, (vm_offset_t)c, round_page(sizeof(*c)));' '' 'a connection never freed'
 mistake $D '	kmem_free(kernel_map, (vm_offset_t)p->owner, (vm_size_t)p->pages * PVR_POOL_PAGE);' '' 'pages never freed'

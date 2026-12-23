@@ -4,7 +4,7 @@
  * firmware, a lock and a thread (drivers/soc/lga/gpu/hakios.lga_gpu_device.c). Plain C types only: the C++ side includes
  * it as it is.
  *
- * Every function but hakios_pvr_drawn() may sleep, and none may be called with a lock held that ->back() or ->keep()
+ * Every function but hakios_pvr_drawn() and hakios_pvr_used() may sleep, and none may be called with a lock held that ->back() or ->keep()
  * takes. What answers with an int says 0 or an errno:
  *   EINVAL     refused, and would be again
  *   ENOMEM     no room, in memory or among the numbers there are
@@ -61,6 +61,11 @@ int hakios_pvr_written(struct hakios_pvr_connection *c, const struct pvr_user_wr
  * question: all do. It waits for no more than those jobs
  */
 bool hakios_pvr_drawn(const struct hakios_pvr_connection *c, uint32_t surface, uint64_t ns);
+/*
+ * Has any program had the GPU. From then on a surface in memory may be newer than what the CPU's caches have of it, and who reads
+ * one by the CPU (a display service that copies frames) drops those lines first
+ */
+bool hakios_pvr_used(void);
 
 #ifdef __cplusplus
 }
