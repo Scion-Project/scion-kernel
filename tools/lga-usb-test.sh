@@ -69,17 +69,13 @@ mistake $seq 'LGA_USB_CFG21_TX_DIG_BYPASS | LGA_USB_CFG21_REF_SEL_MASK, 0)' 'LGA
 mistake $seq 'LGA_USB_CFG19_FB_DIV_MASK, LGA_USB_CFG19_FB_DIV(LGA_USB_PLL_FB_DIV)' '0, LGA_USB_CFG19_FB_DIV(LGA_USB_PLL_FB_DIV)' "the PLL's factor mixed with the old one"
 mistake $seq '	lga_usb_change(hw, LGA_USB_DP, LGA_USB_DP_PHY_CFG1, 0, LGA_USB_DP_VBUSVALID);
 ' '' 'the controller never told that VBUS is there'
-mistake $seq '	why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, true);
-	if (why == NULL) {
-		why = hw->reset(hw->ctx, p->lpcm, p->rst_phy, true);' '	why = hw->reset(hw->ctx, p->lpcm, p->rst_phy, true);
-	if (why == NULL) {
-		why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, true);' 'the PHY let go before its clock runs'
-mistake $seq '		if (why != NULL) {
-			(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
-		}' '' "the PHY's clock left running after its reset was refused"
-mistake $seq '	if (why == NULL) {
-		lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG21, 0, LGA_USB_CFG21_ENABLE);
-	}' '	lga_usb_change(hw, LGA_USB_CFG, LGA_USB_CFG21, 0, LGA_USB_CFG21_ENABLE);' 'a PHY without its clock enabled'
+mistake $seq '		why = hw->clock(hw->ctx, p->lpcm, p->clk_phy, true);' '		why = NULL;' 'the PHY set up without its clock'
+mistake $seq '	if (why != NULL) {
+		(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
+		return why;' '	if (why != NULL) {
+		return why;' "the PHY's clock left running after its reset was refused"
+mistake $seq '		(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);
+		return why;' '		(void)hw->clock(hw->ctx, p->lpcm, p->clk_phy, false);' 'a PHY held in reset enabled'
 mistake $seq '(hw->rd32(hw->ctx, space, off) & ~clear) | set' '(hw->rd32(hw->ctx, space, off) & clear & ~clear) | set' "the PHY's tuning lost"
 mistake $seq 'if ((cr0 ^ cr0ack) & 1u) {' 'if (cr0 != cr0ack && gbpa == 1) {' 'an SMMU half way taken for settled'
 mistake $seq 'return (gbpa & LGA_USB_SMMU_ABORT) ? LGA_USB_SMMU_REFUSES : LGA_USB_SMMU_BYPASS;' '(void)gbpa; return LGA_USB_SMMU_BYPASS;' 'an SMMU that refuses everything taken for open'

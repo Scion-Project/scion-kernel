@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's security processor, as this kernel talks to it (drivers/soc/lga/gsa/hakios.gsa_msg.h the messages,
-# hakios.gsa_call.h one command and its answer, over cpm/hakios.mba_q.h; what drivers/soc/lga/gsa/hakios.lga_gsa.c is made
+# hakios.gsa_call.h one command and its answer, hakios.gsa_aoc.h the always-on core's firmware, over cpm/hakios.mba_q.h; what drivers/soc/lga/gsa/hakios.lga_gsa.c is made
 # of) on this machine: tools/lga_gsa_test.c built against them under the address and undefined-behaviour sanitizers and
 # run against a model of it that writes down every message. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each -- a command that must never be sent let
@@ -97,4 +97,20 @@ mistake $C 'memset(c->buffer, 0, GSA_BUFFER);
 mistake $C 'if (length == 0) {
 		return "no key";' 'if (0) {
 		return "no key";' 'no key taken for an erase'
+A=hakios.gsa_aoc.h
+mistake $A 'if (a->header_size != GSA_AOC_HEADER && a->header_size != GSA_AOC_HEADER_PQ) {' 'if (0) {' "a header of any length"
+mistake $A 'a->header_at % 0x1000 != 0 || ' '' 'a crooked header'
+mistake $A 'a->room > GSA_AOC_MEMORY_SIZE || ' '' "memory that is not the always-on core's"
+mistake $A 'a->header_at > a->room ||' '' 'a header far behind the memory'
+mistake $A 'a->header_size > a->room - a->header_at || ' '' 'a header half outside'
+mistake $A 'a->body_size == 0 || ' '' 'an empty image'
+mistake $A ' || a->body_size > a->header_at' '' 'a body over its header'
+mistake $A '#define GSA_CMD_AOC_LOAD        90u' '#define GSA_CMD_AOC_LOAD        91u' 'another command than 90'
+mistake $A 'm[4] = (uint32_t)GSA_AOC_MEMORY;' 'm[4] = (uint32_t)header;' 'the body looked for at the header'
+mistake $A 'm[6] = a->body_size;' 'm[6] = a->header_size;' "the body's length wrong"
+mistake $A 'm[1] = pq ? 6 : 4;' 'm[1] = 4;' 'the two lengths not counted'
+mistake $A 'if (answer[GSA_A_CMD] != (command | GSA_ANSWER)) {' 'if (command == 0) {' 'an answer to something else taken for the image'
+mistake $A 'return gsa_error_name(answer[GSA_A_ERROR]);' 'return NULL;' 'an image refused and started all the same'
+mistake $C 'gsa_exchange(c, gsa_aoc_error(image), m' 'gsa_exchange(c, NULL, m' 'an image never looked at'
+mistake $C 'gsa_exchange(c, gsa_message_error(m, c->buffer_pa), m' 'gsa_exchange(c, NULL, m' "the keys' gate left open"
 echo "lga-gsa-test: $n mistakes, all caught"

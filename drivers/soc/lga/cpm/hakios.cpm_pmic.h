@@ -2,7 +2,8 @@
 /*
  * What the Pixel 10's power-management chips (DA9188 and DA9189, behind the CPM) say about one supply and one of their
  * pads. Reading only: the service can also set voltages, switch supplies and drive pads, and none of those commands is
- * here, so nothing that includes this file can send one (hakios.cpm_bt_pad.h sets Bluetooth's two lines, hakios.cpm_sensor_rail.h turns the sensors' two supplies on, and those alone). A driver asks before it talks to a chip, because a chip
+ * here, so nothing that includes this file can send one (hakios.cpm_bt_pad.h sets Bluetooth's two lines, hakios.cpm_rail_on.h turns on
+ * the USB repeater's two supplies and the sensors' two, and those alone). A driver asks before it talks to a chip, because a chip
  * without its supplies must not have its pads driven, and one held in reset does not answer.
  *
  * Plain C with no kernel headers; tools/lga_cpm_test.c runs it against a model of the CPM (tools/lga-cpm-test.sh).
@@ -24,9 +25,12 @@
 #define CPM_PMIC_RAIL           1
 #define CPM_PMIC_PAD            3
 #define CPM_PMIC_RAIL_IS_ON     1
+#define CPM_PMIC_RAIL_STEP      3               /* its voltage, in steps from the supply's lowest */
 #define CPM_PMIC_PAD_DIRECTION  1
 #define CPM_PMIC_PAD_VALUE      3
 #define CPM_PMIC_RAILS          83
+#define CPM_PMIC_LDO_M(n)       (12 + (n))      /* the main chip's LDOs, 1 to 28: the device tree's "ldo_<n>m" */
+#define CPM_PMIC_BUCK_S(n)      (40 + (n))      /* the second chip's bucks, 1 to 13: "buck_<n>s" */
 #define CPM_PMIC_LDO_S(n)       (54 + (n))      /* the second chip's LDOs, 1 to 28: the device tree's "ldo_<n>s" */
 
 struct cpm_pmic_pad {
@@ -69,6 +73,29 @@ cpm_pmic_rail_is_on(struct cpm_client *c, uint16_t rail, bool *on, uint32_t poll
 		*on = v != 0;
 	}
 	return why;
+}
+
+static inline const char *
+cpm_pmic_rail_step(struct cpm_client *c, uint16_t rail, uint32_t *step, uint32_t polls)
+{
+	return rail < CPM_PMIC_RAILS ? cpm_pmic_get(c, CPM_PMIC_RAIL, CPM_PMIC_RAIL_STEP, rail, step, polls) : "no such supply";
+}
+
+/*
+ * The boot loader counts the second chip's supplies 3 higher than Android's kernel, whose count this file has, and both ask
+ * the same service. Which one the CPM means shows in the voltage of the supply that is number 55 in one and in the other:
+ * the second chip's LDO 1 (0.75 V: from 0.4 V in steps of 5 mV) or its buck 12 (1.85 V: from 0.8 V in steps of 10 mV).
+ */
+#define CPM_PMIC_COUNT_RAIL     55
+#define CPM_PMIC_LDO1S_STEP     ((750 - 400) / 5)
+#define CPM_PMIC_BUCK12S_STEP   ((1850 - 800) / 10)
+
+static inline const char *
+cpm_pmic_count_text(uint32_t step)
+{
+	return step == CPM_PMIC_LDO1S_STEP ? "counted as in Android's kernel, and here" :
+	    step == CPM_PMIC_BUCK12S_STEP ? "counted 3 higher, as in the boot loader: this kernel's numbers for that chip are wrong" :
+	    "neither count fits: no number for that chip is to be trusted";
 }
 
 static inline const char *
