@@ -9,6 +9,7 @@
 #include "pvr_image_object.h"
 #include "pvr_pass_object.h"
 #include "pvr_pipeline_object.h"
+#include "pvr_starts.h"
 #include "../pvr_stream_test.h"
 
 #define SCENE_WIDTH     200u            /* seven tiles, the last not a whole one */
@@ -40,11 +41,19 @@ void scene_end(struct scene *s);
 /* cleared to a quarter, a half, three quarters, 1; stored */
 struct mm_pass_desc scene_pass(const struct scene *s);
 struct mm_draw scene_draw(struct scene *s);
+/* MM_MSAA=1: passes of four samples a pixel, off unless asked for */
+void scene_samples(bool on);
 /* the pass ends and is given to the GPU; the kernel's number of its job, 0: it had none */
 uint64_t scene_submit(struct scene *s, struct mm_pass *pass);
 const struct pvr_user_job *scene_job(const struct scene *s);
 /* the first register that has such a word, or -1 */
 int scene_register(const struct pvr_program *program, enum pvr_shared_kind kind, uint32_t index);
 uint64_t scene_address(const struct registers *r, int at);
+/* what a tile's start shader is given: the state of a target, and the colours */
+void scene_start_registers(const struct pvr_user_background *b, struct registers *r);
+/* the start shader of a pass with one BGRA8 target that is there, which the pass has had made */
+const struct pvr_program *scene_start_program(struct scene *s, enum pvr_begins begins, uint8_t at, unsigned target, uint8_t samples_log2);
+/* whether the words at a start shader's handle tell of such an image */
+bool scene_state_is(const struct registers *r, const struct pvr_program *program, const struct pvr_image *image);
 
 #endif /* DRIVER_TEST_SCENE_H */

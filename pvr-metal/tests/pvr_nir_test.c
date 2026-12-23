@@ -11,11 +11,13 @@
 
 unsigned test_checks, test_wrong;
 
+#define TEST_SEED 0x9e3779b97f4a7c15ull
+
+static uint64_t state = TEST_SEED;
+
 uint32_t
 test_random(void)
 {
-	static uint64_t state = 0x9e3779b97f4a7c15ull;
-
 	state ^= state << 13;
 	state ^= state >> 7;
 	state ^= state << 17;
@@ -61,6 +63,18 @@ test_shader(const char *name, unsigned x, unsigned y, unsigned z)
 	return b;
 }
 
+void
+test_words_done(struct run *run)
+{
+	struct pvr_program about = run->program;
+
+	pvr_program_end(&run->program);
+	about.words = NULL;
+	about.shared = NULL;
+	about.tables = NULL;
+	run->program = about;
+}
+
 bool
 test_run(nir_builder *b, struct run *run)
 {
@@ -87,7 +101,7 @@ test_run(nir_builder *b, struct run *run)
 		fprintf(stderr, "%s: %s\n", b->shader->info.name, run->wrong);
 	}
 	test_check(good, "it runs", good, true);
-	pvr_program_end(&run->program);
+	test_words_done(run);
 	ralloc_free(b->shader);
 	return good;
 }
@@ -107,16 +121,16 @@ test_store(nir_builder *b, nir_def *value, unsigned buffer, nir_def *offset)
 int
 main(int argc, char **argv)
 {
+	/* each with random numbers of its own: a new test in one does not change what the others see */
+	static void (*const tests[])(void) = { test_operations, test_memory, test_simd, test_textures, test_images, test_vertex, test_fragment, test_colors, test_starts,
+		test_samples };
+
 	glsl_type_singleton_init_or_ref();
-	test_operations();
-	test_memory();
-	test_simd();
-	test_textures();
-	test_images();
-	test_vertex();
-	test_fragment();
-	test_colors();
-	test_starts();
+	for (unsigned i = 0; i < ARRAY_SIZE(tests); i++) {
+		state = TEST_SEED + i;
+		tests[i]();
+	}
+	state = TEST_SEED + ARRAY_SIZE(tests);
 	for (int i = 2; i < argc; i++) {
 		test_kernel(argv[i]);
 	}

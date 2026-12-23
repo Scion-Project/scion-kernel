@@ -165,9 +165,11 @@ cam_af_win	k
 cam_af_x	k
 cam_af_y	k
 cam_after	k
+cam_colour	u
 cam_colour_any	u
 cam_fake	k
 cam_fake_fps	k
+cam_fast	u
 cam_frames	k
 cam_front_af	u
 cam_fusion	u
@@ -442,6 +444,7 @@ lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
 lga_cam	k
+lga_cam_factory	k
 lga_cam_full	k
 lga_cam_power	k
 lga_cam_smmu	k
@@ -489,6 +492,10 @@ lga_sensors_ms	k
 lga_sensors_power	k
 lga_sensors_trace	k
 lga_sensors_vsync	k
+lga_sound	k
+lga_sound_below	k
+lga_sound_mic	k
+lga_sound_tone	k
 lga_spi	k
 lga_spmi	k
 lga_suspend	k
@@ -693,6 +700,7 @@ s5400_radio	k
 s5400_route	k
 s5400_sim	k
 s5400_sleep	k
+s5400_user	k
 s6sy761	k
 s6sy761_ipclk	k
 s6sy761_ldo	k

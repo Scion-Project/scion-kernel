@@ -12,17 +12,24 @@ What there is:
 | The GPU's instructions, made and read | `compiler/isa/` | fourteen kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on, textures, where a texel is, a fragment's inputs, results of vertices and fragments, colours stored or blended, and read back |
 | Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_make_graphics.h`, `pvr_constants.h` | all of them |
 | A task of the core, simulated: up to 128 instances that run together | `compiler/sim/` | all of them, textures with the filters of a sampler too. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a branch only some instances would take, a field nobody understands |
-| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, images written and atomics on them. Not here yet: texture buffers, textures chosen at run time |
-| Vertex and fragment shaders | `compiler/graphics/` | attributes in all of Metal's formats, instances, point sizes, layers, viewports, clip distances; inputs over w or not, slopes and a texture's own level, fragments given up, depth and sample masks of the shader's own; every format there is to draw to, up to eight targets, read, masked and blended, by the core where it can and in the shader where it cannot. Not here yet: more than one sample a pixel, inputs worked out at a place the shader counts out, a stencil value of the shader's own |
+| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, texture buffers, images written and atomics on them. Not here yet: textures chosen at run time |
+| Vertex and fragment shaders | `compiler/graphics/` | attributes in all of Metal's formats, instances, point sizes, layers, viewports, clip distances; inputs over w or not and beside a pixel's middle, slopes and a texture's own level, SIMD-group functions, fragments given up, depth and sample masks of the shader's own; every format there is to draw to, up to eight targets, read, masked and blended, by the core where it can and in the shader where it cannot; pixels of 2, 4 and 8 samples, shaders that run once for each of them and inputs worked out where a sample is or what is covered. Not here yet: where in its pixel a sample is, and a stencil value of the shader's own, for which nobody knows an instruction of this core |
 | A shader while it is compiled | `compiler/ir/` | blocks of the core's instructions on values without registers |
 | Registers, waits and words | `compiler/back/` | done for what is above. Values there is no register for go to memory |
-| What the GPU is told about images and samplers, and where their texels are | `state/` | every format Metal and this GPU both have, 1D to 3D, cubes, arrays, levels. Not here yet: more than one sample a pixel, and images compressed without loss |
+| What the GPU is told about images and samplers, and where their texels are | `state/` | every format Metal and this GPU both have, 1D to 3D, cubes, arrays, levels, flat images of 2, 4 and 8 samples a pixel (how much memory, not where each sample is). Not here yet: images compressed without loss |
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
-| Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel |
-| Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests, starts of tiles with several samples loaded |
-| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, the phone's kernel under it (`driver/kernel/`), a GPU of the process's own memory for tests. Refused by name: more than one sample a pixel, alpha to coverage. Not run yet: any of it on a phone; the side to the kernel has only met a kernel of the test's own |
+| Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel or several |
+| Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests |
+| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, the phone's kernel under it (`driver/kernel/`), a GPU of the process's own memory for tests. Passes of four samples a pixel, which live in the tiles and leave as their average, are off unless `MM_MSAA=1`. Refused by name: other numbers of samples, textures of several samples read by a shader, alpha to coverage. Not run yet: any of it on a phone; the side to the kernel has only met a kernel of the test's own |
 
 Nothing here has run on a phone.
+
+`NATIVE_DRIVER=pvr tools/ios27/metal/mk-bundle27.sh` makes the Metal bundle of a Pixel 10: Apple's frontend and
+`libpvr_metal.dylib` (`tools/ios27/metal2/mk-pvr-metal.sh`: this, native-metal and Mesa's NIR). Without that switch the bundle is
+the Galaxy S9's, and there is no other way in. There is no driver to fall back to: a process that is not listed in
+`/var/local/mtl2-native`, or whose driver is refused, has no Metal device. The bundle needs neither metal2vulkan nor a Vulkan driver.
+A Pixel's root has Apple's own programs, which load arm64e only: `SCION_ARCH=arm64e SCION_PAGE_SIZE=16384` before that call
+makes the bundle and the driver in it so, signed in pages of 16 KiB. Without them both are arm64.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
 `sh pvr-metal/tests/pvr-sim-test.sh` the simulator and `sh pvr-metal/tests/pvr-stream-test.sh` pictures and compute, on any machine with a C compiler and Python.
@@ -55,7 +62,8 @@ between 0 and 1. How it rounds nobody has measured.
 - `drivers/gpu/pvr/user/hakios.pvr_user.h`: what a program asks the kernel's driver for. Memory comes from one of six
   heaps, each for one use, and a job is a structure `stream/` has filled in. `driver/include/pvr_gpu.h` is that service as
   the driver sees it: `driver/kernel/pvr_kernel.h` over a connection to the kernel (`pvr_service.h`, IOKit's on the phone),
-  or `driver/gpu/pvr_fake.h` in tests. A device opened without a name is over the first, one called "fake" over the second.
+  or `driver/gpu/pvr_fake.h` in tests. A device opened without a name, or as the frontend calls it on
+  every phone ("starbite"), is over the first, one called "fake" over the second.
 
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and
@@ -69,6 +77,8 @@ A pass takes its memory from blocks that go round (`driver/memory/pvr_blocks.h`)
 different from the draw before; after a few frames no frame asks the kernel for memory. The kernel has two queues,
 pictures and compute, and the shared layer one number to wait for: `driver/gpu/pvr_submit.h` puts the last place of both
 into it. What a job has to wait for comes from what it and the last jobs read and write (`driver/gpu/pvr_hazards.h`).
+Other programs' jobs are not among them: for IOSurfaces, which others draw and the display shows, the kernel is told who
+writes one and asked whether somebody else still does (`driver/kernel/pvr_kernel_surfaces.c`).
 The shared layer's few shaders without Apple code, for blits and for formats it holds as others, are made in
 `driver/compile/pvr_builtin.h`; the test compares each conversion with the one for the CPU, bit for bit, on the simulator.
 

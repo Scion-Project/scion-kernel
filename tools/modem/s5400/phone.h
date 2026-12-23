@@ -27,6 +27,9 @@ struct setting {
 	bool sleeps;                            /* it lets go of its line while nothing happens */
 	bool gps_refuses, gps_runs, gps_silent;
 	bool context_ends;                      /* ten seconds in, once; the next one has another address */
+	uint32_t program_at, program_ends;      /* a program opens /dev/scion-modem at this ms, and closes it; 0 never */
+	uint32_t program_sleeps;                /* it opens it and does not read for this long */
+	bool chatters;                          /* the modem says how strong the signal is every 10 ms */
 	bool packet_asleep;                     /* the stack's packet comes while the link sleeps, not before */
 };
 extern struct setting set;
@@ -57,6 +60,17 @@ extern uint8_t interface_address[4], came[2048];
 extern uint32_t came_length, came_count;
 void stack_sends(const uint8_t *packet, uint32_t n);
 
+/* program.c */
+struct program_seen {
+	uint32_t marks[2];                      /* the modem gone, there */
+	uint32_t heard, rings, waits;
+	int radio_error;                        /* of its "radio on" */
+	bool here, refused, no_modem_said;
+};
+extern struct program_seen program;
+void program_runs(void);                        /* a millisecond of its life */
+bool program_has_node(void);
+
 /* modem.c */
 struct modem_seen {
 	uint32_t starts, downloads, onlines, frames, oem, texts;
@@ -69,6 +83,7 @@ struct modem_seen {
 	uint32_t gps_loads;
 	uint32_t up_packets;
 	bool up_right, attach_asked, context_asked;
+	uint32_t programs_radio, dialled, others;       /* from a program: "radio on"; a call; questions of the driver's but two */
 	char apn[101];
 	uint32_t channel;                       /* the telephony's */
 	uint32_t slept;

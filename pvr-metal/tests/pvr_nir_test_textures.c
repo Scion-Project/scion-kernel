@@ -26,7 +26,7 @@ slope_at(unsigned part, const float at[3], float layer, float level)
 static unsigned
 shape_axes(enum glsl_sampler_dim dim)
 {
-	return dim == GLSL_SAMPLER_DIM_1D ? 1 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 3;
+	return dim == GLSL_SAMPLER_DIM_1D || dim == GLSL_SAMPLER_DIM_BUF ? 1 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 3;
 }
 
 uint8_t *
@@ -39,6 +39,21 @@ test_texel(struct run *r, unsigned n, uint32_t level, uint32_t x, uint32_t y, ui
 		abort();
 	}
 	return r->texels[n] + layer * l.layer + pvr_layout_texel(&l, level, x, y, z);
+}
+
+uint8_t *
+test_sample(struct run *r, unsigned n, uint32_t x, uint32_t y, uint32_t sample)
+{
+	const struct pvr_image *i = &r->image[n];
+	struct pvr_layout l;
+
+	if (i->samples_log2 == 0) {
+		return test_texel(r, n, 0, x, y, 0, 0);
+	}
+	if (!pvr_layout_make(&l, i->pixel, (struct pvr_size){ i->width * 2u, i->height << (i->samples_log2 - 1u), 1 }, false, 1)) {
+		abort();
+	}
+	return r->texels[n] + pvr_layout_texel(&l, 0, 2u * x + (sample & 1u), (y << (i->samples_log2 - 1u)) + (sample >> 1), 0);
 }
 
 void
@@ -362,13 +377,14 @@ test_compare(bool level)
 
 /* -- cubes -- */
 
-/* the side is the number of the axis that is longest, the ones below 0 behind the others */
+/* the side is the number of the axis that is longest, the ones below 0 behind the others. Of two as long it is the later one,
+ * as in the simulator; what the core does there was not measured. */
 static unsigned
 cube_side(const float way[3])
 {
-	unsigned most = fabsf(way[1]) > fabsf(way[0]) ? 1 : 0;
+	unsigned most = fabsf(way[1]) >= fabsf(way[0]) ? 1 : 0;
 
-	most = fabsf(way[2]) > fabsf(way[most]) ? 2 : most;
+	most = fabsf(way[2]) >= fabsf(way[most]) ? 2 : most;
 	return 2u * most + (way[most] < 0.0f);
 }
 

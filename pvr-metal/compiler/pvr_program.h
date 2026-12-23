@@ -102,7 +102,8 @@ struct pvr_fragment_program {
 	bool kills;                     /* it may not be there */
 	bool stores;                    /* to memory. `early`: only what is seen does */
 	bool early;
-	bool reads_pixel;               /* what earlier fragments left there */
+	bool reads_pixel;               /* what earlier fragments left there: where a pixel has several samples, once for each */
+	bool each_sample;               /* it asks which sample it is, or for something at that place: once for each as well */
 	bool through;                   /* something of what is behind it stays: blended, or a target it does not write all of */
 	uint8_t targets;                /* a bit for each one it writes */
 };
@@ -112,6 +113,9 @@ struct pvr_fragment_program {
 /* what a group finds in its part of PVR_SHARED_GROUP_MEMORY */
 #define PVR_GROUP_ID            0u      /* which group it is, three words: a small program puts them there first */
 #define PVR_GROUP_OWN           16u     /* Metal's threadgroup memory */
+
+/* a texture buffer is an image of rows this long; PVR_SHARED_TEXTURE_SIZE says how many texels it has, 1, 1 and 1 */
+#define PVR_TEXTURE_BUFFER_ROW  8192u
 
 struct pvr_program {
 	uint32_t *words;                /* free() */
@@ -125,6 +129,7 @@ struct pvr_program {
 	unsigned scratch_bytes;         /* memory an instance needs for itself, or 0 */
 	bool local_ids;                 /* input 0 is the instance's x in its group, input 1 its y and, from bit 16 on, its z */
 	bool meets;                     /* a group is in several tasks, which wait for each other: what starts it has to say so */
+	bool atomics;                   /* it changes memory with atomics, a group's own too: the kernel is told which jobs do */
 	struct pvr_vertex_program vertex;       /* these two: of such a shader */
 	struct pvr_fragment_program fragment;
 	const char *wrong;              /* why there is no program */

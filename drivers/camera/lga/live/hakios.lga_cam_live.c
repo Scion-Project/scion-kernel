@@ -31,6 +31,7 @@
 #include "hakios.camera_core.h"
 #include "hakios.lga_cam_board.h"
 #include "hakios.lga_cam_hw.h"
+#include "hakios.lga_cam_factory.h"
 #include "hakios.lga_cam_lens.h"
 #include "hakios.lga_cam_live.h"
 #include "hakios.lga_cam_shoot.h"
@@ -109,6 +110,7 @@ live_look(int32_t slot, struct hakios_camera_frame *f, struct cam_pixels *px)
 	f->frame_lines_max = m->frame_lines * 2;
 	f->margin = m->margin;
 	f->sensor = shot->sensor;
+	f->reserved[CAM_HEADER_MODEL] = lga_cam_part(streaming)->id;
 	f->focus = hakios_lga_cam_lens_place();
 }
 
@@ -252,6 +254,7 @@ stream(struct lga_cam_board *board, unsigned cam)
 	lga_cam_shape(&receiver, mode, (uint16_t)v.taken_width, (uint16_t)v.taken_height);
 	why = hakios_lga_cam_memory(&receiver, PLACES, receiver.out.stride * receiver.out.height);
 	if (why == NULL) {
+		hakios_lga_cam_factory(board, cam);
 		hakios_lga_cam_lens_begin(board, cam);
 		why = lga_cam_start(&s, table, &learned[cam].last);
 	}

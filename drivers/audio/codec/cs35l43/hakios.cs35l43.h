@@ -6,8 +6,10 @@
  *
  *   cs35l43_look()    which chip it is and how it stands. Reads only
  *   cs35l43_setup()   off, muted, its gains and limits set and read back, its port waiting for a clock it does not make
- *   cs35l43_start()   on, and only then: refused unless the caps are still in the chip and its PLL has locked to the
- *                     port's bit clock; the output stage comes on muted, the volume after it
+ *   cs35l43_ready()   the chip on, its output stage still off: refused unless the caps are still in the chip and its PLL
+ *                     has locked to the port's bit clock
+ *   cs35l43_open()    then the output stage, muted, and the volume after it. Two halves, so that of two amplifiers neither
+ *                     opens before both are known to be well
  *   cs35l43_stop()    muted, the output stage off, the chip off
  *   cs35l43_check()   NULL while no protection has tripped, else which one
  *
@@ -375,17 +377,23 @@ cs35l43_stop(const struct cs35l43 *c)
 }
 
 /*
- * The amplifier playing what is in its slot, at a volume in eighths of a dB (CS35L43_VOLUME_MIN to _MAX, or
- * CS35L43_MUTE), after cs35l43_setup(). NULL when it is on and nothing has tripped, else why not, with the chip
- * stopped; if even that failed the chip's reset is the caller's to pull.
+ * Turning on, in two halves, after cs35l43_setup(). Each gives NULL, or why not with the chip stopped; if even that failed
+ * the chip's reset is the caller's to pull.
  */
 static inline const char *
-cs35l43_start(const struct cs35l43 *c, int eighths)
+cs35l43_or_stopped(const struct cs35l43 *c, const char *why)
+{
+	if (why != NULL) {
+		(void)cs35l43_stop(c);
+	}
+	return why;
+}
+
+/* the chip on and locked to its port's bit clock, its output stage off */
+static inline const char *
+cs35l43_ready(const struct cs35l43 *c)
 {
 	uint32_t event2 = 0;
-	if (eighths > CS35L43_VOLUME_MAX || eighths < CS35L43_MUTE) {
-		return "a value this driver never gives the amplifier";
-	}
 	const char *why = cs35l43_held(c);
 	if (why == NULL) {
 		why = cs35l43_volume(c, CS35L43_MUTE);
@@ -403,9 +411,15 @@ cs35l43_start(const struct cs35l43 *c, int eighths)
 	if (why == NULL && !(event2 & CS35L43_EV_LOCKED)) {
 		why = "no bit clock at the amplifier's port";
 	}
-	if (why == NULL) {
-		why = cs35l43_update(c, CS35L43_BLOCK_EN, CS35L43_BLOCK_AMP, CS35L43_BLOCK_AMP);
-	}
+	return cs35l43_or_stopped(c, why);
+}
+
+/* what is in its slot played, at a volume in eighths of a dB (CS35L43_VOLUME_MIN to _MAX, or CS35L43_MUTE) */
+static inline const char *
+cs35l43_open(const struct cs35l43 *c, int eighths)
+{
+	const char *why = eighths > CS35L43_VOLUME_MAX || eighths < CS35L43_MUTE ? "a value this driver never gives the amplifier" :
+	    cs35l43_update(c, CS35L43_BLOCK_EN, CS35L43_BLOCK_AMP, CS35L43_BLOCK_AMP);
 	if (why == NULL) {
 		c->wait_us(c->ctx, 2000);
 		why = cs35l43_check(c);
@@ -413,10 +427,7 @@ cs35l43_start(const struct cs35l43 *c, int eighths)
 	if (why == NULL) {
 		why = cs35l43_volume(c, eighths);
 	}
-	if (why != NULL) {
-		(void)cs35l43_stop(c);
-	}
-	return why;
+	return cs35l43_or_stopped(c, why);
 }
 
 #endif /* _HAKIOS_CS35L43_H_ */

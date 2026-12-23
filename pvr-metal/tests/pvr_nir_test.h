@@ -18,6 +18,8 @@ void test_check(bool good, const char *what, uint64_t got, uint64_t want);
 nir_builder test_shader(const char *name, unsigned x, unsigned y, unsigned z);
 /* compiles b's shader and runs it for the groups of `run`; the shader is gone afterwards */
 bool test_run(nir_builder *b, struct run *run);
+/* the program's words are done with; what it said of itself is not */
+void test_words_done(struct run *run);
 nir_def *test_load(nir_builder *b, unsigned words, unsigned bits, unsigned buffer, nir_def *offset);
 void test_store(nir_builder *b, nir_def *value, unsigned buffer, nir_def *offset);
 
@@ -30,6 +32,7 @@ void test_images(void);         /* pvr_nir_test_images.c: images written, and bo
 void test_vertex(void);         /* pvr_nir_test_vertex.c: attributes and results */
 void test_fragment(void);       /* pvr_nir_test_fragment.c: what a triangle gives them, slopes, those given up */
 void test_colors(void);         /* pvr_nir_test_colors.c: every kind of target, written, read and blended */
+void test_samples(void);        /* pvr_nir_test_samples.c: pixels with several samples */
 void test_starts(void);         /* pvr_nir_test_starts.c: the first colours of a tile, and how the core gets the last ones out */
 void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal function as Apple's compiler writes them */
 /* pvr_nir_test_air_draw.c: those for vertices and fragments. False: that is none it knows */

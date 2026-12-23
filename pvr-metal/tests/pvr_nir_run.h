@@ -20,6 +20,7 @@ struct run {
 	uint8_t buffer[RUN_BUFFERS][RUN_BYTES];
 	uint8_t texels[RUN_TEXTURES][RUN_TEXELS];
 	struct pvr_image image[RUN_TEXTURES];           /* address: RUN_TEXEL_ADDRESS(n) and on. No width: there is none */
+	uint32_t in_a_row[RUN_TEXTURES];                /* not 0: it is a texture buffer of as many texels */
 	struct pvr_sampler sampler[RUN_TEXTURES];
 	uint8_t *group_memory;
 	uint8_t *scratch;
@@ -58,7 +59,10 @@ struct run_area {
 	bool back;
 	uint32_t layer;
 	struct run_fragment *said;              /* of each, or NULL */
+	uint32_t samples;       /* 0: an instance is a pixel. Else each sample of one has its own, one behind the other in what is above */
 };
+/* how far from the pixel's middle a sample is, and with ~0 what a triangle covers of it: made up */
+void run_sample_place(uint32_t sample, float beside[2]);
 bool run_fragments(struct run *run, const struct run_area *area);
 
 /* what all of them have in common: memory of its own around a run, an instance with the driver's registers */

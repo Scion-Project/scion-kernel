@@ -26,6 +26,7 @@ struct pvr_fake {
 	unsigned jobs;
 	void (*run)(struct pvr_fake *fake, const struct pvr_user_job *job, void *context);
 	void *context;
+	uint32_t surface;                                /* the ID of the last IOSurface it was told of */
 	uint64_t memory_most;                            /* bytes; more is refused. 0: no limit */
 };
 

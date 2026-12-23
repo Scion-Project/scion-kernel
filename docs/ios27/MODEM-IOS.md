@@ -4,6 +4,9 @@ Written 13 November 2026. This is a research note and plan. Nothing here is buil
 "What the kernel gives today". Facts about iOS come from public documentation and published research. No Apple
 binary, offset or table is in this file.
 
+The Pixel 10's modem speaks other messages (SIT). The way from it to calls and texts in iOS, and the shape the S9's modem can have a second
+back end behind, is [pixel10-cellular.md](../pixel10-cellular.md).
+
 ## What the kernel gives today (scion-kernel `drivers/modem/shannon/hakios.shannon.c`, all off by default)
 
 | Boot-arg | What it does |

@@ -27,6 +27,7 @@ struct mm_image {
 	struct pvr_image seen;          /* all of it as the core is told; `address` with the first layer in it */
 	struct pvr_layout layout;       /* of the whole texture; not for one in rows */
 	uint64_t base;                  /* where the texture's memory starts. 0: it has none, and lives in tiles only */
+	uint64_t samples;               /* of several samples a pixel, which live in tiles only: memory passes may use for them, or 0 */
 	uint32_t row;                   /* bytes from one row to the next; 0: in the core's order */
 	uint32_t first_layer, layers;   /* a cube's are its six sides */
 	uint32_t swizzle;               /* Metal's, or 0 */

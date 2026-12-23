@@ -43,11 +43,13 @@ mkdir -p "$L"
 touch "$L/mtl2-clients" "$L/mtl2-env"
 if [[ $ON == 1 ]]; then
     put "$F/StarbiteMetal.bundle/StarbiteMetal" "$B/StarbiteMetal" 755
-    put "$F/StarbiteMetal.bundle/libvulkan_panfrost.dylib" "$B/libvulkan_panfrost.dylib" 755
-    # mali-metal, the native Metal driver (mk-bundle27.sh builds it in by default; steps.d/82-mtl2-native.sh turns it on for
-    # backboardd): installed with the bundle it was built with, or removed, never an older build's beside a newer plug-in
-    if [[ -f $F/StarbiteMetal.bundle/libmali_metal.dylib ]]; then put "$F/StarbiteMetal.bundle/libmali_metal.dylib" "$B/libmali_metal.dylib" 755
-    else rm -f "$B/libmali_metal.dylib"; fi
+    # the drivers: PanVK and mali-metal (mk-bundle27.sh builds it in by default; steps.d/82-mtl2-native.sh turns it on for
+    # backboardd) of the Galaxy S9's bundle, pvr-metal of the Pixel 10's. Installed with the bundle they were built with, or
+    # removed: never an older build's beside a newer plug-in
+    for d in libvulkan_panfrost libmali_metal libpvr_metal; do
+        if [[ -f $F/StarbiteMetal.bundle/$d.dylib ]]; then put "$F/StarbiteMetal.bundle/$d.dylib" "$B/$d.dylib" 755
+        else rm -f "$B/$d.dylib"; fi
+    done
     put "$F/StarbiteMetal.bundle/Info.plist" "$B/Info.plist" 644
     put "$F/StarbiteMetal.bundle/_CodeSignature/CodeResources" "$B/_CodeSignature/CodeResources" 644
     chown -R 0:0 "$B" 2>/dev/null || true

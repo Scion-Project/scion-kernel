@@ -5,6 +5,7 @@
 
 #define PVR_CELL_LOG2   2u      /* a cell's side is 4 texels, of which there are 64 */
 #define PVR_CELL_TEXELS 64u
+#define PVR_SAMPLES_SIDE 32u    /* an image of several samples has sides of a multiple of it */
 
 /* the power of two a number needs */
 static uint32_t
@@ -109,4 +110,14 @@ pvr_layout_texel(const struct pvr_layout *l, uint32_t level, uint32_t x, uint32_
 		}
 	}
 	return l->level[level] + (pvr_layout_turns(at, bits) * (l->deep ? PVR_CELL_TEXELS : 1u) + texel) * l->bytes;
+}
+
+uint64_t
+pvr_layout_samples_bytes(enum pvr_pixel pixel, uint32_t width, uint32_t height, uint32_t samples_log2)
+{
+	const uint64_t across = ((uint64_t)width + PVR_SAMPLES_SIDE - 1u) & ~(uint64_t)(PVR_SAMPLES_SIDE - 1u);
+	const uint64_t down = ((uint64_t)height + PVR_SAMPLES_SIDE - 1u) & ~(uint64_t)(PVR_SAMPLES_SIDE - 1u);
+	const struct pvr_pixel_info *info = pvr_pixel_info(pixel);
+
+	return info != NULL ? across * down * info->bytes << samples_log2 : 0;
 }

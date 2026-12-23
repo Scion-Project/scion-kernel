@@ -49,6 +49,8 @@ pipelines_make(void)
 		f->early = i == 4;
 		f->gives_depth = i == 5;
 		f->through = i == 8;
+		vertices[i].program.atomics = i == 6;
+		fragments[i].program.atomics = i == 3;
 		if (i == 9) {
 			f->input[f->n_inputs++] = (struct pvr_input){ .kind = PVR_INPUT_PRIMITIVE, .parts = 1, .at = (uint8_t)f->coefficients++ };
 		}
@@ -388,7 +390,23 @@ test_short(void)
 	e.changed = PVR_CHANGED_ALL;
 	e.scissor = (struct pvr_rectangle){ .x1 = WIDTH, .y1 = HEIGHT };
 	e.viewport = (struct pvr_viewport){ .width = WIDTH, .height = HEIGHT, .far = 1 };
+	/* a vertex shader's atomics are nothing to the kernel, a fragment shader's are, whatever is drawn behind it */
 	pvr_list_begin(&list, &rooms, WIDTH, HEIGHT, 0);
+	e.pipeline = &pipeline[6];
+	e.vertex.scratch = 0xba00000000ull;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	CHECK(result == PVR_OK && !list.fragment_atomics);
+	e.pipeline = &pipeline[3];
+	e.changed = PVR_CHANGED_ALL;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	e.pipeline = &pipeline[6];
+	e.changed = PVR_CHANGED_ALL;
+	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
+	CHECK(result == PVR_OK && list.fragment_atomics);
+	e.pipeline = &pipeline[3];
+	e.changed = PVR_CHANGED_ALL;
+	pvr_list_begin(&list, &rooms, WIDTH, HEIGHT, 0);
+	CHECK(!list.fragment_atomics);
 	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
 	first = list.at;
 	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
@@ -398,6 +416,31 @@ test_short(void)
 	e.changed = PVR_CHANGED_VERTEX | PVR_CHANGED_FRAGMENT;
 	WITH_ROOM(&rooms, result, pvr_list_draw(&list, &e, &d, say));
 	CHECK(result == PVR_OK && list.at - first == 12);
+}
+
+/* the core starts a fragment shader once for each sample when it reads the pixel or says that it has to; else once */
+static void
+test_each_sample(void)
+{
+	struct pvr_fragment_program *f = &fragments[0].program.fragment;
+	struct pvr_pipeline_state state = { .vertex = &vertex[0], .fragment = &fragment[0] };
+	const struct pvr_fragment_program was = *f;
+
+	for (unsigned i = 0; i < 8; i++) {
+		struct pvr_pipeline made;
+		enum pvr_result result;
+		const uint32_t *w;
+
+		state.samples_log2 = (i & 1) != 0 ? 2 : 0;
+		f->each_sample = (i & 2) != 0;
+		f->reads_pixel = (i & 4) != 0;
+		WITH_ROOM(&rooms, result, pvr_pipeline_make(&made, &state, &rooms, say));
+		CHECK(result == PVR_OK);
+		w = memory_in(PVR_ROOM_RECORDS, made.record * PVR_RECORD_BYTES, PVR_RECORD_WORDS);
+		w = memory_in(PVR_ROOM_PROGRAMS, (w[0] & 0x7ffffff) << 4, PVR_FRAGMENT_PIECE_WORDS);
+		CHECK((w[1] & 1) == ((i & 1) != 0 && (i & 6) != 0));
+	}
+	*f = was;
 }
 
 void
@@ -412,6 +455,7 @@ test_draws(void)
 	test_many(DRAWS);
 	CHECK(list.vertex_shared == 480 && list.vertex_scratch == 704 && list.fragment_scratch == 3008);
 	test_short();
+	test_each_sample();
 	test_refused();
 	free(asked);
 }

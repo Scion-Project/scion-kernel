@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/types.h>
 #include <zlib.h>
 
 #ifndef __unused
@@ -76,5 +77,57 @@ uint64_t kvtophys(vm_offset_t va);
 boolean_t pmap_valid_page(ppnum_t page);
 vm_offset_t hakios_physmap_wc(uint64_t pa, uint64_t bytes);
 bool lga_board_is_phone(void);
+
+/* ---- a character device (tools/modem/s5400/program.c) ---- */
+
+typedef char *caddr_t;
+typedef long user_ssize_t;
+typedef struct { int nothing; } lck_mtx_t, lck_grp_t;
+struct selinfo { int nothing; };
+struct uio {
+	uint8_t *at;
+	long left;
+	bool out;                               /* to the program */
+};
+#define LCK_GRP_DECLARE(name, text) lck_grp_t name
+#define LCK_MTX_DECLARE(name, group) lck_mtx_t name = { sizeof(*(group)) != 0 }
+#define FREAD           1
+#define FWRITE          2
+#define IO_NDELAY       0x10
+#define PZERO           22
+#define PCATCH          0x100
+#define FIONBIO         0x8004667eul
+#define FIOASYNC        0x8004667dul
+#define DEVFS_CHAR      0
+#define UID_ROOT        0
+#define GID_WHEEL       0
+#define makedev(major, minor) ((major) << 24 | (minor))
+#define eno_stop        NULL
+#define eno_reset       NULL
+#define eno_mmap        NULL
+#define eno_strat       NULL
+struct proc;
+struct cdevsw {
+	int (*d_open)(dev_t dev, int flags, int type, struct proc *p);
+	int (*d_close)(dev_t dev, int flags, int type, struct proc *p);
+	int (*d_read)(dev_t dev, struct uio *uio, int ioflag);
+	int (*d_write)(dev_t dev, struct uio *uio, int ioflag);
+	int (*d_ioctl)(dev_t dev, u_long command, caddr_t data, int flags, struct proc *p);
+	int (*d_select)(dev_t dev, int which, void *wql, struct proc *p);
+	void *d_stop, *d_reset, *d_mmap, *d_strategy;
+	int d_type;
+};
+int cdevsw_add(int index, const struct cdevsw *csw);
+int cdevsw_setkqueueok(int major, const struct cdevsw *csw, int flags);
+void *devfs_make_node(int dev, int kind, int uid, int gid, int mode, const char *name);
+void lck_mtx_lock(lck_mtx_t *m);
+void lck_mtx_unlock(lck_mtx_t *m);
+int msleep(void *on, lck_mtx_t *m, int how, const char *what, void *until);
+void wakeup(void *on);
+void selrecord(struct proc *p, struct selinfo *s, void *wql);
+void selwakeup(struct selinfo *s);
+void selthreadclear(struct selinfo *s);
+int uiomove(caddr_t bytes, int n, struct uio *uio);
+static inline user_ssize_t uio_resid(const struct uio *uio) { return uio->left; }
 
 #endif /* S5400_KERNEL_H */

@@ -2,10 +2,10 @@
 /*
  * The line a second of lga_thermal_watch=1 (hakios.lga_thermal_watch.h):
  *
- *   lga_thermal: watch 12: BIG=61 BIG_MID=58 ... AOC=44; idle 0:97 1:99 ... 6:12 7:-; level 0
+ *   lga_thermal: watch 12: BIG=61 BIG_MID=58 ... AOC=44 skin=36; idle 0:97 1:99 ... 6:12 7:-; level 0
  *
- * A zone's number is its highest reading since the line before, "?" when it had none; a core's is the chip's number and the per
- * cent of that time it was idle, "-" for a core that is not running. Idle here is the scheduler's: its idle thread was on the
+ * A zone's number, and the surface's, is its highest reading since the line before, "?" when it had none; a core's is the chip's
+ * number and the per cent of that time it was idle, "-" for a core that is not running. Idle here is the scheduler's: its idle thread was on the
  * core. If the core wakes from WFI at once, over and over, that still counts as idle, and only the temperature shows it.
  */
 #include <stdbool.h>
@@ -47,15 +47,15 @@ idle_ticks(uint32_t cpu, uint32_t *ticks)
 void
 lga_thermal_watch(const struct lga_thermal *t, bool line)
 {
-	static int32_t peak[CPM_THERMAL_ZONES];
-	static bool seen[CPM_THERMAL_ZONES], ran[CORES];
+	static int32_t peak[LGA_THERMAL_SENSORS];
+	static bool seen[LGA_THERMAL_SENSORS], ran[CORES];
 	static uint32_t before[CORES], lines;
 	static uint64_t last_ns;
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	char text[320], item[32];
 	uint64_t now, ns;
 
-	for (uint32_t i = 0; i < CPM_THERMAL_ZONES; i++) {
+	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {
 		const struct thermal_reading *r = &t->s[i].reading;
 
 		if (r->seen && r->missed == 0 && (!seen[i] || r->last_mc > peak[i])) {
@@ -67,7 +67,10 @@ lga_thermal_watch(const struct lga_thermal *t, bool line)
 		return;
 	}
 	text[0] = 0;
-	for (uint32_t i = 0; i < CPM_THERMAL_ZONES; i++) {
+	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {
+		if (i >= CPM_THERMAL_ZONES && i != LGA_THERMAL_SKIN) {  /* the other slow ones are in the line a minute */
+			continue;
+		}
 		if (seen[i]) {
 			snprintf(item, sizeof(item), " %s=%d", lga_thermal_sensor(i).name, (int)(peak[i] / 1000));
 		} else {

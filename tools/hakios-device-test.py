@@ -109,6 +109,13 @@ try:
           " hakios_faketouch " in open(os.path.join(tree, "config/MASTER.hakios")).read(), r.stdout + r.stderr + files)
     r = tool(root, "hakios-device.py", "check", "fakephone")
     check("check: the device with its driver holds together", r.returncode == 0, r.stdout + r.stderr)
+    second = os.path.join(root, "devices", "fakephone", "configs", "fakephone_ufs_defconfig")
+    with open(second, "w") as f:
+        f.write("#include fakephone_defconfig\nCONFIG_UFS=1\nCONFIG_UFS_WRITE=y\n")
+    r = tool(root, "hakios-device.py", "check", "fakephone")
+    check("check: a second defconfig of the device that make refuses is a problem, named with what it lacks", r.returncode != 0 and
+          "devices/fakephone/configs/fakephone_ufs_defconfig: PROBLEM: " in r.stdout and "requires CONFIG_UFS=2|3" in r.stdout, r.stdout + r.stderr)
+    os.remove(second)
     os.remove(os.path.join(d, "hakios.faketouch.c"))
     r = tool(root, "hakios-device.py", "check", "fakephone")
     check("check: a driver naming a file that is not there is a problem", r.returncode != 0 and "hakios.faketouch.c" in r.stdout, r.stdout)

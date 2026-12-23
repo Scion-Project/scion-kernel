@@ -144,6 +144,9 @@ fi
 echo "== mk-bundle27.sh (NATIVE_METAL=1)"
 BRIDGE="$W/bridge-$d_br/libnative_metal_bridge.a" NATIVE_METAL=1 sh tools/ios27/metal/mk-bundle27.sh
 codesign -v --strict "$W/stage/StarbiteMetal.bundle"
+echo "== mk-pvr-metal.sh (the Pixel 10's driver: it has to build and link, and goes into nothing)"
+SCION_ARCH=arm64e SCION_PAGE_SIZE=16384 sh tools/ios27/metal2/mk-pvr-metal.sh
+rm -f "$W/stage/libpvr_metal.dylib" "$W/sym/libpvr_metal.dylib"
 mkdir -p "$OUT" && rm -rf "$OUT/StarbiteMetal.bundle" && cp -R "$W/stage/StarbiteMetal.bundle" "$OUT/"
 (cd "$OUT" && tar czf StarbiteMetal.bundle.tgz StarbiteMetal.bundle && rm -rf StarbiteMetal.bundle)
 '''

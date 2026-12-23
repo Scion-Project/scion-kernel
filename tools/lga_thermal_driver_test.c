@@ -53,7 +53,7 @@ say(const char *fmt, ...)
 	va_start(ap, fmt);
 	int len = vsnprintf(said + n, sizeof(said) - n, fmt, ap);
 	va_end(ap);
-	cut = cut || len >= 600 || n + (size_t)len >= sizeof(said);
+	cut = cut || len > 255 /* what the kernel's console shows of a line */ || n + (size_t)len >= sizeof(said);
 	return 0;
 }
 
@@ -216,7 +216,8 @@ one_look(void)
 	battery_c = -273;
 	seconds(50);
 	CHECK(asked == 18 && told_ntc == 0 && told_stock == 0 && next_ms == 0, "every sensor asked once, nothing told");
-	CHECK(strstr(said, "BIG=120.0 BIG_MID=40.0 ") && strstr(said, "AUR=? ") && strstr(said, " soc_therm=35.0 battery=?"), "all of them in the log");
+	CHECK(strstr(said, "BIG=120.0 BIG_MID=40.0 ") && strstr(said, "AUR=? ") && strstr(said, "AOC=40.0\nlga_thermal: the board: rfpa=35.0 ") &&
+	    strstr(said, " soc_therm=35.0 battery=? skin=35.4\n"), "all of them in the log");
 	CHECK(strstr(said, "AUR: that part of the chip is off") && strstr(said, "battery: its gauge says nothing"), "and why one has nothing");
 	CHECK(masks == 0 && reboots == 0 && halts == 0 && ask_int(test_ask_thermal_running) == 0, "nothing done, nothing published");
 }
@@ -234,7 +235,7 @@ everyday(void)
 	CHECK(ask_int(test_ask_thermal_running) == 1 && ask_int(test_ask_thermal_pressure) == 0 && ask_int(test_ask_thermal_max_mc) == 40000 &&
 	    ask_int(test_ask_thermal_reads) == 1 + 4 * 119 && strcmp(ask_text(test_ask_thermal_hottest), "BIG") == 0, "published");
 	CHECK(strcmp(ask_text(test_ask_thermal_sensors), "BIG=40.0 BIG_MID=40.0 MID=40.0 LITTLE=40.0 GPU=40.0 TPU=40.0 AUR=40.0 ISP=40.0 "
-	    "MEM=40.0 AOC=40.0 rfpa=35.0 quiet=35.0 charging=35.0 usb_pwr=35.0 flash=35.0 disp0=35.0 north=35.0 soc_therm=35.0 battery=30.0") == 0,
+	    "MEM=40.0 AOC=40.0 rfpa=35.0 quiet=35.0 charging=35.0 usb_pwr=35.0 flash=35.0 disp0=35.0 north=35.0 soc_therm=35.0 battery=30.0 skin=35.4") == 0,
 	    "every sensor");
 	int lines = 0;
 	for (const char *p = said; (p = strstr(p, "BIG=")) != NULL; p++) {
@@ -243,7 +244,8 @@ everyday(void)
 	CHECK(!strstr(said, "watch"), "no line a second unless asked for");
 	CHECK(lines == 2 && strstr(said, "clock limits 17 times"), "a line a minute, with what the CPM did by itself");
 	CHECK(strstr(ask_text(test_ask_thermal), "pressure 0 (nothing is hot)\n") && strstr(a_text, "BIG          40.0     85     95    102    115\n") &&
-	    strstr(a_text, "soc_therm    35.0     65     70     75     80\n") && strstr(a_text, "battery      30.0     46     48     55      -\n"), "the table");
+	    strstr(a_text, "soc_therm    35.0     65     70     75     80\n") && strstr(a_text, "battery      30.0     46     48     55     60\n") &&
+	    strstr(a_text, "skin         35.4     43     45     52     55\n"), "the table");
 	zone_why[6] = cpm_thermal_is_off; seconds(50);
 	CHECK(ask_int(test_ask_thermal_pressure) == 0 && strstr(ask_text(test_ask_thermal_sensors), "AUR=? "), "a block switched off is not a broken sensor");
 	zone_why[6] = NULL; seconds(1);
@@ -339,7 +341,7 @@ watched(void)
 	world = at_work;
 	core_off[6] = core_off[7] = true;
 	seconds(1);
-	CHECK(strstr(said, "watch 0: BIG=40 BIG_MID=40 MID=41 LITTLE=40 GPU=40 TPU=40 AUR=40 ISP=40 MEM=40 AOC=40; idle 0:- 1:- 2:- 3:- 4:- 5:- 6:- 7:-; level 0\n"),
+	CHECK(strstr(said, "watch 0: BIG=40 BIG_MID=40 MID=41 LITTLE=40 GPU=40 TPU=40 AUR=40 ISP=40 MEM=40 AOC=40 skin=35; idle 0:- 1:- 2:- 3:- 4:- 5:- 6:- 7:-; level 0\n"),
 	    "the first line: no share of a second yet");
 	zone_why[5] = "refused";
 	seconds(2);
@@ -364,7 +366,7 @@ static void
 critical(void)
 {
 	boot("lga_cpm=3 lga_thermal=3");
-	zone_c[0] = 80;
+	zone_c[0] = 62;
 	seconds(1);
 	CHECK(told_ntc == 1 && told_stock == 0, "the thermistors switched on, no governor's settings");
 	share[7] = 17741; seconds(1);           /* 65 C: too far from 35 for one second */
@@ -372,6 +374,69 @@ critical(void)
 	CHECK(ask_int(test_ask_thermal_pressure) == 1, "the board at 65: moderate");
 	share[7] = 11714; seconds(3);           /* 80 C */
 	CHECK(reboots == 1 && strstr(said, "TOO HOT: soc_therm at 80.0 C"), "stock's critical point");
+}
+
+/* the chip far from its limits, the phone too hot to hold: every thermistor at 50, then 55 */
+static void
+in_the_hand(void)
+{
+	boot("lga_cpm=3 lga_thermal=3");
+	seconds(1);
+	zone_c[4] = 70;
+	for (int i = 0; i < 8; i++) {
+		share[i] = 26180;
+	}
+	seconds(2);
+	CHECK(ask_int(test_ask_thermal_pressure) == 2 && strstr(said, "level 2: skin at 50.5 C") && reboots == 0, "50 in the hand: heavy");
+	for (int i = 0; i < 8; i++) {
+		share[i] = 23102;
+	}
+	seconds(2);
+	CHECK(reboots == 0, "55, twice");
+	seconds(1);
+	CHECK(reboots == 1 && strstr(said, "TOO HOT: skin at 55.5 C"), "55: shut down, in the third second");
+}
+
+/* a chip at work and one broken thermistor, from the start: `flash`, which has the largest share in the surface */
+static void
+one_broken(void)
+{
+	boot("lga_cpm=3 lga_thermal=3 lga_thermal_watch=1");
+	for (int i = 0; i < 10; i++) {
+		zone_c[i] = 58;
+	}
+	share[4] = 65535;
+	seconds(10);
+	CHECK(ask_int(test_ask_thermal_pressure) == 2 && reboots == 0 && strstr(said, "skin has given nothing to believe") && strstr(said, "AOC=58 skin=?; idle"),
+	    "hanging loose: the surface is lost, not cool");
+	for (int i = 0; i < 8; i++) {
+		share[i] = i == 4 ? 65535 : 26180;
+	}
+	seconds(3);
+	CHECK(ask_int(test_ask_thermal_pressure) == 2 && reboots == 0 && strstr(ask_text(test_ask_thermal_sensors), "flash=? ") && strstr(a_text, "skin=49."),
+	    "the others at 50: hot at the least");
+	for (int i = 0; i < 8; i++) {
+		share[i] = i == 4 ? 65535 : 22000;
+	}
+	seconds(3);
+	CHECK(reboots == 1 && strstr(said, "TOO HOT: skin at 5"), "at 57: shut down without it");
+}
+
+static void
+one_stuck_hot(void)
+{
+	boot("lga_cpm=3 lga_thermal=3");
+	for (int i = 0; i < 10; i++) {
+		zone_c[i] = 58;
+	}
+	share[7] = 11714;                       /* soc_therm at 80 beside a chip at 58 */
+	seconds(100);
+	CHECK(ask_int(test_ask_thermal_pressure) == 3 && strstr(said, "soc_therm is at its limit and the sensors around it are not"), "held as hot, said");
+	share[7] = 20000;                       /* at 61, as it may be when the chip works; flash at 125 */
+	share[4] = 3455;
+	seconds(100);
+	CHECK(ask_int(test_ask_thermal_pressure) == 3 && strstr(said, "skin is at its limit and the sensors around it are not"), "the surface too");
+	CHECK(reboots == 0 && halts == 0, "and neither shuts the phone down");
 }
 
 static void
@@ -386,7 +451,7 @@ blind(void)
 	seconds(100);
 	CHECK(ask_int(test_ask_thermal_pressure) == 2 && ask_int(test_ask_thermal_max_mc) == -273000 && ask_text(test_ask_thermal_hottest)[0] == 0 &&
 	    reboots == 0 && halts == 0, "the CPM gone: heavy, no temperature, no shutdown");
-	CHECK(strstr(ask_text(test_ask_thermal_sensors), "AOC=? rfpa=? ") && strstr(a_text, "soc_therm=? battery=30.0"), "and every sensor of it without one");
+	CHECK(strstr(ask_text(test_ask_thermal_sensors), "AOC=? rfpa=? ") && strstr(a_text, "soc_therm=? battery=30.0 skin=?"), "and every sensor of it without one");
 	CHECK(strstr(said, "BIG has given nothing to believe 3 times in a row"), "said");
 	int lines = 0;
 	for (const char *p = said; (p = strstr(p, "MID: the CPM's mailbox failed earlier")) != NULL; p++) {
@@ -397,6 +462,7 @@ blind(void)
 	ntc_why = NULL;
 	seconds(1);
 	CHECK(strstr(said, "usb_pwr: its register is no temperature") && strstr(said, "quiet: reads again"), "a thermistor that hangs loose");
+	CHECK(strstr(said, "skin: not every thermistor it is made of has a reading"), "and the surface not made up without it");
 }
 
 static void
@@ -422,7 +488,7 @@ odd_limits(void)
 	CHECK(strstr(said, "lga_thermal_stop=130 is not 40 to 114"), "a limit over the stock one: refused");
 	zone_c[2] = 120;
 	seconds(10);
-	CHECK(reboots == 0 && strstr(said, "MID is at its limit and no zone of the chip is even warm"), "a zone alone at 120 in a cool chip: said, the phone stays on");
+	CHECK(reboots == 0 && strstr(said, "MID is at its limit and the sensors around it are not"), "a zone alone at 120 in a cool chip: said, the phone stays on");
 	PE_halt_restart = NULL;
 	zone_c[3] = 60;
 	seconds(100);
@@ -448,7 +514,7 @@ another_phone(void)
 int
 main(void)
 {
-	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, full_load, watched, critical, blind, stock_settings, odd_limits };
+	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, full_load, watched, critical, in_the_hand, one_broken, one_stuck_hot, blind, stock_settings, odd_limits };
 	int bad = 0;
 
 	for (unsigned i = 0; i < sizeof(boots) / sizeof(boots[0]); i++) {

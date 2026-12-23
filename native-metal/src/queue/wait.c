@@ -213,7 +213,7 @@ int
 mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
 {
    (void)timeout_ms; /* the GPU's own end is the kernel's wait (a hung job fails the command buffer); the watchdog's */
-   if (!cb->committed)
+   if (!__atomic_load_n(&cb->committed, __ATOMIC_ACQUIRE))
       return 1;
    if (mo_tls_queue == cb->queue) /* UINT64_MAX: native dispatch's release, which need not wait (release defers) */
       return timeout_ms == UINT64_MAX ? 1 : mo_wait_own(cb, true) ? 0 : 1;
@@ -224,7 +224,7 @@ mmd_command_buffer_wait(NmbCommandBuffer *cb, uint64_t timeout_ms)
 bool
 mmd_command_buffer_wait_scheduled(NmbCommandBuffer *cb)
 {
-   if (!cb->committed) {
+   if (!__atomic_load_n(&cb->committed, __ATOMIC_ACQUIRE)) {
       MMD_REFUSE(MM_DRIVER ": waitUntilScheduled before commit");
       return false;
    }

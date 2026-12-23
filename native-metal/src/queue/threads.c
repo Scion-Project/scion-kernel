@@ -297,7 +297,6 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       d->ft_last_commit = cb->t_commit;
       pthread_mutex_unlock(&d->stats_lock);
    }
-   cb->committed = true;
    cb->status = 2; /* committed */
    pthread_mutex_lock(&q->lock);
    if (!mo_queue_start_threads(q)) {
@@ -307,10 +306,13 @@ mmd_command_buffer_commit(NmbCommandBuffer *cb)
       cb->finished = true;
       pthread_cond_broadcast(&cb->done);
       pthread_mutex_unlock(&cb->lock);
+      __atomic_store_n(&cb->committed, true, __ATOMIC_RELEASE);
       MMD_REFUSE(MM_DRIVER ": no completion thread");
       return false;
    }
    cb->ticket = ++q->next_ticket; /* from 1: a queue thread between command buffers works on ticket 0 */
+   /* last: a handler of an earlier one may wait for it by now, and reads what is above */
+   __atomic_store_n(&cb->committed, true, __ATOMIC_RELEASE);
    cb->qnext = NULL;
    if (q->sub_tail)
       q->sub_tail->qnext = cb;

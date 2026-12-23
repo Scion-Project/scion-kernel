@@ -9,32 +9,14 @@
 #include "pvr_kernel.h"
 
 #include "mm_log.h"
+#include "pvr_kernel_object.h"
 #include "pvr_stats.h"
 #include "pvr_submit.h"
 
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
-struct pvr_kernel_memory {
-	uint64_t gpu, size;
-	void *cpu;                      /* our mapping; NULL: the caller's own pages */
-	uint32_t handle;
-	unsigned kind;                  /* MM_BO_KIND_ */
-};
-
-struct pvr_kernel {
-	struct pvr_gpu gpu;
-	struct pvr_service service;
-	const struct pvr_user_status *status;
-	uint64_t page;                  /* bytes */
-	pthread_mutex_t lock;           /* of what follows */
-	struct pvr_kernel_memory *memory;       /* by address */
-	unsigned n, room;
-	struct mm_gpu_stats stats;
-};
-
-static bool
+bool
 pvr_kernel_call(struct pvr_kernel *k, enum pvr_user_call call, void *arg, size_t bytes, const char *what)
 {
 	const uint32_t why = k->service.ops->call(k->service.ctx, call, arg, bytes);
@@ -47,8 +29,7 @@ pvr_kernel_call(struct pvr_kernel *k, enum pvr_user_call call, void *arg, size_t
 
 /* -- memory -- */
 
-/* the first one that ends behind `gpu`. The lock is held */
-static unsigned
+unsigned
 pvr_kernel_at(const struct pvr_kernel *k, uint64_t gpu)
 {
 	unsigned low = 0, high = k->n;
@@ -184,6 +165,7 @@ pvr_kernel_free(void *impl, struct mm_bo *bo)
 	gone = k->memory[at];
 	memmove(&k->memory[at], &k->memory[at + 1], (--k->n - at) * sizeof(gone));
 	pvr_stats_gone(&k->stats, gone.kind, gone.size);
+	k->surfaces -= gone.surface != 0;
 	pthread_mutex_unlock(&k->lock);
 	pvr_kernel_give_back(k, &gone);
 	*bo = (struct mm_bo){ 0 };
@@ -335,8 +317,10 @@ struct mm_gpu *
 pvr_kernel_open(struct pvr_service service)
 {
 	static const struct mm_gpu_ops common = { .bo_new = pvr_kernel_new_memory, .bo_import = pvr_kernel_import, .bo_free = pvr_kernel_free,
-		.submit = pvr_submit, .wait = pvr_submit_wait, .sync = pvr_kernel_sync };
+		.submit = pvr_submit, .wait = pvr_submit_wait, .sync = pvr_kernel_sync,
+		.bo_surface = pvr_kernel_surface };
 	static const struct pvr_gpu_ops own = { .heap_new = pvr_kernel_heap_new, .kick = pvr_kernel_kick, .wait = pvr_kernel_wait,
+		.surfaces_before = pvr_kernel_surfaces_before, .surfaces_behind = pvr_kernel_surfaces_behind,
 		.over = pvr_kernel_over, .failures = pvr_kernel_failures, .stats = pvr_kernel_stats, .close = pvr_kernel_close };
 	struct pvr_kernel *k = calloc(1, sizeof(*k));
 

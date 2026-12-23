@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * A line a second about the Pixel 10's heat, for the first runs on a phone (hakios.lga_thermal_watch.c; lga_thermal_watch=1): what
- * each zone of the chip reached in that second, and what share of it each core was idle. A core that never idles heats at full
+ * each zone of the chip and the phone's surface reached in that second, and what share of it each core was idle. A core that never idles heats at full
  * speed whether it does anything useful or not. Reading only.
  */
 #ifndef HAKIOS_LGA_THERMAL_WATCH_H

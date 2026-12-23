@@ -31,6 +31,9 @@ pvr_submit(void *impl, uint64_t address, uint64_t none, uint64_t *number)
 		*number = pvr_submit_number(last);
 		return true;
 	}
+	if (gpu->ops->surfaces_before != NULL) {
+		gpu->ops->surfaces_before(impl, &work->uses);
+	}
 	for (unsigned queue = 0; queue < PVR_USER_QUEUES; queue++) {
 		over[queue] = gpu->ops->over(impl, (enum pvr_user_queue)queue);
 	}
@@ -38,6 +41,9 @@ pvr_submit(void *impl, uint64_t address, uint64_t none, uint64_t *number)
 	pvr_hazards_before(&gpu->hazards, work, over);
 	taken = gpu->ops->kick(impl, &work->job);
 	pvr_hazards_behind(&gpu->hazards, work, taken ? work->job.number : 0, last);
+	if (taken && gpu->ops->surfaces_behind != NULL) {
+		gpu->ops->surfaces_behind(impl, &work->uses, work->job.number);
+	}
 	*number = pvr_submit_number(last);
 	return taken;
 }

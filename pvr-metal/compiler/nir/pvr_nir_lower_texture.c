@@ -6,6 +6,7 @@
  * What stays as it was is something there is no instruction for: the shader is stopped there.
  */
 #include "pvr_nir_lower.h"
+#include "pvr_nir.h"
 
 #include "nir_builder.h"
 #include "nir_format_convert.h"
@@ -67,6 +68,77 @@ pvr_texture_size(nir_builder *b, nir_def *which, nir_def *level, enum glsl_sampl
 		part[axes++] = nir_channel(b, words, 2);
 	}
 	return nir_vec(b, part, axes);
+}
+
+/* -- texture buffers -- */
+
+/*
+ * The core has no such thing: the driver makes an image of one, PVR_TEXTURE_BUFFER_ROW texels wide and as many rows high
+ * as it takes, and says how many texels there are for its width. What is behind the last of them is made a texel no image
+ * has, so that nothing reads or writes the rest of the last row.
+ */
+static nir_def *
+pvr_buffer_place(nir_builder *b, nir_def *which, nir_def *texel)
+{
+	nir_def *there;
+
+	texel = pvr_texture_wide(b, nir_channel(b, texel, 0), nir_type_uint);
+	there = nir_ult(b, texel, nir_channel(b, pvr_texture_size_words(b, which), 0));
+	texel = nir_bcsel(b, there, texel, nir_imm_int(b, -1));
+	return nir_vec2(b, nir_umod_imm(b, texel, PVR_TEXTURE_BUFFER_ROW), nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW));
+}
+
+static bool
+pvr_buffer_texture(nir_builder *b, nir_tex_instr *tex)
+{
+	nir_def *which = nir_imm_int(b, tex->texture_index), *place;
+
+	if (tex->op == nir_texop_txs) {
+		place = nir_channel(b, pvr_texture_size_words(b, which), 0);
+		nir_def_replace(&tex->def, nir_u2uN(b, place, tex->def.bit_size));
+		return true;
+	}
+	if (tex->op != nir_texop_txf) {
+		return false;
+	}
+	place = nir_steal_tex_src(tex, nir_tex_src_coord);
+	nir_steal_tex_src(tex, nir_tex_src_lod);
+	nir_tex_instr_add_src(tex, nir_tex_src_coord, pvr_buffer_place(b, which, place));
+	nir_tex_instr_add_src(tex, nir_tex_src_lod, nir_imm_int(b, 0));
+	tex->coord_components = 2;
+	tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
+	return true;
+}
+
+static bool
+pvr_buffer_image(nir_builder *b, nir_intrinsic_instr *in)
+{
+	switch (in->intrinsic) {
+	case nir_intrinsic_image_size:
+		nir_def_replace(&in->def, nir_channel(b, pvr_texture_size_words(b, in->src[0].ssa), 0));
+		return true;
+	case nir_intrinsic_image_load:
+	case nir_intrinsic_image_store:
+	case nir_intrinsic_image_atomic:
+	case nir_intrinsic_image_atomic_swap:
+		nir_src_rewrite(&in->src[1], nir_pad_vec4(b, pvr_buffer_place(b, in->src[0].ssa, in->src[1].ssa)));
+		nir_intrinsic_set_image_dim(in, GLSL_SAMPLER_DIM_2D);
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool
+pvr_buffer_one(nir_builder *b, nir_instr *instr, void *data)
+{
+	(void)data;
+	b->cursor = nir_before_instr(instr);
+	if (instr->type == nir_instr_type_tex) {
+		return nir_instr_as_tex(instr)->sampler_dim == GLSL_SAMPLER_DIM_BUF && pvr_buffer_texture(b, nir_instr_as_tex(instr));
+	}
+	return instr->type == nir_instr_type_intrinsic && nir_intrinsic_has_image_dim(nir_instr_as_intrinsic(instr)) &&
+	    nir_intrinsic_image_dim(nir_instr_as_intrinsic(instr)) == GLSL_SAMPLER_DIM_BUF && pvr_buffer_image(b, nir_instr_as_intrinsic(instr));
 }
 
 /* -- textures -- */
@@ -173,7 +245,8 @@ static bool
 pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 {
 	b->cursor = nir_before_instr(&tex->instr);
-	if (tex->sampler_dim == GLSL_SAMPLER_DIM_MS || tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
+	/* how many samples a texel has the driver does not say: it is not told of any that has several (native-metal) */
+	if (tex->sampler_dim == GLSL_SAMPLER_DIM_BUF || (tex->sampler_dim == GLSL_SAMPLER_DIM_MS && tex->op != nir_texop_txf_ms)) {
 		return false;
 	}
 	if (nir_tex_instr_is_query(tex)) {
@@ -193,6 +266,7 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 		break;
 	case nir_texop_txd:
 	case nir_texop_tg4:
+	case nir_texop_txf_ms:
 		break;
 	default:
 		return false;
@@ -366,6 +440,7 @@ pvr_nir_lower_textures(nir_shader *nir)
 	if (nir->info.stage == MESA_SHADER_FRAGMENT) {
 		NIR_PASS(_, nir, nir_shader_tex_pass, pvr_texture_least, nir_metadata_control_flow, NULL);
 	}
+	NIR_PASS(_, nir, nir_shader_instructions_pass, pvr_buffer_one, nir_metadata_control_flow, NULL);
 	NIR_PASS(_, nir, nir_lower_tex, &options);
 	nir_shader_intrinsics_pass(nir, pvr_texture_uses, nir_metadata_all, &use);
 	NIR_PASS(_, nir, nir_shader_instructions_pass, pvr_texture_one, nir_metadata_none, &use);

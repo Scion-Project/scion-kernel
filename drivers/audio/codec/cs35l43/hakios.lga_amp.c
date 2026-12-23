@@ -7,16 +7,16 @@
  * with them. The bus and the pads are asked of hakios.lga_spi.c and hakios.lga_gpio.c, so lga_cpm=3, lga_gpio=2 and
  * lga_spi=3 have to be there too.
  *
- * This plays nothing. The samples and the bit clock come to the amplifiers on a port only the SoC's always-on core
- * (AoC) can drive, and nothing runs on that core here (docs/pixel10-audio.md). What can be learnt without it is
- * whether the chips have power, answer, keep what they are told, and what they say about their port:
+ * The samples and the bit clock come to the amplifiers on a port only the SoC's always-on core (AoC) can drive. Whoever
+ * makes it do so (../../aoc/hakios.lga_sound.c) turns the amplifiers on and off through hakios.lga_amp.h. What can be learnt
+ * without it is whether the chips have power, answer, keep what they are told, and what they say about their port:
  *
  *   lga_amp=1   a look: out of reset, each chip's ID, revision and state read and said
  *   lga_amp=2   ... then set up as they would be for playing (48 kHz, two channels, 6.144 MHz), off and muted, every
  *               register read back
  *   lga_amp=3   ... then each asked to turn on, muted. Without a bit clock it has to refuse; if it does not, the port has
  *               a clock, and that is said. The volume stays at silence
- * Nothing is touched without lga_amp=. However it ends, the reset is low again at the end and both are silent.
+ * Nothing is touched without lga_amp= or a caller. However it ends, the reset is low again at the end and both are silent.
  *
  * The rails are not touched: the chips' 1.8 V is one the display has too, and their other supply is the battery's.
  * "Nothing answers" in the log means one of them, the reset, or the pads.
@@ -24,7 +24,8 @@
  * Sources: the phone's stock device tree, Google's factory image CP3A.261005.005 (two "cirrus,cs35l43" on the bus of
  * 0x0db13000, their selects, the reset and the interrupt's pad, the names with "R" on the second); hakios.cs35l43.h
  * for the chip; the 2 ms of the reset and the port's format are facts read from Google's GPL-2.0 drivers. That the
- * left one plays slot 0 and the right one slot 1 is a guess until something plays. Not run on a phone.
+ * left one plays slot 0 and the right one slot 1 was read from the phone's own amplifier files by a separate reader, and is so
+ * on the Pixel 10 Pro Fold too, where Linux has played through these chips (docs/pixel10-audio.md). Not run on a phone.
  */
 
 #include <stdint.h>
@@ -38,6 +39,7 @@
 #include <sys/hakios.log.h>
 #include <sys/hakios.xnu.h>
 #include "hakios.cs35l43.h"
+#include "hakios.lga_amp.h"
 #include "hakios.lga_gpio.h"
 #include "hakios.lga_spi.h"
 
@@ -85,10 +87,12 @@ reset_low(void)
 	return hakios_lga_gpio_drive(RESET_BANK, RESET_PAD, false);
 }
 
-/* the bus, and both chips through their reset and out of it */
+/* the bus started, which also sees to the power of the subsystem the reset's pad is in, and both chips in reset for as long as
+ * they need. That is read back at the pad: what was asked is not what is there if something else holds the wire */
 static const char *
-wake(void)
+hold(void)
 {
+	struct lga_pad_state pad;
 	const char *why = hakios_lga_spi_open(AMP_BUS);
 	if (why == NULL) {
 		why = hakios_lga_gpio_function(RESET_BANK, RESET_PAD, LGA_PAD_PLAIN);
@@ -97,7 +101,24 @@ wake(void)
 		why = reset_low();
 	}
 	if (why == NULL) {
+		why = hakios_lga_gpio_input(RESET_BANK, RESET_PAD);
+	}
+	if (why == NULL) {
 		delay_for_interval(RESET_MS, NSEC_PER_MSEC);
+		why = hakios_lga_gpio_read(RESET_BANK, RESET_PAD, &pad);
+	}
+	if (why == NULL && (!pad.driven || pad.out_level || pad.level)) {
+		why = "the amplifiers' reset does not go low";
+	}
+	return why;
+}
+
+/* both chips through their reset and out of it */
+static const char *
+wake(void)
+{
+	const char *why = hold();
+	if (why == NULL) {
 		why = hakios_lga_gpio_drive(RESET_BANK, RESET_PAD, true);
 	}
 	if (why == NULL) {
@@ -106,10 +127,16 @@ wake(void)
 	return why;
 }
 
+static struct cs35l43
+amp_of(const struct side *side)
+{
+	return (struct cs35l43){ amp_xfer, amp_wait, (void *)(uintptr_t)side };
+}
+
 static void
 visit(const struct side *side)
 {
-	const struct cs35l43 amp = { amp_xfer, amp_wait, (void *)(uintptr_t)side };
+	const struct cs35l43 amp = amp_of(side);
 	struct cs35l43_state s;
 	const char *why = cs35l43_look(&amp, &s);
 	say("lga_amp: %s: ID %x, revision %x, on %x, blocks %x and %x, amplifier %x, gain %x, watchdog %x, events %x, %x, %x\n",
@@ -122,7 +149,10 @@ visit(const struct side *side)
 		}
 	}
 	if (why == NULL && mode >= 3) {
-		why = cs35l43_start(&amp, CS35L43_MUTE);
+		why = cs35l43_ready(&amp);
+		if (why == NULL) {
+			why = cs35l43_open(&amp, CS35L43_MUTE);
+		}
 		if (why == NULL) {
 			say("lga_amp: %s: on, muted: its port has a bit clock\n", side->name);
 			why = cs35l43_stop(&amp);
@@ -130,6 +160,91 @@ visit(const struct side *side)
 	}
 	if (why != NULL) {
 		say("lga_amp: %s: %s\n", side->name, why);
+	}
+}
+
+/* ---- for whoever makes the port run (hakios.lga_amp.h) ---- */
+static const char taken[] = "lga_amp= is on the command line: the amplifiers are its own";
+
+const char *
+hakios_lga_amps_hold(void)
+{
+	return mode != 0 ? taken : hold();
+}
+
+/* one step of turning on, for one side */
+static const char *
+one_step(const struct side *side, unsigned step, int eighths)
+{
+	const struct cs35l43 amp = amp_of(side);
+	struct cs35l43_state s;
+
+	switch (step) {
+	case 0:
+		return cs35l43_look(&amp, &s);
+	case 1:
+		return cs35l43_setup(&amp, &side->port);
+	case 2:
+		return cs35l43_ready(&amp);
+	default:
+		return cs35l43_open(&amp, eighths);
+	}
+}
+
+const char *
+hakios_lga_amps_on(int eighths)
+{
+	const char *why = mode != 0 ? taken : wake();
+
+	/* each step is made on both before the next: neither output opens before both chips are known to be well */
+	for (unsigned step = 0; why == NULL && step < 4; step++) {
+		for (unsigned i = 0; why == NULL && i < NSIDES; i++) {
+			why = one_step(&sides[i], step, eighths);
+			if (why != NULL) {
+				say("lga_amp: %s: %s\n", sides[i].name, why);
+			}
+		}
+	}
+	if (why != NULL && mode == 0) {
+		hakios_lga_amps_off();
+	}
+	return why;
+}
+
+const char *
+hakios_lga_amps_check(void)
+{
+	const char *why = NULL;
+
+	for (unsigned i = 0; why == NULL && i < NSIDES; i++) {
+		const struct cs35l43 amp = amp_of(&sides[i]);
+
+		why = cs35l43_check(&amp);
+		if (why == NULL) {
+			why = cs35l43_held(&amp);
+		}
+		if (why != NULL) {
+			say("lga_amp: %s: %s\n", sides[i].name, why);
+		}
+	}
+	return why;
+}
+
+void
+hakios_lga_amps_off(void)
+{
+	const char *why;
+
+	for (unsigned i = 0; i < NSIDES; i++) {
+		const struct cs35l43 amp = amp_of(&sides[i]);
+
+		if ((why = cs35l43_stop(&amp)) != NULL) {
+			say("lga_amp: %s: %s\n", sides[i].name, why);
+		}
+	}
+	/* whatever the chips said: nothing plays with the reset low */
+	if ((why = reset_low()) != NULL) {
+		say("lga_amp: the reset: %s\n", why);
 	}
 }
 

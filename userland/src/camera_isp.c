@@ -229,158 +229,9 @@ isp_measure(const struct isp *isp, const struct hakios_camera_frame *f, const ui
 	}
 }
 
-/*
- * Green's mean towards 15 % of white, unless that would put 1 % of the picture into white. The
- * exposure, longest first: the frame's lines at the shortest frame, then gain to 16x, then frames up
- * to max_frame_lines, then gain to the most; beyond that, digital gain (up to 4x).
- */
-bool
-isp_ae(struct isp *isp, const struct hakios_camera_frame *f, const struct isp_stats *s, struct hakios_camera_command *c)
-{
-	double now = (double)f->exposure_lines * f->gain / f->gain_unity * isp->digital, ratio, want;
-	double target = 0.15 * WHITE, mean = s->mean[1] * isp->digital > 0.5 ? s->mean[1] * isp->digital : 0.5;
-	double bright = s->bright * isp->digital;
-	uint32_t fast = f->frame_lines_min - f->margin, longest = isp->max_frame_lines ? isp->max_frame_lines : 2 * f->frame_lines_min;
-	uint32_t lines, gain, frame_lines = 0;
-	double digital = 1;
-
-	if (isp->asked && (f->exposure_lines != isp->asked_lines || f->gain != isp->asked_gain)) {
-		return false;                   /* (the last change not in the frames yet) */
-	}
-	/* (the measured levels are the sensor's: digital gain is applied to the picture only) */
-	ratio = target / mean;
-	if (bright * ratio > 0.9 * WHITE && bright > 0) {
-		ratio = 0.9 * WHITE / bright > target / mean * 0.5 ? 0.9 * WHITE / bright : target / mean * 0.5;
-	}
-	ratio = ratio < 0.25 ? 0.25 : ratio > 4 ? 4 : ratio;
-	if (ratio > 0.94 && ratio < 1.06) {
-		return false;
-	}
-	want = now * pow(ratio, 0.7);
-	if (want <= fast) {
-		lines = want < 4 ? 4 : (uint32_t)want;
-		gain = f->gain_unity;
-	} else if (want <= (double)fast * 16) {
-		lines = fast;
-		gain = (uint32_t)(want / fast * f->gain_unity);
-		/*
-		 * (held to the sensor's most: a sensor whose most is under 16x -- 15.5x on two of them -- is held there by the
-		 * kernel, and the frames' gain would never again be what was asked: the exposure would stop for good)
-		 */
-		gain = gain > f->gain_max ? f->gain_max : gain;
-	} else {
-		lines = (uint32_t)(want / 16);
-		lines = lines > longest - f->margin ? longest - f->margin : lines < fast ? fast : lines;
-		frame_lines = lines + f->margin;
-		double g = want / lines;
-
-		if (g > (double)f->gain_max / f->gain_unity) {
-			digital = g / ((double)f->gain_max / f->gain_unity);
-			digital = digital > 4 ? 4 : digital;
-			g = (double)f->gain_max / f->gain_unity;
-		}
-		gain = (uint32_t)(g * f->gain_unity);
-	}
-	isp->digital = (float)digital;
-	isp->asked_lines = lines;
-	isp->asked_gain = gain;
-	isp->asked_frame_lines = frame_lines;
-	isp->asked = true;
-	memset(c, 0, sizeof(*c));
-	c->command = HAKIOS_CAMERA_EXPOSURE;
-	c->a = lines;
-	c->b = gain;
-	c->c = frame_lines;
-	return true;
-}
-
-/*
- * The point of the reference lights' line nearest a light seen as red over green rg and blue over
- * green bg, on their logarithms: where along it (segment i and how far into it, 0 to 1).
- */
-static void
-on_reference_line(const struct isp_tuning *t, float rg, float bg, uint32_t *segment, float *along)
-{
-	float x = logf(rg), y = logf(bg), best = INFINITY;
-
-	*segment = 0;
-	*along = 0;
-	for (uint32_t i = 0; i + 1 < t->refs; i++) {
-		float x0 = logf(t->ref[i][0]), y0 = logf(t->ref[i][1]), dx = logf(t->ref[i + 1][0]) - x0,
-		    dy = logf(t->ref[i + 1][1]) - y0, length = dx * dx + dy * dy;
-		float u = length > 0 ? ((x - x0) * dx + (y - y0) * dy) / length : 0, d;
-
-		u = u < 0 ? 0 : u > 1 ? 1 : u;
-		d = (x0 + u * dx - x) * (x0 + u * dx - x) + (y0 + u * dy - y) * (y0 + u * dy - y);
-		if (d < best) {
-			best = d;
-			*segment = i;
-			*along = u;
-		}
-	}
-}
-
-float
-isp_cct(const struct isp *isp)
-{
-	const struct isp_tuning *t = isp->tuning;
-	uint32_t i;
-	float u;
-
-	if (t == NULL || t->refs < 2 || isp->wb[0] <= 0 || isp->wb[2] <= 0) {
-		return 0;
-	}
-	on_reference_line(t, 1 / isp->wb[0], 1 / isp->wb[2], &i, &u);
-	return t->ref[i][2] + u * (t->ref[i + 1][2] - t->ref[i][2]);
-}
-
-void
-isp_awb(struct isp *isp, const struct isp_stats *s)
-{
-	/*
-	 * The nearly grey cells, when there are enough of them (1 in 32); else every cell neither near
-	 * white nor near black, when there are enough of those (1 in 16); else every cell's light.
-	 */
-	float r, b;
-
-	if (s->neutral_cells * 32 >= s->cells && s->neutral[0] > 0.01 && s->neutral[1] > 0.01) {
-		r = (float)(1 / s->neutral[0]);
-		b = (float)(1 / s->neutral[1]);
-	} else if (s->grey_cells * 16 >= s->cells && s->grey[0] > 0.01 && s->grey[1] > 0.01) {
-		r = (float)(1 / s->grey[0]);
-		b = (float)(1 / s->grey[1]);
-	} else if (s->mean[0] >= 2 && s->mean[1] >= 2 && s->mean[2] >= 2) {
-		r = (float)(s->mean[1] / s->mean[0]);
-		b = (float)(s->mean[1] / s->mean[2]);
-	} else {
-		return;
-	}
-
-	/*
-	 * Onto the line of the reference lights: a scene's own colours pull grey world off it -- a pink
-	 * screen, a green wall -- and off it is what shows as green or magenta, while along it is a
-	 * warmer or colder white. (The wide camera under a warm white LED: grey world of the room with a
-	 * screen in it 15 % short in both red and blue, the light measured on a white sheet; kept to the
-	 * line, 2 % off.)
-	 */
-	if (isp->tuning != NULL && isp->tuning->refs >= 2) {
-		const struct isp_tuning *t = isp->tuning;
-		uint32_t i;
-		float u;
-
-		on_reference_line(t, 1 / r, 1 / b, &i, &u);
-		r = 1 / expf(logf(t->ref[i][0]) + u * (logf(t->ref[i + 1][0]) - logf(t->ref[i][0])));
-		b = 1 / expf(logf(t->ref[i][1]) + u * (logf(t->ref[i + 1][1]) - logf(t->ref[i][1])));
-	}
-	r = r < 0.5f ? 0.5f : r > 4 ? 4 : r;
-	b = b < 0.5f ? 0.5f : b > 4 ? 4 : b;
-	isp->wb[0] = isp->wb[0] * 0.9f + r * 0.1f;
-	isp->wb[2] = isp->wb[2] * 0.9f + b * 0.1f;
-}
-
 /* the part of the sensor's cells the picture shows: its middle, in the picture's proportions, 1/zoom of it each way */
-static void
-crop(const struct isp *isp, const struct hakios_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
+void
+isp_part(const struct isp *isp, const struct hakios_camera_frame *f, uint32_t width, uint32_t height, uint32_t *x0, uint32_t *y0,
     uint32_t *cw, uint32_t *ch)
 {
 	uint32_t w = f->width / 2, h = f->height / 2;
@@ -521,7 +372,7 @@ render_line(const struct isp *isp, const struct hakios_camera_frame *f, const ui
 	int r, b;
 	struct pipe p;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	cell_places(f->bayer, &r, &b);
 	pipe_init(isp, &p);
 	if (isp->turned) {
@@ -690,7 +541,7 @@ render_nv12_nearest(const struct isp *isp, const struct hakios_camera_frame *f, 
 	struct pipe p;
 	int32_t m[3][3], wb[3], clip;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if ((cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2) {
 		return false;
 	}
@@ -1037,7 +888,7 @@ render_nv12_bilinear(const struct isp *isp, const struct hakios_camera_frame *f,
 	struct pipe p;
 	int32_t m[3][3], wb[3], clip;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if (!(cw < width && ch < height) || width == 0 || width > 8192 || cells_w < 2 || cells_h < 2 || cells_w > 8192) {
 		return false;
 	}
@@ -1137,7 +988,7 @@ render_nv12_magnified(const struct isp *isp, const struct hakios_camera_frame *f
 	int r, b;
 	struct pipe p;
 
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	if (!(cw < width && ch < height) || cells_w < 2 || cells_h < 2) {
 		return false;
 	}
@@ -1254,7 +1105,8 @@ isp_render_nv12(const struct isp *isp, const struct hakios_camera_frame *f, cons
 {
 	uint8_t line[2][3 * 8192];
 
-	if (width > 8192) {
+	if (width > 8192 || (isp->fast != NULL &&
+	    isp->fast(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range))) {
 		return;
 	}
 	if (getenv("HAKIOS_ISP_SLOW") == NULL &&
@@ -1430,6 +1282,9 @@ isp_render_still_nv12(const struct isp *isp, const struct hakios_camera_frame *f
 	static __thread uint32_t have_fw, have_width;
 	int32_t cached[2] = { -1, -1 };
 
+	if (isp->fast != NULL && isp->fast(isp, f, raw, y, y_stride, uv, uv_stride, width, height, first_row, end_row, video_range)) {
+		return;
+	}
 	if (fw > have_fw) {
 		for (int i = 0; i < 3; i++) {
 			free(lines[i]);
@@ -1451,7 +1306,7 @@ isp_render_still_nv12(const struct isp *isp, const struct hakios_camera_frame *f
 	if (lines[2] == NULL || rows[1] == NULL || out[1] == NULL) {
 		return;
 	}
-	crop(isp, f, width, height, &x0, &y0, &cw, &ch);
+	isp_part(isp, f, width, height, &x0, &y0, &cw, &ch);
 	cfa(f->bayer, colour);
 	pipe_init(isp, &p);
 	float sx_step = 2.0f * cw / width, sy_step = 2.0f * ch / height;
@@ -1583,7 +1438,7 @@ tune_set(const uint8_t **p, const uint8_t *end, struct isp_tune_set *set, size_t
 	}
 	memcpy(&n, *p, 4);
 	*p += 4;
-	if (n == 0 || n > TUNE_LIGHTS) {
+	if ((n == 0 && floats == 9) || n > TUNE_LIGHTS) {       /* (no lens shading: a tuning of colours alone) */
 		return false;
 	}
 	set->lights = n;
@@ -1611,6 +1466,16 @@ tune_set(const uint8_t **p, const uint8_t *end, struct isp_tune_set *set, size_t
 	return true;
 }
 
+void
+isp_drop_tuning(struct isp *isp)
+{
+	if (isp->tuning != NULL) {
+		free(isp->tuning->file);
+		free(isp->tuning);
+		isp->tuning = NULL;
+	}
+}
+
 bool
 isp_load_tuning(struct isp *isp, const char *path)
 {
@@ -1620,11 +1485,7 @@ isp_load_tuning(struct isp *isp, const char *path)
 	const uint8_t *p, *end;
 	bool good = false;
 
-	if (isp->tuning != NULL) {
-		free(isp->tuning->file);
-		free(isp->tuning);
-		isp->tuning = NULL;
-	}
+	isp_drop_tuning(isp);
 	if (t != NULL && fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 8 && st.st_size < (16 << 20) &&
 	    (t->file = malloc((size_t)st.st_size)) != NULL && read(fd, t->file, (size_t)st.st_size) == st.st_size) {
 		p = t->file;
@@ -1715,6 +1576,9 @@ isp_tune(struct isp *isp, float lux_index, float cct)
 	}
 	tune_blend(&t->ccm, lux_index, cct, 9, m);
 	isp_set_ccm(isp, m);
+	if (t->lsc.lights == 0) {
+		return;
+	}
 	tune_blend(&t->lsc, lux_index, cct, 4 * (size_t)grid, g);
 	for (int gy = 0; gy < LSC_H; gy++) {
 		for (int gx = 0; gx < LSC_W; gx++) {

@@ -53,7 +53,7 @@ metal_texture(struct metal *m, uint64_t format, uint32_t side, uint32_t levels, 
 }
 
 static NmbRenderPipeline *
-metal_pipeline(struct metal *m, uint64_t format)
+metal_pipeline(struct metal *m, uint64_t format, uint64_t samples)
 {
 	struct NmbRenderPipelineDescriptor *desc = calloc(1, sizeof(*desc));
 	NmbRenderPipeline *pipeline;
@@ -61,6 +61,7 @@ metal_pipeline(struct metal *m, uint64_t format)
 	desc->vertex = m->function[0];
 	desc->fragment = m->function[1];
 	desc->vertex_inputs = 1;
+	desc->samples = samples;
 	desc->attributes[0] = (struct NmbVertexAttribute){ 29, 0, 30 };
 	desc->attributes[1] = (struct NmbVertexAttribute){ 29, 8, 30 };
 	desc->layouts[30] = (struct NmbVertexLayout){ 16, 1, 1 };
@@ -86,7 +87,7 @@ metal_open(struct metal *m)
 {
 	static const char *const names[METAL_FUNCTIONS] = { "mm_tint_vs", "mm_tint_fs", "mm_sample_cs" };
 	static const float corners[32] = { -1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0 };
-	const struct NmbSurfacePlane plane = { .bytes_per_row = METAL_ROW };
+	const struct NmbSurfacePlane plane = { .bytes_per_row = METAL_ROW, .surface = 77 };
 	const struct NmbTextureDescriptor drawable = { .type = 2, .format = METAL_BGRA, .width = METAL_WIDTH, .height = METAL_HEIGHT, .levels = 1, .samples = 1, .usage = 5 };
 	const struct NmbSamplerDescriptor sampler = { .min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000 };
 
@@ -98,7 +99,7 @@ metal_open(struct metal *m)
 		m->function[i] = m->library[i] != NULL ? mmd_function_new(m->library[i], names[i]) : NULL;
 		CHECK(m->function[i] != NULL);
 	}
-	m->pipeline = metal_pipeline(m, METAL_BGRA);
+	m->pipeline = metal_pipeline(m, METAL_BGRA, 1);
 	m->samples = mmd_compute_pipeline_new(m->device, m->function[2]);
 	m->queue = mmd_queue_new(m->device);
 	m->sampler = mmd_sampler_new(m->device, &sampler);
@@ -106,6 +107,7 @@ metal_open(struct metal *m)
 	m->out = mmd_buffer_new(m->device, 65536, 0, NULL);
 	m->pages = mmd_buffer_new_no_copy(m->device, m->surface, METAL_SURFACE, 0);
 	m->drawable = m->pages != NULL ? mmd_texture_new_iosurface(m->pages, &drawable, &plane) : NULL;
+	test_check(m->fake->surface == 77, "which surface the pages are", m->fake->surface);
 	m->icon = metal_texture(m, 70, METAL_ICON, 7, 0);
 	m->offscreen = metal_texture(m, METAL_BGRA, 128, 1, METAL_PRIVATE);
 	m->blurred = metal_texture(m, METAL_BGRA, 128, 5, METAL_PRIVATE);
@@ -224,6 +226,46 @@ test_frame(struct metal *m)
 	}
 }
 
+/* four samples a pixel, in a texture with memory or without: what is kept is their average, in the drawable */
+static void
+metal_four_samples(struct metal *m, NmbRenderPipeline *pipeline, uint64_t options)
+{
+	const struct NmbTextureDescriptor made = { .type = 4, .format = METAL_BGRA, .width = METAL_WIDTH, .height = METAL_HEIGHT, .levels = 1, .samples = 4,
+		.usage = 4, .options = options };
+	struct NmbRenderPassDescriptor desc = { .width = METAL_WIDTH, .height = METAL_HEIGHT, .samples = 4 };
+	NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
+	NmbTexture *samples = mmd_texture_new(m->device, &made);
+	struct metal four = *m;
+	const struct pvr_user_pass *pass;
+	NmbEncoder *e;
+
+	test_check(samples != NULL, "a texture of four samples through Metal", (long)options);
+	four.pipeline = pipeline;
+	desc.colors[0] = (struct NmbPassAttachment){ .texture = samples, .load = 2, .store = 2, .clear = { 0, 0, 0, 1 }, .resolve_texture = m->drawable };
+	e = mmd_render_encoder_new(cb, &desc);
+	test_check(e != NULL && metal_draw(&four, e, m->icon, 1) && mmd_encoder_end(e) && mmd_command_buffer_commit(cb) &&
+	    mmd_command_buffer_wait(cb, 10000) == 0, "a pass of four samples", (long)options);
+	pass = &m->fake->job[(m->fake->jobs - 1) % PVR_FAKE_JOBS].pass;
+	test_check(pass->samples_log2 == 2 && pass->width == METAL_WIDTH && pass->end.images == 1, "its average in the drawable", pass->end.images);
+	mmd_command_buffer_release(cb);
+	mmd_texture_release(samples);
+}
+
+static void
+test_four_samples(struct metal *m)
+{
+	NmbRenderPipeline *pipeline;
+
+	test_check(metal_pipeline(m, METAL_BGRA, 4) == NULL, "four samples, off", 0);
+	scene_samples(true);
+	pipeline = metal_pipeline(m, METAL_BGRA, 4);
+	test_check(pipeline != NULL, "a pipeline for four samples through Metal", 0);
+	metal_four_samples(m, pipeline, METAL_NO_MEMORY);
+	metal_four_samples(m, pipeline, METAL_PRIVATE);
+	mmd_render_pipeline_release(pipeline);
+	scene_samples(false);
+}
+
 /* what a texture is made of comes back out of the core's order, for the CPU and for blits */
 static void
 test_texels(struct metal *m)
@@ -288,7 +330,7 @@ test_held(struct metal *m)
 	const unsigned before = m->fake->jobs;
 	NmbBuffer *surface = mmd_buffer_new(m->device, 131072, 0, NULL);
 	NmbTexture *of_video = mmd_texture_new_iosurface(surface, &video, &planes), *of_words = mmd_texture_new_iosurface(surface, &wide, &words);
-	NmbRenderPipeline *const usual = m->pipeline, *const of_wide = metal_pipeline(m, METAL_WIDE);
+	NmbRenderPipeline *const usual = m->pipeline, *const of_wide = metal_pipeline(m, METAL_WIDE, 1);
 	NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
 	uint32_t width[4];
 
@@ -441,6 +483,7 @@ test_metal(void)
 	test_held(&m);
 	test_events(&m);
 	test_failed_job(&m);
+	test_four_samples(&m);
 	test_many_frames(&m);
 	if (getenv("PVR_TIME") != NULL) {
 		metal_time(&m);

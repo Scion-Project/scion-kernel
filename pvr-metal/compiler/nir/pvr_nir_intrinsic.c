@@ -127,14 +127,6 @@ pvr_nir_group(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_load_workgroup_size:
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUP_SIZE, 0);
 		return true;
-	case nir_intrinsic_load_subgroup_invocation:
-		/* a move has no way to these */
-		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_nir_make(c, &in->def), PVR_ZERO,
-		    pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_INSTANCE), PVR_ZERO));
-		return true;
-	case nir_intrinsic_read_invocation_cond_ir3:
-		pvr_nir_from_one(c, in);
-		return true;
 	default:
 		return false;
 	}
@@ -178,6 +170,14 @@ pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
 		return true;
 	case nir_intrinsic_barrier:
 		pvr_nir_barrier(c, in);
+		return true;
+	case nir_intrinsic_load_subgroup_invocation:
+		/* a move has no way to these */
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, pvr_nir_make(c, &in->def), PVR_ZERO,
+		    pvr_register(PVR_BANK_SPECIAL, PVR_SPECIAL_INSTANCE), PVR_ZERO));
+		return true;
+	case nir_intrinsic_read_invocation_cond_ir3:
+		pvr_nir_from_one(c, in);
 		return true;
 	default:
 		return pvr_nir_of_stage(c, in) || pvr_nir_memory(c, in) || pvr_nir_image(c, in) || pvr_ir_stop(&c->ir, nir_intrinsic_infos[in->intrinsic].name);

@@ -34,6 +34,7 @@ In MHz. What is used is always the nearest step of the chip's table at or under 
 | The steps and their voltages on this very phone | nobody: the tree has two sets, for two revisions of the chip | step 1 shows them |
 | The limits of step 3 | the stock tree's `soft_min_freq` and `soft_max_freq` | certain |
 | The limits of step 4 | the stock vendor image's `powerhint.json`; read by p10-reader, the one of us who opens vendor files | certain that they are in it |
+| 5.2 A: the lower battery current at which stock begins to slow the phone down | the stock tree's `google-mitigation`, `batoilo_trig_lvl` 5200 | certain that it is there; that the unit is mA is read off its size |
 | 40 to 103 °C in two seconds | omamobile's load test (their pull request 1545) | measured on a Tensor G5 phone |
 | The CPM lowers the clocks by itself when hot | omamobile's kernel counts its notices | certain that it does, not from which temperature or how far. Whether the register then shows it is **not known** |
 | What a core uses at each speed | the stock tree's `pixel-em`, its first profile | an estimate by Google for its scheduler, not a measurement of ours |
@@ -70,6 +71,27 @@ omamobile's phone, 1.5 W settles under 60 °C. The guess is rough, so that is a 
 In the same model, eight busy cores with every limit lifted (step 4) settle at 70 °C and 1.7 GHz each. **That is arithmetic about a
 made-up phone.** What it shows is that the rule does not swing or run away at the rise that was measured.
 
+## The battery, at step 4
+
+A cell that is nearly empty, old or cold gives way under a sudden load, and the phone goes out. So step 4 keeps **step 3's limits until
+the battery's gauge says it can carry more** ([`hakios.lga_speed_battery.h`](../drivers/power/cpufreq/lga/hakios.lga_speed_battery.h)). Without
+the gauge's driver (`lga_spmi=2 max77779=2`) that is for ever. The gauge is asked once a second, through the call iOS's own power source uses.
+
+| | To get Android's limits: all of it, for a minute on end | Lost with the first report of |
+|---|---|---|
+| Charge | 50% or more | under 40% |
+| Voltage | 3.8 V or more | under 3.6 V |
+| Battery's temperature | 10 °C or more | under 5 °C |
+| Current drawn from it | less than 5.2 A | 5.2 A or more |
+| The gauge | answers | has given nothing for two minutes |
+
+**Only the 5.2 A is stock's. The other numbers and the minute are our choice**, meant to be careful, and measured by nobody.
+
+**What it cannot do.** It keeps a weak battery from being asked at all. It does not catch a peak out of a good one: the gauge is read every five
+seconds, and a gauge that falls silent counts as silent only after two minutes. Stock has a circuit for the peaks; its trip levels are not read or used here. And
+the margin is thin: by the table above eight busy cores use 18 W at full speed, which at 3.6 V is 5 A before the screen and the rest. The temperature
+ceiling ends that within seconds, but not the first moment. That is why step 4 is tried last, and with `lga_cpufreq_max=` first.
+
 ## Which speed for which load
 
 The Galaxy S9's law, the same file ([`hakios.scion_gov.c`](../drivers/power/cpufreq/hakios.scion_gov.c), its `scion_rate()`): the speed at which the
@@ -97,7 +119,8 @@ One step at a time, each from a cool phone, with the log read before the next. E
    is asked for and what a core runs at; the two have to follow each other. **The first step that writes.** Without `lga_thermal=2` it works too, blind.
 3. `lga_cpufreq=3`: the speed follows the load, up to the stock tree's limits. A minute of full load on one core, then on all. Watch that
    the temperature settles.
-4. `lga_cpufreq=4`: up to Android's limits, first with `lga_cpufreq_max=2000`, then `2600`, then without.
+4. `lga_spmi=2 max77779=2 lga_cpufreq=4`: up to Android's limits, first with `lga_cpufreq_max=2000`, then `2600`, then without. The battery well
+   charged and warm. A minute after the gauge's first good report the log says `the battery: good`; until then it is step 3.
 
 `lga_cpufreq_max=MHz` lowers every limit and lifts none.
 
@@ -109,8 +132,8 @@ One step at a time, each from a cool phone, with the log read before the next. E
 ## How it was tested
 
 - `tools/lga-cpufreq-test.sh`: the rules alone, then the driver's own source on a made-up phone with registers, tables, a load, a thermal
-  driver and a chip that heats: 31 scenes, among them a sensor that stops while hot, a CPM that lowers a group, a register that ignores
-  writes or breaks, and two minutes of full load. Every write of every scene is checked to be a usable level. Then forty-seven mistakes, one at a
+  driver and a chip that heats: 39 scenes, among them a sensor that stops while hot, a battery that falls low, sags, gets cold or loses its gauge, a CPM that lowers a group, a register that ignores
+  writes or breaks, and two minutes of full load. Every write of every scene is checked to be a usable level. Then fifty-eight mistakes, one at a
   time in a copy; each is caught.
 - `tools/lga-cpm-test.sh`: the question for the tables against a model of the CPM.
 - The whole iOS 27 kernel built for the Pixel 10 and for the Galaxy S9, which shares the law, and the
@@ -122,6 +145,7 @@ One step at a time, each from a cool phone, with the log read before the next. E
 - Whether the register shows it when the CPM lowers a clock, or only the measured speed does.
 - How fast the chip really heats and settles at each limit, in its case, with the screen on.
 - Whether the 60 to 80 °C line is too careful: stock goes on to about 95 °C.
+- How far the battery's voltage falls at step 4, and whether 3.8 V and 50% are enough or too careful.
 - Whether a speed set for a group whose cores all rest is taken.
 
 ## What is missing

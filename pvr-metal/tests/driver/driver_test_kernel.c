@@ -29,8 +29,11 @@ struct stand {
 	struct pvr_user_sync synced[8];
 	struct pvr_user_job job;
 	struct pvr_user_wait wait;
+	struct pvr_user_written written[4];
+	struct pvr_user_drawn drawn[8];
+	uint32_t busy;                                  /* a surface somebody else does not get done */
 	uint64_t next;                                  /* a heap's addresses, from its start on */
-	unsigned syncs, wrong, closed;
+	unsigned syncs, writes, asks, wrong, closed;
 	bool no_status, no_map, status_mapped;
 	enum pvr_user_call refuses;                     /* 0: nothing */
 };
@@ -98,7 +101,8 @@ stand_call(void *ctx, enum pvr_user_call call, void *arg, size_t bytes)
 {
 	static const size_t size[PVR_USER_CALLS] = { [PVR_USER_INFO] = sizeof(struct pvr_user_info), [PVR_USER_MEMORY] = sizeof(struct pvr_user_memory),
 		[PVR_USER_FREE] = sizeof(struct pvr_user_handle), [PVR_USER_SYNC] = sizeof(struct pvr_user_sync),
-		[PVR_USER_SUBMIT] = sizeof(struct pvr_user_job), [PVR_USER_WAIT] = sizeof(struct pvr_user_wait) };
+		[PVR_USER_SUBMIT] = sizeof(struct pvr_user_job), [PVR_USER_WAIT] = sizeof(struct pvr_user_wait),
+		[PVR_USER_WRITTEN] = sizeof(struct pvr_user_written), [PVR_USER_DRAWN] = sizeof(struct pvr_user_drawn) };
 	struct stand *k = ctx;
 
 	k->wrong += bytes != size[call];
@@ -122,6 +126,13 @@ stand_call(void *ctx, enum pvr_user_call call, void *arg, size_t bytes)
 	case PVR_USER_WAIT:
 		((struct pvr_user_wait *)arg)->state = PVR_USER_FAILED;
 		k->wait = *(struct pvr_user_wait *)arg;
+		return 0;
+	case PVR_USER_WRITTEN:
+		k->written[k->writes++ % 4] = *(struct pvr_user_written *)arg;
+		return 0;
+	case PVR_USER_DRAWN:
+		((struct pvr_user_drawn *)arg)->state = ((struct pvr_user_drawn *)arg)->surface == k->busy ? PVR_USER_NOT_YET : PVR_USER_DONE;
+		k->drawn[k->asks++ % 8] = *(struct pvr_user_drawn *)arg;
 		return 0;
 	default:
 		return STAND_WHY;
@@ -232,6 +243,7 @@ test_strangers(void)
 	k.refuses = PVR_USER_INFO;
 	test_refused(k, "0xe00002bc", 0);
 	test_check(mm_gpu_open(NULL) == NULL && mm_last_error() != NULL, "no phone here", 0);
+	test_check(mm_gpu_open("starbite") == NULL && strstr(mm_last_error(), "starbite") == NULL, "the phone's GPU as the frontend calls it", 0);
 	test_check(mm_gpu_open("vulkan") == NULL && strstr(mm_last_error(), "\"vulkan\"") != NULL, "another GPU by name", 0);
 }
 
@@ -334,6 +346,73 @@ test_jobs_handed_over(struct stand *k, struct mm_gpu *gpu)
 	k->refuses = 0;
 }
 
+/* what a job says of three surfaces, the last one twice in its memory: it reads the first, writes the second and third */
+static void
+test_surfaces(struct stand *k, struct mm_gpu *gpu)
+{
+	static const uint32_t id[4] = { 30, 9, 21, 21 };
+	struct pvr_work work = { .job = { .queue = PVR_USER_COMPUTE, .size = sizeof(work.job) } };
+	struct mm_range range[5];
+	struct mm_bo bo[4], own;
+	uint64_t number;
+	void *pages;
+
+	if (posix_memalign(&pages, STAND_PAGE, 4 * STAND_PAGE) != 0) {
+		abort();
+	}
+	if (!gpu->ops->bo_new(gpu->impl, 1, false, NULL, &own)) {
+		test_check(false, "memory of the kernel's", 9);
+		free(pages);
+		return;
+	}
+	for (unsigned i = 0; i < 4; i++) {
+		test_check(gpu->ops->bo_import(gpu->impl, (uint8_t *)pages + i * STAND_PAGE, STAND_PAGE, NULL, &bo[i]), "a surface's pages", i);
+		gpu->ops->bo_surface(gpu->impl, &bo[i], id[i]);
+		range[i] = (struct mm_range){ .gpu = bo[i].gpu + 256, .size = 64, .written = i != 0 };
+	}
+	range[4] = (struct mm_range){ .gpu = own.gpu, .size = STAND_PAGE, .written = true };
+	work.uses = work.early = (struct pvr_ranges){ range, 5, false };
+	/* nobody else draws */
+	test_check(gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number) && k->asks == 0, "no question", k->asks);
+	test_check(k->writes == 2 && k->written[0].surface == 9 && k->written[1].surface == 21, "the surfaces it writes, each once", k->writes);
+	test_check(k->written[0].job == work.job.number && k->written[1].job == work.job.number, "... with this job", (long)k->written[0].job);
+	k->status.drawing = 1;
+	k->busy = 9;
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->asks == 3 && k->drawn[0].surface == 9 && k->drawn[1].surface == 21 && k->drawn[2].surface == 30, "asked for all it reaches", k->asks);
+	test_check(k->drawn[0].ns != 0 && k->drawn[1].ns != 0 && k->drawn[2].ns != 0, "... and waited", 0);
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->asks == 6 && k->drawn[3].ns == 0 && k->drawn[4].ns != 0, "no second wait for the one that is late", (long)k->drawn[3].ns);
+	k->busy = 0;
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->asks == 12 && k->drawn[9 % 8].ns != 0, "waited for again once it was through", k->asks);
+	/* one that uses anything */
+	k->writes = k->asks = 0;
+	work.uses = work.early = (struct pvr_ranges){ NULL, 0, true };
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->writes == 3 && k->asks == 3, "all surfaces", k->writes);
+	/* one the kernel does not take writes nothing */
+	k->refuses = PVR_USER_SUBMIT;
+	test_check(!gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number) && k->writes == 3, "a refused job", k->writes);
+	k->refuses = 0;
+	gpu->ops->bo_free(gpu->impl, &bo[1]);
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->writes == 5 && k->asks == 8, "one surface less", k->writes);
+	k->writes = 3;
+	k->asks = 6;
+	for (unsigned i = 0; i < 4; i++) {
+		if (i != 1) {
+			gpu->ops->bo_free(gpu->impl, &bo[i]);
+		}
+	}
+	(void)gpu->ops->submit(gpu->impl, (uintptr_t)&work, 0, &number);
+	test_check(k->writes == 3 && k->asks == 6, "surfaces that have gone", k->writes);
+	gpu->ops->bo_free(gpu->impl, &own);
+	k->status.drawing = 0;
+	free(pages);
+}
+
 /* the whole driver over it: a sampler's state is in memory of the kernel's, and all of it goes with the device */
 static void
 test_device_over(struct stand *k, struct mm_gpu *gpu)
@@ -364,6 +443,7 @@ test_kernel_service(void)
 	test_heaps(&k, gpu);
 	test_imported(&k, gpu);
 	test_jobs_handed_over(&k, gpu);
+	test_surfaces(&k, gpu);
 	test_device_over(&k, gpu);
 	/* three pieces are left from above */
 	mm_gpu_close(gpu);

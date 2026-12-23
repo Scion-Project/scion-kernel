@@ -140,6 +140,12 @@ pvr_fake_free(void *impl, struct mm_bo *bo)
 	*bo = (struct mm_bo){ 0 };
 }
 
+static void
+pvr_fake_surface(void *impl, const struct mm_bo *bo, uint32_t surface)
+{
+	((struct pvr_fake *)impl)->surface = bo->imported ? surface : 0;
+}
+
 void *
 pvr_fake_at(struct pvr_fake *fake, uint64_t gpu, uint64_t bytes)
 {
@@ -271,7 +277,7 @@ struct pvr_fake *
 pvr_fake_new(void)
 {
 	static const struct mm_gpu_ops common = { .bo_new = pvr_fake_new_memory, .bo_import = pvr_fake_import, .bo_free = pvr_fake_free,
-		.submit = pvr_submit, .wait = pvr_submit_wait };
+		.submit = pvr_submit, .wait = pvr_submit_wait, .bo_surface = pvr_fake_surface };
 	static const struct pvr_gpu_ops own = { .heap_new = pvr_fake_heap_new, .kick = pvr_fake_kick, .wait = pvr_fake_wait, .over = pvr_fake_over,
 		.failures = pvr_fake_failures, .stats = pvr_fake_stats, .close = pvr_fake_close };
 	struct pvr_fake *fake = calloc(1, sizeof(*fake));
