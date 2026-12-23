@@ -160,6 +160,7 @@ test_body(void)
 	CHECK(w[2] == 0x000d8c00 && w[3] == 0x20 && w[4] == 0x20 && w[5] == 0x20 && w[6] == 0x380000 && w[7] == 0x80 && w[8] == 0x56000 && w[9] == 0x80);
 	CHECK(w[0] == 0 && w[1] == 0 && w[10] == 0x1402083 && w[11] == 0 && w[12] == 0x23000 && w[13] == 0x80 && w[20] == 1 && w[21] == 0 && w[16] == 0);
 	CHECK(w[18] == 0 && w[19] == 0);
+	b = good; b.flags = PVR71_CJ_ATOMICS | PVR71_CJ_GROUP_WAITS; CHECK(pvr_compute_body(w, &b) == 0 && w[16] == 0x22);
 	/* as the stock driver had it for these */
 	b = good; b.scratch = 0x250; CHECK(pvr_compute_body(w, &b) == 0 && w[18] == 27 && w[19] == 0x250);
 	b.scratch = 0x4b0; CHECK(pvr_compute_body(w, &b) == 0 && w[18] == 13 && w[19] == 0x4b0);
@@ -200,7 +201,7 @@ map(uint64_t va, uint32_t off)
 #define MC      0x1131000u
 #define BODY    0x1132000u
 
-static struct pvr_seen usc = { SHADERS, PVR_HEAP_USC_BASE + 0x8000 }, pds = { PROGRAMS, PVR_HEAP_PDS_BASE + 0x4000 }, list = { LIST, 0x8000200000ull };
+static struct pvr_store_seen usc = { SHADERS, PVR_HEAP_USC_BASE + 0x8000 }, pds = { PROGRAMS, PVR_HEAP_PDS_BASE + 0x4000 }, list = { LIST, 0x8000200000ull };
 
 static int
 run(uint64_t target, uint64_t value, uint32_t bytes)
@@ -238,7 +239,7 @@ test_job(void)
 	CHECK(run(TARGET_VA + 0x23a, 0x99, 4) == -1 && run(TARGET_VA, 0x99, 16) == -1 && run(TARGET_VA, 0x99, 0) == -1);
 	/* a piece outside its heap, or at its very end */
 	{
-		const struct pvr_seen u = usc, p = pds, l = list;
+		const struct pvr_store_seen u = usc, p = pds, l = list;
 		usc.va = PVR_HEAP_USC_BASE - 0x4000; CHECK(run(TARGET_VA, 1, 4) == -1);
 		usc.va = PVR_HEAP_USC_BASE + PVR_HEAP_USC_SIZE - 0x40; CHECK(run(TARGET_VA, 1, 4) == -1);
 		usc = u; usc.va += 8; CHECK(run(TARGET_VA, 1, 4) == -1);

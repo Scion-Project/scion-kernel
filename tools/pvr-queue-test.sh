@@ -44,15 +44,19 @@ mistake pvr_fwif_71_job '#define PVR71_CX_MEMCTX         0x68u' '#define PVR71_C
 mistake pvr_fwif_71_job '#define PVR71_RG_READ           0x4u' '#define PVR71_RG_READ           0x0u' 'the wrong word for what was read'
 mistake pvr_fwif_71_job '#define PVR71_MR_JOB            0x14u' '#define PVR71_MR_JOB            0x10u' 'the engine for the job in a reset message'
 mistake pvr_ring '	if (read > mask || (read & 7) != 0 ||' '	if (' 'a read offset from nowhere believed'
-mistake pvr_ring '(job->n_fences & 1) == 0 ||' '' 'a job that ends off 16 bytes'
+mistake pvr_ring '(pairs & 1) != 0 ||' '' 'a job that ends off 16 bytes'
 mistake pvr_ring 'job->body_words > PVR_RING_BODY_MAX ||' '' 'a job that never fits'
-mistake pvr_ring '#define PVR_RING_BODY_MAX       768u' '#define PVR_RING_BODY_MAX       1024u' '... for what the largest may be'
+mistake pvr_ring '	if (2 * bytes + PVR71_SZ_HEAD >= size) {' '	if (0) {' '... for the two pieces of a picture together'
+mistake pvr_ring 'job->n_fences == 0 || ' '' 'a job with no fence at all'
+mistake pvr_ring '(3 + (job->partial.word != 0)) * PVR71_SZ_HEAD' '3 * PVR71_SZ_HEAD' 'the head of the second fence not counted'
+mistake pvr_ring 'PVR71_JOB_FENCE_SPILL, 8, job->number), job->partial);' 'PVR71_JOB_FENCE, 8, job->number), job->partial);' 'the fence for full lists an ordinary one'
+mistake pvr_ring 'job->also.word != 0 ? 16 : 8, job->number);' '8, job->number);' 'the second word at the end left out'
 mistake pvr_ring '	room = (read - w + size - 1) & mask;' '	room = (read - w + size) & mask;' 'a ring filled to the last byte'
 mistake pvr_ring '	if (w + bytes + PVR71_SZ_HEAD > size) {' '	if (w + bytes > size + PVR71_SZ_HEAD) {' 'a job over the ring'\''s end'
 mistake pvr_ring '		if (room <= size - w + bytes) {' '		if (room <= bytes) {' 'the start of the ring written over unread jobs'
 mistake pvr_ring '	} else if (room <= bytes) {' '	} else if (0) {' 'unread jobs written over'
 mistake pvr_ring 'PVR71_JOB_PADDING, size - w - PVR71_SZ_HEAD, 0);' 'PVR71_JOB_PADDING, size - w, 0);' 'a padding command longer than what is left'
-mistake pvr_ring 'job->type, job->body_words * 4, job->number);' 'job->type, job->body_words * 4 + PVR71_SZ_HEAD, job->number);' 'a size that counts the head too'
+mistake pvr_ring 'r, at, type, job->body_words * 4, job->number);' 'r, at, type, job->body_words * 4 + PVR71_SZ_HEAD, job->number);' 'a size that counts the head too'
 mistake pvr_ring '	r->io->wr32(r->io->ctx, r->bytes + at + 12, number);' '	r->io->wr32(r->io->ctx, r->bytes + at + 12, 0);' 'half of a job'\''s number'
 mistake pvr_ring '	       r->io->rd32(r->io->ctx, r->ctl + PVR71_RG_FENCED) == r->written;' '	       1;' 'a ring called empty behind a closed fence'
 mistake pvr_queue 'PVR71_RAW_HEAP_VA + ring);' 'PVR71_VA_UNCACHED + ring);' 'the ring'\''s address on the GPU in the firmware'\''s form'
@@ -70,16 +74,15 @@ mistake pvr_queue '		case PVR_JOB_DONE:
 mistake pvr_queue '			return PVR_QUEUE_BAD;
 		}
 	}
-	if ((job' '			break;
+	if (t->before' '			break;
 		}
 	}
-	if ((job' 'waiting for a job that was never sent'
-mistake pvr_queue 'pvr_queue_word(waits[i].queue, waits[i].number), waits[i].number };' 'pvr_queue_word(q, waits[i].number), waits[i].number };' 'waiting at its own word'
+	if (t->before' 'waiting for a job that was never sent'
+mistake pvr_queue 'pvr_queue_word(w->queue, w->number), w->number };' 'pvr_queue_word(q, w->number), w->number };' 'waiting at its own word'
 mistake pvr_queue '	kick[1] = (uint32_t)end;' '	kick[1] = q->ring.written;' 'the ring announced as it was before'
-mistake pvr_queue '	if (slot < 0) {
-		return slot' '	pvr_ring_commit(&q->ring, (uint32_t)end);
-	if (slot < 0) {
-		return slot' 'a job kept that was never announced'
+mistake pvr_queue '	if (why == 0) {
+		*number' '	if (1) {
+		*number' 'a job kept that was never announced'
 mistake pvr_queue '			w->queue->watched[w->number % PVR_QUEUE_JOBS]--;
 ' '' 'a word held for ever'
 mistake pvr_queue '		q->done = next;
@@ -87,10 +90,13 @@ mistake pvr_queue '		q->done = next;
 mistake pvr_queue '		q->io->wr32(q->io->ctx, pvr_queue_word(q, n), n);
 ' '' 'who waits for a killed job waiting for ever'
 mistake pvr_queue '	q->failed_from = q->done + 1;' '	q->failed_from = q->done + 2;' 'the job that hung called done or still running'
-mistake pvr_queue '	if (q->dead) {
-		return PVR_QUEUE_DEAD;
-	}
-	if (n_waits' '	if (n_waits' 'work for a context the firmware does not have'
+mistake pvr_queue '	if (q->dead || next == 0) {' '	if (next == 0) {' 'work for a context the firmware does not have'
+mistake pvr_queue '	kick[2] = q->ring.size - 1;' '	kick[2] = PVR71_RING_SIZE - 1;' 'every ring announced as the usual size'
+mistake pvr_queue '		kick[3] = 1;
+' '' 'a count for the firmware that it is not told of'
+mistake pvr_queue 'pvr_pool_give(pool, page, 1);' '0;' 'a page lost when there is no room for a queue'
+mistake pvr_queue '	if (t->before.word != 0) {' '	if (0) {' 'the caller'\''s own fence left out'
+mistake pvr_queue '(job.partial.word != 0) + 1 + (job.also.word != 0)) & 1)' '1) & 1)' 'the fences counted without what comes behind them'
 mistake pvr_queue '(!q->dead && q->done != q->sent)) {' '0) {' 'memory given back under a job'
 mistake pvr_queue '		if (q->watched[i] != 0) {' '		if (0) {' '... or under another queue'\''s fence'
 mistake pvr_fwmsg 'i < PVR71_SZ_FWCCB_CMD / 4; i++) {' 'i < 4; i++) {' 'a message'\''s beginning only'
