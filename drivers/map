@@ -280,6 +280,8 @@ power/exynos/suspend bsd/dev/hakios.quiet_diag.h
 power/exynos/suspend bsd/dev/hakios.screen_off.h
 power/exynos/cpufreq bsd/dev/hakios.anim_floor.h
 power/exynos/cpufreq bsd/dev/hakios.idle_big.h
+power/exynos/cpufreq bsd/dev/hakios.ui_cores.h
+power/exynos/cpufreq bsd/dev/hakios.amp_policy.h
 power/exynos/thermal bsd/dev/hakios.exynos_tmu.c
 power/exynos/suspend bsd/dev/hakios.exynos_mct.h
 power/exynos/suspend bsd/dev/hakios.sweet_suspend.h
