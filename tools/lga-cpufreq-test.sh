@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the kernel's headers the driver names: all of them tools/lga_cpufreq_kernel.h
-for h in kern/clock.h kern/startup.h kern/thread.h libkern/libkern.h machine/machine_routines.h pexpert/pexpert.h pexpert/device_tree.h \
+for h in kern/clock.h kern/startup.h kern/thread.h kern/thread_call.h libkern/libkern.h machine/machine_routines.h pexpert/pexpert.h pexpert/device_tree.h \
     sys/hakios.log.h sys/hakios.xnu.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_cpufreq_kernel.h"' > "$tmp/kernel/$h"

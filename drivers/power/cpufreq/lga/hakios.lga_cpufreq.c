@@ -34,6 +34,7 @@
 #include <kern/clock.h>
 #include <kern/startup.h>
 #include <kern/thread.h>
+#include <kern/thread_call.h>
 #include <libkern/libkern.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
