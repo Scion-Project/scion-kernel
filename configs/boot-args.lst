@@ -490,6 +490,7 @@ lga_sensors_trace	k
 lga_sensors_vsync	k
 lga_spi	k
 lga_spmi	k
+lga_suspend	k
 lga_thermal	k
 lga_thermal_cut	k
 lga_thermal_park	k

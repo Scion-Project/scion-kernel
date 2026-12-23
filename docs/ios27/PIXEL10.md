@@ -94,7 +94,7 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | CPU speed | a level of the chip's own table for each group of cores (`lga_cpufreq=`, [pixel10-cpu-speed.md](../pixel10-cpu-speed.md)), by the S9's law, under a ceiling made of the temperatures | stock device tree, Google's GPL-2.0 modules and omamobile's (facts) | written and host-tested, not run on a phone |
 | The always-on core | the phone's own firmware for it, read from its vendor partition, checked by its security processor, started, its services for other drivers (`lga_aoc=`, [pixel10-aoc.md](../pixel10-aoc.md)); sound and sensors are behind it | stock device tree, Google's GPL-2.0 modules (facts), the 10 Pro's port (facts) | written and host-tested, not run on a phone |
 | Sensors | the ICM-45631, MMC5616WA, SPL07-003 and TMD3743 read by the main CPU over their pads (`lga_sensors=`, with `lga_sensors_power=1`), and the S9's HID services and rotation behind them ([pixel10-sensors.md](../pixel10-sensors.md)); not together with the AoC | the phone's sensor settings and firmware through a separate reader, public data sheets, MIT, Anders Madsen (facts) | written and host-tested, not run on a phone |
-| Sleep | none | | missing |
+| Sleep | a rehearsal that stays awake and says what would have woken the phone (`lga_suspend=`, [pixel10-sleep.md](../pixel10-sleep.md)) | stock device tree, Google's GPL-2.0 modules (facts) | the rule host-tested, not run on a phone; the sleep itself is missing |
 | blazer `carried/` (NFC, compass, charger decode, haptics, exit trace, USB readback) | not built on this base yet: each needs hooks of ios-on-pixel-10's kernel that are not importable | MIT, Anders Madsen | not carried tonight |
 
 ## The kernel

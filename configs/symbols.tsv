@@ -473,6 +473,7 @@ LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so man
 LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_SUSPEND	arg	lga_suspend	CPU, memory and boot	k	hakios.lga_suspend.c	off (the default), as any number not here: nothing read
 LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	one look: every sensor and what the CPM answers, in the log
 LGA_THERMAL_CUT	arg	lga_thermal_cut	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
 LGA_THERMAL_PARK	arg	lga_thermal_park	Chip, thermal and PMIC	k	hakios.lga_thermal.c	leave every core in use, whatever the temperature
