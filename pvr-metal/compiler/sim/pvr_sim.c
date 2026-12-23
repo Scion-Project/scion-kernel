@@ -73,6 +73,10 @@ pvr_sim_tell(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (issue <= PVR_ISSUE_SYNC1 && (in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0) {
 		return pvr_sim_stop(sim, "an instruction tells the counter it waits for");
 	}
+	if (in->kind == PVR_RESULT && in->field[PVR_OP] != PVR_RESULT_WORD && in->field[PVR_OP] != PVR_RESULT_LAST_WORD &&
+	    (in->field[PVR_WAIT_FINE] >> (issue - PVR_ISSUE_FINE0) & 1u) == 0) {
+		return pvr_sim_stop(sim, "a fragment's result that does not wait for itself");
+	}
 	sim->slot[issue][unit] = sim->count;
 	return true;
 }
@@ -123,9 +127,11 @@ pvr_sim_steps(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in
 static bool
 pvr_sim_next(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in, unsigned length, bool *ended)
 {
-	bool flow = in->kind == PVR_FLOW, good;
+	bool flow = in->kind == PVR_FLOW, alone = !flow && in->kind != PVR_MASK && pvr_sim_unit_of(in->kind) >= PVR_SIM_LATE, good;
+	uint32_t before[PVR_SIM_TASK][PVR_SIM_UNITS];
 
 	for (unsigned i = 0; i < n; i++) {
+		memcpy(before[i], sims[i].through, sizeof(before[i]));
 		sims[i].count++;
 		sims[i].unit = (uint8_t)pvr_sim_unit_of(in->kind);
 		pvr_sim_wait(&sims[i], flow ? in->field[PVR_WAIT_FINE] : 0, in->field[PVR_WAIT_SYNC]);
@@ -140,6 +146,10 @@ pvr_sim_next(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in,
 	for (unsigned i = 0; good && i < n; i++) {
 		if (in->kind == PVR_MASK && !pvr_sim_tell(&sims[i], in)) {
 			return pvr_sim_stop(&sims[0], sims[i].wrong);
+		}
+		/* a load, a store, a texture and their like wait in their own unit: what is behind them goes on */
+		if (alone) {
+			memcpy(sims[i].through, before[i], sizeof(before[i]));
 		}
 		pvr_sim_wait(&sims[i], in->field[PVR_WAIT_FINE], 0);
 	}

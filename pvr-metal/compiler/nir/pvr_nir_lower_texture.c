@@ -103,6 +103,22 @@ pvr_texture_level(nir_builder *b, nir_tex_instr *tex)
 	tex->op = nir_texop_txl;
 }
 
+/* A texel by its number is only looked for in a level that is there: the core has a mistake otherwise, one FreeSilicon's Mesa
+ * driver knows as 74247 and guards against the same way. Metal does not say what such a texel is; here it is the last level's */
+static void
+pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
+{
+	int at = nir_tex_instr_src_index(tex, nir_tex_src_lod);
+	nir_def *level, *levels;
+
+	if (at < 0 || nir_src_is_const(tex->src[at].src)) {
+		return;
+	}
+	level = pvr_texture_wide(b, tex->src[at].src.ssa, nir_type_uint);
+	levels = nir_channel(b, pvr_texture_size_words(b, nir_imm_int(b, tex->texture_index)), 3);
+	nir_src_rewrite(&tex->src[at].src, nir_umin(b, level, nir_iadd_imm(b, levels, -1)));
+}
+
 /* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that */
 static bool
 pvr_texture_least(nir_builder *b, nir_tex_instr *tex, void *data)
@@ -173,6 +189,8 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 		}
 		break;
 	case nir_texop_txf:
+		pvr_texture_level_there(b, tex);
+		break;
 	case nir_texop_txd:
 	case nir_texop_tg4:
 		break;

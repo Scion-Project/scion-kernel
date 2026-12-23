@@ -36,5 +36,10 @@ gave those answers for random inputs. Half floats are worked out in full precisi
 that are none (NaN) is not known, so neither is tested against a core. The same goes for the simulator's filters: a core
 weighs texels with a few bits.
 
+Some things only a real core shows, and FreeSilicon's Vulkan driver is reported to run on this one. Its notes and fixes were
+read for facts and compared with what is done here. Three things changed: a wait for arithmetic (`SYNC`) counts as holding back
+only the instruction it is on, a fragment's result waits for itself, and a texel is only read by number from a level that is
+there. The simulator stops at a shader that gets one of the first two wrong.
+
 The core's own way to blend is a model too: `compiler/sim/pvr_sim_graphics.c` does it by Metal's sentences, with sRGB kept
 between 0 and 1. How it rounds nobody has measured.

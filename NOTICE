@@ -88,6 +88,9 @@ In the repository:
   multiply, loads, stores, waits, the end), are the same port's native/metal/isa (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The tables here were measured again for all kinds and share no code with it. The
   words in pvr-metal/tests/pvr_isa_vectors.h are the encodings of instructions this project made up at random.
+  What the core does wrong, and what follows from it for waits and for texels read by number (pvr-metal/compiler/back/pvr_waits.c,
+  compiler/nir/pvr_nir_lower_texture.c): facts from FreeSilicon's Mesa driver (github.com/freesilicon/mesa, MIT) and its notes on the
+  core (github.com/freesilicon/freepvr, Apache-2.0); no code or text of either is here.
 - What the Pixel 10's GPU is told about images and samplers, and where texels are (pvr-metal/state/): measured the same way.
   The vendor's driver was asked for images and samplers of this project's choice and the numbers it wrote were read. The words
   in pvr-metal/tests/pvr_state_test.c and pvr_state_pixels.h are those numbers.
