@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h and hakios.cpm_bt_pad.h on a computer
+ * drivers/soc/lga/cpm/hakios.cpm_msg.h, hakios.mba_q.h, hakios.cpm_call.h, hakios.cpm_ops.h, hakios.cpm_pmic.h, hakios.cpm_bt_pad.h
+ * and hakios.cpm_rail_on.h on a computer
  * (tools/lga-cpm-test.sh, under the sanitizers): a model of the Tensor G5's CPM behind its two mailbox blocks, which
  * reads each request out of the slot it expects, checks its header and sequence number, and answers as asked: at once,
  * late, never, with another request's token, with a message of its own first, or by starting over. The script then
@@ -12,6 +13,7 @@
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
 #include "hakios.cpm_pmic.h"
+#include "hakios.cpm_rail_on.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { failed++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -40,6 +42,9 @@ struct cpm {
 	uint32_t pmic_status, rail_on[CPM_PMIC_RAILS], pad_direction[64], pad_value[64];
 	unsigned pmic_sets;                     /* anything asked of the PMIC that is not one of the three questions */
 	unsigned bt_sets;                       /* ... of those, the level of one of Bluetooth's two lines */
+	uint32_t rail_step[CPM_PMIC_RAILS];
+	unsigned rail_switches;                 /* a supply turned on */
+	bool rail_stays_off, rail_refused;
 	/* what it saw */
 	uint8_t want_seq;
 	unsigned requests, bad_headers, bad_seq, inits, waits;
@@ -125,6 +130,16 @@ cpm_take(struct cpm *k)
 		uint32_t nr = m[1] & 0xffff, v = 0;
 		switch (m[1] >> 16) {                   /* target and command, by hand from the sources */
 		case 0x0101: v = k->rail_on[nr % CPM_PMIC_RAILS]; break;
+		case 0x0103: v = k->rail_step[nr % CPM_PMIC_RAILS]; break;
+		case 0x0102:
+			k->rail_switches++;
+			k->pmic_sets += m[2] != 1 || m[3] != 0;         /* off, or something else: never asked for */
+			if (k->rail_refused) {
+				put(k, hdr, 5u << 24 | (m[1] & 0xffffff), 0, 0);
+				return;
+			}
+			k->rail_on[nr % CPM_PMIC_RAILS] = !k->rail_stays_off;
+			break;
 		case 0x0301: v = k->pad_direction[nr % 64]; break;
 		case 0x0303: v = k->pad_value[nr % 64]; break;
 		case 0x0304:
@@ -444,6 +459,52 @@ bt_pad_tests(void)
 	CHECK(cpm_bt_pad_set(&c, 38, true, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
 }
 
+/* a supply turned on when it is off and stands at its stock voltage: two of them, and nothing else */
+static void
+rail_on_tests(void)
+{
+	enum { LDO19M = 31, LDO11M = 23 };              /* by hand: 13 + n - 1 */
+	struct cpm k;
+	struct cpm_client c;
+
+	make(&k, &c);
+	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the CPM's mailbox has not been started") && k.requests == 0, "nothing before the start");
+	CHECK(cpm_start(&c, POLLS) == NULL, "started");
+	k.rail_step[LDO19M] = 210;                      /* 1.2 V + 210 x 10 mV */
+	k.rail_step[LDO11M] = 160;                      /* 0.4 V + 160 x 5 mV */
+	unsigned before = k.requests;
+	for (unsigned rail = 0; rail < 0x10000; rail += rail < 128 ? 1 : 251) {
+		if (rail != LDO19M && rail != LDO11M) {
+			CHECK(IS(cpm_rail_turn_on(&c, (uint16_t)rail, POLLS), "not one of the supplies this kernel may turn on: not sent"), "any other supply");
+		}
+	}
+	CHECK(k.requests == before, "not even asked about");
+	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) == NULL && k.rail_on[LDO19M] == 1 && k.rail_on[LDO11M] == 0 && k.rail_switches == 1, "3.3 V");
+	CHECK(cpm_rail_turn_on(&c, LDO11M, POLLS) == NULL && k.rail_on[LDO11M] == 1 && k.rail_switches == 2, "1.2 V");
+	k.rail_step[LDO19M] = 1;
+	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) == NULL && k.rail_switches == 2, "on already: left alone, whatever it stands at");
+	k.rail_on[LDO19M] = k.rail_on[LDO11M] = 0;
+	k.rail_step[LDO19M] = 211;
+	k.rail_step[LDO11M] = 159;
+	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the supply does not stand at its stock voltage: left off"), "3.31 V is not 3.3 V");
+	CHECK(cpm_rail_turn_on(&c, LDO11M, POLLS) != NULL && k.rail_switches == 2, "nor is 1.195 V 1.2 V");
+	k.rail_step[LDO19M] = 210;
+	k.rail_stays_off = true;
+	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the supply was turned on and still reads off") && k.rail_switches == 3, "read back");
+	k.rail_stays_off = false;
+	k.rail_refused = true;
+	CHECK(IS(cpm_rail_turn_on(&c, LDO19M, POLLS), "the CPM does not allow this kernel that of the PMIC") && k.rail_switches == 4, "a refusal said");
+	k.rail_step[7] = 9;
+	uint32_t step = 0;
+	CHECK(cpm_pmic_rail_step(&c, 7, &step, POLLS) == NULL && step == 9 && k.rail_switches == 4, "a voltage read");
+	CHECK(IS(cpm_pmic_rail_step(&c, 83, &step, POLLS), "no such supply"), "past the last supply");
+	CHECK(strstr(cpm_pmic_count_text(70), "and here") && strstr(cpm_pmic_count_text(105), "wrong") && strstr(cpm_pmic_count_text(0), "neither"), "the two counts");
+	CHECK(CPM_PMIC_LDO_S(1) == CPM_PMIC_COUNT_RAIL && CPM_PMIC_BUCK_S(12) + 3 == CPM_PMIC_COUNT_RAIL, "number 55 in one count and the other");
+	CHECK(k.pmic_sets == 0, "never off, never a voltage, never a pad");
+	k.no_response = true;
+	CHECK(cpm_rail_turn_on(&c, LDO19M, POLLS) != NULL && !c.started, "no answer: said, and the client stops");
+}
+
 int
 main(void)
 {
@@ -451,6 +512,7 @@ main(void)
 	call_tests();
 	pmic_tests();
 	bt_pad_tests();
+	rail_on_tests();
 	printf("lga_cpm_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

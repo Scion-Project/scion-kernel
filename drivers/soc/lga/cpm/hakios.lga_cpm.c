@@ -14,11 +14,14 @@
  *
  *   lga_cpm=1   a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
  *   lga_cpm=2   ... the queue protocol started over (the blocks told to acknowledge by themselves, one message sent),
- *               then the state of five subsystems asked for: AOC, DPU, GPU, HSIO_N, HSIO_S. Asking changes nothing
+ *               then the state of five subsystems asked for: AOC, DPU, GPU, HSIO_N, HSIO_S, and one supply's voltage,
+ *               which tells how the CPM counts the second power chip's supplies. Asking changes nothing
  *   lga_cpm=3   ... and the kernel's other drivers may switch power, resets and clocks through it
  *               (hakios.lga_cpm.h). Without 3 they are refused here, whatever their own arguments say. The power-
  *               management chips' supplies and pads are only ever read (hakios.cpm_pmic.h has no other command),
- *               but for two pads:
+ *               but for two pads and two supplies:
+ *   lga_usbc=3   with lga_cpm=3, the USB-C driver may turn on two of the USB repeater's supplies if they are off
+ *               (hakios.cpm_rail_on.h: never off, never a voltage)
  *   lga_bt_power=1   with lga_cpm=3, the Bluetooth driver may set its chip's power switch and the line of its low-energy half
  *               (hakios.cpm_bt_pad.h). Without it those are read only too
  * Nothing is touched without lga_cpm=. A version that is not 2, or blocks that do not hold whole four-word messages,
@@ -40,6 +43,7 @@
 #include <sys/hakios.xnu.h>
 #include "hakios.cpm_bt_pad.h"
 #include "hakios.cpm_ops.h"
+#include "hakios.cpm_rail_on.h"
 #include "hakios.lga_cpm.h"
 
 #define LGA_CPM_GLOBAL_PA       0x05250000ULL
@@ -195,6 +199,19 @@ hakios_lga_cpm_rail_is_on(uint16_t rail, bool *on)
 }
 
 const char *
+hakios_lga_cpm_rail_turn_on(uint16_t rail)
+{
+	const char *why;
+	lck_mtx_lock(&cpm_lock);
+	why = refusal();
+	if (why == NULL) {
+		why = done("a supply", cpm_rail_turn_on(&client, rail, CPM_POLLS));
+	}
+	lck_mtx_unlock(&cpm_lock);
+	return why;
+}
+
+const char *
 hakios_lga_cpm_pmic_pad(uint16_t pad, struct cpm_pmic_pad *state)
 {
 	const char *why;
@@ -272,6 +289,13 @@ ask(void)
 		}
 		say("lga_cpm: %s (subsystem %u): state %u\n", subsystems[i].name, subsystems[i].id, state);
 	}
+	uint32_t step = 0;
+	const char *why = done("a supply's voltage", cpm_pmic_rail_step(&client, CPM_PMIC_COUNT_RAIL, &step, CPM_POLLS));
+	if (failed) {
+		return;
+	}
+	say("lga_cpm: the second power chip's supplies: number %u at step %u: %s\n", CPM_PMIC_COUNT_RAIL, step,
+	    why != NULL ? why : cpm_pmic_count_text(step));
 	if (client.dropped) {
 		say("lga_cpm: %u messages from the CPM were not for this kernel\n", client.dropped);
 	}

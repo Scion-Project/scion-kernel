@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's power-management processor, as this kernel talks to it (drivers/soc/lga/cpm/hakios.cpm_msg.h the messages,
 # hakios.mba_q.h the mailbox block, hakios.cpm_call.h one request and its response, hakios.cpm_ops.h power, resets and
-# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
+# clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it,
+# hakios.cpm_rail_on.h two supplies turned on; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine: tools/lga_cpm_test.c built against them
 # under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
@@ -59,11 +60,23 @@ mistake hakios.cpm_pmic.h '(uint32_t)target << 24 | (uint32_t)cmd << 16 | nr' '(
 mistake hakios.cpm_pmic.h '#define CPM_PMIC_PAD_VALUE      3' '#define CPM_PMIC_PAD_VALUE      2' 'a pad of the PMIC turned round where its level was asked'
 mistake hakios.cpm_pmic.h '(54 + (n))' '(55 + (n))' 'the supplies counted from 1'
 mistake hakios.cpm_pmic.h 'why = cpm_pmic_status(r[0] >> 24);' '(void)cpm_pmic_status;' 'a refused question answered with off'
-mistake hakios.cpm_pmic.h 'rail < CPM_PMIC_RAILS ?' 'rail <= CPM_PMIC_RAILS ?' 'a supply there is not'
+mistake hakios.cpm_pmic.h '*why = rail < CPM_PMIC_RAILS ?' '*why = rail <= CPM_PMIC_RAILS ?' 'a supply there is not'
 mistake hakios.cpm_pmic.h '{ direction == 1, value != 0 }' '{ direction == 0, value != 0 }' 'a pad held low taken for an input'
 mistake hakios.cpm_bt_pad.h 'if (pad != CPM_BT_PAD_POWER && pad != CPM_BT_PAD_LE) {' 'if (pad > CPM_BT_PAD_LE) {' 'another pad of the PMIC set'
 mistake hakios.cpm_bt_pad.h '#define CPM_BT_PAD_POWER        38' '#define CPM_BT_PAD_POWER        19' "the pad's own number, not the wire's"
 mistake hakios.cpm_bt_pad.h '#define CPM_PMIC_PAD_SET_VALUE  4' '#define CPM_PMIC_PAD_SET_VALUE  2' 'its direction set'
 mistake hakios.cpm_bt_pad.h '| pad, high, 0 }' '| pad, high | 1, 0 }' 'the power switch never off'
 mistake hakios.cpm_bt_pad.h 'return why != NULL ? why : cpm_pmic_status(r[0] >> 24);' 'return why;' 'a refusal taken for done'
+T=hakios.cpm_rail_on.h
+mistake hakios.cpm_pmic.h '((1850 - 800) / 10)' '((1800 - 800) / 10)' 'the two counts of the supplies not told apart'
+mistake $T 'CPM_PMIC_LDO_M(19), (3300' 'CPM_PMIC_LDO_M(20), (3300' 'another supply turned on'
+mistake $T '(3300 - 1200) / 10' '(3300 - 1190) / 10' 'another voltage taken for 3.3 V'
+mistake $T '(1200 - 400) / 5' '(1200 - 400) / 10' 'another voltage taken for 1.2 V'
+mistake $T '	if (stock == NULL) {' '	if (rail >= CPM_PMIC_RAILS) {' 'a supply that is not on the list'
+mistake $T 'if (why != NULL || on) {' 'if (why != NULL) {' 'a supply that is on written to'
+mistake $T 'if (why == NULL && step != stock->step) {' 'if (0) {' 'a supply turned on at whatever it stands at'
+mistake $T '#define CPM_PMIC_RAIL_SWITCH    2' '#define CPM_PMIC_RAIL_SWITCH    4' 'a voltage set'
+mistake $T '| rail, 1, 0 };' '| rail, 0, 0 };' 'turned off'
+mistake $T '		why = cpm_pmic_status(r[0] >> 24);' '		(void)r;' 'a refusal taken for done'
+mistake $T 'return why != NULL || on ? why :' 'return true ? why :' 'a supply that stays off taken for on'
 echo "lga-cpm-test: $n mistakes, all caught"
