@@ -17,7 +17,8 @@ GIB = (1 << 30) // BS
 SEGMENT = 512                   # blocks of an f2fs segment (2 MiB): both borders lie on one, counted from userdata's start
 AI, SYSTEM, DATA, USER = 'userdata_exp.ai', 'ios_system', 'ios_data', 'userdata'
 LEAST_USER = 32 * GIB           # below this Android has no room to live and to take an update
-LEAST_IOS = GIB
+LEAST_IOS = 24 * GIB            # with ios_system 32 GiB: iOS 27.3's root holds 21 GB of files
+IOS = 32                        # GiB of ios_data unless told otherwise; with ios_system iOS has 40, Android 69 of a 128 GB phone
 APFS = uuid.UUID('7c3457ef-0000-11aa-aa11-00306543ecac').bytes_le     # Apple's type for an APFS container (TN2166, diskutil)
 
 

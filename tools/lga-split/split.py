@@ -10,7 +10,7 @@ plan reads only, and says exactly what would be written and what has to be saved
 5 blocks (4096 bytes each) of LUN 0 as saved from the phone; --blocks is that unit's size when TAIL's header cannot be trusted to
 say it. With --used (what Android holds, in GiB) it also checks that the data fits.
   --claim    give iOS the 8 GiB partition of Android's AI packages (its data is made again after it: a wipe of Android)
-  --ios GIB  the size of iOS's own partition at the end, taken from or given back to userdata; 0 removes it
+  --ios GIB  the size of iOS's own partition at the end, taken from or given back to userdata: 32 if left out, at least 24, 0 removes it
   --undo     both back: the table Google ships
 
 apply and back write the partition table of a disk image, one block at a time, and refuse anything that is not a plain file. After
@@ -207,7 +207,7 @@ def main():
         if name != 'back':
             g = s.add_mutually_exclusive_group(required=True)
             g.add_argument('--claim', action='store_true')
-            g.add_argument('--ios', type=float, metavar='GIB')
+            g.add_argument('--ios', type=float, metavar='GIB', nargs='?', const=layout.IOS)
             g.add_argument('--undo', action='store_true')
     a = p.parse_args()
     try:

@@ -6,6 +6,7 @@ import json
 import os
 import random
 import struct
+import time
 
 import f2fs
 import gpt
@@ -16,12 +17,18 @@ TAKE = 0.39                     # GiB for iOS on the small disk
 SMALL = dict(least_user=1, least_ios=1)
 
 
+def make_data(t):
+    """/data made as Android makes it."""
+    dev = lab.data(lab.DISK, t.find(layout.USER))
+    lab.run('/system/bin/make_f2fs', '-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8',
+            '-b', '4096', dev, android=True)
+    return dev
+
+
 def prepare():
     d = lab.Disk(lab.DISK)
     gpt.change(d, layout.claim(gpt.read(d)))
-    dev = lab.data(lab.DISK, gpt.read(d).find('userdata'))
-    lab.run('/system/bin/make_f2fs', '-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8',
-            '-b', '4096', dev, android=True)
+    dev = make_data(gpt.read(d))
     lab.mount(dev)
     sums, files = lab.fill(40, 5), []
     while True:                 # full to the end, then all but a few files at the end deleted
@@ -158,7 +165,7 @@ def after(others, sums, supers, back):
         dev = lab.data(c.dev, t.find(layout.USER))
         ok, mended = lab.start(dev)
         said += ['mended by Android\'s check'] if mended else []
-        if not ok:              # between the kernel's superblocks and its checkpoint: README.md
+        if not ok and not t.find(layout.DATA):      # between the kernel's superblocks and its checkpoint: README.md
             lab.close_data()
             put_back(c.disk, t, supers)
             dev = lab.data(c.dev, t.find(layout.USER))
@@ -217,7 +224,10 @@ def cuts(first=0, last=1 << 30):
             since = []
         if not op[1]:
             continue
-        since.append((op, os.pread(out, op[1], op[0])))
+        # QEMU's NVMe disk does not know "on the medium before it is reported done" (FUA; no word of it in hw/nvme/ctrl.c), so the record
+        # does not say it. f2fs asks for it for a checkpoint's last block: written right after a flush, where the write before ended.
+        sure = i > 1 and r.ops[i - 1][2] & 1 and sum(r.ops[i - 2][:2]) == op[0]
+        since.append((op[:2] + (op[2] | 2,) + op[3:] if sure else op, os.pread(out, op[1], op[0])))
         os.pwrite(out, r.bytes(op), op[0])
         for back in (0, 1) if len(since) == 1 else (i % 2,):     # both ways on where a write stands alone, else in turn
             one(i, 'cut', back)
@@ -235,4 +245,29 @@ def cuts(first=0, last=1 << 30):
     print('cuts: %d, bad: %d' % (tested, bad))
 
 
-TESTS = {'prepare': prepare, 'take': take, 'give': give, 'cuts': cuts}
+def whole(gib=32):
+    """On a disk as large as the phone's: everything once, without cuts, at the size that is planned."""
+    d = lab.Disk(lab.DISK)
+    gpt.change(d, layout.claim(gpt.read(d)))
+    t = gpt.read(d)
+    dev = make_data(t)
+    lab.mount(dev)
+    files = lab.fill(300, 7)
+    new, size = layout.split(t, gib)
+    at = time.monotonic()
+    lab.shrink(size - layout.SEGMENT)
+    print('shrunk in %.1f s to %d, with %d for Android' % (time.monotonic() - at, lab.size(dev), size))
+    lab.settle(dev)
+    gpt.change(d, new)
+    lab.close_data()
+    dev = lab.data(lab.DISK, gpt.read(d).find(layout.USER))
+    print('mounts:', lab.start(dev)[0], 'wrong files:', lab.wrong(files))
+    lab.run('umount', lab.AT)
+    print('nothing to mend:', lab.check(dev))
+    lab.close_data()
+    dev, n = give_back(d, lab.DISK)
+    print('given back; mounts:', lab.start(dev)[0], 'wrong files:', lab.wrong(files), lab.size(dev), n)
+    lab.close_data()
+
+
+TESTS = {'whole': whole, 'prepare': prepare, 'take': take, 'give': give, 'cuts': cuts}
