@@ -21,7 +21,7 @@ struct pvr_sim_look {
 	unsigned axes;
 	float at[3];                    /* the coordinates; a cube's have become those in a side */
 	int32_t whole[3];               /* ... of a read */
-	uint32_t layer;
+	uint32_t layer, sample;
 	float compared, level;          /* counted from the first the shader sees */
 	float slope[3][2];
 	int32_t offset[3];
@@ -85,6 +85,10 @@ pvr_sim_source(struct pvr_sim_look *l)
 		NEXT();
 		l->at[i] = pvr_sim_as_float(word);
 		l->whole[i] = (int32_t)word;
+	}
+	if (f[PVR_SAMPLE_NUMBER] != 0) {
+		NEXT();
+		l->sample = word;
 	}
 	if (f[PVR_LAYER] != 0) {
 		NEXT();
@@ -292,6 +296,18 @@ pvr_sim_filtered(struct pvr_sim_look *l, uint32_t level, bool linear, float weig
 	return true;
 }
 
+/* a sample by its number: what is beside the image nobody has looked at */
+static bool
+pvr_sim_one_sample(struct pvr_sim_look *l, uint32_t to[4])
+{
+	const uint32_t x = (uint32_t)l->whole[0], y = (uint32_t)l->whole[1];
+
+	if (x >= l->image.size.width || y >= l->image.size.height || l->sample >> l->image.samples_log2 != 0) {
+		return pvr_sim_stop(l->sim, "a sample that the image does not have");
+	}
+	return pvr_sim_image_read(l->sim, &l->image, pvr_sim_image_sample(&l->image, x, y, l->sample), l->as_float, to);
+}
+
 /* a texel by its number, or the nearest one of numbers that are no floats */
 static bool
 pvr_sim_single(struct pvr_sim_look *l, uint32_t level, uint32_t to[4])
@@ -301,6 +317,9 @@ pvr_sim_single(struct pvr_sim_look *l, uint32_t level, uint32_t to[4])
 	int32_t at[3] = { 0 };
 	float part;
 
+	if (l->image.samples_log2 != 0) {
+		return pvr_sim_one_sample(l, to);
+	}
 	for (unsigned i = 0; i < l->axes; i++) {
 		at[i] = l->fetch ? l->whole[i] + l->offset[i] : pvr_sim_between(l, i, side[i], false, &part);
 	}
@@ -368,6 +387,13 @@ pvr_sim_look_fits(const struct pvr_sim_look *l)
 	if (axes[l->image.type] != l->axes || (l->fetch && l->image.type == PVR_IMAGE_CUBE)) {
 		return pvr_sim_stop(l->sim, "an image that is not what the instruction takes it for");
 	}
+	if ((l->sim->coefficient != NULL) != (l->f[PVR_OF_FRAGMENT] != 0)) {
+		return pvr_sim_stop(l->sim, "a fragment that looks at an image like something else, or the other way round");
+	}
+	if ((l->image.samples_log2 != 0) != (l->f[PVR_SAMPLE_NUMBER] != 0) ||
+	    (l->image.samples_log2 != 0 && (!l->fetch || l->f[PVR_LAYER] != 0 || l->f[PVR_LOD_EACH] != 0 || l->f[PVR_OFFSETS] != 0))) {
+		return pvr_sim_stop(l->sim, "an image of several samples looked at like others, or the other way round");
+	}
 	if (l->fetch && (pvr_sim_sampler(l, 56, 1) == 0 || pvr_sim_sampler(l, 40, 5) != 0)) {
 		return pvr_sim_stop(l->sim, "a read with a sampler that is not for that");
 	}
@@ -432,7 +458,7 @@ pvr_sim_texel(struct pvr_sim *sim, const struct pvr_instruction *in)
 		return false;
 	}
 	high = image.type != PVR_IMAGE_1D;
-	if (image.type == PVR_IMAGE_CUBE || image.layout.block_width != 1 || f[PVR_HAS_X] == 0 || (f[PVR_HAS_Y] != 0) != high ||
+	if (image.type == PVR_IMAGE_CUBE || image.samples_log2 != 0 || image.layout.block_width != 1 || f[PVR_HAS_X] == 0 || (f[PVR_HAS_Y] != 0) != high ||
 	    (image.type == PVR_IMAGE_3D && f[PVR_HAS_Z] == 0)) {
 		return pvr_sim_stop(sim, "a texel of an image that nothing can be stored to like that");
 	}

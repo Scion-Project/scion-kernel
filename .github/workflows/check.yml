@@ -575,7 +575,7 @@ jobs:
         run: sh tools/lga-gpu-device-test.sh
       - name: The instructions of the Pixel 10's GPU (pvr-metal/compiler/isa) made and read against measured ones, random words, what must be refused, and a mistake in every row of the tables and seven in the code each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-isa-test.sh
-      - name: What the Pixel 10's GPU is told about images and samplers, and where their texels are (pvr-metal/state), against measured words and places, and 399 mistakes each caught
+      - name: What the Pixel 10's GPU is told about images and samplers, and where their texels are (pvr-metal/state), against measured words and places, and 405 mistakes each caught
         run: sh pvr-metal/tests/pvr-state-test.sh
       - name: One shader instance of the Pixel 10's GPU simulated (pvr-metal/compiler/sim) and whole instructions made for it (compiler/isa/pvr_make.h, pvr_constants.h) - small shaders against the same sums in C, everything that has to stop a run, and thirty-one mistakes each caught (sanitizers)
         run: sh pvr-metal/tests/pvr-sim-test.sh

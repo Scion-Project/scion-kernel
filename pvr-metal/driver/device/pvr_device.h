@@ -35,4 +35,8 @@ struct mm_device {
 	struct mm_pass *passes;         /* that are nobody's now */
 };
 
+/* Metal's number of samples a pixel (0 is one, too) as a power of two. False: not one a pass or a pipeline can have. With
+ * MM_MSAA=1 there is 4, the one number the shared layer makes textures of; the core would have 2 and 8 as well */
+bool pvr_device_samples(uint32_t count, uint8_t *log2);
+
 #endif /* PVR_DEVICE_H */

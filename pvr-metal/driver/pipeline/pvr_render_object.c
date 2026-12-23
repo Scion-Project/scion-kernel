@@ -7,13 +7,13 @@
 
 /* what no shader says of itself */
 static const char *
-pvr_render_refusal(const struct mm_pipeline_desc *desc)
+pvr_render_refusal(const struct mm_pipeline_desc *desc, uint8_t *samples_log2)
 {
 	if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {
 		return "one function of its own and one of the driver's"; /* their varyings have no names to be found by */
 	}
-	if (desc->sample_count > 1) {
-		return "more than one sample a pixel";
+	if (!pvr_device_samples(desc->sample_count, samples_log2)) {
+		return "that many samples a pixel (MM_MSAA=1: 4)";
 	}
 	return desc->alpha_to_coverage ? "alpha to coverage" : NULL;
 }
@@ -45,7 +45,8 @@ pvr_function_name(const struct mm_air_function *function, enum mm_builtin_shader
 static bool
 pvr_render_shelve(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 {
-	const struct pvr_pipeline_state state = { .vertex = &p->vertex_shader, .fragment = &p->fragment_shader };
+	const struct pvr_pipeline_state state = { .vertex = &p->vertex_shader, .fragment = &p->fragment_shader,
+		.samples_log2 = p->samples_log2 };
 	struct mm_device *dev = p->device;
 	struct pvr_say say = { 0 };
 	enum pvr_result result;
@@ -67,7 +68,8 @@ pvr_render_shelve(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 struct mm_pipeline *
 mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 {
-	const char *refusal = pvr_render_refusal(desc);
+	uint8_t samples_log2;
+	const char *refusal = pvr_render_refusal(desc, &samples_log2);
 	struct mm_pipeline *p;
 	bool made;
 
@@ -82,6 +84,7 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 	p->device = dev;
 	p->depth_format = (uint16_t)desc->depth_format;
 	p->stencil_format = (uint16_t)desc->stencil_format;
+	p->samples_log2 = samples_log2;
 	for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
 		p->formats[i] = (uint16_t)desc->color_formats[i];
 	}

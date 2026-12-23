@@ -34,6 +34,7 @@ void test_states(void);
 void test_pipelines(const char *cache);
 void test_builtins(const char *cache);
 void test_pictures_drawn(void);
+void test_samples(void);
 void test_passes_in_order(void);
 void test_metal(void);
 void test_kernel_service(void);

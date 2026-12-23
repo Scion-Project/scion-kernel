@@ -86,6 +86,20 @@ pvr_sim_image_fields(const uint32_t word[PVR_IMAGE_WORDS], struct pvr_sim_image 
 	image->first_level = pvr_sim_field(word, 128, 4);
 	image->levels = pvr_sim_field(word, 138, 4) + 1u;
 	image->srgb = pvr_sim_field(word, 132, 2) != 0;
+	image->samples_log2 = pvr_sim_field(word, 134, 2);
+}
+
+/* the texels there are if each sample is one */
+static struct pvr_size
+pvr_sim_image_samples(const struct pvr_sim_image *image)
+{
+	struct pvr_size size = image->size;
+
+	if (image->samples_log2 != 0) {
+		size.width <<= 1;
+		size.height <<= image->samples_log2 - 1u;
+	}
+	return size;
 }
 
 bool
@@ -105,7 +119,7 @@ pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr
 	largest = image->size.depth > largest ? image->size.depth : largest;
 	levels = pvr_sim_field(word, 125, 1) != 0 ? 32u - (uint32_t)__builtin_clz(largest) : 1u;
 	if (image->type > PVR_IMAGE_LINEAR || image->first_level + image->levels > levels ||
-	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), image->size, image->type == PVR_IMAGE_3D, levels)) {
+	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), pvr_sim_image_samples(image), image->type == PVR_IMAGE_3D, levels)) {
 		return pvr_sim_stop(sim, "the state of an image that is not known");
 	}
 	return true;
@@ -126,6 +140,12 @@ pvr_sim_image_texel(const struct pvr_sim_image *image, uint32_t level, uint32_t 
 		return image->address + ((uint64_t)y * image->stride + x) * image->layout.bytes;
 	}
 	return image->address + layer * image->layout.layer + pvr_layout_texel(&image->layout, image->first_level + level, x, y, z);
+}
+
+uint64_t
+pvr_sim_image_sample(const struct pvr_sim_image *image, uint32_t x, uint32_t y, uint32_t sample)
+{
+	return image->address + pvr_layout_texel(&image->layout, 0, x * 2u + sample % 2u, (y << (image->samples_log2 - 1u)) + sample / 2u, 0);
 }
 
 static uint32_t
