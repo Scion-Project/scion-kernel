@@ -20,6 +20,23 @@ mm_air_nir_options(mesa_shader_stage stage)
 	return &pvr_nir_options;
 }
 
+/* -- where a program comes from -- */
+
+const char *
+pvr_source_name(const struct pvr_source *source)
+{
+	return source->function != NULL ? source->function->entry : pvr_builtin_name(source->builtin.kind);
+}
+
+mesa_shader_stage
+pvr_source_stage(const struct pvr_source *source)
+{
+	if (source->function != NULL) {
+		return source->function->stage;
+	}
+	return source->builtin.kind == MM_VS_POS_UV ? MESA_SHADER_VERTEX : MESA_SHADER_FRAGMENT;
+}
+
 /* -- what is known of a program -- */
 
 static unsigned
@@ -99,7 +116,7 @@ struct pvr_compiling {
 static bool
 pvr_compile_program(const struct pvr_compiling *c, nir_shader *nir, const struct air_shader_info *info, struct pvr_program *program)
 {
-	switch (c->source->function->stage) {
+	switch (pvr_source_stage(c->source)) {
 	case MESA_SHADER_FRAGMENT:
 		return pvr_nir_compile_fragment(nir, c->targets, program);
 	case MESA_SHADER_VERTEX:
@@ -112,18 +129,34 @@ pvr_compile_program(const struct pvr_compiling *c, nir_shader *nir, const struct
 	}
 }
 
+/* NULL with the error set. It goes with ctx */
+static nir_shader *
+pvr_compile_read(void *ctx, const struct pvr_compiling *c, struct air_shader_info *info)
+{
+	const struct mm_air_function *function = c->source->function;
+	nir_shader *nir;
+
+	if (function == NULL) {
+		if ((nir = pvr_builtin_nir(&c->source->builtin)) != NULL) {
+			ralloc_steal(ctx, nir);
+		}
+		return nir;
+	}
+	nir = mm_air_translate(ctx, function, c->source->linked, c->source->n_linked, info);
+	return nir != NULL && c->vertex != NULL && !mm_air_link_inputs(nir, function, info, c->vertex) ? NULL : nir;
+}
+
 static bool
 pvr_compile_run(void *ctx, const struct pvr_compiling *c, struct pvr_compiled *out)
 {
-	const struct mm_air_function *function = c->source->function;
-	struct air_shader_info info;
-	nir_shader *nir = mm_air_translate(ctx, function, c->source->linked, c->source->n_linked, &info);
+	struct air_shader_info info = { 0 };
+	nir_shader *nir = pvr_compile_read(ctx, c, &info);
 
-	if (nir == NULL || (c->vertex != NULL && !mm_air_link_inputs(nir, function, &info, c->vertex))) {
+	if (nir == NULL) {
 		return false;
 	}
 	if (!pvr_compile_program(c, nir, &info, &out->program)) {
-		mm_set_error(MM_DRIVER ": not supported: function %s: %s", function->entry,
+		mm_set_error(MM_DRIVER ": not supported: function %s: %s", pvr_source_name(c->source),
 		    out->program.wrong != NULL ? out->program.wrong : "the compiler gave no program");
 		pvr_program_end(&out->program);
 		return false;
@@ -142,7 +175,7 @@ pvr_compile_do(struct mm_device *dev, const blake3_hash key, const struct pvr_co
 	if (pvr_kept_load(dev, key, out)) {
 		return true;
 	}
-	if (mm_shader_cache_only_miss(c->source->function->entry)) {
+	if (mm_shader_cache_only_miss(pvr_source_name(c->source))) {
 		return false;
 	}
 	ctx = ralloc_context(NULL);
@@ -156,12 +189,14 @@ pvr_compile_do(struct mm_device *dev, const blake3_hash key, const struct pvr_co
 }
 
 static bool
-pvr_is_stage(const struct mm_air_function *function, mesa_shader_stage stage, const char *what)
+pvr_is_stage(const struct pvr_source *source, mesa_shader_stage stage, const char *what)
 {
-	if (function->stage != stage) {
-		mm_set_error(MM_DRIVER ": %s is no %s function", function->entry, what);
+	const bool is = pvr_source_stage(source) == stage;
+
+	if (!is) {
+		mm_set_error(MM_DRIVER ": %s is no %s function", pvr_source_name(source), what);
 	}
-	return function->stage == stage;
+	return is;
 }
 
 bool
@@ -170,7 +205,7 @@ pvr_compile_kernel(struct mm_device *dev, const struct mm_air_function *function
 	const struct pvr_source source = { .function = function };
 	blake3_hash key;
 
-	if (!pvr_is_stage(function, MESA_SHADER_COMPUTE, "kernel")) {
+	if (!pvr_is_stage(&source, MESA_SHADER_COMPUTE, "kernel")) {
 		return false;
 	}
 	pvr_key_kernel(key, function);
@@ -183,7 +218,7 @@ pvr_compile_fragment(struct mm_device *dev, const struct pvr_source *source, con
 {
 	blake3_hash key;
 
-	if (!pvr_is_stage(source->function, MESA_SHADER_FRAGMENT, "fragment")) {
+	if (!pvr_is_stage(source, MESA_SHADER_FRAGMENT, "fragment")) {
 		return false;
 	}
 	pvr_key_fragment(key, source, vertex, state);
@@ -195,7 +230,7 @@ pvr_compile_vertex(struct mm_device *dev, const struct pvr_source *source, const
 {
 	blake3_hash key;
 
-	if (!pvr_is_stage(source->function, MESA_SHADER_VERTEX, "vertex")) {
+	if (!pvr_is_stage(source, MESA_SHADER_VERTEX, "vertex")) {
 		return false;
 	}
 	pvr_key_vertex(key, source, state);

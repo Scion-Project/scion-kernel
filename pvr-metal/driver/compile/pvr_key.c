@@ -7,11 +7,15 @@ static void
 pvr_key_begin(struct mesa_blake3 *b, const struct pvr_source *source)
 {
 	const uint32_t version[] = { PVR_CACHE_VERSION, sizeof(struct pvr_program), sizeof(struct pvr_shared), sizeof(struct pvr_facts),
-		(uint32_t)source->function->stage };
+		(uint32_t)pvr_source_stage(source) };
 
 	_mesa_blake3_init(b);
 	_mesa_blake3_update(b, "pvr-metal air", 14);
 	_mesa_blake3_update(b, version, sizeof(version));
+	if (source->function == NULL) {
+		pvr_builtin_hash(b, &source->builtin);
+		return;
+	}
 	mm_air_hash(b, source->function);
 	mm_air_hash_linked(b, source->linked, source->n_linked);
 }
@@ -32,7 +36,9 @@ pvr_key_fragment(blake3_hash key, const struct pvr_source *source, const struct 
 	struct mesa_blake3 b;
 
 	pvr_key_begin(&b, source);
-	mm_air_hash_outputs(&b, vertex);
+	if (vertex != NULL) {
+		mm_air_hash_outputs(&b, vertex);
+	}
 	for (unsigned i = 0; i < PVR_TARGETS_MOST; i++) {
 		const nir_lower_blend_rt *t = &state->target[i].blend;
 		const uint32_t target[] = { t->format, state->target[i].at, t->colormask, t->rgb.func, t->rgb.src_factor, t->rgb.dst_factor,

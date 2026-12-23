@@ -77,13 +77,13 @@ pvr_render_targets(const struct mm_pipeline_desc *desc, struct mm_pipeline *pipe
 
 /* -- attributes -- */
 
-/* a bit for each buffer the function has an argument for */
+/* a bit for each buffer the function has an argument for. NULL: one of the driver's own, which have none */
 static uint32_t
 pvr_function_buffers(const struct mm_air_function *function)
 {
 	uint32_t buffers = 0;
 
-	for (unsigned i = 0; i < function->info.num_resources; i++) {
+	for (unsigned i = 0; function != NULL && i < function->info.num_resources; i++) {
 		const struct air_resource *r = &function->info.resources[i];
 
 		if ((r->kind == AIR_RESOURCE_CONSTANT_BUFFER || r->kind == AIR_RESOURCE_DEVICE_BUFFER) && r->index < 32) {

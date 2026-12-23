@@ -5,6 +5,9 @@
 
 #include "mm_shader.h"
 
+#include "compiler/shader_enums.h"
+
+#include "pvr_builtin.h"
 #include "pvr_device.h"
 #include "pvr_graphics.h"
 
@@ -23,19 +26,23 @@ struct pvr_compiled {
 	struct pvr_facts facts;
 };
 
-/* a function with the visible ones it calls (MTLLinkedFunctions) */
+/* a function with the visible ones it calls (MTLLinkedFunctions), or one of the driver's own */
 struct pvr_source {
-	const struct mm_air_function *function;
+	const struct mm_air_function *function;         /* NULL: `builtin` */
 	const struct mm_air_function *const *linked;
 	unsigned n_linked;
+	struct pvr_builtin builtin;
 };
+
+const char *pvr_source_name(const struct pvr_source *source);
+mesa_shader_stage pvr_source_stage(const struct pvr_source *source);
 
 /*
  * False, with the error set: not translated, not compiled, or not in the cache for a caller that only wants what is. True:
  * end it with pvr_program_end(). The structures of state are part of the key: zeros first, then what is set
  */
 bool pvr_compile_kernel(struct mm_device *dev, const struct mm_air_function *function, struct pvr_compiled *out);
-/* vertex: its outputs have the names this one's inputs are found by */
+/* vertex: its outputs have the names this one's inputs are found by; NULL for one of the driver's own */
 bool pvr_compile_fragment(struct mm_device *dev, const struct pvr_source *source, const struct mm_air_function *vertex,
     const struct pvr_fragment_state *state, struct pvr_compiled *out);
 /* behind the fragment shader: ->fragment has what is read of it */

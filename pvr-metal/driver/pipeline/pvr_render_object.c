@@ -5,12 +5,12 @@
 
 #include <stdlib.h>
 
-/* what no shader says of itself. The built-in functions of native-metal's own tests are the S9's */
+/* what no shader says of itself */
 static const char *
 pvr_render_refusal(const struct mm_pipeline_desc *desc)
 {
-	if (desc->vs_air == NULL || desc->fs_air == NULL) {
-		return "a function that is not Apple's code";
+	if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {
+		return "one function of its own and one of the driver's"; /* their varyings have no names to be found by */
 	}
 	if (desc->sample_count > 1) {
 		return "more than one sample a pixel";
@@ -22,8 +22,9 @@ pvr_render_refusal(const struct mm_pipeline_desc *desc)
 static bool
 pvr_render_compile(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 {
-	const struct pvr_source vertex = { desc->vs_air, desc->vs_linked, desc->vs_linked_count };
-	const struct pvr_source fragment = { desc->fs_air, desc->fs_linked, desc->fs_linked_count };
+	const struct pvr_source vertex = { desc->vs_air, desc->vs_linked, desc->vs_linked_count, { .kind = desc->vs } };
+	const struct pvr_source fragment = { desc->fs_air, desc->fs_linked, desc->fs_linked_count,
+		{ .kind = desc->fs, .conv = desc->conv, .solid = desc->solid_color } };
 	struct pvr_fragment_state targets;
 	struct pvr_vertex_state attributes;
 
@@ -35,6 +36,12 @@ pvr_render_compile(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 	return pvr_compile_vertex(p->device, &vertex, &attributes, &p->vertex);
 }
 
+static const char *
+pvr_function_name(const struct mm_air_function *function, enum mm_builtin_shader builtin)
+{
+	return function != NULL ? mm_air_function_name(function) : pvr_builtin_name(builtin);
+}
+
 static bool
 pvr_render_shelve(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 {
@@ -43,16 +50,16 @@ pvr_render_shelve(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 	struct pvr_say say = { 0 };
 	enum pvr_result result;
 
-	if (!pvr_shader_shelve(dev, &p->fragment_shader, &p->fragment.program, &p->use, mm_air_function_name(desc->fs_air)) ||
-	    !pvr_shader_shelve(dev, &p->vertex_shader, &p->vertex.program, &p->use, mm_air_function_name(desc->vs_air))) {
+	if (!pvr_shader_shelve(dev, &p->fragment_shader, &p->fragment.program, &p->use, pvr_function_name(desc->fs_air, desc->fs)) ||
+	    !pvr_shader_shelve(dev, &p->vertex_shader, &p->vertex.program, &p->use, pvr_function_name(desc->vs_air, desc->vs))) {
 		return false;
 	}
 	do {
 		result = pvr_pipeline_make(&p->pipeline, &state, &dev->shelf.rooms, &say);
 	} while (pvr_shelf_again(&dev->shelf, &p->use, &result, &say, 0));
 	if (result != PVR_OK) {
-		mm_set_error(MM_DRIVER ": not supported: functions %s and %s: %s", mm_air_function_name(desc->vs_air),
-		    mm_air_function_name(desc->fs_air), say.why);
+		mm_set_error(MM_DRIVER ": not supported: functions %s and %s: %s", pvr_function_name(desc->vs_air, desc->vs),
+		    pvr_function_name(desc->fs_air, desc->fs), say.why);
 	}
 	return result == PVR_OK;
 }
