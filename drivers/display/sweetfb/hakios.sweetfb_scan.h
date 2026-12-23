@@ -75,7 +75,7 @@ sfs_mix(uint64_t x)
 static inline uint64_t
 sfs_hash(const void *row, uint32_t bytes)
 {
-	const uint8_t *p = row;
+	const uint8_t *p = (const uint8_t *)row;
 	uint64_t h[4] = { 0x243f6a8885a308d3ull, 0x13198a2e03707344ull, 0xa4093822299f31d0ull, 0x082efa98ec4e6c89ull }, w[4], all;
 
 	for (; bytes >= sizeof(w); bytes -= sizeof(w), p += sizeof(w)) {

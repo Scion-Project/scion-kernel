@@ -13,6 +13,8 @@ build() {       # build <include dir> <output>
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/sweetfb_scan_test.c -o "$2"
 }
 build drivers/display/sweetfb "$tmp/sweetfb_scan_test"
+# (the fork includes it from C++)
+echo '#include "hakios.sweetfb_scan.h"' | c++ -x c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-function -fsyntax-only -I drivers/display/sweetfb -
 "$tmp/sweetfb_scan_test"
 
 n=0
