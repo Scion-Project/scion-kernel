@@ -68,8 +68,9 @@ driver LGA_CPUFREQ
 	default n
 	help    the Pixel 10's CPU speed: each cluster's level in the chip's own table (lga_cpm=3), under a ceiling that falls
 	help    with the temperature. lga_cpufreq=1 a look, reading only; 2 no cluster over 1200 MHz; 3 the speed follows the
-	help    load up to the stock device tree's soft limits; 4 up to Android's own. Over 1200 MHz only with lga_thermal=2 or
-	help    more. lga_cpufreq_max= only lowers a limit. Off by default; not run on a phone
+	help    load up to the stock device tree's soft limits; 4 up to Android's own while the battery's gauge
+	help    (max77779=2) says it can carry them. Over 1200 MHz only with lga_thermal=2 or more. lga_cpufreq_max= only
+	help    lowers a limit. Off by default; not run on a phone
 
 driver MAX77705
 	file    bsd/dev/hakios.max77705.c

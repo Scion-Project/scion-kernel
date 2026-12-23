@@ -11,7 +11,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the kernel's headers the driver names: all of them tools/lga_cpufreq_kernel.h
 for h in kern/clock.h kern/startup.h kern/thread.h kern/thread_call.h libkern/libkern.h machine/machine_routines.h pexpert/pexpert.h pexpert/device_tree.h \
-    sys/hakios.log.h sys/hakios.xnu.h; do
+    sys/hakios.battery_shown.h sys/hakios.log.h sys/hakios.xnu.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_cpufreq_kernel.h"' > "$tmp/kernel/$h"
 done
@@ -107,8 +107,8 @@ mistake $D "				leave();" "				step = 1;" "the others left at full speed when it
 mistake $D "< safe) {" "> safe) {" "... or the slow ones made faster"
 mistake $D "if (!look() && step >= 2) {" "if (!look() && step >= 5) {" "going on without the tables"
 mistake $D "good = good && cluster[c].found != s->n;" "" "going on from a register that never held a level"
-mistake $D "step == 3 ? cl->normal_khz : cl->safe_khz" "cl->normal_khz" "step 2 over the safe speed"
-mistake $D "step >= 4 ? cl->most_khz" "step >= 3 ? cl->most_khz" "step 3 over the stock device tree's limits"
+mistake $D "step >= 3 ? cl->normal_khz : cl->safe_khz" "cl->normal_khz" "step 2 over the safe speed"
+mistake $D "step >= 4 && battery.why == LGA_SPEED_ENOUGH ? cl->most_khz" "step >= 3 ? cl->most_khz" "step 3 over the stock device tree's limits"
 mistake $D "most_mhz != 0 && most_mhz * 1000 < limit" "most_mhz != 0" "lga_cpufreq_max lifts a limit"
 mistake $D "limit > cl->floor_khz ? limit : cl->floor_khz" "limit" "a limit under the floor"
 mistake $D "busy > cluster[c].load ? busy : cluster[c].load" "busy" "the last core's load for the busiest one's"
@@ -119,4 +119,17 @@ mistake $D "|| cpm < 3) {" "|| cpm < 1) {" "started without the mailbox"
 mistake $D "#define PRIORITY                92" "#define PRIORITY                31" "a full load keeps it from slowing down"
 mistake $D "say_now(&heat, heat.pressure == 0);" "say_now(&heat, true);" "a resting core is waited for"
 mistake $D "#define SPEED_DOMAIN(d)         (0x790 + 8 * (d))" "#define SPEED_DOMAIN(d)         (0x790 + 4 * (d))" "the registers four bytes apart"
+B=hakios.lga_speed_battery.h
+mistake $D "step >= 4 && battery.why == LGA_SPEED_ENOUGH ? cl->most_khz" "step >= 4 ? cl->most_khz" "full speed whatever the battery"
+mistake $D "if (step >= 4 && battery_ms >= BATTERY_MS) {" "if (step >= 4 && battery.why != LGA_SPEED_ENOUGH && battery_ms >= BATTERY_MS) {" "the gauge not asked again once it was good"
+mistake $D "			battery_ms = 0;
+			look_at_battery" "			look_at_battery" "the gauge asked in every window: the minute is over in three seconds"
+mistake $D "shown.percent, shown.mv, shown.ma," "shown.percent, shown.mv, -shown.ma," "charging taken for drawing"
+mistake $B "if (!is->known) {" "if (false) {" "the numbers of a gauge that does not answer"
+mistake $B "has ? LGA_SPEED_KEEP_PERCENT : LGA_SPEED_GET_PERCENT" "LGA_SPEED_KEEP_PERCENT" "full speed given at 40%"
+mistake $B "has ? LGA_SPEED_KEEP_MV : LGA_SPEED_GET_MV" "LGA_SPEED_KEEP_MV" "full speed given at 3.6 V"
+mistake $B "has ? LGA_SPEED_KEEP_CENTI : LGA_SPEED_GET_CENTI" "LGA_SPEED_GET_CENTI" "lost between 5 and 10 C"
+mistake $B "is->ma <= -LGA_SPEED_DRAWN_MA" "is->ma >= LGA_SPEED_DRAWN_MA" "the current's sign the wrong way round"
+mistake $B "	b->good_ms = 0;" "" "a bad second does not start the minute again"
+mistake $B "b->good_ms >= LGA_SPEED_GOOD_MS ? LGA_SPEED_ENOUGH : LGA_SPEED_NOT_YET" "LGA_SPEED_ENOUGH" "given back at once"
 echo "lga-cpufreq-test: all $n mistakes were caught"
