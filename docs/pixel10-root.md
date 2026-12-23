@@ -48,14 +48,19 @@ root for the Pixel", has its steps, what is left out, and why. The image is made
 ## Tried
 
 In QEMU's `lga` machine, on the mini, with the FRANKEL kernel, 8 cores under TCG and the finished 32 GB root. Nothing here has run on
-a phone, and no run was long enough for a picture of the Lock Screen (the first registration of the applications takes about 40 minutes
-in this emulator): "SpringBoard" below means that the process was started and stayed.
+a phone. On a new root the first registration of the applications takes about 40 minutes in this emulator; the first two runs ended before
+that, and "SpringBoard" there means that the process was started and stayed.
 
 | Run | Result |
 |---|---|
 | `ufs_native_ro=1 ufs_root=ram:ios` | root on `/dev/overlay0`, launchd, backboardd, SpringBoard, 184 processes started, no panic. Afterwards the partition is byte for byte the image it was made from, and so are the partition table and the partitions that stand for Android's |
 | `usb_disk=1 ufs_root=loop:ios` | the same over the USB disk's own protocol, both ends in the kernel and no cable: 184 processes started in 230 s, no panic. The first 2 GB of the image compared afterwards: unchanged |
 | the partition of iOS's own, written | 189 processes started, no panic; `sysstatuscheck` ended with 1, `prng_seedctl` with 13 and one `xpcproxy` with 78, not looked into |
+| the same, for 54 minutes | iOS's boot picture after 30, the **Lock Screen** after 48, drawn by the CPU: date, running clock, battery, "Swipe up to open". The wallpaper is black. No panic |
+| that root afterwards, `ram:ios`, with scion-frankel's safe profile: **2 cores**, `lga_thermal=2`, `ufs_native_ro=1` | the Lock Screen after about 4 minutes, a swipe to the Home Screen, a tap to Search; most icons still grey, two widgets white. No panic in 10 minutes; the first 4 GB of the image compared afterwards: unchanged. The Pixel's drivers find no CPM there and stay off; the thermal driver, with no temperature to read, keeps its level 2 |
+
+The registration need not be done at every start: the last row is an image that was let run once and kept (scion-frankel's
+`SECOND-TEST.md` says how).
 
 **Not tried:** the cable. QEMU has no DWC3 the driver knows, so the endpoints of the third interface have only been compiled, and the words
 and the server have been tried on a computer (`tools/usb-disk-test.sh`, against the server that is used) and in QEMU (`loop:`). The size of
