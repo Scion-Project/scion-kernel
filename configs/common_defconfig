@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1187 symbols in 20 groups; 57 are set, 48 of them drivers built in.
+# 1188 symbols in 20 groups; 57 are set, 48 of them drivers built in.
 #
 
 #
@@ -55,7 +55,7 @@ CONFIG_HAKIOS_EXYNOS_ABOX=y
 # the Bluetooth half of the WCN6750: step one, a read-only look at its three pins (bt=1) [hakios.bt.c]
 CONFIG_HAKIOS_BT=y
 
-# Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised, ... [hakios.bcm_bt.c, hakios.bcm_bt_scan.c, hakios.bcm_bt_tty.c, hakios.bcm_bt_kctl.c, hakios.bcm_bt_trace.c, hakios.bt_node.cpp]
+# Broadcom's Bluetooth on a serial port, the half every phone shares: HCI over H4, the patch sent, the rate raised, ... [hakios.bcm_bt.c, hakios.bcm_bt_scan.c, hakios.bcm_bt_tty.c, hakios.bcm_bt_kctl.c, hakios.bcm_bt_host.c, hakios.bcm_bt_trace.c, hakios.bt_node.cpp]
 CONFIG_HAKIOS_BCM_BT=y
 
 # the Galaxy S9's Bluetooth: the BCM4361's Bluetooth half on UART_BT (out of its USI reset), powered by BT_EN on the ... [hakios.bcm4361_bt.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BCM_BT]
@@ -2392,7 +2392,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (378)
+# User space (379)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2509,6 +2509,9 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.bcm_bt.c (kernel)
 # CONFIG_BT_SCAN is not set
 
+# read by hakios.bcm_bt.c (kernel)
+# CONFIG_BT_SCO is not set
+
 # read by hakios.bcm_bt_trace.c (kernel)
 # CONFIG_BT_TRACE is not set
 
@@ -2524,7 +2527,7 @@ CONFIG_MODEM_AGAIN=y
 # the partition the patch is read from (default VENDOR)
 # CONFIG_BT_VENDOR_PART is not set
 
-# a command is held until it is whole, and may go as another (hakios.bt_vsc.h)
+# all of it (the Pixel 10 has it without asking)
 # CONFIG_BT_VSC is not set
 
 # read by hakios.bcm_bt_kctl.c (kernel)

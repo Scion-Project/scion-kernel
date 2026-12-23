@@ -394,12 +394,17 @@ drivers/bluetooth/bcm/hakios.bcm_bt.c bsd/dev/hakios.bcm_bt.c optional scion_gen
 drivers/bluetooth/bcm/hakios.bcm_bt_scan.c bsd/dev/hakios.bcm_bt_scan.c optional scion_generic_arm64
 drivers/bluetooth/bcm/hakios.bcm_bt_tty.c bsd/dev/hakios.bcm_bt_tty.c optional scion_generic_arm64
 drivers/bluetooth/bcm/hakios.bcm_bt_kctl.c bsd/dev/hakios.bcm_bt_kctl.c optional scion_generic_arm64
+drivers/bluetooth/bcm/hakios.bcm_bt_host.c bsd/dev/hakios.bcm_bt_host.c optional scion_generic_arm64
 drivers/bluetooth/bcm/hakios.bcm_bt_trace.c bsd/dev/hakios.bcm_bt_trace.c optional scion_generic_arm64
 drivers/bluetooth/bcm/hakios.bcm_bt.h bsd/dev/hakios.bcm_bt.h
 drivers/bluetooth/bcm/hakios.bcm_bt_internal.h bsd/dev/hakios.bcm_bt_internal.h
 drivers/bluetooth/bcm/hakios.bcm_link.h bsd/dev/hakios.bcm_link.h
 drivers/bluetooth/bcm/hakios.bcm_hci.h bsd/dev/hakios.bcm_hci.h
+drivers/bluetooth/bcm/hakios.bcm_sco.h bsd/dev/hakios.bcm_sco.h
 drivers/bluetooth/bcm/hakios.bt_vsc.h bsd/dev/hakios.bt_vsc.h
+drivers/bluetooth/bcm/hakios.bt_host.h bsd/dev/hakios.bt_host.h
+drivers/bluetooth/bcm/hakios.bt_host_rules.h bsd/dev/hakios.bt_host_rules.h
+drivers/bluetooth/bcm/hakios.bt_scan_cmd.h bsd/dev/hakios.bt_scan_cmd.h
 drivers/bluetooth/bcm/hakios.bt_census.h bsd/dev/hakios.bt_census.h
 drivers/bluetooth/bcm/hakios.bt_node.cpp iokit/Kernel/hakios.bt_node.cpp
 # the Pixel 10's Bluetooth (lga_bt=): its steps, its serial port (a DesignWare one) and power lines, its patch and address

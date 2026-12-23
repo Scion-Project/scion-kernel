@@ -62,6 +62,18 @@ void bt_tty_publish(void);
 extern volatile SInt32 bt_kctl_owns;    /* 1 while a com.apple.uart.bluetooth client has the UART */
 void bt_kctl_publish(void);
 void bt_kctl_pump(int *in);
+bool bt_kctl_tx(const uint8_t *b, size_t n, uint32_t timeout_ms);       /* to the controller, traced and counted */
+
+/* hakios.bcm_bt_host.c: hakios.bt_host.h on the kernel control */
+#define BT_LAYER_OUT_MAX        260     /* the most bt_layer_receive() gives */
+bool bt_layer_on(void);
+bool bt_layer_ask(void);
+void bt_layer_start(const uint8_t addr[6]);
+void bt_layer_client(void);
+bool bt_layer_send(const uint8_t *b, size_t n);
+size_t bt_layer_receive(int c, uint8_t *out);
+void bt_layer_pump(void);
+void bt_layer_summary(void);
 
 /* hakios.bcm_bt_trace.c (bt_trace=): what passes on the kernel control, one H4 reader for each direction */
 struct h4_trace;

@@ -13,6 +13,7 @@
  *            "bluetooth" registry entry for iOS's bluetoothd
  *   bt_baud=N   at step 7, the rate (default 4000000)
  *   bt_scan=1   at step 7, one scan as soon as the chip is up, before the console has it
+ *   bt_sco=1    at step 7, the sound of calls comes and goes on the serial port (hakios.bcm_sco.h); default 0, as the chip is
  *   bt_tty=0    at step 7, without the ttys, the kernel control and the registry entry
  */
 #include <kern/thread.h>
@@ -24,6 +25,7 @@
 #include <sys/hakios.xnu.h>
 #include <sys/systm.h>
 #include "hakios.bcm_bt_internal.h"
+#include "hakios.bcm_sco.h"
 
 struct hakios_bcm_bt_port *bt_port;
 volatile bool bt_resident;
@@ -111,10 +113,17 @@ keep(void)
 			return false;
 		}
 	}
+	if (!bt_layer_ask()) {
+		return false;
+	}
 	own = bt_port->address(want, &from);
 	if (!bcm_link_address(l, own ? want : NULL, from, own_addr)) {
 		return false;
 	}
+	if (PE_parse_boot_argn("bt_sco", &baud, sizeof(baud)) && baud != 0) {
+		(void)bcm_sco_to_host(l);       /* without it calls have no sound; all else works */
+	}
+	bt_layer_start(own_addr);
 	say("bt: 7: the chip's address %s; kept powered for the USB console (\"bt\", \"bt scan\")\n",
 	    bcm_link_addr_text(l, own_addr, a));
 	if (PE_parse_boot_argn("bt_scan", &baud, sizeof(baud)) && baud != 0 && OSCompareAndSwap(0, 1, &bt_busy)) {

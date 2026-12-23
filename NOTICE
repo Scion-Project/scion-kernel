@@ -373,6 +373,11 @@ Fetched at build time, never committed:
   sign-in and the installer daemon's requests taken out (the file's head says what changed). Its NOTICE.md has each file of
   components/ keep the licence of where it came from, HakiOS's APSL-2.0 for what came from the user space; taken as
   APSL-2.0 (LICENSE.APSL). The file states no licence of its own: to verify with its author.
+- ios-hyper's Bluetooth driver (the same repository, at f913565, bt_hci.h, APSL-2.0, which credits hakios-mt6768 and
+  frxncyyy/ios-denniz): what iOS 27's bluetoothd asks of a Broadcom controller that is not Apple's, and how long the replies are it
+  reads, for drivers/bluetooth/bcm/hakios.bt_host_rules.h and hakios.bt_host.h. Facts; no code of any of the three is in them.
+- Linux (the device tree binding of brcm,bt-pcm-int-params and drivers/bluetooth/btbcm.c, GPL-2.0): the meaning of the five bytes that
+  say where a call's sound goes, for drivers/bluetooth/bcm/hakios.bcm_sco.h. Facts; no code of it is here.
 - gpsd (gpsd.io, drivers/driver_sirf.c, Copyright by the GPSD project, BSD-2-Clause): what the fields of the SiRF messages 67,1 and
   67,16 mean and in which order they come, for tools/ios27/gnss/kepler/osp.c (the Pixel 10's GNSS). Facts; no code of it is here.
 - CHPP, the Context Hub peripheral protocol of the Android Open Source Project (system/chre, chpp/, Apache-2.0): its packets, times and
