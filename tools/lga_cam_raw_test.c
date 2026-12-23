@@ -356,6 +356,9 @@ camera_tests(void)
 			CHECK(m->pub[0x0202] == 4660 && m->pub[0x0204] == 128 && m->pub[0x8002] == 1, "the main's: the mode after the first settings, on its page");
 		}
 		CHECK(lga_cam_stop(&s) == NULL && !m->streams && *R(m, 0xa4707c) == 0, "and stopped");
+		const uint32_t host = LINKS + (mode->link == 1 ? 0x3d000 : mode->link == 4 ? 0xbc000 : 0xfc000);
+		const uint32_t phy = LINKS + (mode->link == 1 ? 0x38000 : mode->link == 4 ? 0x98000 : 0xd8000);
+		CHECK(*R(m, host + 0x00c) == 0 && (*R(m, phy) & 3) == 0, "and its link down");
 		CHECK(m->bad == 0 && t.fe.stray == 0, "nothing else written");
 		end(&t);
 
