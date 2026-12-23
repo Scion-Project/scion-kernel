@@ -46,7 +46,11 @@ callservicesd   imagent          SpringBoard        configd
 | `userland/src/phone/sit_client.c`, `sit_start.c`, `sit_calls.c`, `sit_heard.c` | the conversation: start, PIN, network, data, calls, texts | written, host test |
 | `userland/src/phone/sms_pdu.c` | a text between the air and UTF-8, long ones in parts | written, host test |
 | `tools/phone/`, `tools/phone-test.sh` | the made-up modem and the tests | written |
-| the daemon, the two libraries, `/dev/scion-modem` | | not written yet |
+| `userland/src/phone/phone_service.c`, `phone_texts.c`, `phone_store.c`, `phone_loop.c` | the daemon: who may ask for what, texts kept until they are taken, the PIN, its socket | written, host test |
+| `userland/src/phone/ios/phoned.c`, `phone_ask.c` | what of the daemon is iOS's own: the files, who is at the other end, the windows for the user | compiles with Apple's SDK; **never run** |
+| `userland/src/phone/ios/calls_provider.m`, `texts.m`, `calls_screen.m` (`/usr/lib/ph.dylib`) | iOS's side of the calls, the texts and the loudspeaker button | compiles; calls and texts tested on a Mac against stand-ins for iOS's classes. The button is not tested |
+| `tools/ios27/phone/`, `tools/ios27/fullroot/steps.d/93-phone.sh` | building and installing them, off by default | the installing tried on a made-up root |
+| `/dev/scion-modem` | the kernel's side | not written yet |
 
 The client has no clock, no thread and no file: it is given each message, the time and what the user wants, and says what to send.
 That is why it can be tested without a phone.
@@ -92,7 +96,8 @@ its own IMS registration. None of that could be tried here, because a test would
 
 - 112, 911 and the other numbers of 3GPP TS 22.101 (999, 000, 08, 110, 118, 119) are **not dialled** by this software. The attempt ends
   at once, not after a silence, and the user has to be told in words: **"Emergency calls do not work on this phone yet. Use another
-  phone."** The library in `callservicesd` does that and tells iOS that this source of calls has no emergency calls.
+  phone."** The daemon shows that window itself, and the library in `callservicesd` tells iOS that this source of calls has no
+  emergency calls.
 - With no service, a locked SIM or no SIM it is the same: iOS's lock screen offers "Emergency", and it leads nowhere.
 - The user has to know this **before** he needs it: whoever installs this must be told, not only whoever dials.
 - 118 is directory enquiries in some countries. It cannot be called then. A number too many on the list is the smaller mistake.
@@ -106,6 +111,13 @@ service.
 
 What comes is written to the phone's storage **before** the network is told that this phone has it. If it cannot be written, or came
 cut short, the network is told so and sends it again later. iMessage's process gets it from there, whenever it runs.
+A long text whose parts do not all come within twelve hours is shown with "(...)" where one is missing. 64 parts can wait; then the
+network keeps the rest. A text the user sends is shown as "Not Delivered" also when it is not known whether it went.
+
+**Messages does not get them yet on this root.** `imagent` has every text read by `MessagesBlastDoorService`, and
+`tools/ios27/fullroot/steps.d/50-xpc-disable.sh` switches that off because it crashed in a loop. Handed over without it a text would be lost, so the
+library takes none while it is off: they stay in the daemon's folder. The reason for the crash has to go first. Another port tells
+that service that it is sandboxed when it is not; that weakens what protects Messages from a harmful text, and is not done here.
 Messages for programs (MMS notifications, visual voice mail, the SIM's own) are not shown as texts; **MMS does not work**.
 
 ## Signal bars and data
@@ -131,13 +143,21 @@ rest, echo cancelling included. What the audio driver has to do, for whoever wri
 | mute | the modem's: SIT `0x0a00`. The SIT client does it | not in the audio processor as well |
 | the modem says `0x0a02` | it wants a ringing tone made on this side, or stopped | not passed on yet |
 
-The daemon tells: the first call is up, the last one ended, the modem is gone. The route is iOS's `callservicesd`'s.
+How the audio side learns of it, both with `notify(3)` (names and bits: `userland/src/phone/ios/phone_ios.h`):
+
+- `org.scion.phone.calls`: its state has bit 0 while a call is up and bit 1 while one rings at the other end; 0 when the last one has ended or
+  the modem went away.
+- `org.scion.phone.speaker`: 1 for the loudspeaker, 0 for the receiver, as picked on the call's screen. It goes back to 0 after each call.
 
 ## Switches
 
-Everything is off until it is written into `/private/var/local/scion-phone.conf`, and the kernel has switches of its own on top. The
-radio, calls, IMS, data abroad and 5G are each a line of their own there. The access point's name has to be given: there is no list
-of operators yet.
+Three, and all are off: `ENABLE_PHONE=1` for the root's build (then `make-boot-image.sh` puts the library into the boot line), the file
+`/private/var/local/scion-phone.conf` on the phone, and the kernel's own. An example of the file is put beside it. The radio, calls,
+IMS, data abroad and 5G are each a line of their own there. The access point's name has to be given: there is no list of operators
+yet. On a phone, as root: `scion-phoned state`, `scion-phoned pin`, `scion-phoned radio off`.
+
+Only `callservicesd` can ask the daemon for calls and only `imagent` for texts, by the file each program was started from; root has the
+tool. The daemon's log has no numbers, texts or PINs.
 
 ## How sure each fact is
 
@@ -156,6 +176,9 @@ of operators yet.
 - Do calls to numbers without a country code go through over IMS? The other project only used international ones.
 - Is `0x4602`, which asks for the operator's settings on newer modems, something the modem waits for? It is not answered.
 - Is a delivery report's number at byte 12 of the answer to a sent text?
+- Do CallKit's and `imagent`'s classes take what the library gives them? Another port says that they did on the same iOS; the Phone app
+  and Messages may still want to hear from CommCenter first that there is a SIM.
+- Is the window for the PIN shown over the lock screen? `scion-phoned pin` is the way if not.
 - The modem restarts by itself after some requests of its on another channel stay unanswered: how long does it wait?
 
 ## Not done
@@ -169,9 +192,9 @@ operators' access points; the S9 behind `phone.h`.
 content, and loses, delays, shortens, refuses and lies about its answers, one question after the other; that starts over in a call; and that
 says 300 runs' worth of damaged messages. No question may be asked that is not on the list, nothing dialled, sent or tried twice, nothing
 of a number, a text or a PIN in a log line. Texts: by hand from the standard, every character there and back, every day of a
-century. Then with one mistake at a time put into the code: each has to be caught.
+century. The daemon: between made-up programs and a made-up modem, its texts in real files, its loop over real sockets. Then with one mistake at a time put into the code: each has to be caught. `tools/phone-ios-test.sh` is for a Mac and not in the pull requests' checks.
 
 ## Sources
 
 omamobile-modem-sit (github.com/omamobile/omamobile, MIT, Copyright (c) 2026 Derek Ross): layouts and the order of the start. Google's published kernel for the
-Pixel 10 (GPL-2.0), for facts. 3GPP TS 23.040, 23.038, 22.101. [`NOTICE`](../NOTICE) has the credits.
+Pixel 10 (GPL-2.0), for facts. ios-hyper (APSL-2.0): the ways into `callservicesd`, the call's screen and `imagent`. 3GPP TS 23.040, 23.038, 22.101. [`NOTICE`](../NOTICE) has the credits.
