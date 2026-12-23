@@ -151,7 +151,7 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | SpringBoard | up once and stays; on a new root it first waits about 40 minutes (TCG) for LaunchServices to register the built-in apps |
 | Lock Screen | drawn: the iPhone 14 Pro's wallpaper, the date, battery and home bar; a swipe up opens it |
 | Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
-| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank |
+| Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank, the status bar shows no time |
 | Settings, Phone, Clock | open by touch; the glass tab bar of Phone and Clock is torn |
 | Search | opens from the Home Screen in about 40 seconds, its keyboard types. iOS locks itself after 30 seconds without a touch and QEMU then keeps the last picture: touch the screen now and then before calling it hung |
 | a second start | the Lock Screen after about 5 minutes instead of 22, the Home Screen after 7 instead of 36: a new root registers its apps and draws their icons once |
