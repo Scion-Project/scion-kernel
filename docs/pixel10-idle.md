@@ -5,7 +5,8 @@ firmware can switch a core off and on again, through PSCI, and the stock device 
 the code for this for a while (`sweetc2=`, [ios27/CPU-IDLE.md](ios27/CPU-IDLE.md)), so the Pixel uses the same: the rules are now in one place for both phones, with a small table
 each. **None of it has run on a Pixel 10, or on an S9. It is off unless a boot argument asks for it.**
 
-Two changes outside this repository are needed before a Pixel can use it, one of them in the boot shim: see "What else it needs".
+Two changes outside this repository are needed before a Pixel can use it, one of them in the boot shim: see "What else it needs". The kernel
+looks for both, and **refuses by itself** when one is missing.
 
 ## How sure each fact is
 
@@ -29,6 +30,7 @@ Read from Google's factory image CP4A.261205.008.B3. No closed file and no kerne
 | [`drivers/power/idle/hakios.idle_down.h`](../drivers/power/idle/hakios.idle_down.h) | the rules both phones share: which cores may, when it is worth it, when a core has to be woken, and whether the firmware reads the number as it is meant |
 | `drivers/power/idle/lga/hakios.idle_lga.h` | the Pixel's numbers, the table above |
 | `drivers/power/idle/exynos/hakios.idle_exynos9810.h` | the S9's, unchanged |
+| `drivers/power/idle/lga/hakios.lga_idle_guard.h`, `.c` | the refusal: `sweetc2=` without the fork's rules or the shim's way back switches nothing off |
 | `tools/idle_down_test.c`, `tools/idle-down-test.sh` | the test |
 
 The kernel's half is `osfmk/arm64/sweet_c2.c` in the XNU fork. The headers are copied beside it (`profiles/ios-27.copy`).
@@ -50,6 +52,16 @@ The self-check refuses, and says why, if the firmware is older than PSCI 1.0 or 
 something else in the other one. A watchdog on another core looks at every core that is off; one that is overdue is sent
 an interrupt, and if it still does not come the whole thing is switched off for good and the log says which core it was.
 
+**The Pixel's kernel refuses on its own.** If `sweetc2=` is on the command line, it looks at start-up, long before the first core could go,
+whether it was built with the fork's rules (`SWEET_C2_IDLE_DOWN` in the fork's `sweet_c2.h`), and asks the boot shim whether it brings a core
+back: HVC `0xC6005346`, answered `0x53460001`. An older shim answers -1. If either is missing, no core is switched off for as long as the kernel
+runs, and the log has one of
+
+    lga_idle: sweetc2=2 REFUSED, no core is switched off: <what is missing>
+    lga_idle: sweetc2=2: the fork's rules and the shim's way back are there
+
+The number is ours, one like the shim's other call (`0xC6005343`), and never reaches the firmware. `sweetc2dry=1` measures either way.
+
 The cores that rest because the phone is hot (`lga_thermal=`) get no work, so they idle, and are the first to be switched off. The
 two do not know of each other and need not. Speeds (`lga_cpufreq=`) are set per cluster, and nothing here touches them.
 
@@ -70,17 +82,18 @@ one core, once; the same with 10; a middle core; the big one; then `sweetc2=2`.
 
 ## What else it needs
 
-1. **The XNU fork**, `osfmk/arm64/sweet_c2.c`: the tables and the rules from these headers in the place of its own copy. Without it the
-   Pixel's kernel measures with the S9's times, and `sweetc2=1` stops at the self-check, which wants the original format.
-2. **The boot shim** (scion-soc-lga, `shim/start.S`): it holds EL2 and gives a core that `CPU_ON` starts an entry of its own, which sets
-   that core's EL2 up. A core that comes back from `CPU_SUSPEND` arrives at EL2 in the same way and needs the same. **Without it, the
-   first core that is switched off comes back with the shim's EL2 gone: pointer authentication traps, and its next call to the
-   firmware goes nowhere.** `sweetc2=` other than with `sweetc2flags=8` must not be used on a phone before that is in.
+1. **The XNU fork**, `osfmk/arm64/sweet_c2.c` ([xnu#210](https://github.com/Scion-Project/xnu/pull/210)): the tables and the rules from these headers in the place
+   of its own copy. Without it the Pixel's kernel measures with the S9's times. It needs these headers, so it lands after this, and
+   `fork_commit` in `profiles/ios-27.conf` moves to it.
+2. **The boot shim** ([scion-soc-lga#14](https://github.com/Scion-Project/scion-soc-lga/pull/14), `shim/start.S`): it holds EL2 and gives a core that `CPU_ON` starts an entry
+   of its own, which sets that core's EL2 up. A core that comes back from `CPU_SUSPEND` arrives at EL2 in the same way and needs the
+   same. Without it, the first core that is switched off comes back with the shim's EL2 gone: pointer authentication traps, and its
+   next call to the firmware goes nowhere. That is what the refusal is for.
 
 ## Tested
 
-- On a computer, `tools/idle-down-test.sh`: 14270 checks of the rule with both phones' tables, by itself and on a made-up phone, and 40 planted
-  mistakes, all caught.
+- On a computer, `tools/idle-down-test.sh`: 14300 checks of the rule with both phones' tables, by itself and on a made-up phone, and of the refusal, and
+  46 planted mistakes, all caught.
 - In QEMU, with the fork's change and the shim's: eight cores, `sweetc2=2`, 100 s. QEMU's own `CPU_SUSPEND` is only a WFI, so a **model of the
   firmware** in a test copy of the shim stood in for it: the core's timer off, a wait at EL2, its EL1 and interrupt registers lost, then
   back at the address it gave. All seven cores that may were switched off and came back: 296 times off, 291 times back, the other five being off
