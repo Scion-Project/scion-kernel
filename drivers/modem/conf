@@ -18,8 +18,9 @@ driver MODEM
 driver CELL
 	file    bsd/dev/hakios.cell_pdp.c
 	file    bsd/dev/hakios.cell_info.c
+	file    bsd/dev/hakios.cell_dev.c
 	help    what every Samsung modem's driver here shares with the rest of the kernel: the data context as pdp_ip0, and
-	help    kern.hakios.cp for user space. Does nothing by itself: SHANNON (the Galaxy S9) or S5400 (the Pixel 10) uses it
+	help    kern.hakios.cp for user space, and /dev/scion-modem where a driver makes it. Does nothing by itself: SHANNON (the Galaxy S9) or S5400 (the Pixel 10) uses it
 
 driver SHANNON
 	file    bsd/dev/hakios.shannon.c
@@ -60,5 +61,6 @@ driver S5400
 	help    whole image, to "ready"; each of them off again at its end; 6 kept, its files served, started again after a crash
 	help    (three times); 7 the GPS chip's firmware handed over; 8 the telephone: registration and a data context as pdp_ip0.
 	help    From 3 on it needs s5400_power=1, for the radio s5400_radio=1, for data s5400_apn=. What the modem writes stays in
-	help    memory: nothing of the phone's is ever written. No texts, no calls, NO EMERGENCY CALLS. Needs lga_cpm=3,
+	help    memory: nothing of the phone's is ever written. s5400_user=1 leaves the telephone to a program (calls, texts:
+	help    docs/pixel10-cellular.md) through /dev/scion-modem. NO EMERGENCY CALLS. Needs lga_cpm=3,
 	help    lga_gpio=2 and the phone's storage. Off until asked for. Not run on a phone (docs/pixel10-modem.md)

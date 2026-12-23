@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# The phone's side above the modem (userland/src/phone) on this machine, under the address and undefined-behaviour
+# sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/sit_test.c, the conversation with the
+# Pixel 10's modem, against a made-up one (tools/phone/modem.c). No radio, no network, no card.
+# Then the same tests against copies with one mistake in each: every one has to be caught.
+# usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
+set -e
+cd "$(dirname "$0")/.."
+src=userland/src/phone
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+build() {       # build <sms|sit> <sources> <output> [more flags]
+	case $1 in
+	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
+	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c" ;;
+	esac
+	# shellcheck disable=SC2086
+	cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
+}
+[ -n "$ONLY" ] || for t in sms sit; do
+	build $t "$src" "$tmp/$t"
+	"$tmp/$t"
+done
+[ "$1" != quick ] || exit 0
+missed=0
+
+mistake() {     # mistake <sms|sit> <file> <text as it is> <text with the mistake> <what it is>
+	case $5 in *"$ONLY"*) ;; *) return 0 ;; esac
+	rm -rf "$tmp/m"
+	mkdir "$tmp/m"
+	cp "$src"/*.[ch] "$tmp/m/"
+	python3 - "$tmp/m/$2" "$3" "$4" <<'PY'
+import sys
+path, was, bad = sys.argv[1:]
+text = open(path).read()
+if text.count(was) != 1:
+    sys.exit("phone-test: the line of a mistake is not there exactly once: " + was)
+open(path, "w").write(text.replace(was, bad))
+PY
+	build "$1" "$tmp/m" "$tmp/m/test" -w
+	if timeout 120 "$tmp/m/test" >/dev/null 2>&1; then
+		echo "phone-test: NOT CAUGHT: $5" >&2
+		missed=1
+	else
+		echo "phone-test: caught: $5"
+	fi
+}
+
+mistake sit phone.h '"112", "911", "999"' '"911", "999"' 'an emergency number that is dialled'
+mistake sit phone.h 'number[n] == 0 && n >= 1 && n <= 20' 'n >= 1 && n <= 20' 'an order to the network (*21*...) dialled as a number'
+mistake sit sit_wire.h 'length > n ||' 'false ||' 'a message believed when it says it is longer than it is'
+mistake sit sit_wire.h '(a->n < 15u + 63u * a->m[14])' 'false' 'a list of the card that ends too early'
+mistake sit sit_wire.h 'memset(q, 0, 983);' 'memset(q, 1, 983);' 'a context asked for with rubbish in it'
+mistake sit sit_wire.h 'q[0xf8] = ip;' 'q[0xf7] = ip;' 'the attach without its kind of address abroad'
+mistake sit sit_wire.h 'at += 11 + 6;' 'at += 11 + 5;' 'the context told to the IMS software one byte off'
+mistake sit sit_wire.h 's->n < 13 + n' 's->n < 13' 'a caller'"'"'s number longer than its message'
+mistake sit sit_wire.h 'n >= 2 && (sit_get16(p) & systems) != 0 && at + 4 <= n' '(sit_get16(p) & systems) != 0' 'a level read past the end'
+mistake sit sit_wire.h 'q[16] = kept ? 0 : 0xd3;' 'q[16] = 0;' 'a text that was not kept, and no reason said'
+mistake sit sit_client.c 'memset(c->question, 0, sizeof(c->question)); ' '' 'a PIN or a number left in memory'
+mistake sit sit_client.c 'a != NULL && c->here && n <= SIT_QUESTION && sit_may_ask(what)' 'a != NULL && c->here' 'a question that is not on the list'
+mistake sit sit_client.c 'if (on && !c->cfg.radio) {' 'if (false) {' 'the radio on though it is not wanted'
+mistake sit sit_client.c 'n < 4 || n > 8 || strspn(digits, "0123456789") != n' 'n < 4 || n > 8' 'a try spent on a PIN that cannot be right'
+mistake sit sit_client.c '!c->s.voice || sitc_live_lines(c) != 0 ||' '!c->s.voice ||' 'a second call dialled over the first'
+mistake sit sit_client.c 'l->ending || sitc_live_lines(c) != 1' 'l->ending' 'a call answered when it is not sure which'
+mistake sit sit_client.c 'if (!c->s.sms || c->text_busy) {' 'if (!c->s.sms) {' 'a second text over the first'
+mistake sit sit_start.c 'c->data_tries < TRIES && c->now >= c->data_again &&' 'true &&' 'data asked for again and again without a pause'
+mistake sit sit_start.c '(c->s.reg == PHONE_REG_ROAMING && c->cfg.abroad)' 'c->s.reg == PHONE_REG_ROAMING' 'data abroad, which costs money'
+mistake sit sit_start.c 'c->look |= LOOK_DATA; ' ';' 'a context that is up and never seen'
+mistake sit sit_start.c '	if (!one && c->s.data.up) {' '	if (false) {' 'data that ended and is still shown'
+mistake sit sit_calls.c 'if (l->ending && l->tried >= 2) {' 'if (false) {' 'a call that cannot be ended and goes on listening'
+mistake sit sit_calls.c 'l->astray = true;' 'l->astray = false;' 'a call nobody knows shown to the user'
+mistake sit sit_calls.c '		(void)sitc_end_line(c, l);                   /*' '		/*' 'a hang-up forgotten because the call had no number yet'
+mistake sit sit_calls.c 'if (c->muted && sitc_live_lines(c) == 0) {' 'if (false) {' 'the next call begun without the user'"'"'s voice'
+mistake sit sit_calls.c 'if (at < n) { ' 'if (false) { ' 'half a number shown for a caller'
+mistake sit sit_calls.c 'others ? PHONE_CALL_WAITING : PHONE_CALL_INCOMING;' 'PHONE_CALL_INCOMING;' 'a waiting call shown as one to be answered'
+mistake sit sit_heard.c 'a.token == m.token && a.what == m.what' 'a.what == m.what' 'somebody else'"'"'s answer taken for ours'
+mistake sit sit_heard.c 'kept = whole && c->host.text(' 'kept = c->host.text(' 'a text cut short, kept and acknowledged'
+mistake sit sit_heard.c 'sit_put_text_ack(c->question, kept,' 'sit_put_text_ack(c->question, true,' 'a text acknowledged that was not kept'
+mistake sit sit_heard.c 'text_done(c, PHONE_UNCERTAIN, 0, 0);
+		} else if (error > 0)' 'sitc_text_out(c);
+		} else if (error > 0)' 'a text sent twice because an answer was lost'
+mistake sit sit_heard.c 'a.until != 0 && now >= a.until' 'false' 'a lost answer waited for for ever'
+mistake sit sit_heard.c '		c->ims = (struct sit_ims_reg){ .registered = false };
+		c->data_tries' '		c->data_tries' 'calls offered with the radio off'
+mistake sit sit_heard.c 'sitc_line_ended(c, &c->lines[i], PHONE_END_LOST);' ';' 'a call that outlives the modem'
+mistake sit sit_heard.c 'm->n >= 114 && i < 64' 'i < 64' 'a network'"'"'s name read past the end'
+mistake sms sms_pdu.c '(153 * m + 2) / 5' '(153 * m + 3) / 5' 'a day off in some months'
+mistake sms sms_pdu.c '? -zone : zone) * 900' '? zone : -zone) * 900' 'the time zone the wrong way round'
+mistake sms sms_pdu.c 'if (bytes > n || bytes > 140) {' 'if (bytes > 140) {' 'a text longer than its message'
+mistake sms sms_pdu.c 'at + 2 + length > n' 'at + length > n' 'a head longer than its text'
+mistake sms sms_pdu.c '(head * 8 + 6) / 7' 'head * 8 / 7' 'the head'"'"'s last bits read as a letter'
+mistake sms sms_pdu.c 'units <= 70 ? 70 : 67' 'units <= 70 ? 70 : 70' 'a part with no room for its head'
+mistake sms sms_pdu.c 'part != 0 && part <= parts' 'part != 0' 'part 3 of 2'
+mistake sms sms_pdu.c 'c < least[n] || ' '' 'a character written longer than it is'
+mistake sms sms_pdu.c 'h[at] == 4 || h[at] == 5 ||' 'h[at] == 4 ||' 'a message for a program shown as a text'
+exit $missed

@@ -588,7 +588,8 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 ## The modem
 
 [pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
-`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. With `s5400_user=1` a program has the telephone
+through `/dev/scion-modem`. No emergency calls.
 
 ## GPS
 
@@ -605,10 +606,15 @@ is hot the largest cores are left idle and iOS is told; at the stock limit the p
 [pixel10-cpu-speed.md](pixel10-cpu-speed.md): each group of cores has a register that takes a level of the chip's own table (`lga_cpufreq=1` reads, `2` to `4` set, off by
 default; needs `lga_cpm=3`, and `lga_thermal=2` to go over 1200 MHz). Its ceiling falls with the temperature. Written and host-tested, not run on a phone.
 
+## Calls, texts and mobile data
+
+[pixel10-cellular.md](pixel10-cellular.md): the way from the Samsung modem into iOS, and why it is a daemon of ours and not CommCenter. The conversation with
+the modem and the texts' coding are written and tested against a made-up modem; the daemon and iOS's side are not written yet. No emergency calls.
+
 ## The speakers and microphones
 
-[pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`, plays nothing); their samples and clock, and the
-microphones, belong to the AoC, which runs only Google's signed firmware.
+[pixel10-audio.md](pixel10-audio.md): the two amplifiers' control bus is the main CPU's and has a driver (`lga_amp=`); their samples and clock, and the
+microphones, belong to the AoC, and `lga_sound=1` to `5` plays and records through its firmware, off by default and quiet by design.
 
 [pixel10-aoc.md](pixel10-aoc.md): that core. The kernel can load the phone's own firmware for it from its vendor partition, have the phone's security processor check it, start it
 and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tested, not run on a phone; the page has the first runs, step by step.
@@ -616,7 +622,7 @@ and talk to it (`lga_aoc=1` to `5`, off by default). Written, built and host-tes
 ## The touch screen
 
 [pixel10-touch.md](pixel10-touch.md): the chip is on an SPI bus the main CPU has at the start, and has a driver (`lga_touch=`; 1 a look, 2 the fingers to the
-log, 3 to iOS). Not run on a phone.
+log, 3 to iOS). Once the AoC runs it is asked for the bus. Not run on a phone.
 
 ## The sensors
 

@@ -5,8 +5,9 @@
 # clocks, hakios.cpm_pmic.h what the PMIC says of a supply or a pad, hakios.cpm_bt_pad.h Bluetooth's two lines on it,
 # hakios.cpm_rail_on.h the few supplies ever turned on, hakios.cpm_cam.h the cameras' pads, supply and clocks,
 # hakios.cpm_thermal.h temperatures, hakios.cpm_thermal_set.h and _stock.h a zone's stock settings,
-# hakios.cpm_speed.h the speed tables; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on
-# this machine: tools/lga_cpm_test.c built against them under the address and undefined-behaviour sanitizers and run against a model of the CPM that answers at once, late,
+# hakios.cpm_speed.h the speed tables; what drivers/soc/lga/cpm/hakios.lga_cpm.c is made of) on this machine:
+# tools/lga_cpm_test.c built against them under the address and undefined-behaviour sanitizers and run against a model of
+# the CPM that answers at once, late,
 # never, wrongly, or by starting over. The headers are plain C.
 # Then the same test against copies of the headers with one mistake in each: every one has to fail, or the test
 # would not have caught that mistake.

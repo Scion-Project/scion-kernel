@@ -97,7 +97,9 @@ One step at a time, each from a cool phone, with the log read before the next. E
    is asked for and what a core runs at; the two have to follow each other. **The first step that writes.** Without `lga_thermal=2` it works too, blind.
 3. `lga_cpufreq=3`: the speed follows the load, up to the stock tree's limits. A minute of full load on one core, then on all. Watch that
    the temperature settles.
-4. `lga_cpufreq=4`: up to Android's limits, first with `lga_cpufreq_max=2000`, then `2600`, then without.
+4. `lga_cpufreq=4`: up to Android's limits, first with `lga_cpufreq_max=2000`, then `2600`, then without. **With the battery well charged, not
+   under half**: nothing in this kernel watches the battery's voltage or current, and all cores at their fastest may pull a weak or nearly
+   empty battery low enough for the phone to switch off. Whether that happens is not known.
 
 `lga_cpufreq_max=MHz` lowers every limit and lifts none.
 

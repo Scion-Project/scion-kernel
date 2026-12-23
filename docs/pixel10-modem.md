@@ -6,7 +6,8 @@ for a boot loader over the link, that one takes the rest. After that the two tal
 The GPS chip's firmware goes the same way ([pixel10-gnss.md](pixel10-gnss.md)). **Nothing on this page has been run on a Pixel 10.**
 Off unless asked for: `s5400=N`, and from step 3 on `s5400_power=1`.
 
-**No emergency call can be made with this**, nor any other call. Texts are not taken.
+**No emergency call can be made with this.** Calls and texts are not the kernel's: with `s5400_user=1` a program has the telephone
+(`scion-phoned`, `docs/pixel10-cellular.md`), without it there are none.
 
 ## The rules it keeps
 
@@ -62,6 +63,7 @@ Images read: factory `CP4A.261205.008.B3`.
 | `hakios.s5400_start.c` | off, on, boot loader, download, ready |
 | `hakios.s5400_link.c` | frames in and out, commands, files, the link's sleep |
 | `hakios.s5400_radio.c` | the radio, the SIM, registration, one data context as `pdp_ip0` |
+| `hakios.cell_dev.c`, `hakios.cell_talk.h` (`drivers/modem/sipc`), `hakios.s5400_user.h` | `/dev/scion-modem`: the telephony for one program of root's, and what it may ask |
 | `hakios.s5400_gnss.c` | the GPS chip's firmware handed over |
 | `hakios.s5400_*.h` | the same as plain C without a kernel |
 
@@ -87,8 +89,25 @@ All need `lga_cpm=3 lga_gpio=2` and the phone's storage (`ufs=`).
 | `s5400_apn=NAME` | a data context, at home only; without it none is asked for |
 | `s5400_kb=N` | kilobytes both ways for this boot, 2048 without it |
 | `s5400_route=1` | a default route through it if there is none |
+| `s5400_user=1` | with `s5400=8`: the telephone is a program's, through `/dev/scion-modem`. `s5400_apn=` is then not used, and until that program says so the radio is not switched on |
 | `s5400_sleep=1` | the link sleeps when the modem lets go of it, as on Android. Off: a Pixel 10a hung twice in this |
 | `s5400_hwid=0x…` | the board's hardware number (`getprop ro.boot.cdt_hwid` in Android), only for a boot loader's tree without it. It says which parts the phone has, not which phone it is |
+
+## A program has the telephone (`s5400_user=1`)
+
+`/dev/scion-modem` is for root and for one program at a time. One read or write is one whole telephony message; `poll()` works.
+
+- **Whether there is a modem** comes in line with its messages, as one of 8 bytes that no modem says: `ff 01 00 00 08 00 00 00` it talks,
+  `ff 00 …` it is gone. It is the first thing read. "It talks" a second time means that it started over: all that was asked is void. The
+  modem's own three words for that (ready, reset, restarted) are not given on beside it.
+- **What may be asked is a list** of 32 numbers (`hakios.s5400_user.h`), checked with the message's length and head before the driver's thread sees
+  it; anything else gets `EPERM`. No order that writes the modem's memory, its identity or a SIM lock is on it.
+  "Radio on" is refused without `s5400_radio=1`, and in its form for emergency calls always.
+- **The driver asks nothing beside it** but the version, and says "radio off" itself where the radio has no leave, before anything of
+  the program's. It hears every answer too, so `kern.hakios.cp` and `pdp_ip0` follow the program's SIM, network and data context (number 1).
+  Questions have numbers of their own: the program's begin at `0x40000000`.
+- **A program that does not read** for 64 KiB loses what waits, and is told so by "it talks" once more.
+- Messages are never logged, and are wiped once they were read or sent.
 
 ## The first runs
 
@@ -127,7 +146,7 @@ On a computer, with sanitizers, every planted mistake caught:
 
 | Test | What |
 |---|---|
-| `tools/modem/s5400-test.sh` | the whole driver, its seven files as they stand, on a made-up phone (pads, port, storage with real file systems) with a made-up modem: every step, every refusal, crashes, a modem that writes anything anywhere; writes to partitions, the owner's data in the log, blank or altered fields, power or radio without leave are among its mistakes |
+| `tools/modem/s5400-test.sh` | the whole driver, its seven files and `/dev/scion-modem` as they stand, on a made-up phone (pads, port, storage with real file systems) with a made-up modem: every step, every refusal, crashes, a modem that writes anything anywhere; writes to partitions, the owner's data in the log, blank or altered fields, power or radio without leave are among its mistakes. With a made-up program too: woken for every message, told of every crash, refused what is not on the list |
 | `tools/modem/s5400-codec-test.sh` | the plain-C parts |
 | `tools/modem/f2fsro-test.sh`, `ext4ro-test.sh` | the readers, on images their file systems' own tools made, whole and damaged |
 | `tools/modem/sipc-test.sh`, `shannon-codec-test.sh`, `shannon-test.sh` | the shared part, and the S9's driver on it |
@@ -152,8 +171,8 @@ at step 2 when it is not so. The boot loader's tree has to be kept, as Wi-Fi and
 
 ## Not done
 
-- **Texts and calls**, IMS with them, the voice path (it goes through the always-on core) and so emergency calls. A text the modem announces
-  is not acknowledged, so the network keeps it.
+- **The voice path** (it goes through the always-on core), and so calls that can be heard, and emergency calls. Without a program a text the modem
+  announces is not acknowledged, so the network keeps it.
 - **Apple's CommCenter.** It speaks QMI to its own modem; a translator would be needed. Until then the state is `scion-celld`'s.
 - **The modem off before the phone restarts.** The kernel's restart cuts it off as it is; Android always starts it from nothing.
 - **Interrupts.** Everything is looked at, every 10 ms when idle: costs battery.

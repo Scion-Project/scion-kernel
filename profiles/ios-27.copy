@@ -152,6 +152,9 @@ drivers/modem/sipc/hakios.cell_pdp.c bsd/dev/hakios.cell_pdp.c optional scion_ge
 drivers/modem/sipc/hakios.cell_pdp.h bsd/dev/hakios.cell_pdp.h
 drivers/modem/sipc/hakios.cell_info.c bsd/dev/hakios.cell_info.c optional scion_generic_arm64
 drivers/modem/sipc/hakios.cell_info.h bsd/dev/hakios.cell_info.h
+drivers/modem/sipc/hakios.cell_dev.c bsd/dev/hakios.cell_dev.c optional scion_frankel
+drivers/modem/sipc/hakios.cell_dev.h bsd/dev/hakios.cell_dev.h
+drivers/modem/sipc/hakios.cell_talk.h bsd/dev/hakios.cell_talk.h
 drivers/modem/shannon/hakios.shannon_toc.h bsd/dev/hakios.shannon_toc.h
 drivers/modem/shannon/hakios.shannon_inet.h bsd/dev/hakios.shannon_inet.h
 drivers/modem/shannon/hakios.shannon_internal.h bsd/dev/hakios.shannon_internal.h
@@ -373,13 +376,24 @@ drivers/input/sensors/chips/hakios.spl07.h bsd/dev/hakios.spl07.h
 drivers/input/sensors/chips/hakios.tmd3743.h bsd/dev/hakios.tmd3743.h
 # the Pixel 10's touch screen (lga_touch=): the FT3683U on SPI bus 20, polled (docs/pixel10-touch.md)
 drivers/input/touch/hakios.lga_touch.c bsd/dev/hakios.lga_touch.c optional scion_frankel
+drivers/input/touch/hakios.lga_touch_bus.c bsd/dev/hakios.lga_touch_bus.c optional scion_frankel
+drivers/input/touch/hakios.lga_touch_bus.h bsd/dev/hakios.lga_touch_bus.h
+drivers/input/touch/hakios.tbn_msg.h bsd/dev/hakios.tbn_msg.h
 drivers/input/touch/hakios.poll_thread.h bsd/dev/hakios.poll_thread.h
 drivers/input/touch/hakios.touch_post.h bsd/dev/hakios.touch_post.h
 drivers/input/touch/hakios.ft3683u.h bsd/dev/hakios.ft3683u.h
 drivers/input/touch/hakios.ft3683u_touch.h bsd/dev/hakios.ft3683u_touch.h
 drivers/audio/codec/cs35l43/hakios.lga_amp.c bsd/dev/hakios.lga_amp.c optional scion_frankel
+drivers/audio/codec/cs35l43/hakios.lga_amp.h bsd/dev/hakios.lga_amp.h
 drivers/audio/codec/cs35l43/hakios.cs35l43.h bsd/dev/hakios.cs35l43.h
 drivers/audio/codec/cs35l43/hakios.cs35l43_regs.h bsd/dev/hakios.cs35l43_regs.h
+# ... its speakers and microphones (lga_sound=), as a client of the always-on core
+drivers/audio/aoc/hakios.lga_sound.c bsd/dev/hakios.lga_sound.c optional scion_frankel
+drivers/audio/aoc/hakios.lga_sound_ctl.c bsd/dev/hakios.lga_sound_ctl.c optional scion_frankel
+drivers/audio/aoc/hakios.lga_sound_play.c bsd/dev/hakios.lga_sound_play.c optional scion_frankel
+drivers/audio/aoc/hakios.lga_sound_mic.c bsd/dev/hakios.lga_sound_mic.c optional scion_frankel
+drivers/audio/aoc/hakios.lga_sound_internal.h bsd/dev/hakios.lga_sound_internal.h
+drivers/audio/aoc/hakios.aoc_sound_cmd.h bsd/dev/hakios.aoc_sound_cmd.h
 # the Pixel 10's GPU, first step (lga_gpu=): powered, identified, powered off; what a PowerVR core says of itself (drivers/gpu/pvr)
 drivers/soc/lga/gpu/hakios.lga_gpu.c bsd/dev/hakios.lga_gpu.c optional scion_frankel
 drivers/soc/lga/gpu/hakios.lga_gpu_seq.h bsd/dev/hakios.lga_gpu_seq.h
@@ -445,6 +459,7 @@ drivers/power/thermal/lga/hakios.lga_thermal_rules.h bsd/dev/hakios.lga_thermal_
 drivers/power/thermal/lga/hakios.lga_thermal_watch.c bsd/dev/hakios.lga_thermal_watch.c optional scion_frankel
 drivers/power/thermal/lga/hakios.lga_thermal_watch.h bsd/dev/hakios.lga_thermal_watch.h
 drivers/power/thermal/lga/hakios.lga_ntc.h bsd/dev/hakios.lga_ntc.h
+drivers/power/thermal/lga/hakios.lga_skin.h bsd/dev/hakios.lga_skin.h
 drivers/power/thermal/hakios.thermal_ladder.h bsd/dev/hakios.thermal_ladder.h
 drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
 drivers/power/thermal/hakios.thermal_say.h bsd/dev/hakios.thermal_say.h
@@ -467,6 +482,7 @@ drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
+drivers/audio/hakios.sound_feed.h bsd/dev/hakios.sound_feed.h
 drivers/audio/hakios.mic_select.h bsd/dev/hakios.mic_select.h
 drivers/audio/hakios.audio.c bsd/dev/hakios.audio.c
 drivers/audio/hakios.guard.c bsd/dev/hakios.guard.c
@@ -576,6 +592,7 @@ drivers/modem/s5400/hakios.s5400_board.h bsd/dev/hakios.s5400_board.h
 drivers/modem/s5400/hakios.s5400_row.h bsd/dev/hakios.s5400_row.h
 drivers/modem/s5400/hakios.s5400_rfs.h bsd/dev/hakios.s5400_rfs.h
 drivers/modem/s5400/hakios.s5400_ril.h bsd/dev/hakios.s5400_ril.h
+drivers/modem/s5400/hakios.s5400_user.h bsd/dev/hakios.s5400_user.h
 drivers/modem/s5400/hakios.s5400_gnss.h bsd/dev/hakios.s5400_gnss.h
 drivers/modem/s5400/hakios.s5400_wake.h bsd/dev/hakios.s5400_wake.h
 drivers/modem/s5400/hakios.s5400_internal.h bsd/dev/hakios.s5400_internal.h
