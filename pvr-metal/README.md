@@ -20,7 +20,7 @@ What there is:
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
 | Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel |
 | Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests, starts of tiles with several samples loaded |
-| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, compiled shaders kept on the disk, a GPU of the process's own memory for tests. Not here yet: passes, so nothing can be drawn with it, and the phone's kernel under it |
+| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, a GPU of the process's own memory for tests. Refused by name: more than one sample a pixel, alpha to coverage. Not here yet: the phone's kernel under it |
 
 Nothing here has run on a phone.
 
@@ -58,3 +58,14 @@ samplers (`pvr_slots.h`) and the blocks pipelines are written into (`pvr_shelf.h
 Vertices come from buffers like any other to the compiler, so a pipeline gives each of the shared layer's vertex buffers
 the highest number the vertex function has no buffer for (`slot_at` in `driver/pipeline/pvr_pipeline_object.h`). Buffer 31
 is the driver's own.
+
+A pass takes its memory from blocks that go round (`driver/memory/pvr_blocks.h`) and says of a state only what is
+different from the draw before; after a few frames no frame asks the kernel for memory. The kernel has two queues,
+pictures and compute, and the shared layer one number to wait for: `driver/gpu/pvr_submit.h` puts the last place of both
+into it. What a job has to wait for comes from what it and the last jobs read and write (`driver/gpu/pvr_hazards.h`).
+The shared layer's few shaders without Apple code, for blits and for formats it holds as others, are made in
+`driver/compile/pvr_builtin.h`; the test compares each conversion with the one for the CPU, bit for bit, on the simulator.
+
+`PVR_TIME=1 sh pvr-metal/tests/pvr-driver-test.sh` prints what a frame costs the CPU. The program is built with sanitizers
+there; without them (-O2), on an Apple M1, a frame of two passes and a dispatch through Metal's own calls takes 0.04 ms with
+10 draws a pass, 0.08 ms with 40 and 0.26 ms with 200. A frame at 120 Hz has 8.3 ms.

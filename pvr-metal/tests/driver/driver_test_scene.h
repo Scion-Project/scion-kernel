@@ -33,7 +33,8 @@ struct scene {
 	uint64_t line;                                  /* what submit() said last: everything up to there */
 };
 
-/* the tests of streams read memory through this (pvr_stream_walk.c) */
+/* whose memory the reader of streams sees (pvr_stream_walk.c); a scene's until it ends */
+void scene_reads(struct pvr_fake *fake);
 void scene_begin(struct scene *s);
 void scene_end(struct scene *s);
 /* cleared to a quarter, a half, three quarters, 1; stored */

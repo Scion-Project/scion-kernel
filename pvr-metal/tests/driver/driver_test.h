@@ -22,15 +22,19 @@ struct test_gpu {
 };
 struct test_gpu test_open(void);
 void test_close(struct test_gpu *t);
+/* what is in shader file `name`.bc, until the next call */
+const void *test_code(const char *name, size_t *size);
 /* The function `name` of shader file `name`.bc; the library it is in is the caller's to end */
 struct mm_air_function *test_function(const char *name, struct mm_air_library **library);
 
 void test_memory(void);
 void test_images(void);
 void test_states(void);
-/* cache: an empty directory for compiled shaders */
+/* cache: a directory for compiled shaders, empty for the first */
 void test_pipelines(const char *cache);
+void test_builtins(const char *cache);
 void test_pictures_drawn(void);
 void test_passes_in_order(void);
+void test_metal(void);
 
 #endif /* DRIVER_TEST_H */

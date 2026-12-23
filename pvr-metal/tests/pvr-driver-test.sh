@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 # The Metal driver for the Pixel 10's GPU (pvr-metal/driver) on a GPU of the test's own memory, under the address and
 # undefined-behaviour sanitizers: memory used again, textures, states, pipelines from Apple's kind of shader (AIR), shaders
-# kept on the disk, passes read back out of their command lists, and what a job waits for. Then with one mistake at a time, each of which has to be caught.
+# kept on the disk, passes read back out of their command lists, what a job waits for, and Metal's own calls over all of it
+# (native-metal). Then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
 # Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
 # usage: pvr-metal/tests/pvr-driver-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa)
@@ -34,16 +35,24 @@ def folders(*patterns):
 mesa = shlex.split(open(out + "/mali-metal.cflags").read()) + ["-I" + out + "/build/src/compiler/nir"]
 libs = shlex.split(open(out + "/mali-metal.libs").read())
 warnings = ("-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-type-limits").split()
+apple = ["-framework", "CoreFoundation"] if sys.platform == "darwin" else []
 own = ["-I" + d for d in folders("pvr-metal/driver/*", "pvr-metal/stream", "pvr-metal/state", "pvr-metal/compiler", "pvr-metal/compiler/*",
-    "pvr-metal/tests/driver", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
+    "pvr-metal/tests", "pvr-metal/tests/driver", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
     "native-metal/src", "tools/ios27/metal2/bridge")]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-# the driver and what is under it, native-metal's helpers that know no GPU, and the test
+# the driver and what is under it, all of native-metal with a refusing stub for each call it does not have, and the test
 driver = sorted(glob.glob("pvr-metal/driver/*/*.c"))
 under = sorted(sum((glob.glob(p) for p in ("pvr-metal/stream/*.c", "pvr-metal/state/*.c", "pvr-metal/compiler/isa/*.c", "pvr-metal/compiler/ir/*.c",
-    "pvr-metal/compiler/back/*.c", "pvr-metal/compiler/nir/*.c", "pvr-metal/compiler/graphics/*.c", "native-metal/src/mesa/*.c",
-    "native-metal/src/support/*.c", "pvr-metal/tests/driver/*.c")), []))
-under.append("pvr-metal/tests/pvr_stream_walk.c")        # reads a command list as the core does
+    "pvr-metal/compiler/back/*.c", "pvr-metal/compiler/nir/*.c", "pvr-metal/compiler/graphics/*.c",
+    "native-metal/src/*/*.c", "pvr-metal/tests/driver/*.c")), []))
+gen = tmp + "/gen"
+os.mkdir(gen)
+subprocess.run([sys.executable, "native-metal/tools/gen-stubs.py", "tools/ios27/metal2/bridge/NativeMetalObjects.h", gen,
+    *glob.glob("native-metal/src/*/*.c")], check=True, stderr=subprocess.DEVNULL)
+own += ["-I" + gen, "-DRUN_TEXELS=1310720u"]               # the tables of a conversion are one texture
+under.append(gen + "/stubs.c")
+# what reads a command list as the core does, and what runs a shader as it does
+under += ["pvr-metal/tests/pvr_stream_walk.c", "pvr-metal/tests/pvr_nir_run.c", "pvr-metal/tests/pvr_nir_run_draw.c", *glob.glob("pvr-metal/compiler/sim/*.c")]
 pool = concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count())))
 
 def compiled(source, to, extra, first=()):
@@ -54,7 +63,7 @@ def build(to, extra):
     os.mkdir(to)
     return list(pool.map(lambda s: compiled(s, to, extra + (warnings + ["-Werror"] if "/driver/" in s else ["-w"])), driver + under))
 def linked(objects, to, extra):
-    r = subprocess.run(["cc", *extra, *objects, *libs, "-lm", "-lpthread", "-o", to], capture_output=True, text=True)
+    r = subprocess.run(["cc", *extra, *objects, *libs, *apple, "-lm", "-lpthread", "-o", to], capture_output=True, text=True)
     if r.returncode:
         sys.exit("pvr-driver-test: does not link: " + r.stderr[-2000:])
 def run(d, **more):
@@ -90,6 +99,13 @@ mistake("memory/pvr_shelf.c", "if (all || pvr_turn_over(shelf->turns, block->tur
 mistake("memory/pvr_shelf.c", "\t\t\tblock->users++;\n", "", "a block that goes with the first of its pipelines")
 mistake("memory/pvr_shelf.c", "\tpvr_shelf_leave(shelf, shelf->now[kind]);\n\tshelf->now[kind] = block;", "\tshelf->now[kind] = block;", "full blocks that stay for ever")
 mistake("memory/pvr_shelf.c", "least + PVR_SHELF_MARGIN > PVR_SHELF_BLOCK ?", "false ?", "a shader larger than a block")
+# the driver's own functions
+mistake("compile/pvr_builtin.c", "nir_src_as_uint(in->src[0]) / 4)", "nir_src_as_uint(in->src[0]) / 8)", "a conversion that takes a row for a column")
+mistake("compile/pvr_builtin.c", "is = nir_u2u16(b, nir_f2u32(b, nir_load_frag_coord_xy(b)));", "is = nir_u2u16(b, nir_f2u32(b, nir_fadd_imm(b, nir_load_frag_coord_xy(b), 0.5)));", "a conversion of the pixel beside this one")
+mistake("compile/pvr_builtin.c", "*place = pvr_builtin_attribute(b, 1);", "*place = pvr_builtin_attribute(b, 0);", "a texture's place that is the corner's")
+mistake("compile/pvr_builtin.c", "builtin->solid[0], builtin->solid[1], builtin->solid[2]", "builtin->solid[2], builtin->solid[1], builtin->solid[0]", "a colour the wrong way round")
+mistake("pipeline/pvr_render_object.c", "if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {", "if (false) {", "half a pipeline of the driver's own")
+mistake("compile/pvr_builtin.c", "_mesa_blake3_update(b, builtin->conv, sizeof(*builtin->conv));", "", "one conversion taken for another")
 # images
 mistake("image/pvr_texels.c", "return (at - bits) & bits;", "return (at + 1) & bits;", "the next texel along one side")
 mistake("image/pvr_texels.c", "uint64_t z = first & bits.z;", "uint64_t z = 0;", "a box that does not start at the first slice")

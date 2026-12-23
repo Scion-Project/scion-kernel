@@ -10,6 +10,12 @@ static struct pvr_fake *scene_memory;
 
 /* -- memory, as the reader of streams wants it -- */
 
+void
+scene_reads(struct pvr_fake *fake)
+{
+	scene_memory = fake;
+}
+
 const uint32_t *
 memory_at(uint64_t gpu, uint32_t words)
 {

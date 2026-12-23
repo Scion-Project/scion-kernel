@@ -52,22 +52,30 @@ test_close(struct test_gpu *t)
 	mm_gpu_close(&t->fake->gpu.gpu);
 }
 
-struct mm_air_function *
-test_function(const char *name, struct mm_air_library **library)
+const void *
+test_code(const char *name, size_t *size)
 {
 	static uint8_t code[65536];
-	struct mm_air_function *function;
 	char path[512];
 	FILE *f;
-	size_t size;
 
 	snprintf(path, sizeof(path), "%s/%s.bc", test_shaders, name);
 	if ((f = fopen(path, "rb")) == NULL) {
 		fprintf(stderr, "no %s\n", path);
 		exit(2);
 	}
-	size = fread(code, 1, sizeof(code), f);
+	*size = fread(code, 1, sizeof(code), f);
 	fclose(f);
+	return code;
+}
+
+struct mm_air_function *
+test_function(const char *name, struct mm_air_library **library)
+{
+	struct mm_air_function *function;
+	size_t size;
+	const void *code = test_code(name, &size);
+
 	*library = mm_air_library_new(code, size, true);
 	function = *library != NULL ? mm_air_function_new(*library, name) : NULL;
 	if (function == NULL) {
@@ -91,6 +99,8 @@ main(int argc, char **argv)
 	test_pipelines(argv[2]);
 	test_pictures_drawn();
 	test_passes_in_order();
+	test_builtins(argv[2]);
+	test_metal();
 	printf("pvr-driver-test: %lu checks, %lu wrong\n", test_checks, test_wrong);
 	return test_wrong != 0;
 }
