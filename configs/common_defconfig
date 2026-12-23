@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1171 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1173 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (96)
+# Drivers built in (97)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -258,6 +258,9 @@ CONFIG_HAKIOS_EXYNOS_SD=y
 
 # the Pixel 10's USB port, the SoC's half for USB_GADGET: the Tensor G5's power domains, clocks and resets asked of ... [hakios.lga_usb.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_LGA_CPM]
 # CONFIG_HAKIOS_LGA_USB is not set
+
+# the Pixel 10's USB-C connector, through the port controller in its MAX77779 (lga_spmi=2): which side the plug is in, ... [hakios.lga_usbc.c; requires CONFIG_HAKIOS_LGA_USB, CONFIG_HAKIOS_LGA_SPMI, CONFIG_HAKIOS_LGA_I2C, CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_USBC is not set
 
 # QEMU's virtio sound device as the player of /dev/hakios-audio (virtio_sound=1). QEMU only [hakios.virtio_sound.c]
 CONFIG_HAKIOS_VIRTIO_SOUND=y
@@ -3562,7 +3565,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (11)
+# USB (12)
 #
 
 # read by hakios.usb_devsh.c (kernel)
@@ -3570,6 +3573,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.lga_usb.c (kernel)
 # CONFIG_LGA_USB is not set
+
+# a look: the port read and every change said
+# CONFIG_LGA_USBC is not set
 
 # the steps (0, or none: nothing)
 # CONFIG_USB_GADGET is not set

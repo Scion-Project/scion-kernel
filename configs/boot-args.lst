@@ -471,6 +471,7 @@ lga_spmi	k
 lga_touch	k
 lga_touch_trace	k
 lga_usb	k
+lga_usbc	k
 lga_vpu	k
 lga_wifi	k
 lga_wifi_coherent	k
