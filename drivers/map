@@ -238,6 +238,7 @@ audio/codec/cs35l43 bsd/dev/hakios.lga_amp.c
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43.h
 audio/codec/cs35l43 bsd/dev/hakios.cs35l43_regs.h
 audio    bsd/dev/hakios.mic_level.h
+audio    bsd/dev/hakios.sound_feed.h
 audio    bsd/dev/hakios.mic_select.h
 
 power/battery    bsd/dev/hakios.battery.c

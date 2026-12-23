@@ -352,6 +352,7 @@ drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
+drivers/audio/hakios.sound_feed.h bsd/dev/hakios.sound_feed.h
 drivers/audio/hakios.mic_select.h bsd/dev/hakios.mic_select.h
 drivers/audio/hakios.audio.c bsd/dev/hakios.audio.c
 drivers/audio/hakios.guard.c bsd/dev/hakios.guard.c
