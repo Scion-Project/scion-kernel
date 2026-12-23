@@ -84,6 +84,11 @@ In the repository:
   contributors", Anders Madsen), none of its code. The shader instructions, the fences and the job's payload were measured: the
   vendor's compiler and driver were given shaders of this project's own and what they wrote was read. None of their code, and
   nothing they made, is here.
+- What the Pixel 10's GPU is told of a picture (drivers/gpu/pvr/program/hakios.pvr_vdm.h, _ppp.h, _launch.h, _target.h, _pass.h):
+  what most fields are for was read in Mesa's descriptions of older cores (src/imagination/csbgen, "Copyright © 2022" and "2025
+  Imagination Technologies Ltd.", MIT; ppp.xml, pbestate.xml and the job's registers). None of its code is here. The values were
+  measured: the stock driver was given pictures of this project's own with one setting changed at a time, on a computer, and
+  what it would have told the GPU was compared (tools/pvr_graphics_words.h).
 - The Pixel 10's GPU instructions (pvr-metal/compiler/isa/): the way to measure them, and the first of them (float add and
   multiply, loads, stores, waits, the end), are the same port's native/metal/isa (MIT, "Copyright (c) 2026 hackios
   contributors", Anders Madsen). The tables here were measured again for all kinds and share no code with it. The
