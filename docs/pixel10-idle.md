@@ -94,12 +94,17 @@ one core, once; the same with 10; a middle core; the big one; then `sweetc2=2`.
 
 - On a computer, `tools/idle-down-test.sh`: 14300 checks of the rule with both phones' tables, by itself and on a made-up phone, and of the refusal, and
   46 planted mistakes, all caught.
-- In QEMU, with the fork's change and the shim's: eight cores, `sweetc2=2`, 100 s. QEMU's own `CPU_SUSPEND` is only a WFI, so a **model of the
-  firmware** in a test copy of the shim stood in for it: the core's timer off, a wait at EL2, its EL1 and interrupt registers lost, then
-  back at the address it gave. All seven cores that may were switched off and came back: 296 times off, 291 times back, the other five being off
-  when the last report was written. Cores 1 and 2 stopped at their 100. No core was stuck, and the run ended by itself. The model is
+- In QEMU, eight cores, `sweetc2=2`. QEMU's own `CPU_SUSPEND` is only a WFI, so a **model of the firmware** in a test copy of the shim stood
+  in for it: the core's timer off, a wait at EL2, its EL1 and interrupt registers lost, then back at the address it gave. The model is
   written by the same hand as the code: it shows that the way back works, not that the Tensor's firmware takes it.
-- The same kernel with QEMU's own PSCI: "NOT armed: PSCI uses the original power_state format", and nothing was switched off.
+
+  | Kernel | Shim | What happened |
+  |---|---|---|
+  | with the fork's change | with the change, on the model | allowed. In 100 s all seven cores that may were switched off 350 times and came back 345 times, the other five being off at the last report. Cores 1 and 2 stopped at their 100. None stuck |
+  | with it | the same model, but no answer to the question | **refused**. The self-check itself passed and nothing else stood in the way: 0 power-downs in 70 s, every try counted as held (`blk`) |
+  | with it | the shim as it was | refused; the self-check says no too, QEMU's PSCI has the original format |
+  | the fork as it was | with the change, on the model | refused, for the fork's part; the self-check says no too, to the S9's number |
+
 - The FRANKEL gate (`qemu/frankel-ios27-gate.sh`) passed with the change in and off. The STARLTE kernel builds with it; it was not started.
 
 **Not tested: any phone.** The S9 has to be run again with `sweetc2=2` before the fork's change goes into a build for it.

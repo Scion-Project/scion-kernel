@@ -220,7 +220,9 @@ Boot arguments: the defaults plus **`audio_receiver=1`** (with or without `cs47l
 - A2DP worked on iOS 16.5 (kernel PR 226) with Apple's BTAudioHALPlugin. The iOS 27 root carries the same
   plug-in (step `92-audio-bt`).
 - What is missing is upstream of audio: bluetoothd on iOS 27 has not yet listed or paired a device (its LE scan
-  needs vendor commands the BCM4361 does not have: `bt_vsc`, `BT_NO_SCAN_CORE`).
+  needs vendor commands the BCM4361 does not have: `bt_vsc`, `BT_NO_SCAN_CORE`; `bt_vsc=2` is the next thing to try, BLUETOOTH.md).
+- Calls need more: their sound leaves the chip at its own pins, to ABOX, and that route is not written. `bt_sco=1` has the chip send it over
+  the serial port instead. What is missing on each phone: [pixel10-bluetooth.md](../pixel10-bluetooth.md), "Sound".
 - Once a device pairs, A2DP should need nothing of HakiosAudio.driver: BTAudioHALPlugin makes its own HAL
   device, and VirtualAudio its own port.
 - The remaining audio-side check is that the S9's 26 MHz host clock patch (#595) covers BTAudioHALPlugin's

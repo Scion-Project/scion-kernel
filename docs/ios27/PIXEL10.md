@@ -89,7 +89,7 @@ in but nothing reaches it), the LSE stubs, the Exynos PMU reset path for `sweetr
 | Wi-Fi | the BCM4383 over PCIe ([pixel10-wifi.md](../pixel10-wifi.md)) | brcmfmac (ISC) | written and host-tested, not run on a phone |
 | Modem | the S5400 over PCIe, from its power lines to registration, data and the GPS chip's firmware (`s5400=`, off by default; [pixel10-modem.md](../pixel10-modem.md)), on what is shared with the S9's | stock device tree, Google's published driver, a separate reader's pages (facts) | written and tested against a made-up modem, not run on a phone; no texts, no calls, no emergency calls |
 | GPS | the S5540 on SPI bus 6 as a pipe (`lga_gnss=`), its protocol and a back end of `scion-gnssd` ([pixel10-gnss.md](../pixel10-gnss.md)) | stock device tree, AOSP's CHPP, gpsd (facts) | written and host-tested, not run on a phone; **no position until the modem runs and gives the chip its firmware** |
-| Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares; iOS's side not started | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
+| Bluetooth | the same chip on a serial port ([pixel10-bluetooth.md](../pixel10-bluetooth.md)), with the S9's driver for what any such chip shares, and one layer for both phones between iOS's bluetoothd and a chip that is not Apple's; on the root with `ENABLE_BT=1` | stock device tree; the phone's own patch | written and host-tested, not run on a phone |
 | Temperatures | asked of the CPM (`lga_thermal=`, [pixel10-thermal.md](../pixel10-thermal.md)): the pressure for iOS through `thermald`, the largest cores left idle, a shutdown at the stock limit | stock device tree, Google's GPL-2.0 modules (facts) | written and host-tested, the shutdown seen in QEMU with made-up temperatures, not run on a phone |
 | CPU speed | a level of the chip's own table for each group of cores (`lga_cpufreq=`, [pixel10-cpu-speed.md](../pixel10-cpu-speed.md)), by the S9's law, under a ceiling made of the temperatures | stock device tree, Google's GPL-2.0 modules and omamobile's (facts) | written and host-tested, not run on a phone |
 | The always-on core | the phone's own firmware for it, read from its vendor partition, checked by its security processor, started, its services for other drivers (`lga_aoc=`, [pixel10-aoc.md](../pixel10-aoc.md)); sound and sensors are behind it | stock device tree, Google's GPL-2.0 modules (facts), the 10 Pro's port (facts) | written and host-tested, not run on a phone |
@@ -193,7 +193,8 @@ closest iPhone in shape with a Dynamic Island, and these steps: 20, 40, 41, 42, 
 - **Kept**: `20-launchd` (the hardware daemon list needs a Pixel version: no Wi-Fi, BT, modem, camera, sensors), `40-prefs`,
   `50-xpc-disable`, `60-sileo`, `70-lsd-extkit` (no trust cache on either phone), `86-coreimage-sw-context` (no Metal/GLES: CoreImage
   needs its software context on the Pixel too).
-- **For the Pixel only**: `84-ca-software` (CoreAnimation without a GPU, below).
+- **For the Pixel only**: `84-ca-software` (CoreAnimation without a GPU, below), and `92-bt` (iOS's Bluetooth, off unless `ENABLE_BT=1`:
+  [pixel10-bluetooth.md](../pixel10-bluetooth.md)).
 - **Overlay**: `$IOS27_PRIVATE/overlay-frankel`: the S9's minus the Mali GL/Metal pieces (`libOSMesa`, `libsbgl`, `StarbiteMetal`) and
   the `cc_fips_test` stand-in (its reason, the PAC-rewritten corecrypto, does not apply). The brightness shim `b.dylib` is S9-only.
 - `flash` refuses for `DEVICE=frankel`: nothing in the repository writes to a Pixel.
