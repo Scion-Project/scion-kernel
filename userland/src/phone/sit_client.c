@@ -261,6 +261,7 @@ sit_client_init(struct sit_client *c, const struct sit_config *cfg, const struct
 	c->cfg = *cfg;
 	c->host = *host;
 	c->want_radio = cfg->radio;
+	c->token = SIT_FIRST_TOKEN;
 	if (c->cfg.apn[0] != 0 && !sit_apn_ok(c->cfg.apn)) {
 		sitc_say(c, "the access point's name is not one: no data");
 		c->cfg.apn[0] = 0;

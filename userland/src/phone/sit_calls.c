@@ -45,11 +45,14 @@ void
 sitc_line_ended(struct sit_client *c, struct sit_line *l, enum phone_call_end end)
 {
 	struct phone_call last = l->c;
+	bool known = !l->astray;                        /* (one the user never saw does not end for him either) */
 
 	last.state = PHONE_CALL_ENDED;
 	last.end = (uint8_t)end;
 	memset(l, 0, sizeof(*l));
-	c->host.call(c->host.arg, &last);
+	if (known) {
+		c->host.call(c->host.arg, &last);
+	}
 	memset(last.number, 0, sizeof(last.number));
 	for (uint32_t i = 0; sitc_live_lines(c) == 1 && i < PHONE_CALLS; i++) {
 		struct sit_line *other = &c->lines[i];
@@ -75,7 +78,9 @@ line_state(struct sit_client *c, struct sit_line *l, uint8_t state)
 	}
 	if (l->c.state != ours[state]) {
 		l->c.state = ours[state];
-		c->host.call(c->host.arg, &l->c);
+		if (!l->astray) {
+			c->host.call(c->host.arg, &l->c);
+		}
 	}
 }
 

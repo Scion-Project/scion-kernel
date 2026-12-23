@@ -20,6 +20,7 @@
 #include "sit_wire.h"
 
 #define SIT_ASKS                12u             /* questions open at once */
+#define SIT_FIRST_TOKEN         0x40000000u     /* the kernel's own conversation counts from 1 on the same channel: its answers are not ours */
 
 struct sit_config {
 	bool radio;                             /* the radio may be on at all */

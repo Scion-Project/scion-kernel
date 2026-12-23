@@ -85,7 +85,7 @@ heard_radio(struct sit_client *c, uint32_t state, bool answer)
 static void
 heard_card(struct sit_client *c, int error, const struct sit_message *m)
 {
-	uint8_t was = c->s.sim, sim = PHONE_SIM_BROKEN;
+	uint8_t was = c->s.sim, sim = PHONE_SIM_UNKNOWN;       /* (an answer that says nothing: asked again) */
 
 	if (error == SIT_E_NO_SIM) {
 		sim = PHONE_SIM_NONE;
@@ -95,6 +95,8 @@ heard_card(struct sit_client *c, int error, const struct sit_message *m)
 
 		sim = c->card.card == 0 ? PHONE_SIM_NONE : c->card.card == 2 || c->card.card == 4 ? PHONE_SIM_BROKEN :
 		    c->card.app < sizeof(by_app) ? by_app[c->card.app] : PHONE_SIM_UNKNOWN;
+	} else {
+		c->broken += error == 0;
 	}
 	c->s.sim = sim;
 	c->s.pin_tries = c->card.pin_tries;
@@ -361,6 +363,12 @@ answered(struct sit_client *c, const struct sit_ask *a, int error, const struct 
 			c->look |= LOOK_CALLS;
 		}
 		break;
+	case SIT_FOR_HANG_UP:
+		if (l != NULL && error > 0) {
+			/* "no such call", if it ended just before: the list says whether it is still there */
+			(void)sitc_ask(c, SIT_CALLS, SIT_HEAD, SIT_FOR_CHECK, l->c.id, DIAL_MS);
+		}
+		break;
 	case SIT_FOR_CHECK:
 		if (error == 0) {
 			if (l != NULL) {
@@ -438,7 +446,7 @@ sitc_heard(void *b, const uint8_t *message, uint32_t n, uint64_t now)
 			return;
 		}
 	}
-	if (m.token != 0 && m.token <= c->token) {
+	if (m.token > SIT_FIRST_TOKEN && m.token <= c->token) {
 		c->late++;
 	} else {
 		c->strays++;                            /* (somebody else's: the kernel's own conversation has the same channel) */

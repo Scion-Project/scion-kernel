@@ -64,12 +64,17 @@ sitc_advance(struct sit_client *c)
 		if (c->s.sim != PHONE_SIM_READY || !c->want_radio || !c->cfg.radio) {
 			return;
 		}
-		sitc_restart_steps(c, c->cfg.apn[0] != 0 ? STEP_ATTACH : STEP_5G);
+		sitc_restart_steps(c, c->cfg.apn[0] != 0 || c->cfg.ims ? STEP_ATTACH : STEP_5G);
 		return;
 	case STEP_ATTACH:
-		sent = sitc_ask(c, SIT_ATTACH, sit_put_attach(q, c->cfg.apn, c->cfg.ip), SIT_FOR_STEP, 0, ANSWER_MS);
+		sent = sitc_ask(c, SIT_ATTACH, c->cfg.apn[0] != 0 ? sit_put_attach(q, c->cfg.apn, c->cfg.ip) :
+		    sit_put_attach(q, c->cfg.ims_apn, c->cfg.ims_ip), SIT_FOR_STEP, 0, ANSWER_MS);
 		break;
 	case STEP_PROFILE:
+		if (c->cfg.apn[0] == 0) {
+			c->step = STEP_5G;
+			return;
+		}
 		sent = sitc_ask(c, SIT_PROFILE, sit_put_profile(q, c->cfg.apn, c->cfg.ip), SIT_FOR_STEP, 0, ANSWER_MS);
 		break;
 	case STEP_5G:
@@ -281,9 +286,6 @@ sitc_step_answered(struct sit_client *c, const struct sit_ask *a, int error, con
 		}
 		c->look |= LOOK_NETWORK;
 		break;
-	case STEP_ALLOW2:
-		c->settle_from = c->now;
-		break;
 	case STEP_DATA:
 		if (error == 0 && item && m->m[14] == 1 && sit_item_up(m->m + 12)) {
 			take_data(c, m->m + 12, m->n - 12);
@@ -314,9 +316,16 @@ sitc_step_answered(struct sit_client *c, const struct sit_ask *a, int error, con
 		}
 		break;
 	default:
-		if (error != 0) {
-			sitc_say(c, "question %04x of the start: error %d, on without it", a->what, error);
+		if (error != 0) {                       /* (settings: to ask twice does no harm, and without the attach's there is no data) */
+			bool again = ++c->tries < 3;
+
+			sitc_say(c, "question %04x of the start: error %d, %s", a->what, error, again ? "asked again" : "on without it");
+			if (again) {
+				c->not_before = c->now + SEC;
+				return;
+			}
 		}
+		c->settle_from = c->now;
 		break;
 	}
 	sitc_restart_steps(c, was + 1);
