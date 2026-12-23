@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # The phone's side above the modem (userland/src/phone) on this machine, under the address and undefined-behaviour
 # sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/service_test.c, the daemon's inside, between
-# made-up programs and a made-up back end; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
+# made-up programs and a made-up back end; tools/phone/loop_test.c, its sockets; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
 # one (tools/phone/modem.c). No radio, no network, no card.
 # Then the same tests against copies with one mistake in each: every one has to be caught.
 # usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
@@ -11,16 +11,17 @@ cd "$(dirname "$0")/.."
 src=userland/src/phone
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <sms|sit|service> <sources> <output> [more flags]
+build() {       # build <sms|sit|service|loop> <sources> <output> [more flags]
 	case $1 in
 	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
 	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c $2/sit_config.c" ;;
+	loop) files="tools/phone/loop_test.c $2/phone_loop.c $2/phone_service.c $2/phone_texts.c $2/sms_pdu.c" ;;
 	service) files="tools/phone/service_test.c $2/phone_service.c $2/phone_texts.c $2/phone_store.c $2/sms_pdu.c" ;;
 	esac
 	# shellcheck disable=SC2086
 	cc -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all $4 -I "$2" -I tools/phone $files -o "$3"
 }
-[ -n "$ONLY" ] || for t in sms service sit; do
+[ -n "$ONLY" ] || for t in sms service loop sit; do
 	build $t "$src" "$tmp/$t"
 	mkdir "$tmp/$t.d"
 	"$tmp/$t" "$tmp/$t.d"
@@ -28,7 +29,7 @@ done
 [ "$1" != quick ] || exit 0
 missed=0
 
-mistake() {     # mistake <sms|sit|service> <file> <text as it is> <text with the mistake> <what it is>
+mistake() {     # mistake <sms|sit|service|loop> <file> <text as it is> <text with the mistake> <what it is>
 	case $5 in *"$ONLY"*) ;; *) return 0 ;; esac
 	rm -rf "$tmp/m"
 	mkdir "$tmp/m"
@@ -119,4 +120,16 @@ mistake service phone_store.c '0600)) < 0' '0644)) < 0' 'texts every program can
 mistake service phone_store.c 's->last = id > s->last ? id : s->last;' ';' 'a text written over another after a start'
 mistake service phone_store.c 'O_RDONLY | O_CLOEXEC | O_NOFOLLOW' 'O_RDONLY | O_CLOEXEC' 'a link followed out of the folder'
 mistake service phone_store.c '(void)unlinkat(dirfd(d), e->d_name, 0);' ';' 'half a file left for ever'
+mistake loop phone_loop.c '	*end = 0;' '	*end = 0; if (used < 6) { break; }' 'a short line that waits for the next one'
+mistake loop phone_loop.c 'n == 0 || (errno' '(errno' 'a line without an end'
+mistake loop phone_loop.c 'c->out_n += n + 1;
+	push(c);' 'c->out_n = n + 1;
+	push(c);' 'words lost for a program that reads slowly'
+mistake loop phone_loop.c 'room <= PHONE_OUT ?' 'true ?' 'memory without a limit for a program that never reads'
+mistake loop phone_loop.c 'if (may == 0 || i' 'if (i' 'a program nobody knows let in'
+mistake loop phone_loop.c 'if (l->here) {                  /*' 'if (false) {                    /*' 'a modem that started over and is taken for the old one'
+mistake loop phone_loop.c '} else if (l->here) {' '} else {' 'words of a modem that is not there'
+mistake loop phone_loop.c 'wipe(c->in + c->in_n - used, used);' ';' 'a number left in memory by the socket'
+mistake loop phone_loop.c '(void)unlink(path);' ';' 'no second start after a crash'
+mistake loop phone_loop.c 'wipe(c->out + c->out_n - at, at);' ';' 'what was told left in memory'
 exit $missed
