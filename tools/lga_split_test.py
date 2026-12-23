@@ -224,7 +224,7 @@ def odd_disks():
 
 # ---- f2fs
 
-def volume(segments=1200, made=2400, over=40, used=(), journal=(), flags=0x45, devices=0, blocks=None, crc=False):
+def volume(segments=1200, made=2400, over=40, used=(), journal=(), flags=0x45, devices=0, blocks=None, crc=False, free=None):
     """An f2fs volume of `segments` main segments whose own tables were made for `made`. used: main segments marked used, beyond its end."""
     sit = 2 * -(-made // (512 * 55))
     ssa = -(-made // 512)
@@ -246,7 +246,9 @@ def volume(segments=1200, made=2400, over=40, used=(), journal=(), flags=0x45, d
     for at, version in ((512, 7), (1024, 6)):
         c = bytearray(BS)
         struct.pack_into('<QQQ', c, 0, version, (segments - over) * 512, 100)
-        struct.pack_into('<III', c, 24, 30, over, segments - 9)
+        struct.pack_into('<III', c, 24, 30, over, segments - 9 if free is None else free)
+        struct.pack_into('<8I', c, 36, 0, 1, *[0xffffffff] * 6)
+        struct.pack_into('<8I', c, 84, 2, *[0xffffffff] * 7)
         struct.pack_into('<III', c, 132, flags, 5, 1)
         struct.pack_into('<I', c, 164, BS - 4)
         c[192:192 + 64] = bytes([0x55] * 64) if version == 7 else bytes(64)
@@ -255,7 +257,7 @@ def volume(segments=1200, made=2400, over=40, used=(), journal=(), flags=0x45, d
         j = struct.pack('<H', len(journal)) + b''.join(struct.pack('<IH', x, 5).ljust(78, b'\0') for x in journal)
         m.b[at + 1] = bytes(507) + j.ljust(BS - 507, b'\0')
         m.b[at + 2], m.b[at + 3] = b'two%d' % version + bytes(BS - 4), b'three' + bytes(BS - 5)
-    for x in used:
+    for x in (*range(3, 9), *used):        # 0 to 2 are being written and still empty
         b = x // 55
         now = sit_at + b + (sit // 2 * 512 if b % 2 else 0)      # 0x55: every second block's copy is the current one
         r = bytearray(m.read(now))
@@ -313,6 +315,21 @@ def grow():
         again = len(done.log)
         f2fs.grow(done, n)
         need(len(done.log) == again, 'growing twice writes twice')
+        c = m.copy(2)                           # cut after the superblocks; then Android starts: it counts the new segments as free
+        with contextlib.suppress(InterruptedError):
+            f2fs.grow(c, n)
+        c.left = None
+        for at in (512, 516):
+            b = bytearray(c.read(at))
+            struct.pack_into('<I', b, 32, 1191 + g)
+            struct.pack_into('<I', b, BS - 4, f2fs.fcrc(bytes(b[:BS - 4])))
+            c.b[at] = bytes(b)
+        f2fs.grow(c, n)
+        need(mounts(c, n) == mounts(done, n), 'grown on after Android had started: the free segments counted twice')
+    v = volume(journal=(100,), free=1190)       # used by the checkpoint's list only
+    f2fs.grow(v, n)
+    need(mounts(v, n)[3] == 1190 + g, 'the checkpoint\'s list of changed segments')
+    need(refused(f2fs.grow, volume(free=1190), n), 'a wrong count of free segments')
     need(refused(f2fs.grow, m, m.blocks - 1400 * 512), 'a smaller size')
     big = volume(made=1100, segments=1000)
     big.blocks += 3000 * 512

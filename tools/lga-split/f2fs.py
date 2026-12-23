@@ -76,6 +76,7 @@ class Checkpoint:
         c = self.head
         self.version, self.user, self.valid = struct.unpack_from('<QQQ', c, 0)
         self.reserved, self.over, self.free = struct.unpack_from('<3I', c, 24)
+        self.open = {*struct.unpack_from('<8I', c, 36), *struct.unpack_from('<8I', c, 84)}      # nodes, data
         self.flags, self.total, self.sum_at = struct.unpack_from('<3I', c, 132)
         self.whole = u32(c, 164) == BS - 4 and fcrc(c[:BS - 4]) == u32(c, BS - 4) and 2 <= self.total <= SEG
         if self.whole:
@@ -109,8 +110,8 @@ def stale(disk):
     return sorted({s for c in checkpoints(disk, sb) for s in c.journal if s >= sb.main})
 
 
-def _used(disk, sb, cp, first, last):
-    """The first segment in first..last-1 with a used block, by the current segment table, or None."""
+def _valid(disk, sb, cp, first, last):
+    """(segment, how many of its blocks are used) for first..last-1, by the current segment table without the checkpoint's list."""
     if sb.payload or cp.flags & LARGE_NAT:
         raise Refused('a checkpoint laid out for a volume larger than this tool knows')
     half = sb.sit // 2 * SEG
@@ -118,9 +119,13 @@ def _used(disk, sb, cp, first, last):
         second = cp.head[192 + b // 8] >> (7 - b % 8) & 1       # f2fs counts these bits from the top of each byte
         raw = disk.read(sb.sit_at + b + half * second)
         for i in range(PER_SIT):
-            if first <= b * PER_SIT + i < last and struct.unpack_from('<H', raw, 74 * i)[0] & 0x3ff:
-                return b * PER_SIT + i
-    return None
+            if first <= b * PER_SIT + i < last:
+                yield b * PER_SIT + i, struct.unpack_from('<H', raw, 74 * i)[0] & 0x3ff
+
+
+def _free(disk, sb, cp):
+    """Free segments as the kernel and fsck.f2fs count them: nothing used in them, and not one of those being written."""
+    return sum(not cp.journal.get(s, n) and s not in cp.open for s, n in _valid(disk, sb, cp, 0, sb.main))
 
 
 def most(disk):
@@ -149,10 +154,15 @@ def grow(disk, blocks, wrote=lambda lba, why: None):
     if [s for c in cps for s in c.journal if s >= sb.main]:
         raise Refused('a checkpoint names a segment past the end')
     if (blocks > sb.blocks):
-        bad = _used(disk, sb, cp, sb.main, new.main)
+        bad = next((s for s, n in _valid(disk, sb, cp, sb.main, new.main) if n), None)
         if bad is not None:
             raise Refused('segment %d past the end is marked used' % bad)
     user = (new.main - cp.over) * SEG
+    # The new segments are free. A volume cut between the superblocks and the checkpoint and then started by Android already counts
+    # them as such, while its count of blocks is still the small one.
+    free, more = _free(disk, sb, cp) + new.main - sb.main, (user - cp.user) // SEG
+    if cp.user <= user and cp.free not in (free, free - more):
+        raise Refused('the checkpoint\'s count of free segments')
     if new is not sb or disk.read(1) != sb.block:
         for lba in (1, 0):                      # the kernel reads block 0 first
             disk.write(lba, new.block)
@@ -162,10 +172,9 @@ def grow(disk, blocks, wrote=lambda lba, why: None):
     if cp.user > user or (user - cp.user) % SEG:
         raise Refused('the checkpoint\'s count of blocks')
     # the larger count goes into the other pack, as a checkpoint one newer. Until its last block is written the old one counts.
-    more = (user - cp.user) // SEG
     head = bytearray(cp.head)
     struct.pack_into('<QQ', head, 0, cp.version + 1, cp.user + more * SEG)
-    struct.pack_into('<I', head, 32, cp.free + more)
+    struct.pack_into('<I', head, 32, free)
     struct.pack_into('<I', head, 132, cp.flags & ~NAT_BITS)     # an index the kernel makes again; its place is not copied
     struct.pack_into('<I', head, BS - 4, fcrc(bytes(head[:BS - 4])))
     other = sb.cp_at + sb.cp_at + SEG - cp.at

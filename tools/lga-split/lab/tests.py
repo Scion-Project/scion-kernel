@@ -183,7 +183,10 @@ def after(others, sums, supers, back):
             want = gpt.read(c.disk).find(layout.USER).blocks
             dev = lab.data(c.dev, gpt.read(c.disk).find(layout.USER))
         ok = lab.start(dev)[0] and lab.wrong(sums) == 0 and lab.size(dev) <= want
-        return ', '.join(said + ['taken back' if back else 'finished', 'right' if ok else 'WRONG']), ok
+        if ok:
+            lab.run('umount', lab.AT)
+            ok = lab.check(dev)
+        return ', '.join(said + ['given back' if back else 'taken', 'right' if ok else 'WRONG']), ok
     except (RuntimeError, gpt.Refused) as e:
         return ', '.join(said + ['FAILED: %s' % e]), False
     finally:
@@ -201,12 +204,12 @@ def cuts(first=0, last=1 << 30):
     out = os.open(lab.DISK, os.O_RDWR)
     since = []                  # (operation, what was there before it) since the last flush
 
-    def one(i, what):          # every second cut is taken back, the others are finished
+    def one(i, what, back):
         nonlocal bad, tested
         if not first <= i <= last:
             return
         lab.forget(lab.DISK)
-        words, ok = after(others, sums, supers, tested % 2)
+        words, ok = after(others, sums, supers, back)
         tested, bad = tested + 1, bad + (not ok)
         print(i, what, 'ok:' if ok else 'BAD:', words)
     for i, op in enumerate(r.ops):
@@ -216,7 +219,8 @@ def cuts(first=0, last=1 << 30):
             continue
         since.append((op, os.pread(out, op[1], op[0])))
         os.pwrite(out, r.bytes(op), op[0])
-        one(i, 'cut')
+        for back in (0, 1) if len(since) == 1 else (i % 2,):     # both ways on where a write stands alone, else in turn
+            one(i, 'cut', back)
         loose = [k for k, (q, _) in enumerate(since) if not q[2] & 2]
         lost = {k for k in loose if rnd.random() < .5}
         if len(since) > 1 and lost:
@@ -225,7 +229,7 @@ def cuts(first=0, last=1 << 30):
             for k, (q, _) in enumerate(since):
                 if k not in lost:
                     os.pwrite(out, r.bytes(q), q[0])
-            one(i, 'cut, %d of %d writes lost' % (len(lost), len(since)))
+            one(i, 'cut, %d of %d writes lost' % (len(lost), len(since)), 1 - i % 2)
             for q, _ in since:
                 os.pwrite(out, r.bytes(q), q[0])
     print('cuts: %d, bad: %d' % (tested, bad))
