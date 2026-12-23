@@ -8,11 +8,12 @@
  * What it does, at start, on a Pixel 10 (hakios.lga_board.h says whether this is one):
  *   1. maps the controller and reads who it is: the chip has to be the 0x9400 and output 0 in command mode, or nothing
  *      is ever written;
- *   2. reads the controller's SMMU's two control words (reads only, ever): with the SMMU off a layer's address is
+ *   2. reads the controller's SMMU's three control words (reads only, ever): with the SMMU off a layer's address is
  *      physical memory, with it on it is the SMMU's own and no other buffer can be shown;
  *   3. takes over the one layer the boot loader left on, as it is: nothing is written, so the panel never goes blank;
  *   4. registers with the display core, which from then on starts one frame every refresh of the panel (on its
- *      tearing-effect pulse where the controller reports it) and shows another buffer when the display service asks.
+ *      tearing-effect pulse where the controller reports it) and shows another buffer when the display service asks: one of
+ *      its own, or a finished surface as it is (disp_scanout=, the core's; docs/pixel10-scanout.md).
  * Every register access is hakios.dc9x00.h's, through the two functions below; every store is on that header's list.
  *
  * The controller's interrupts are not used: on this SoC they reach the GIC through an interrupt aggregator this kernel
@@ -104,6 +105,24 @@ lga_show(void *ctx __unused, uint64_t phys, uint32_t rowbytes)
 	return why == NULL ? 0 : -1;
 }
 
+/* somebody else's surface as it is (hakios_disp_scan)? iOS draws blue, green, red, alpha: the boot loader's layer has to too */
+static const char *
+lga_scannable(void *ctx __unused, uint64_t phys, uint32_t rowbytes)
+{
+	uint32_t red, green, blue, alpha;
+
+	if (!took) {
+		return "no layer was taken over";
+	}
+	if (!smmu.read) {
+		return "the controller's SMMU was not read";
+	}
+	if (!lga_fb_layer_masks(&scanout.info, &red, &green, &blue, &alpha) || blue != 0xffu || green != 0xff00u || red != 0xff0000u) {
+		return "the boot loader's layer has its colours in another order";
+	}
+	return dc9x00_scannable(&scanout, smmu.state, smmu.gbpa, phys, rowbytes);
+}
+
 bool
 hakios_lga_dpu_frame(struct hakios_lga_frame *frame)
 {
@@ -123,6 +142,7 @@ static const struct hakios_disp_ops lga_ops = {
 	.show = lga_show,
 	.events = lga_events,
 	.frame_start = lga_frame_start,
+	.scannable = lga_scannable,
 };
 
 static void
@@ -135,6 +155,7 @@ smmu_read(void)
 	}
 	smmu.cr0 = *(volatile uint32_t *)(va + DC9X00_SMMU_CR0);
 	smmu.cr0ack = *(volatile uint32_t *)(va + DC9X00_SMMU_CR0ACK);
+	smmu.gbpa = *(volatile uint32_t *)(va + DC9X00_SMMU_GBPA);
 	smmu.state = dc9x00_smmu_state(smmu.cr0, smmu.cr0ack);
 	smmu.read = true;
 }
@@ -174,6 +195,8 @@ lga_dpu_init(void)
 		smmu.read = true;       /* a test's memory has no SMMU in front of it */
 		smmu.state = DC9X00_SMMU_OFF;
 	}
+	say("lga_dpu: its SMMU: %s cr0 %x cr0ack %x gbpa %x%s\n", smmu.read ? "read:" : "not read:", smmu.cr0, smmu.cr0ack, smmu.gbpa,
+	    smmu.state == DC9X00_SMMU_OFF && (smmu.gbpa & DC9X00_SMMU_GBPA_ABORT) ? " (off, and refuses what passes it)" : "");
 	if (dump != 0) {
 		lga_dpu_report(&dc, &smmu);
 	}

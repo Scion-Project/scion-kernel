@@ -39,6 +39,9 @@ struct hakios_disp_ops {
 	uint32_t (*events)(void *ctx);
 	/* start one frame; NULL where the controller sends frames by itself */
 	void (*frame_start)(void *ctx);
+	/* could show() take this buffer as it is, somebody else's surface, frame after frame? NULL: yes, else why not, in words
+	 * for the log; nothing is changed. The op itself NULL: this controller is not given surfaces (hakios_disp_scan) */
+	const char *(*scannable)(void *ctx, uint64_t phys, uint32_t rowbytes);
 };
 
 /* a panel, as its driver gives it to the core. Either may be NULL. Both answer 0 or an errno. */
@@ -77,6 +80,35 @@ bool hakios_disp_wait_settled(uint32_t ms);
  * from a thread, without a lock; not while the panel sleeps. One listener. ENOTSUP where the controller sends its frames by
  * itself: nothing here runs at its refreshes */
 int hakios_disp_on_refresh(void (*fn)(void *arg), void *arg);
+
+/*
+ * A finished surface on the panel as it is, nothing copied (disp_scanout=, off unless asked for; hakios.disp_flip.h has the
+ * rules). For a controller whose frames the core starts and that says it can (scannable). The surface is shown at the first
+ * refresh at which drawn() says whoever draws it is through; it is the display's from hakios_disp_scan() until told() says
+ * GONE or REFUSED, one of the two, once. Memory that is contiguous, and written back from the processor's caches.
+ */
+#define HAKIOS_DISP_SCAN_OFF    0u
+#define HAKIOS_DISP_SCAN_DRY    1u              /* everything looked at and logged, nothing shown: the caller copies */
+#define HAKIOS_DISP_SCAN_ON     2u
+
+#define HAKIOS_DISP_SCAN_SHOWN   1u             /* its frame was started */
+#define HAKIOS_DISP_SCAN_GONE    2u             /* nothing reads it any more */
+#define HAKIOS_DISP_SCAN_REFUSED 3u             /* as GONE, and it was never shown: draw that frame another way */
+
+struct hakios_disp_scan_ops {
+	bool (*drawn)(uint64_t cookie);         /* called with the core's lock held: it may not wait, nor call the core */
+	void (*told)(uint64_t cookie, uint32_t what);   /* one at a time, in order, without a lock, from a thread */
+};
+/* what was asked for and can be: HAKIOS_DISP_SCAN_*. Thread context, once a controller has registered */
+uint32_t hakios_disp_scan_mode(void);
+int hakios_disp_scan_client(const struct hakios_disp_scan_ops *ops);
+/* 0: it is the display's now. EBUSY: one waits already (hakios_disp_scan_settle). ENOTSUP: not this way, copy it (always so
+ * in the dry run, and once it was given up); EAGAIN: the panel sleeps. `cookie` not 0 */
+int hakios_disp_scan(uint64_t phys, uint32_t rowbytes, uint64_t cookie);
+/* wait, at most `ms`, until the only surface the display holds is the one shown: the moment to draw into another. True: it is
+ * so (also when the panel sleeps and nothing is being read) */
+bool hakios_disp_scan_settle(uint32_t ms);
+
 int hakios_disp_power(bool on);                 /* the panel asleep (no frame is started meanwhile), or awake */
 int hakios_disp_set_hz(uint32_t hz);            /* the panel's refresh rate, where its driver can set one */
 

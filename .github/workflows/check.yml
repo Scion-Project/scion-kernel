@@ -269,6 +269,8 @@ jobs:
         run: sh tools/disp-timing-test.sh
       - name: The display core's pacing (hakios.disp_pacing.h) - one frame a refresh on the panel's tearing-effect pulse, on a timer when there is none, no frame while the panel sleeps or nothing was drawn, a frame forced when the controller never says done - against simulated panels at 60 and 120 Hz, and fifty-three mistakes each caught (sanitizers)
         run: sh tools/disp-pacing-test.sh
+      - name: Finished surfaces shown as they are (hakios.disp_flip.h) and the panel's lower rate while nothing moves (hakios.disp_idle.h) - none drawn into or given back while it is read, each given back once, 120 a second with two of them, copying when the controller does not report; every mistake planted is caught
+        run: sh tools/disp-flip-test.sh
       - name: The Pixel 10's display controller (hakios.dc9x00.h) against a model that keeps the registers written apart from the registers in use - the boot loader's layer taken over with no blank frame, a buffer changed only under its switch, every store on the list - and seventy-seven mistakes each caught (sanitizers)
         run: sh tools/dc9x00-test.sh
       - name: The Exynos video decoder's checks on a stream's crop and buffer sizes and on a zero-copy surface's planes hold at every edge (sanitizers)
