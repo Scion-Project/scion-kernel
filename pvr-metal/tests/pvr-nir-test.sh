@@ -180,7 +180,7 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, texel, nir_imm_int(b, -1))", "texel", "what is behind a texture buffer"),
     ("nir/pvr_nir_lower_texture.c", "nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW)", "nir_imm_int(b, 0)", "a texture buffer of one row"),
     ("graphics/pvr_fragment_inputs.c", "nir_channel(b, apart, 0), nir_channel(b, slope, 2)", "nir_channel(b, apart, 0), nir_channel(b, slope, 1)", "beside the middle by the wrong slope"),
-    ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, w, apart))) : is;", "return is;", "beside the middle, and still over w"),
+    ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, rows->at[PVR_INPUT_OVER_W][0], apart))) : is;", "return is;", "beside the middle, and still over w"),
     ("graphics/pvr_fragment_inputs.c", "of = nir_f2f32(b, of);", "of = nir_f2f32(b, nir_fneg(b, of));", "a half's slope the other way"),
     ("graphics/pvr_fragment_inputs.c", "+ nir_intrinsic_component(in);\n\tnir_def *is;", ";\n\tnir_def *is;", "always the first parts of an input"),
     ("graphics/pvr_select_fragment.c", "PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE", "PVR_PERSPECTIVE_NONE : PVR_PERSPECTIVE_NONE", "nothing over w"),
