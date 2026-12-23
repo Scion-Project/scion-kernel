@@ -6,6 +6,7 @@ What a native Metal driver does whatever its GPU is: the bridge's `nmb_*` calls
 
 | | |
 |---|---|
+| `include/` | the interface between the two halves, what a back end implements: the GPU's memory and submissions (`mm_gpu.h`), device, images and samplers, shaders, pipelines, passes; and what a driver's tests and tools ask of the objects (`mm_objects.h`) |
 | `src/objects.h` | what every file below needs: the refusals and the calls between threads |
 | `src/device/` | the device: opened and released, what it answers, its cache of memory, giving memory back, the 10 s report |
 | `src/memory/` | buffers (the caller's memory too) and heaps |

@@ -49,7 +49,7 @@ open(out, "w").write(" ".join(keep) + "\n")
 EOF
 MESA_CFLAGS=$(cat "$O/mesa.cflags")
 AIR=$SB/tools/mesa/air
-FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$NM/src -I$MM/tables/include -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
+FLAGS="-std=c11 -O2 -g -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -I$MM/include -I$MM/src -I$NM/include -I$NM/src -I$MM/tables/include -I$DRM -Itools/ios27/metal2/bridge -I$O/gen -I$AIR"
 # The test frame's Metal shaders (mali-metal/shaders/mm_tri_*.ll, AIR written by hand) as bitcode arrays. Xcode has no
 # llvm-as: LLVM_AS names one (Homebrew's LLVM by default).
 LLVM_AS=${LLVM_AS:-/opt/homebrew/opt/llvm/bin/llvm-as}
@@ -88,7 +88,7 @@ for f in air_atomics air_groups air_bitcode air_fc air_layout air_metallib air_m
 	compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option -I$AIR $MESA_CFLAGS
 done
 # shellcheck disable=SC2086
-compile "$O/gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror -I$MM/include -Itools/ios27/metal2/bridge -I$O/gen
+compile "$O/gen/stubs.c" "$O/stubs.o" -std=c11 -O2 -g -Wall -Werror -I$MM/include -I$NM/include -Itools/ios27/metal2/bridge -I$O/gen
 for f in starbite_drm starbite_diag; do
 	# shellcheck disable=SC2086
 	compile "$DRM/$f.c" "$O/$f.o" -O2 -g -Wall -I$DRM $MESA_CFLAGS

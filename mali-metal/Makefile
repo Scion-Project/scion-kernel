@@ -22,7 +22,7 @@ MESA_LIBS   = $(shell cat $(MESA_OUT)/mali-metal.libs 2>/dev/null)
 MESA_BIFROST = $(foreach i,$(filter -I%/src/panfrost/compiler,$(shell cat $(MESA_OUT)/mali-metal.cflags 2>/dev/null)),$(i)/bifrost $(i)/bifrost/valhall)
 # Mesa's headers are not -Wextra clean; our files are held to -Wall -Werror with what Mesa's own build turns off.
 CFLAGS    ?= -O1 -g
-override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc -I$(SHARED)/src
+override CFLAGS += -std=c11 -Wall -Werror -Wno-unused-function -DPAN_ARCH=6 -Iinclude -Isrc -I$(SHARED)/include -I$(SHARED)/src
 SAN       ?= address,undefined
 ifneq ($(SAN),)
 override CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer -fno-sanitize-recover=all
@@ -98,7 +98,7 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
-HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/src/*.h $(SHARED)/src/*/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
+HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/include/*.h $(SHARED)/src/*.h $(SHARED)/src/*/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
 $(OUT)/%.o: %.c $(HEADERS) $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) $(OBJ_INCS) -c $< -o $@
@@ -110,7 +110,7 @@ $(OUT)/shared/%.o: $(SHARED)/src/%.c $(HEADERS)
 $(OUT)/tests/test_loop_blocks.o: OBJ_INCS = $(MESA_BIFROST)
 $(OUT)/tests/test_ra_livelist.o: OBJ_INCS = $(MESA_BIFROST)
 
-$(OUT)/gen/stubs.o: $(GEN)/stubs.c include/mali_metal.h
+$(OUT)/gen/stubs.o: $(GEN)/stubs.c include/mali_metal.h $(wildcard $(SHARED)/include/*.h)
 	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
 
 $(OUT)/mali_metal_test: $(OBJS)
@@ -202,9 +202,9 @@ pipelines: $(OUT)/bin/mm-pipelines
 # No Mesa needed: the object layer and the stubs against the generated declarations, and the declarations against
 # the bridge's own (tests/abi.c: each mmd_* has its nmb_*'s type).
 abi: $(GEN)/.stamp
-	for f in $(SHARED_SRC); do $(CC) -std=c11 -Wall -Werror -Wno-unused-function -Iinclude -I$(SHARED)/src $(INCS) -fsyntax-only $$f || exit 1; done
-	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/stubs.c
-	$(CC) -std=c11 -Wall -Werror -Iinclude $(INCS) -fsyntax-only $(GEN)/abi_check.c
+	for f in $(SHARED_SRC); do $(CC) -std=c11 -Wall -Werror -Wno-unused-function -Iinclude -I$(SHARED)/include -I$(SHARED)/src $(INCS) -fsyntax-only $$f || exit 1; done
+	$(CC) -std=c11 -Wall -Werror -Iinclude -I$(SHARED)/include $(INCS) -fsyntax-only $(GEN)/stubs.c
+	$(CC) -std=c11 -Wall -Werror -Iinclude -I$(SHARED)/include $(INCS) -fsyntax-only $(GEN)/abi_check.c
 	@echo "mali-metal: every mmd_* has its nmb_*'s type"
 
 clean:

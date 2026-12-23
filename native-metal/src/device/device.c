@@ -63,7 +63,7 @@ mmd_device_open(const char *loader, const char *cache)
       const char *e = getenv("MM_IDLE_TRIM_MS");
       d->idle_trim_ms = e ? (unsigned)strtoul(e, NULL, 10) : 3000;
       /* P8: MM_IDLE_KEEP_KIB=pass,resource; P9: MM_IDLE_DEEP_MS and MM_IDLE_DEEP_KEEP_KIB=pass,resource (defaults in
-       * mali_metal.h) */
+       * mm_objects.h) */
       d->idle_keep_pass = MM_IDLE_KEEP_PASS_DEFAULT;
       d->idle_keep_res = MM_IDLE_KEEP_RES_DEFAULT;
       d->deep_keep_pass = MM_IDLE_DEEP_KEEP_PASS_DEFAULT;

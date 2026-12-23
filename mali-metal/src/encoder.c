@@ -1856,7 +1856,7 @@ mm_image_new(struct mm_device *dev, uint64_t mtl_format, uint32_t width, uint32_
 
 unsigned mm_swizzle_mutation;
 
-/* Metal's swizzle (mali_metal.h): Panfrost's sampled texture descriptor reads the view's channels so, composed with the
+/* Metal's swizzle (mm_image.h): Panfrost's sampled texture descriptor reads the view's channels so, composed with the
  * format's own (GENX(pan_sampled_texture_emit)). The descriptor is packed again into a new payload; the old one stays in
  * the pool, as a pass may still read it, so only a change costs one (a texture's swizzle is set once, when it is made). */
 bool

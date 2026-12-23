@@ -10,7 +10,7 @@ loads it: M1's phone test is `mmtest`, a separate program (`tools/ios27/metal2/m
 
 | | |
 |---|---|
-| `include/mali_metal.h` | the driver's C interface: GPU backend ops, the fake GPU, images, samplers, pipelines, the pass encoder |
+| `include/mali_metal.h` | the interface every back end implements (`../native-metal/include/`), and what only the Mali has: its ids, the fake GPU, what the tests ask about its jobs |
 | `src/encoder.c` | render pass → FBD + tiler context + fragment job; draw → vertex job + tiler job, attribute/varying records, push uniforms (viewport transform), texture and sampler tables |
 | `src/shaders.c` | the built-in shaders (nir_builder) compiled by Mesa's Bifrost compiler; M0.5 replaces them with AIR → NIR |
 | `../native-metal/` | the Metal objects: the bridge's `nmb_*` ABI as `mmd_*` (device, buffers incl. no-copy, textures incl. over a buffer, samplers, library, pipelines, queues, command buffers with a completion thread, render encoders, draws) |
