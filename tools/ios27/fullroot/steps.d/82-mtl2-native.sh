@@ -59,7 +59,10 @@ if [[ ${ENABLE_METAL_CA:-1} != 1 ]]; then
     echo "82-mtl2-native: OFF: ENABLE_METAL_CA=${ENABLE_METAL_CA} (OpenGL ES compositor): backboardd has no Metal device to make native"
     exit 0
 fi
-if [[ ! -f $B/libmali_metal.dylib ]]; then
+# the Galaxy S9's driver, or the Pixel 10's (NATIVE_DRIVER=pvr mk-bundle27.sh), which has no warm cache yet
+LIB=libmali_metal.dylib
+[[ -f $B/$LIB || ! -f $B/libpvr_metal.dylib ]] || { LIB=libpvr_metal.dylib; WARM_MALI_METAL=none; }
+if [[ ! -f $B/$LIB ]]; then
     rm -f "$L/mtl2-native"
     loud "WARNING: MTL2_NATIVE=1 but the root's StarbiteMetal.bundle has no libmali_metal.dylib" \
          "(built with NATIVE_METAL=0, or an older bundle): NO native Metal on this root, every process on metal2vulkan." \
@@ -131,4 +134,4 @@ else
         cache="$n entries from $WARM (QuartzCore ${have:0:12})"
     fi
 fi
-echo "82-mtl2-native: ON  mtl2-native: $(cat "$L/mtl2-native") | libmali_metal $(sha "$B/libmali_metal.dylib" | cut -c1-12) | markers: $G (0777) | proven: $(if [[ -f $P ]]; then tr '\n' ';' < "$P"; else echo "600 cbs/15 s for all"; fi) | cache: $cache"
+echo "82-mtl2-native: ON  mtl2-native: $(cat "$L/mtl2-native") | ${LIB%.dylib} $(sha "$B/$LIB" | cut -c1-12) | markers: $G (0777) | proven: $(if [[ -f $P ]]; then tr '\n' ';' < "$P"; else echo "600 cbs/15 s for all"; fi) | cache: $cache"

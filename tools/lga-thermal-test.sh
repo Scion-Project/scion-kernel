@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # The Pixel 10's temperatures (drivers/power/thermal/lga) on this machine, under the address and undefined-behaviour sanitizers:
-# tools/lga_thermal_test.c runs the plain C (which reading is believed, the level, the shutdown, a thermistor's degrees, the cores
-# left idle) and tools/lga_thermal_driver_test.c the driver as it stands, with the shared provider, on a made-up phone. Then the
+# tools/lga_thermal_test.c runs the plain C (which reading is believed, the level, the shutdown, a thermistor's degrees, the
+# surface's, the cores left idle) and tools/lga_thermal_driver_test.c the driver as it stands, with the shared provider, on a made-up phone. Then the
 # same with one mistake in each copy: every one has to fail, or the tests would not have caught that mistake.
 # usage: tools/lga-thermal-test.sh
 set -e
@@ -67,6 +67,7 @@ D=hakios.lga_thermal.c
 A=hakios.lga_thermal_act.c
 C=hakios.lga_thermal_cores.h
 N=hakios.lga_ntc.h
+S=hakios.lga_skin.h
 P=hakios.thermal_provider.c
 W=hakios.lga_thermal_watch.c
 mistake $B 'mc >= range->min_mc &&' '' 'a zero believed: a dead sensor reads as cool'
@@ -79,11 +80,11 @@ mistake $L '++l->below >= dwell' '++l->below >= 1' 'one cool reading is enough'
 mistake $L 'l->level--;' 'l->level = stay;' 'all levels down at once'
 mistake $L 't >= trip[k] - less' 't > trip[k] - less' 'a point reached is not over it'
 mistake $R 'z->trip_c[2] * 1000, z->trip_c[3] * 1000,' 'z->trip_c[3] * 1000, z->trip_c[4] * 1000,' 'the points a step up from stock'
-mistake $R 'z->trip_c[7] * 1000 };' '125000 };' 'the shutdown over the stock limit'
-mistake $R '{ 0, 65000, 70000, 75000 }, 80000 };' '{ 0, 65000, 70000, 75000 }, 85000 };' "stock's critical point taken for its hot one"
+mistake $R 'z->trip_c[7] * 1000,' '125000,' 'the shutdown over the stock limit'
+mistake $R '{ 0, 65000, 70000, 75000 }, 80000,' '{ 0, 65000, 70000, 75000 }, 85000,' "stock's critical point taken for its hot one"
 mistake $R '#define LGA_THERMAL_NTC_SOC     7' '#define LGA_THERMAL_NTC_SOC     6' 'another thermistor'
-mistake $R 'return t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'return true;' 'a block that is not there taken for a failure'
-mistake $R 'return t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'return t->s[i].reading.seen;' 'a kernel that never sees a temperature calls it cool'
+mistake $R 'bool expected = t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'bool expected = true;' 'a block that is not there taken for a failure'
+mistake $R 'bool expected = t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'bool expected = t->s[i].reading.seen;' 'a kernel that never sees a temperature calls it cool'
 mistake $R '&& sensor.trip_mc[1] != 0 &&' '&&' 'a thermistor that is only shown holds the level up'
 mistake $R '			want = want > LGA_THERMAL_LOST_LEVEL ? want : LGA_THERMAL_LOST_LEVEL;' '' 'a lost sensor changes nothing'
 mistake $R 't->s[i].stay = t->s[i].stay > LGA_THERMAL_LOST_LEVEL ? t->s[i].stay : LGA_THERMAL_LOST_LEVEL;' 't->s[i].stay = LGA_THERMAL_LOST_LEVEL;' 'a hot sensor that fails lets the level fall'
@@ -91,9 +92,9 @@ mistake $R 'mc[i] == LGA_THERMAL_OFF_MC && i >= LGA_THERMAL_CORE_ZONES' 'mc[i] =
 mistake $R '			t->s[i].stay = t->s[i].at_stop = t->s[i].at_cut = 0;' '' 'a block switched off stays hot'
 mistake $R '#define LGA_THERMAL_STOP_AFTER  3' '#define LGA_THERMAL_STOP_AFTER  1' 'one reading shuts the phone down'
 mistake $R 'mc[i] >= stop ? t->s[i].at_stop + 1 : 0' 'mc[i] >= stop ? t->s[i].at_stop + 1 : t->s[i].at_stop' 'readings at the limit counted over a whole day'
-mistake $R 'stop_mc != 0 && stop_mc < sensor.stop_mc ? stop_mc : sensor.stop_mc;' 'stop_mc != 0 ? stop_mc : sensor.stop_mc;' 'the limit raised from the command line'
-mistake $R 'int32_t stop = stop_mc != 0 &&' 'int32_t stop = 0 &&' 'the shutdown cannot be tried on a cool phone'
-mistake $R 'if (lga_thermal_agreed(t, i, LGA_THERMAL_WARM_MC)) {' 'if (1) {' 'one broken sensor shuts the phone down'
+mistake $R 'stop_mc != 0 && stop_mc < sensor->stop_mc ? stop_mc :' 'stop_mc != 0 ? stop_mc :' 'the limit raised from the command line'
+mistake $R 'return stop_mc != 0 && stop_mc <' 'return 0 && stop_mc <' 'the shutdown cannot be tried on a cool phone'
+mistake $R 'if (lga_thermal_sure(t, i, lga_thermal_stop_at(&sensor, stop_mc))) {' 'if (1) {' 'one broken sensor shuts the phone down'
 mistake $R '#define LGA_THERMAL_CUT_MC      120000' '#define LGA_THERMAL_CUT_MC      130000' 'the cut-off far over the stock limit'
 mistake $R '#define LGA_THERMAL_CUT_AFTER   2' '#define LGA_THERMAL_CUT_AFTER   1' 'one reading cuts the phone off'
 mistake $R '#define LGA_THERMAL_CUT_WARM_MC 60000' '#define LGA_THERMAL_CUT_WARM_MC 45000' 'a broken sensor in a warm phone cuts it off'
@@ -116,6 +117,24 @@ mistake $R 'v.cause = t->ladder.level != 0 ? v.cause : LGA_THERMAL_NOBODY;' '' '
 mistake $N '55584, 53087,' '53087, 53087,' 'a point of the table wrong'
 mistake $N '#define LGA_NTC_FIRST_C         (-25)' '#define LGA_NTC_FIRST_C         (-20)' 'five degrees off'
 mistake $N '	return THERMAL_NOT_READ_MC;' '	return LGA_NTC_FIRST_C * 1000;' 'a thermistor that hangs loose reads as cold'
+mistake $R '{ 0, 46000, 48000, 55000 }, 60000,' '{ 0, 46000, 48000, 55000 }, 0,' 'no limit to a hot battery'
+mistake $R '{ 0, 43000, 45000, 52000 }, 55000,' '{ 0, 43000, 45000, 52000 }, 65000,' 'the surface shut down at ten degrees over stock'
+mistake $R 'LGA_THERMAL_LEVELS, mc[i], sensor.hyst_mc)' 'LGA_THERMAL_LEVELS, mc[i], LGA_THERMAL_HYST_MC)' "the skin's level left as late as a core's"
+mistake $S 'coldest != THERMAL_NOT_READ_MC || most >= hot_mc ? most' 'true ? most' 'a surface that is missing a thermistor reads as cool'
+mistake $S 'coldest != THERMAL_NOT_READ_MC || most >= hot_mc ? most' 'coldest != THERMAL_NOT_READ_MC ? most' 'one missing thermistor hides a hot phone'
+mistake $S 'if (second == THERMAL_NOT_READ_MC) {' 'if (0) {' 'two missing thermistors, and still a number'
+mistake $S '(ntc_mc[i] > least ? ntc_mc[i] : least)' 'ntc_mc[i]' 'a thermistor stuck in the frost hides a hot phone'
+mistake $S 'sure[i] = ntc_mc[i] < second + LGA_SKIN_APART_MC ?' 'sure[i] = true ?' 'one thermistor stuck hot shuts the phone down'
+mistake $S '#define LGA_SKIN_APART_MC       10000' '#define LGA_SKIN_APART_MC       30000' 'one thermistor trusted too far from the others'
+mistake $S 'LGA_SKIN_THERMISTORS - 1; i++' 'LGA_SKIN_THERMISTORS; i++' 'the thermistor beside the chip a witness for one that is broken'
+mistake $R 'if (lga_skin_sure_mc(ntc_mc) < stop_mc) {' 'if (0) {' "the surface's shutdown on one thermistor's word"
+mistake $R 'if (i == LGA_THERMAL_SOC && ' 'if (0 && ' "soc_therm believed over a chip that is far cooler"
+mistake $R 'i == LGA_THERMAL_SKIN && n < LGA_THERMAL_BATTERY' 'false' 'a thermistor broken from the start: the surface unwatched, and nobody told'
+mistake $D 'lga_skin_whole(&mc[CPM_THERMAL_ZONES]) ?' 'true ?' 'a surface without all its thermistors, not said'
+mistake $W 'i >= CPM_THERMAL_ZONES && i != LGA_THERMAL_SKIN' 'i >= CPM_THERMAL_ZONES' 'the surface not in the line a second'
+mistake $S 'mc > most ?' 's == 0 ?' 'the first sum and not the largest'
+mistake $S '{   4,  42,  53, 153, 533, 106,  17,  91 }, 350' '{   4,  42,  53, 153, 333, 106,  17,  91 }, 350' 'a share wrong'
+mistake $D 'lga_skin_mc(&mc[CPM_THERMAL_ZONES],' 'lga_skin_mc(&mc[0],' "the surface made of the chip's zones"
 mistake $C 'level >= 3 ? 6 : level == 2 ? 3 : level' 'level >= 3 ? 3 : level == 2 ? 6 : level' 'more cores left idle when it is cooler'
 mistake $C 'c[i].cpu != boot_cpu &&' '' 'the core the kernel started on left idle'
 mistake $C 'rest < n - 2 ? rest : n - 2' 'rest' 'fewer than two cores left'

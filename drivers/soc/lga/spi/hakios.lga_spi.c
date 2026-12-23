@@ -318,6 +318,26 @@ hakios_lga_spi_open(unsigned bus)
 	return why;
 }
 
+const char *
+hakios_lga_spi_pads_back(unsigned bus)
+{
+	struct bus *b = bus_of(bus);
+	if (b == NULL || !b->switched) {
+		return "no such SPI bus, or its pads are nobody else's";
+	}
+	lck_mtx_lock(&spi_lock);
+	const char *why = b->up ? NULL : "the SPI bus did not start";
+	/* a pad driven from here is not handed to another function, and the other side may have moved the selects too */
+	for (unsigned i = 0; why == NULL && i < b->selects; i++) {
+		why = hakios_lga_gpio_release((enum lga_gpio_bank)b->cs_bank, b->cs_pad[i]);
+	}
+	if (why == NULL) {
+		why = switch_pads(b);
+	}
+	lck_mtx_unlock(&spi_lock);
+	return why;
+}
+
 __startup_func
 static void
 lga_spi_init(void)

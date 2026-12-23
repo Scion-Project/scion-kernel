@@ -11,6 +11,9 @@
 /* A bus that is not started with the others (18, 20) is started by the driver of the devices on it, before the first message. */
 const char *hakios_lga_spi_open(unsigned bus);
 
+/* An open bus's pads put on SPI again, after another side of the phone had them and has given them back (20: the touch screen's). */
+const char *hakios_lga_spi_pads_back(unsigned bus);
+
 /* bus: the stock device tree's number (15: the modem's boot bus). tx or rx may be NULL (hakios.dw_ssi.h). */
 const char *hakios_lga_spi_transfer(unsigned bus, const struct dw_ssi_mode *mode, const uint8_t *tx, uint8_t *rx, size_t n);
 /* the same to the device on another of the bus's selects (18: 0 the left amplifier, 1 the right one) */

@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "hakios.lga_ntc.h"
+#include "hakios.lga_skin.h"
 #include "hakios.lga_thermal_cores.h"
 #include "hakios.lga_thermal_rules.h"
 #include "hakios.lga_thermal_watch.h"
@@ -15,7 +16,7 @@
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { if (failed++ < 40) printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
 
-enum { BIG, BIG_MID, MID, LITTLE, GPU, TPU, AUR, ISP, MEM, AOC, RFPA, QUIET, CHARGING, USB_PWR, FLASH, DISP0, NORTH, SOC, BATTERY, N };
+enum { BIG, BIG_MID, MID, LITTLE, GPU, TPU, AUR, ISP, MEM, AOC, RFPA, QUIET, CHARGING, USB_PWR, FLASH, DISP0, NORTH, SOC, BATTERY, SKIN, N };
 #define NOBODY N
 #define MISSING (-273000)
 #define OFF     (-274000)
@@ -64,9 +65,9 @@ table_tests(void)
 		{ 90, 95, 105 }, { 90, 95, 105 }, { 90, 95, 105 },
 	};
 	static const char *const name[N] = { "BIG", "BIG_MID", "MID", "LITTLE", "GPU", "TPU", "AUR", "ISP", "MEM", "AOC", "rfpa", "quiet",
-		"charging", "usb_pwr", "flash", "disp0", "north", "soc_therm", "battery" };
+		"charging", "usb_pwr", "flash", "disp0", "north", "soc_therm", "battery", "skin" };
 
-	CHECK(LGA_THERMAL_SENSORS == N && LGA_THERMAL_NOBODY == NOBODY, "nineteen sensors");
+	CHECK(LGA_THERMAL_SENSORS == N && LGA_THERMAL_NOBODY == NOBODY, "twenty sensors");
 	for (uint32_t i = 0; i < N; i++) {
 		struct lga_thermal_sensor s = lga_thermal_sensor(i);
 		CHECK(strcmp(s.name, name[i]) == 0, "a sensor's name");
@@ -78,7 +79,10 @@ table_tests(void)
 			CHECK(s.stop_mc == 80000 && s.trip_mc[1] > 0 && s.trip_mc[1] < s.trip_mc[2] && s.trip_mc[2] < s.trip_mc[3] &&
 			    s.trip_mc[3] < s.stop_mc, "the board beside the chip: stock's critical 80, its levels under it");
 		} else if (i == BATTERY) {
-			CHECK(s.trip_mc[1] == 46000 && s.trip_mc[2] == 48000 && s.trip_mc[3] == 55000 && s.stop_mc == 0, "the charger's three limits");
+			CHECK(s.trip_mc[1] == 46000 && s.trip_mc[2] == 48000 && s.trip_mc[3] == 55000 && s.stop_mc == 60000,
+			    "the charger's three limits, Android's shutdown at 60");
+		} else if (i == SKIN) {
+			CHECK(s.trip_mc[1] == 43000 && s.trip_mc[2] == 45000 && s.trip_mc[3] == 52000 && s.stop_mc == 55000, "the surface: Android's");
 		} else {
 			CHECK(s.trip_mc[1] == 0 && s.trip_mc[2] == 0 && s.trip_mc[3] == 0 && s.stop_mc == 0, "only shown");
 		}
@@ -112,6 +116,59 @@ ntc_tests(void)
 			CHECK(fabs(got / 1000.0 - c) < 0.2, "between the points: the formula to a fifth of a degree");
 			last = got;
 		}
+	}
+}
+
+static int32_t
+skin(const int32_t ntc[8])
+{
+	return lga_skin_mc(ntc, 45000);
+}
+
+static void
+skin_tests(void)
+{
+	/* the largest sum, worked out apart from the header: every thermistor alike, then one at 60 in turn beside seven at 30 */
+	static const int32_t one_hot[8] = { 33995, 36233, 36274, 43523, 46310, 38404, 43407, 33050 };
+	int32_t ntc[8];
+
+	for (int i = 0; i < 8; i++) {
+		ntc[i] = 40000;
+	}
+	CHECK(skin(ntc) == 40475 && lga_skin_sure_mc(ntc) == 40475, "a phone at 40 all through: 1008 thousandths of it and 155");
+	for (int i = 0; i < 8; i++) {
+		ntc[i] = 0;
+	}
+	CHECK(skin(ntc) == 350, "and at 0");
+	for (int hot = 0; hot < 8; hot++) {
+		for (int i = 0; i < 8; i++) {
+			ntc[i] = i == hot ? 60000 : 30000;
+		}
+		CHECK(skin(ntc) >= one_hot[hot] - 1 && skin(ntc) <= one_hot[hot] + 1, "one place hotter than the rest");
+		CHECK(lga_skin_whole(ntc) && lga_skin_sure_mc(ntc) < 36000, "but by its word alone no more than 10 degrees over the others");
+		ntc[hot] = MISSING;
+		CHECK(!lga_skin_whole(ntc) && skin(ntc) == MISSING, "one missing: no answer, not a cooler one");
+	}
+
+	/* a hot phone, and one thermistor in turn missing, stuck in the frost or stuck at 125: worked out apart, the others at 60 */
+	static const int32_t least[8] = { 60250, 60057, 60285, 59767, 59565, 60073, 60120, 60037 };
+	for (int bad = 0; bad < 8; bad++) {
+		for (int i = 0; i < 8; i++) {
+			ntc[i] = 60000;
+		}
+		ntc[bad] = MISSING;
+		CHECK(skin(ntc) >= least[bad] - 1 && skin(ntc) <= least[bad] + 1, "seven at 60 and one missing: hot, at the least this much");
+		CHECK(lga_skin_mc(ntc, 61000) == MISSING, "but an answer only from the point asked for");
+		int32_t missing = skin(ntc);
+		ntc[bad] = -20000;
+		CHECK(skin(ntc) == missing, "one stuck in the frost hides no more than that");
+		ntc[(bad + 3) % 8] = MISSING;
+		ntc[bad] = MISSING;
+		CHECK(skin(ntc) == MISSING && lga_skin_sure_mc(ntc) == MISSING, "two missing: nothing");
+		for (int i = 0; i < 8; i++) {
+			ntc[i] = i == bad ? 125000 : i == 7 ? 70000 : 40000;
+		}
+		CHECK(lga_skin_sure_mc(ntc) < 47000, "one stuck at 125 in a phone at 40 whose chip works: nothing for a shutdown to stand on");
 	}
 }
 
@@ -245,6 +302,18 @@ failure_tests(void)
 	step(3);
 	CHECK(t.ladder.level == 2 && v.lost == LITTLE, "a core's zone is never off: this kernel runs on it");
 
+	/* the surface: nothing known of it is no failure as long as no thermistor reads at all, as before lga_thermal=3 */
+	rest();
+	for (int i = RFPA; i <= SOC; i++) {
+		mc[i] = MISSING;
+	}
+	mc[SKIN] = MISSING;
+	step(1000);
+	CHECK(t.ladder.level == 0 && v.lost == NOBODY, "no thermistor: the surface is not watched");
+	mc[QUIET] = 32000;
+	step(1);
+	CHECK(t.ladder.level == 2 && v.lost == SKIN, "one of them reads: then the surface is lost, not cool");
+
 	/* a jump of more than 25 degrees waits for the second reading */
 	rest();
 	step(1);
@@ -325,12 +394,15 @@ stop_tests(void)
 	step(100);
 	CHECK(v.stop == NOBODY && v.odd == SOC && t.ladder.level == 3, "90 beside a chip at 40: not believed enough to shut down, still hot");
 	mc[SOC] = MISSING;
-	mc[TPU] = 45000;
+	mc[TPU] = 69000;
 	step(2);
 	CHECK(v.stop == NOBODY, "silent now, and a zone warm: a reading of a while ago shuts nothing down");
 	mc[SOC] = 90000;
 	step(1);
-	CHECK(v.stop == SOC && v.odd == NOBODY, "one zone warm: it is");
+	CHECK(v.stop == NOBODY && v.odd == SOC, "the chip more than 20 degrees cooler than the board it heats: no");
+	mc[TPU] = 70000;
+	step(1);
+	CHECK(v.stop == SOC && v.odd == NOBODY, "20: it is");
 	rest();
 	mc[AOC] = 125000;
 	step(100);
@@ -367,7 +439,43 @@ stop_tests(void)
 		mc[BIG] = 46000;
 		v = lga_thermal_step(&t, mc, 50000, 0);
 	}
-	CHECK(v.stop == NOBODY, "the battery has no shutdown point, lowered or not");
+	CHECK(v.stop == BATTERY, "the battery's is lowered too");
+
+	/* Android's limits: the surface at 55, the battery at 60 */
+	for (int i = BATTERY; i <= SKIN; i++) {
+		const int32_t at = i == SKIN ? 55000 : 60000;
+
+		rest();
+		mc[BIG] = 58000;
+		for (int n = RFPA; n <= SOC; n++) {
+			mc[n] = 46000;
+		}
+		mc[FLASH] = i == SKIN ? 65000 : 46000;          /* a hot spot, by itself */
+		warm_to(i, at - 100);
+		step(20);
+		CHECK(v.stop == NOBODY && t.ladder.level == 3, "a tenth of a degree under it: not yet");
+		mc[i] = at;
+		step(2);
+		CHECK(v.stop == NOBODY, "two readings");
+		step(1);
+		if (i == SKIN) {
+			CHECK(v.stop == NOBODY && v.odd == SKIN && t.ladder.level == 3, "one thermistor alone has the surface at 55: not enough, still hot");
+			mc[NORTH] = 60000;
+			step(1);
+		}
+		CHECK(v.stop == (uint32_t)i && v.odd == NOBODY, "three");
+	}
+	/* two degrees under a point and not five: a battery does not swing as a core does */
+	rest();
+	warm_to(SKIN, 43000);
+	mc[SKIN] = 41100;
+	step(1000);
+	CHECK(t.ladder.level == 1, "1.9 under: kept");
+	mc[SKIN] = 40900;
+	step(99);
+	CHECK(t.ladder.level == 1, "2.1, not for ten seconds yet");
+	step(1);
+	CHECK(t.ladder.level == 0, "2.1: left");
 }
 
 static void
@@ -404,7 +512,7 @@ cut_tests(void)
 	step(1);
 	CHECK(v.cut == NOBODY, "a cooler one starts the count again");
 	rest();
-	mc[LITTLE] = 90000;
+	mc[LITTLE] = 105000;
 	warm_to(SOC, 125000);
 	mc[QUIET] = 125000;
 	step(50);
@@ -472,6 +580,26 @@ pace_tests(void)
 		step_fast();
 	}
 	CHECK(v.stop == NOBODY && t.s[SOC].at_stop == 1, "one reading at 80 is one, however many rounds go by");
+	/* the slow ones: three in a row are three that were asked for, at the fast pace too */
+	for (int i = BATTERY; i <= SKIN; i++) {
+		rest();
+		mc[BIG] = 58000;
+		for (int n = RFPA; n <= SOC; n++) {
+			mc[n] = 56000;
+		}
+		warm_to(i, 60000);
+		for (int asked = 1; asked <= 3; asked++) {
+			CHECK((v.stop == (uint32_t)i) == (asked == 3), "a shutdown at the third second and not at the third round");
+			for (int k = 0; k < 9; k++) {
+				step_fast();
+			}
+			CHECK((v.stop == (uint32_t)i) == (asked == 3), "nor on a round that did not ask");
+			step(asked < 3);
+		}
+		mc[i] = MISSING;
+		step(1);
+		CHECK(v.stop == NOBODY, "silent: not on what it said before");
+	}
 	rest();
 	warm_to(TPU, 60000);
 	step_fast();
@@ -592,6 +720,7 @@ main(void)
 {
 	table_tests();
 	ntc_tests();
+	skin_tests();
 	level_tests();
 	failure_tests();
 	stop_tests();

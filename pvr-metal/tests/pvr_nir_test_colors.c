@@ -313,6 +313,63 @@ color_blend(enum pipe_format format, bool second)
 	}
 }
 
+/* what is in an image of alpha alone is its alpha to a shader too, with nothing here that a limit could hide */
+static void
+color_alpha_read(void)
+{
+	nir_builder b = test_stage(MESA_SHADER_FRAGMENT, "color: alpha read");
+	struct pvr_fragment_state state = { 0 };
+	struct run_area area = color_area();
+	const float there[4] = { 0, 0, 0, 0.5f };
+
+	area.pixel_words = test_target(&state, 0, PIPE_FORMAT_A8_UNORM);
+	for (unsigned i = 0; i < PIXELS; i++) {
+		test_storage_put(PIPE_FORMAT_A8_UNORM, storage + i * area.pixel_words, there);
+	}
+	test_give(&b, FRAG_RESULT_DATA0, nir_fmul_imm(&b, color_there(&b, 0, GLSL_TYPE_FLOAT), 0.5), GLSL_TYPE_FLOAT);
+	test_triangle(&triangle);
+	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
+		return;
+	}
+	for (unsigned i = 0; i < PIXELS; i++) {
+		float got[4];
+
+		test_storage_get(PIPE_FORMAT_A8_UNORM, storage + i * area.pixel_words, got);
+		test_near(fui(got[3]), 0.25, 0.01, "color: alpha read");
+	}
+}
+
+/* an alpha below nothing, where a target has none: "saturate" is then that alpha, and not 0 */
+static void
+color_alpha_below(enum pipe_format format)
+{
+	nir_builder b = test_stage(MESA_SHADER_FRAGMENT, "color: an alpha below nothing");
+	struct pvr_fragment_state state = { 0 };
+	struct run_area area = color_area();
+	const float there[4] = { 0.5f, 0.25f, 0.75f, 1.0f };
+	float before[4];
+
+	area.pixel_words = test_target(&state, 0, format);
+	state.target[0].blend.rgb = (nir_lower_blend_channel){ PIPE_BLEND_ADD, PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE, PIPE_BLENDFACTOR_ONE };
+	test_triangle(&triangle);
+	for (unsigned v = 0; v < 3; v++) {
+		for (unsigned k = 0; k < 4; k++) {
+			triangle.value[VARYING_SLOT_VAR0][k][v] = k == 3 ? -0.25f : 0.5f;
+		}
+	}
+	for (unsigned i = 0; i < PIXELS; i++) {
+		test_storage_put(format, storage + i * area.pixel_words, there);
+	}
+	test_storage_get(format, storage, before);
+	test_give(&b, FRAG_RESULT_DATA0, nir_load_var(&b, test_in(&b, VARYING_SLOT_VAR0, glsl_vec4_type(), INTERP_MODE_NOPERSPECTIVE)), GLSL_TYPE_FLOAT);
+	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
+		return;
+	}
+	for (unsigned i = 0; i < PIXELS; i++) {
+		color_blend_check(&state.target[0], before, i, area.pixel_words);
+	}
+}
+
 /* -- whether what is behind a fragment matters -- */
 
 static void
@@ -391,6 +448,11 @@ test_colors(void)
 			color_blend(color_formats[i], n % 4u == 3);
 		}
 	}
+	color_alpha_read();
+	color_alpha_below(PIPE_FORMAT_R16_FLOAT);
+	color_alpha_below(PIPE_FORMAT_R16G16_FLOAT);
+	color_alpha_below(PIPE_FORMAT_R11G11B10_FLOAT);
+	color_alpha_below(PIPE_FORMAT_R32G32_FLOAT);
 	color_through();
 	color_halves();
 }

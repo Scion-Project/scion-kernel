@@ -382,11 +382,20 @@ ready(void)
 	CHECK(cs35l43_setup(&amp, &port) == NULL, "set up");
 }
 
+/* both halves; after the first one the output stage has never been on */
+static const char *
+turn_on(const struct cs35l43 *c, int eighths)
+{
+	const char *why = cs35l43_ready(c);
+	CHECK(C.top_eighths == -100000 && *at(0x2014) == (why == NULL), "the first half opens nothing");
+	return why != NULL ? why : cs35l43_open(c, eighths);
+}
+
 static void
 test_start(void)
 {
 	ready();
-	CHECK(cs35l43_start(&amp, -96) == NULL, "on");
+	CHECK(turn_on(&amp, -96) == NULL, "on");
 	CHECK(*at(0x2014) == 1 && *at(0x2018) == 0x3701 && volume_of(*at(0x6000)) == -96, "on, at -12 dB");
 	CHECK(C.top_eighths == -56, "7 dB under full scale, the most there is");
 	CHECK(cs35l43_check(&amp) == NULL, "nothing tripped");
@@ -397,31 +406,31 @@ test_start(void)
 	never("a start and a stop");
 
 	ready();
-	CHECK(cs35l43_start(&amp, -817) == NULL && C.top_eighths == -777 && cs35l43_stop(&amp) == NULL, "on in silence");
+	CHECK(turn_on(&amp, -817) == NULL && C.top_eighths == -777 && cs35l43_stop(&amp) == NULL, "on in silence");
 	never("silence");
 
 	/* no clock: what this phone has while nothing runs on the AoC */
 	ready();
 	C.bclk = 0;
-	CHECK(is(cs35l43_start(&amp, -96), "no bit clock at the amplifier's port"), "no clock");
+	CHECK(is(turn_on(&amp, -96), "no bit clock at the amplifier's port"), "no clock");
 	CHECK(C.top_eighths == -100000 && *at(0x2014) == 0 && *at(0x2018) == 0x3700, "the output stage never on");
 	CHECK(C.waited >= 20000 && C.waited <= 40000, "20 ms given to the PLL");
 	never("no clock");
 	ready();
 	C.bclk = 3072000;
-	CHECK(is(cs35l43_start(&amp, -96), "no bit clock at the amplifier's port") && C.top_eighths == -100000, "another clock than the one set up");
+	CHECK(is(turn_on(&amp, -96), "no bit clock at the amplifier's port") && C.top_eighths == -100000, "another clock than the one set up");
 
 	/* a lock seen long ago is no lock */
 	ready();
 	C.bclk = 0;
 	*at(0x10014) = 1;
-	CHECK(is(cs35l43_start(&amp, -96), "no bit clock at the amplifier's port"), "an old lock");
+	CHECK(is(turn_on(&amp, -96), "no bit clock at the amplifier's port"), "an old lock");
 
 	static const int loud[] = { -95, 0, 96, 1000, -818, -2048 + 96 };
 	for (unsigned i = 0; i < sizeof(loud) / sizeof(loud[0]); i++) {
 		ready();
 		C.messages = 0;
-		CHECK(is(cs35l43_start(&amp, loud[i]), "a value this driver never gives the amplifier") && C.messages == 0, "too loud");
+		CHECK(is(turn_on(&amp, loud[i]), "a value this driver never gives the amplifier") && C.top_eighths == -100000 && *at(0x2014) == 0, "too loud");
 	}
 
 	/* a chip that went through its reset meanwhile, one register at a time */
@@ -429,7 +438,7 @@ test_start(void)
 	for (unsigned i = 0; i < sizeof(lost) / sizeof(lost[0]); i++) {
 		ready();
 		*at(lost[i].reg) = lost[i].value;
-		CHECK(is(cs35l43_start(&amp, -96), "the amplifier no longer has its limits"), "limits lost");
+		CHECK(is(turn_on(&amp, -96), "the amplifier no longer has its limits"), "limits lost");
 		CHECK(C.top_eighths == -100000 && *at(0x2014) == 0, "not turned on");
 	}
 
@@ -441,13 +450,13 @@ test_start(void)
 	for (unsigned i = 0; i < sizeof(trips) / sizeof(trips[0]); i++) {
 		ready();
 		C.trip = trips[i].bit;
-		CHECK(is(cs35l43_start(&amp, -96), trips[i].text), "a protection that trips at once");
+		CHECK(is(turn_on(&amp, -96), trips[i].text), "a protection that trips at once");
 		CHECK(*at(0x2014) == 0 && *at(0x2018) == 0x3700 && C.top_eighths == -777, "off again before any volume");
 		never("a trip");
 	}
 	ready();
 	C.lose_clock = true;
-	CHECK(is(cs35l43_start(&amp, -96), "the amplifier lost its port's clock") && *at(0x2014) == 0, "the clock lost");
+	CHECK(is(turn_on(&amp, -96), "the amplifier lost its port's clock") && *at(0x2014) == 0, "the clock lost");
 	CHECK(is(cs35l43_fault(0x00010002), "") == false && cs35l43_fault(0x00010002) == NULL, "other events are no faults");
 	chip_new();
 	*at(0x10010) = 0;
@@ -455,7 +464,7 @@ test_start(void)
 	CHECK(is(cs35l43_check(&amp), "the amplifier lost its port's clock"), "the PLL unlocked");
 
 	ready();
-	CHECK(cs35l43_start(&amp, -200) == NULL, "on");
+	CHECK(turn_on(&amp, -200) == NULL, "on");
 	C.never_down = true;
 	*at(0x10010) = 0x10000;                 /* an old one */
 	CHECK(is(cs35l43_stop(&amp), "the amplifier did not say it has powered down") && *at(0x2014) == 0, "a chip that does not say it is down");
@@ -463,18 +472,18 @@ test_start(void)
 	/* the bus failing at every message of a start, and of a stop */
 	ready();
 	C.messages = 0;
-	CHECK(cs35l43_start(&amp, -96) == NULL, "on");
+	CHECK(turn_on(&amp, -96) == NULL, "on");
 	int start_messages = (int)C.messages;
 	for (int at_message = 1; at_message <= start_messages; at_message++) {
 		ready();
 		C.fail_at = at_message;
-		CHECK(is(cs35l43_start(&amp, -96), "the bus failed"), "a bus that fails while it turns on");
+		CHECK(is(turn_on(&amp, -96), "the bus failed"), "a bus that fails while it turns on");
 		CHECK(*at(0x2014) == 0 && !(*at(0x2018) & 1), "off all the same");
 		never("a bus that fails");
 	}
 	for (int at_message = 1; at_message <= 9; at_message++) {
 		ready();
-		CHECK(cs35l43_start(&amp, -96) == NULL, "on");
+		CHECK(turn_on(&amp, -96) == NULL, "on");
 		C.fail_at = at_message;
 		CHECK(is(cs35l43_stop(&amp), "the bus failed"), "a bus that fails while it turns off");
 		CHECK(*at(0x2014) == 0 || at_message >= 8, "the other steps made all the same");

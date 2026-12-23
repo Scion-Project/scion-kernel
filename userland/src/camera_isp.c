@@ -1583,7 +1583,7 @@ tune_set(const uint8_t **p, const uint8_t *end, struct isp_tune_set *set, size_t
 	}
 	memcpy(&n, *p, 4);
 	*p += 4;
-	if (n == 0 || n > TUNE_LIGHTS) {
+	if ((n == 0 && floats == 9) || n > TUNE_LIGHTS) {       /* (no lens shading: a tuning of colours alone) */
 		return false;
 	}
 	set->lights = n;
@@ -1611,6 +1611,16 @@ tune_set(const uint8_t **p, const uint8_t *end, struct isp_tune_set *set, size_t
 	return true;
 }
 
+void
+isp_drop_tuning(struct isp *isp)
+{
+	if (isp->tuning != NULL) {
+		free(isp->tuning->file);
+		free(isp->tuning);
+		isp->tuning = NULL;
+	}
+}
+
 bool
 isp_load_tuning(struct isp *isp, const char *path)
 {
@@ -1620,11 +1630,7 @@ isp_load_tuning(struct isp *isp, const char *path)
 	const uint8_t *p, *end;
 	bool good = false;
 
-	if (isp->tuning != NULL) {
-		free(isp->tuning->file);
-		free(isp->tuning);
-		isp->tuning = NULL;
-	}
+	isp_drop_tuning(isp);
 	if (t != NULL && fd >= 0 && fstat(fd, &st) == 0 && st.st_size > 8 && st.st_size < (16 << 20) &&
 	    (t->file = malloc((size_t)st.st_size)) != NULL && read(fd, t->file, (size_t)st.st_size) == st.st_size) {
 		p = t->file;
@@ -1715,6 +1721,9 @@ isp_tune(struct isp *isp, float lux_index, float cct)
 	}
 	tune_blend(&t->ccm, lux_index, cct, 9, m);
 	isp_set_ccm(isp, m);
+	if (t->lsc.lights == 0) {
+		return;
+	}
 	tune_blend(&t->lsc, lux_index, cct, 4 * (size_t)grid, g);
 	for (int gy = 0; gy < LSC_H; gy++) {
 		for (int gx = 0; gx < LSC_W; gx++) {

@@ -208,9 +208,11 @@ asked(const uint8_t *m, uint32_t n)
 	if (n < 12 || m[0] != 0 || (m[4] | (uint32_t)m[5] << 8) != n || set.mute) {
 		return;
 	}
+	seen.others += le32(m + 6) < 0x40000000 && what != 0x0901 && (what != 0x0800 || m[12] == 2);
 	switch (what) {
 	case 0x0800:
 		if (m[12] == 2) {
+			seen.programs_radio += le32(m + 6) >= 0x40000000;
 			seen.radio_on = seen.radio_on_asked = true;
 		} else {
 			seen.radio_on = false;
@@ -251,6 +253,16 @@ asked(const uint8_t *m, uint32_t n)
 		put32(a + 2 + 4 * 16, 97);
 		tells(1, what, m + 6, 0, a, 110);
 		break;
+	case 0x0d00: {
+		uint8_t call[692] = { 1 };
+
+		seen.dialled += n == 691 && memcmp(m + 40, "5550100", 7) == 0 && m[690] == 0x5a;
+		tells(1, what, m + 6, 0, NULL, 0);
+		memcpy(call + 12, "5550100", 7);
+		call[691] = 0xa5;
+		tells(2, 0x0d04, NULL, 0, call, sizeof(call));
+		break;
+	}
 	case 0x0710:
 		tells(1, what, m + 6, 0, NULL, 0);
 		break;
@@ -513,6 +525,11 @@ lives(void)
 		says(0x81, news, sizeof(news));
 		seen.oem++;
 		on.next_oem = now_ms + 5000;
+	}
+	if (set.chatters && on.ready_said && now_ms % 10 == 0) {
+		uint8_t levels[100] = { 0x84, [2 + 4 * 16] = 97 };
+
+		tells(2, 0x0906, NULL, 0, levels, sizeof(levels));
 	}
 	if (set.context_ends && !on.context_ended && age > 10000) {
 		on.context_ended = true;
