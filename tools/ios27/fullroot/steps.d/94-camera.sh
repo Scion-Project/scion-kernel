@@ -7,6 +7,8 @@
 # The kernel's side is NOT on by default: the camera's stream needs cam_s9=7 on the boot image's command line (the front
 # camera; with cam_rear=1 the rear one). Without it the library does nothing in cameracaptured, and make-boot-image.sh adds no
 # /arm-io/isp, so the Camera app stays hidden as before (tools/ios27/camera/adt-isp-node.py).
+# The Pixel 10 (DEVICE=frankel, docs/pixel10-camera.md): the same library, arm64e and signed for 16 KB pages; its kernel's cameras come with
+# lga_camera=8 and the loader makes /arm-io/isp with that argument. Its camera's settings are the phone's own, read by the kernel.
 # Also: MobileGestalt's cache on /var is removed (it is made again at the next boot), so that an answer of an earlier boot
 # ("no camera") is not kept; and CAMERA_TUNING_DIR (optional): camera-<sensor>.isp colour tunings you made from your own
 # phone's files (tools/camtuning-exynos.py; never in the repository) to /private/var/hakios/camera.
@@ -21,6 +23,8 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
 feature_setup 94-camera CAMERA
 LIB=/usr/lib/cam.dylib
+ARCH=${SCION_ARCH:-arm64}
+KARG=$([[ ${DEVICE:-starlte} == frankel ]] && echo lga_camera=8 || echo cam_s9=7)
 TUNE=/private/var/hakios/camera
 MGCACHE=/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist
 
@@ -39,7 +43,7 @@ mg_cache_off() {
 
 feature_apply() {
 	feature_build sh "$FEATURE_SK/tools/ios27/camera/build.sh" "$FEATURE_OUT/cam.dylib" >/dev/null
-	[[ $(lipo -archs "$FEATURE_OUT/cam.dylib") == arm64 ]] || feature_die "cam.dylib is not plain arm64"
+	[[ $(lipo -archs "$FEATURE_OUT/cam.dylib") == "$ARCH" ]] || feature_die "cam.dylib is not plain $ARCH"
 	feature_put "$FEATURE_OUT/cam.dylib" "$R$LIB" 0755
 	local programs=cameracaptured
 	[[ ${CAMERA_TRACE_APP:-0} != 1 ]] || programs="cameracaptured Camera"
@@ -63,7 +67,7 @@ feature_apply() {
 		feature_say "$n colour tuning(s) from CAMERA_TUNING_DIR to $TUNE"
 	fi
 	mg_cache_off
-	feature_say "$LIB built from tools/ios27/camera/camera27.c and userland/src/camera_device.c, camera_isp.c (sha256 $(shasum -a 256 "$R$LIB" | cut -c1-16)), to be inserted into cameracaptured; the kernel's camera needs cam_s9=7 on the boot image's line"
+	feature_say "$LIB built from tools/ios27/camera/camera27.c and userland/src/camera_device.c, camera_isp.c (sha256 $(shasum -a 256 "$R$LIB" | cut -c1-16)), to be inserted into cameracaptured; the kernel's camera needs $KARG on the boot image's line"
 }
 
 feature_undo() {

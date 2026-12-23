@@ -1,19 +1,24 @@
 #!/bin/bash
 # check-root.sh MOUNTED_ROOT : offline sanity of a built (or owner) root. Exit 0 only if every hard check passes.
+# DEVICE=frankel: the Pixel 10's root (stock cache, software rendering); its own checks are in check-root-frankel.sh.
 set -uo pipefail
+DEVICE=${DEVICE:-starlte}; S9=1; [[ $DEVICE != frankel ]] || S9=; export DEVICE   # S9: what only the Galaxy S9's root has
 R=$1; H=$(cd "$(dirname "$0")" && pwd); PY=${PY:-python3}
 fail=0; ok() { echo "ok    $*"; }; bad() { echo "FAIL  $*"; fail=1; }; info() { echo "info  $*"; }
 for f in sbin/launchd System/Library/CoreServices/SpringBoard.app/SpringBoard usr/libexec/backboardd Applications/Preferences.app/Preferences \
-         usr/lib/s.dylib usr/local/starbite/lib/libOSMesa.8.dylib usr/local/starbite/lib/libsbgl.dylib \
+         ${S9:+usr/lib/s.dylib usr/local/starbite/lib/libOSMesa.8.dylib usr/local/starbite/lib/libsbgl.dylib} \
          System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e.01 \
          private/var/keybags/systembag.kb System/Library/xpc/launchd.plist System/Library/xpc/launchd-disabled.plist; do
-    [[ -e $R/$f ]] && ok "present $f" || bad "missing $f"; done
+    if [[ -e $R/$f ]]; then ok "present $f"
+    # a directory of root's that an ordinary user may not enter (pixel/build-root.sh, which looks before the owners are written)
+    elif [[ -d $R/${f%/*} && ! -x $R/${f%/*} ]]; then info "not looked at: $f (${f%/*} is closed to this user)"
+    else bad "missing $f"; fi; done
 # the media library's directory (steps.d/45-media-library.sh): without it MusicLibrary raises and Settings and atc abort (docs/ios27/SETTINGS.md)
 M=$R/private/var/mobile/Media/iTunes_Control
 # (a hard check since 9 Dec 2026: a root built before 18 Nov lacked it and Settings > General > About aborted on phone 1 again)
 if [[ -d $M && $(stat -f %u "$M") == 501 ]]; then ok "iTunes_Control owned by mobile"; else bad "no iTunes_Control owned by mobile (Settings > About and atc abort in MusicLibrary; steps.d/45-media-library.sh)"; fi
 # the wallpaper stand-in and the brightness library: the phone starts without them (docs/ios27/INSTALL-S9.md, section 4)
-for f in usr/lib/m.dylib usr/lib/b.dylib; do [[ -e $R/$f ]] && ok "present $f" || info "absent $f (optional: wallpaper stand-in / brightness slider)"; done
+[[ -z $S9 ]] || for f in usr/lib/m.dylib usr/lib/b.dylib; do [[ -e $R/$f ]] && ok "present $f" || info "absent $f (optional: wallpaper stand-in / brightness slider)"; done
 # full-ness: nothing trimmed, symbols out
 nl=$(find "$R/System/Library" -name '*.lproj' -type d ! -name 'en.lproj' ! -name Base.lproj ! -name English.lproj ! -name 'en_*.lproj' 2>/dev/null | wc -l | tr -d ' ')
 ne=$(find "$R/System" -name '*.espresso.*' 2>/dev/null | wc -l | tr -d ' '); nm=$(find "$R/System" -name '*.mlmodelc' -type d 2>/dev/null | wc -l | tr -d ' ')
@@ -26,6 +31,7 @@ C=$R/System/Library/Caches/com.apple.dyld; K=$R/private/preboot/Cryptexes/OS/Sys
 nf=$(ls "$C" | wc -l | tr -d ' '); nk=$(ls "$K" | wc -l | tr -d ' '); [[ $nf == "$nk" ]] && ok "cache files: $nf (root) = $nk (cryptex)" || bad "cache file count $nf vs $nk"
 nolink=0; for f in "$K"/*; do [[ $(stat -f %i "$f") == $(stat -f %i "$C/${f##*/}" 2>/dev/null) ]] || nolink=$((nolink+1)); done
 [[ $nolink == 0 ]] && ok "root cache = hard links of the cryptex cache" || bad "$nolink cache files not hard-linked"
+if [[ -n $S9 ]]; then   # the S9's cache pipeline
 if [[ -f ${IOS27_PRIVATE:-$H/private}/patches.txt ]]; then
     while read -r va exp new rest; do [[ $va == \#* || -z $va ]] && continue
         "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cachepatch.py" "$C" $va $new $new --dry-run 2>&1 | grep -q "already patched" && ok "cache word $va = $new" || bad "cache word $va != $new"
@@ -38,6 +44,7 @@ if [[ ${CNTFRQ_FIX:-1} == 1 ]]; then
     "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cntfrq-fix.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "CNTFRQ_EL0 readers scaled for 26 MHz (WebKit, VisualLocalization)" || bad "CNTFRQ_EL0 still reads zero on this root (speed/cntfrq-fix.py; Safari relaunch loop)"
 else
     "$PY" -I "${IOS27_TOOLS:-$H/..}/speed/cntfrq-fix.py" "$C" --dry-run 2>&1 | grep -q "already patched" && ok "CNTFRQ_EL0 readers scaled for 26 MHz (WebKit, VisualLocalization)" || info "CNTFRQ_EL0 readers left at the stock +inf scale (CNTFRQ_FIX=0; speed/cntfrq-fix.py)"
+fi
 fi
 # launchd sanity
 /usr/bin/python3 - "$R" <<'PY' || fail=1
@@ -75,7 +82,7 @@ else:
 ov = plistlib.load(open(r + '/private/var/db/com.apple.xpc.launchd/disabled.plist', 'rb'))
 # jobs a feature step turns on again on purpose, recognised by how the step starts them (steps.d/92-audio-bt.sh runs
 # bluetoothd through hakios-inject with the S9's Bluetooth library)
-on_by_step = {'com.apple.bluetoothd': ('92-audio-bt', '/usr/libexec/hakios-inject')}
+on_by_step = {'com.apple.bluetoothd': ('92-audio-bt or 92-bt', '/usr/libexec/hakios-inject')}
 for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd'):
     on = [j for j in jobs.values() if j.get('Label') == gone]
     has = bool(on) and ov.get(gone) is not True
@@ -124,7 +131,8 @@ bad = a.get('ReduceMotionEnabled') is not False or a.get('ReduceTransparencyEnab
 print('FAIL  prefs' if bad else 'ok    prefs: ReduceMotion/Transparency OFF, CA compression off'); sys.exit(1 if bad else 0)
 PY
 # overlay + Mach-O pass idempotent
-(cd "$H/../overlay" 2>/dev/null && true); O=${OVERLAY:-${IOS27_PRIVATE:-$H/private}/overlay}
+if [[ -n $S9 ]]; then   # the overlay and the two rewrites are the S9's
+O=${OVERLAY:-${IOS27_PRIVATE:-$H/private}/overlay}
 # files of the overlay that steps.d/80-metal-ca.sh owns after it: the two test jobs' plists it deletes, the two lists it
 # writes (mtl2-env keeps the overlay's other lines, in its own order); they are not compared
 OWNED80=" System/Library/LaunchDaemons/com.starbite.m2vtest.plist System/Library/LaunchDaemons/com.starbite.mtl27test.plist private/var/local/mtl2-env private/var/local/mtl2-clients "
@@ -140,17 +148,20 @@ if [[ -f $R/private/var/local/macho-lse.log ]]; then
     r=$("$PY" -I "$H/../lse/macho-lse.py" verify "$R" --log "$R/private/var/local/macho-lse.log" 2>&1 | tail -1)
     case $r in "verify: "*" ok, 0 bad") ok "Mach-O LSE rewrite: $r";; *) bad "Mach-O LSE rewrite: $r";; esac
 else info "no Mach-O LSE rewrite on this root (steps.d/96-macho-lse.sh not run, or run with ENABLE_MACHO_LSE=0)"; fi
-# the switches every root carries (mtl2-env.required, written by steps.d/83-metal-everywhere.sh): the 24C69 root of 19 Dec 2026
+else . "$H/check-root-frankel.sh"; fi
+# the switches every root with Metal carries (mtl2-env.required, written by steps.d/83-metal-everywhere.sh): the 24C69 root of 19 Dec 2026
 # was built from steps.d without them and ran without HOT_MTL2_CONSOLE, STARBITE_DRM_FENCES and MM_AFBC=0
-if r=$(bash "$H/mtl2-env-check.sh" "$R/private/var/local/mtl2-env" 2>&1); then ok "${r#mtl2-env-check: }"; else bad "mtl2-env: $(echo "$r" | sed 's/^mtl2-env-check: //' | tr '\n' ';')"; fi
+[[ -z $S9 ]] || if r=$(bash "$H/mtl2-env-check.sh" "$R/private/var/local/mtl2-env" 2>&1); then ok "${r#mtl2-env-check: }"; else bad "mtl2-env: $(echo "$r" | sed 's/^mtl2-env-check: //' | tr '\n' ';')"; fi
 # the time zone (steps.d/41-timezone.sh): the owner's, not iOS's US/Pacific
 tz=$(readlink "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
 [[ $tz == "/var/db/timezone/zoneinfo/${SCION_TZ:-Europe/Dublin}" ]] && ok "time zone ${tz#/var/db/timezone/zoneinfo/}" || bad "time zone: localtime -> ${tz:-nothing}, not ${SCION_TZ:-Europe/Dublin} (steps.d/41-timezone.sh)"
+if [[ -n $S9 ]]; then
 # /usr/lib/s.dylib (libsbca) carries this root's QuartzCore table (ca-gpu/sbca-build-of.py): another build's patches all miss
 # silently (ch-27_3-b, 19 Dec 2026: the 24B156 library on 24C69, the screen black for 15 minutes after a fresh install)
 rb=$(/usr/bin/python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["ProductBuildVersion"])' "$R/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null || true)
 sb=$(python3 -I "$H/../ca-gpu/sbca-build-of.py" "$R/usr/lib/s.dylib" 2>/dev/null | paste -sd' ' - || true)
 [[ -n $rb && " $sb " == *" $rb "* ]] && ok "s.dylib carries $rb's QuartzCore table" || bad "s.dylib's QuartzCore table is for '${sb:-no known build}', the root is ${rb:-unknown} (tools/ios27/ca-gpu/build-sbca.sh with IOS27_BUILD=$rb)"
+fi
 lo=$(stat -f %u:%g "$R/private/var/db/timezone/localtime" 2>/dev/null || true)
 [[ $lo == 0:0 ]] && ok "localtime is root's" || bad "localtime owned ${lo:-by nobody}, not 0:0 (mkroot.sh sets it with hfs-own.py; check owners-on)"
 # the native Metal driver (steps.d/82-mtl2-native.sh): a process named in mtl2-native needs the dylib beside the plug-in and a
