@@ -53,6 +53,10 @@ exec /bin/dd "$@"''',
 }
 
 
+# Google's AI partition: a volume at its beginning, marks at its first and last blocks, and all the rest of it empty
+AI = ((2500838, (bytes(1024) + struct.pack('<I', 0xF2F52010)).ljust(BS, b'g')), (4597989, b'the last of Google\'s packages'.ljust(BS, b'.')))
+
+
 def need(what, why):
     if not what:
         raise SystemExit('lga-split-phone-test: ' + why)
@@ -99,6 +103,9 @@ class Fake:
         self.first = k.get('table') or table(self.blocks)
         with open(self.p('dev/block/sda'), 'wb') as f:
             f.truncate(self.blocks * BS)
+            for at, what in AI:
+                f.seek(at * BS)
+                f.write(what)
             f.seek(4597990 * BS)
             f.write(b'userdata, encrypted'.ljust(BS, b'.') * 256)
         self.set(self.first)
@@ -143,6 +150,16 @@ class Fake:
         need(r != 0 and 'REFUSED' in out and says in out and self.ends() == was, '%s: %s' % (why, out))
 
 
+def ai_whole(f, after):
+    """The AI partition is what it was: its marks, and no other block of it has ever been written (a sparse file knows)."""
+    with open(f.p('dev/block/sda'), 'rb') as g:
+        for at, what in AI:
+            g.seek(at * BS)
+            need(g.read(BS) == what, 'the AI partition, ' + after)
+        if hasattr(os, 'SEEK_DATA') and sys.platform == 'linux':
+            need(os.lseek(g.fileno(), (AI[0][0] + 1) * BS, os.SEEK_DATA) >= AI[1][0] * BS, 'something was written into the AI partition, ' + after)
+
+
 def names(ends):
     t = gpt.read(gpt.Copy(N, ends))
     return {p.name: (p.start, p.end) for p in t.parts}
@@ -157,7 +174,7 @@ def linux(ends):
 def good(d):
     f = Fake(d + '/good')
     r, out = f.run('save')
-    need(r == 0 and f.ends() == f.first, 'save: ' + out)
+    need(r == 0 and f.ends() == f.first and 'userdata_exp.ai: holds a volume' in out, 'save: ' + out)
     for n, size in (('lun0-ends.bin', 11 * BS), ('userdata-first-1m.bin', 1 << 20), ('userdata-first-8k.bin', 8192)):
         need(os.path.getsize(f.p('save/' + n)) == size, 'the size of ' + n)
     with open(f.p('save/userdata-first-8k.bin'), 'rb') as g:
@@ -167,26 +184,46 @@ def good(d):
     r, out = f.run('rehearse', real=True)
     need(r == 0 and f.ends() == f.first, 'rehearse: ' + out)
     f.refuses('--yes with another number', 'Nothing was written', 'split', '--yes', '0' * 12)
-    plans = [f.run('split', *a)[1] for a in ((), (), ('--ios', 40), ('--ios', 36))]
-    need(plans[0] == plans[1] and len(set(plans)) == 3, 'the plan\'s number does not follow the plan')
+    plans = [f.run('split', *a)[1] for a in ((), (), ('--ios', 40), ('--ios', 36), ('--drop-ai',))]
+    need(plans[0] == plans[1] and len(set(plans)) == 4, 'the plan\'s number does not follow the plan')
     need('everything in Android is lost' in plans[0], 'the wipe is not said')
+    need('userdata_exp.ai: stays' in plans[0] and 'gone' not in plans[0] and 'packages are LOST' in plans[4], 'what becomes of the AI partition is not said')
     r, out = f.run('split', real=True)
     n = names(f.ends())
-    need('partition-size:userdata 0x1351A1A000\n' in out and out.endswith('partition-size:ios      0x8000FB000\n'), 'the sizes for fastbootd: ' + out)
-    need(r == 0 and 'userdata_exp.ai' not in n and n['userdata'][0] == 2500838 and n['ios'][1] == N - 6, 'split: ' + out)
+    need(out.endswith('partition-size:userdata_exp.ai 0x200000000\n  fastboot getvar partition-size:userdata        0x1151A1A000\n'
+                      '  fastboot getvar partition-size:ios             0x8000FB000\n'), 'the sizes for fastbootd: ' + out)
+    need(r == 0 and n['userdata_exp.ai'] == (2500838, 4597989) and n['userdata'][0] == 4597990 and n['ios'][1] == N - 6, 'split: ' + out)
+    need('userdata_exp.ai: holds a volume' in out, 'whether the AI packages are there: ' + out)
     gib = {k: (b - a + 1) / layout.GIB for k, (a, b) in n.items()}
-    need(32 <= gib['ios'] < 32.01 and 77.2 < gib['userdata'] < 77.3, 'the sizes: %s' % gib)
-    need([(k, *v) for k, v in n.items()][:33] == layout.STOCK[:33], 'another partition changed')
+    need(32 <= gib['ios'] < 32.01 and 69.2 < gib['userdata'] < 69.3, 'the sizes: %s' % gib)
+    need([(k, *v) for k, v in n.items()][:34] == layout.STOCK[:34], 'another partition changed')
     f.refuses('a second split', 'already so')
-    f.refuses('a second split of another size', 'already divided', 'split', '--ios', 40)
+    f.refuses('a second split of another size', 'made again', 'split', '--ios', 40)
+    f.refuses('the AI partition dropped later', 'already divided', 'split', '--drop-ai')
     f.refuses('less than the root needs', 'less than 32 GiB', 'split', '--ios', 31)
-    f.refuses('nothing for Android', 'left to Android', 'split', '--ios', 90)
+    f.refuses('nothing for Android', 'left to Android', 'split', '--ios', 80)
     f.refuses('a rehearsal on a split table', 'not the saved one', 'rehearse')
     f.refuses('a save of a split table', 'not Google\'s table', 'save', save='save2')
     need(not os.path.exists(f.p('save2')), 'a refused save left something')
     r, out = f.run('restore', real=True)
     need(r == 0 and f.ends() == f.first, 'restore is not the saved table to the byte: ' + out)
     f.refuses('a second restore', 'already so', 'restore')
+    # without the AI partition, when that is asked for
+    r, out = f.run('split', '--drop-ai', real=True)
+    n = names(f.ends())
+    need(r == 0 and 'userdata_exp.ai' not in n and n['userdata'][0] == 2500838 and 'partition-size:userdata        0x1351A1A000\n' in out, '--drop-ai: ' + out)
+    f.refuses('a split that would bring the AI partition back', 'already divided')
+    r, out = f.run('restore', real=True)
+    need(r == 0 and f.ends() == f.first, 'restore after --drop-ai: ' + out)
+    ai_whole(f, 'after all of it')
+    # Android has given the packages up: zeros over the beginning of their volume
+    with open(f.p('dev/block/sda'), 'r+b') as g:
+        g.seek(AI[0][0] * BS)
+        g.write(bytes(BS))
+        g.flush()
+        need('userdata_exp.ai: EMPTY' in f.run('save', save='save0')[1], 'an empty AI partition is not said')
+        g.seek(AI[0][0] * BS)
+        g.write(AI[0][1])
     return f
 
 
@@ -330,7 +367,7 @@ def script(f):
         short = g.read(6 * BS)
         g.seek((N - 6) * BS)
         short += g.read(5 * BS)
-    for why, k in (('a disk of another size', dict(blocks=N - 1, before=phone.sha(short))), ('another table', dict(before='0' * 64)), ('the MBR', dict(at=0)), ('persist', dict(at=6)),
+    for why, k in (('a disk of another size', dict(blocks=N - 1, before=phone.sha(short))), ('another table', dict(before='0' * 64)), ('the MBR', dict(at=0)), ('persist', dict(at=6)), ('the AI partition', dict(at=AI[0][0])),
                    ('userdata\'s end', dict(at=N - 6)), ('past the end', dict(at=N))):
         out = go(**k)
         need(out.startswith('STOPPED') and 'Nothing was written' in out and f.ends() == f.first and os.path.getsize(disk) == N * BS, why + ': ' + out)
@@ -378,6 +415,7 @@ try:
     for part, on in ((broken, pixel), (wrong, pixel), (script, pixel), (order, pixel), (others, tmp), (full, tmp)):
         if not only or part.__name__ in only:
             part(on)
+    ai_whole(pixel, 'after every cut and refusal')
 finally:
     shutil.rmtree(tmp)
 print('lga-split-phone-test: the save, the rehearsal, the split and the way back; %d ways on after a cut; every refusal' % count)

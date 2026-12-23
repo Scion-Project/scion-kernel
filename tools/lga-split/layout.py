@@ -2,12 +2,14 @@
 """What the Pixel 10's biggest unit (LUN 0) looks like, and the changes to it this tool knows.
 
     stock:  ... userdata_exp.ai (8 GiB) | userdata ..............................
-    ours:   ... userdata .................................. | ios
+    ours:   ... userdata_exp.ai (8 GiB) | userdata ................ | ios
 
-The first change needs a wipe of Android: its data was made of two partitions, and userdata begins 8 GiB earlier. After that only
-the border between userdata and ios moves. One partition, because the kernel mounts one HFS volume with the root and all of iOS's data
-(ufs_root=ios ufs_native_allow=ios); it writes only where the name begins with ios, scion or darwin. Everything before userdata_exp.ai
-stays as it is, bit for bit.
+userdata_exp.ai holds Google's packages for the AI features. Its entry stays as it is, bit for bit, like every one before it, and nothing
+here writes into it. userdata only ends earlier. That needs a wipe of Android, and so does every later move of the border: Android's
+/data is one volume of both partitions, which the kernel cannot make smaller. `drop_ai` gives the AI partition's room to userdata: then
+Android makes /data of userdata alone, and the border can move without a wipe.
+One partition for iOS, because the kernel mounts one HFS volume with the root and all of iOS's data (ufs_root=ios ufs_native_allow=ios);
+it writes only where the name begins with ios, scion or darwin.
 """
 import uuid
 
@@ -20,7 +22,7 @@ AI, USER, IOS = 'userdata_exp.ai', 'userdata', 'ios'
 OURS = (AI, USER, IOS)
 LEAST_USER = 32 * GIB           # below this Android has no room to live and to take an update
 LEAST_IOS = 32 * GIB            # the root's volume as it is built today, with 21 GB of files in it
-ROOM = 32                       # GiB for iOS unless told otherwise; Android keeps 77 of a 128 GB phone
+ROOM = 32                       # GiB for iOS unless told otherwise; Android keeps 69 of a 128 GB phone, beside the AI partition
 HFS = uuid.UUID('48465300-0000-11aa-aa11-00306543ecac').bytes_le      # Apple's type for an HFS Plus volume (TN2166)
 BASIC = uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').bytes_le    # "basic data", what Google gives every entry but bl_data
 
@@ -53,20 +55,20 @@ def stock(t, blocks):
 
 
 def known(t):
-    """(userdata, ios), the second None on Google's table; an end that is neither of the two above is refused."""
+    """(the AI partition, userdata, ios): the last None on Google's table, the first None where it was dropped; another end is refused."""
     names = [p.name for p in t.parts]
-    ours = names[-2:] == [USER, IOS] and AI not in names
-    if not ours and names[-2:] != [AI, USER]:
-        raise Refused('the table ends neither in %s, %s nor in %s, %s' % (AI, USER, USER, IOS))
-    a, b = t.parts[-2:]
-    if b.end != t.header.last:
-        raise Refused('%s does not end at the last usable block' % b.name)
-    if a.end + 1 != b.start:
+    end = next((e for e in ([AI, USER, IOS], [USER, IOS], [AI, USER]) if names[-len(e):] == e), None)
+    if not end:
+        raise Refused('the table does not end in %s, with or without %s after it' % (USER, IOS))
+    last = t.parts[-len(end):]
+    if last[-1].end != t.header.last:
+        raise Refused('%s does not end at the last usable block' % last[-1].name)
+    if any(a.end + 1 != b.start for a, b in zip(last, last[1:])):
         raise Refused('there is room between the last partitions')
-    for n in names[:-2]:
+    for n in names[:-len(end)]:
         if n.lower().startswith(('ios', 'darwin', 'scion', USER)):
             raise Refused('a partition this tool did not make: ' + n)
-    return (a, b) if ours else (b, None)
+    return tuple(next((p for p in last if p.name == n), None) for n in OURS)
 
 
 def number(t, name):
@@ -74,10 +76,11 @@ def number(t, name):
     return uuid.uuid5(uuid.UUID(bytes_le=t.header.guid), 'scion ' + name).bytes_le
 
 
-def split(t, gib, least_user=LEAST_USER, least_ios=LEAST_IOS):
+def split(t, gib, drop_ai=False, least_user=LEAST_USER, least_ios=LEAST_IOS):
     """(the table with gib GiB for iOS, userdata's length in blocks, whether Android's data has to be made again)."""
-    u, i = known(t)
-    begin, want = u.start if i else t.find(AI).start, int(gib * GIB)
+    ai, u, i = known(t)
+    first = [p for p in t.parts if p.name not in OURS] + ([ai] if ai and not drop_ai else [])
+    begin, want = ai.start if ai and drop_ai else u.start, int(gib * GIB)
     if want < least_ios:
         raise Refused('less than %d GiB for iOS' % (least_ios // GIB))
     border = (t.header.last + 1 - want) // MIB * MIB
@@ -86,13 +89,15 @@ def split(t, gib, least_user=LEAST_USER, least_ios=LEAST_IOS):
         raise Refused('less than %d GiB would be left to Android' % (least_user // GIB))
     user = u.but(start=begin, end=border - 1)
     new = i.but(start=border) if i else u.but(name=IOS, type=HFS, guid=number(t, IOS), start=border, end=t.header.last)
-    return t.but([*t.parts[:-2], user, new]), size, not i
+    return t.but([*first, user, new]), size, bool(ai or not i)
 
 
 def changed(old, new):
     """What differs, in words; and proof that nothing but the entries at the end does."""
     if [p.raw for p in old.parts if p.name not in OURS] != [p.raw for p in new.parts if p.name not in OURS]:
         raise Refused('a partition that is not this tool\'s business would change')
+    if new.find(AI) and old.find(AI) and new.find(AI).raw != old.find(AI).raw:
+        raise Refused('%s would change' % AI)
     out = []
     for n in OURS:
         a, b = old.find(n), new.find(n)

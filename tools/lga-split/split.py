@@ -4,14 +4,16 @@
 
     split.py save DIR                                   read only: the table and the first MB of userdata, to this computer
     split.py rehearse DIR [--yes PLAN]                  the same table written over itself: nothing changes
-    split.py split DIR [--ios GIB] [--yes PLAN]
+    split.py split DIR [--ios GIB] [--drop-ai] [--yes PLAN]
     split.py restore DIR [--yes PLAN]                   Google's table back, from DIR
 
 Without --yes nothing is written: the change is shown, with its number. The same command with --yes and that number writes, and only
 if the phone, the save and the change are still the very same. After `split` Android's data has to be made again (docs/dual-boot-order.md
-in scion-frankel says how). A table that is already split is refused; after a cut the same command goes on.
+in scion-frankel says how). A table that is already split is refused; after a cut the same command goes on. Google's AI partition
+(userdata_exp.ai, 8 GiB) stays where it is, and nothing is ever written into it.
 
   --ios GIB     iOS's partition, at the end of the storage (32)
+  --drop-ai     the AI partition's 8 GiB go to Android's data. Its contents are lost; the size can then change later without a wipe
   --build ID    another build of Android than the ones this was made for, once its table was looked at
   --image FILE  a disk image instead of the phone
 """
@@ -19,6 +21,7 @@ import argparse
 import os
 import sys
 
+import f2fs
 import gpt
 import layout
 import phone
@@ -39,6 +42,16 @@ def put(path, b):
 def get(path):
     with open(path, 'rb') as f:
         return f.read()
+
+
+def packages(place, t):
+    """What the AI partition holds, in words. Android writes zeros over the beginning of its volume when it gives the packages up."""
+    ai = t.find(layout.AI)
+    if not ai:
+        return 'gone, with Google\'s AI packages'
+    if f2fs.u32(place.read(ai.start, 1), 1024) == f2fs.MAGIC:
+        return 'holds a volume: Google\'s AI packages'
+    return 'EMPTY: Android has given Google\'s AI packages up. The split can be done; docs/dual-boot.md says how they come back'
 
 
 def save(place, where):
@@ -68,6 +81,7 @@ def save(place, where):
     print('Saved in %s, read back, and the same as a second look at the phone:' % where)
     print(files[SUMS].decode(), end='')
     print('Google\'s table, both copies whole: %d partitions, %d blocks.' % (len(old.parts), place.blocks))
+    print('%s: %s.' % (layout.AI, packages(place, old)))
 
 
 def saved(where, blocks):
@@ -101,10 +115,11 @@ def ways(cmd, a, place, where):
         for lba, b, _ in gpt.restore_primary(disk):
             disk.write(lba, b)
         now = gpt.read_copy(disk, 1)
-    split = layout.split(old, a.ios)[0] if cmd == 'split' else None
+    split = layout.split(old, a.ios, a.drop_ai)[0] if cmd == 'split' else None
     have = gpt.Table(*now)
     if split and have.array() not in (old.array(), split.array()):
-        raise Refused('the storage is already divided, in another way: ' + '; '.join(layout.changed(old, have)))
+        raise Refused('the storage is already divided, in another way: %s. Another size: "restore", then this again; Android\'s data is made '
+                      'again, and iOS\'s has to be saved first' % '; '.join(layout.changed(old, have)))
     new = split or old
     words = layout.changed(have, new) or ['nothing more: what a cut left half done is finished']
     gpt.change(disk, new)
@@ -123,6 +138,8 @@ def act(cmd, a, place):
     plan = sha(('%s %s %s ' % (cmd, sha(before), sha(disk.ends()))).encode() + b''.join(b'%d:' % n + b for n, b in writes))[:12]
     print('%s, %d blocks. What changes in its table:' % (place.disk, place.blocks))
     print('\n'.join('  ' + w for w in words))
+    if cmd == 'split':
+        print('%s: %s.' % (layout.AI, 'its 8 GiB go to userdata, Google\'s AI packages are LOST' if a.drop_ai else 'stays, not one block of it is written'))
     print('Blocks written, in this order: ' + ', '.join(str(n) for n, _ in writes))
     if cmd == 'split':
         print('Android\'s data can NOT be opened after this: everything in Android is lost, and /data is made again.')
@@ -138,10 +155,13 @@ def act(cmd, a, place):
         raise Refused('read back, the table is not the one planned. Do not restart the phone; run "restore"')
     gpt.read(place.now())
     print('Done: written, and read back from the storage; both copies are whole.')
+    new = gpt.read(disk)
+    print('%s: %s.' % (layout.AI, packages(place, new)))
     if cmd == 'split':
         print('After a restart fastbootd has to say:')
-        for n in (layout.USER, layout.IOS):
-            print('  fastboot getvar partition-size:%-8s 0x%X' % (n, gpt.read(disk).find(n).blocks * BS))
+        for p in map(new.find, layout.OURS):
+            if p:
+                print('  fastboot getvar partition-size:%-16s0x%X' % (p.name, p.blocks * BS))
 
 
 def main():
@@ -149,6 +169,7 @@ def main():
     p.add_argument('cmd', choices=('save', 'rehearse', 'split', 'restore'))
     p.add_argument('dir')
     p.add_argument('--ios', type=float, default=layout.ROOM)
+    p.add_argument('--drop-ai', action='store_true')
     p.add_argument('--yes', metavar='PLAN')
     p.add_argument('--build')
     p.add_argument('--image')

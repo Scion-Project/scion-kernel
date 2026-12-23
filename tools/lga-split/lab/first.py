@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import gpt
+import kept
 import lab
 import layout
 
@@ -80,20 +81,6 @@ def table():
     return gpt.read(lab.Disk(lab.DISK))
 
 
-def stock_data(t, make=True):
-    """/data as Google ships it: one volume of two encrypted partitions, the second a file in it."""
-    dev = lab.data(lab.DISK, t.find(layout.USER))
-    ai = lab.data(lab.DISK, t.find(layout.AI), 'ai')
-    if make:
-        lab.run('/system/bin/make_f2fs', *lab.MAKE, '-c', '%s@%s' % (ai, layout.AI), dev, android=True)
-    return dev
-
-
-def close_stock():
-    lab.close_data()
-    lab.run('dmsetup', 'remove', 'ai')
-
-
 def erase():
     """What fastbootd does with `erase userdata` (AOSP, ext4_utils/wipe.cpp): all of it discarded, zeros in the first block."""
     f = os.open('/dev/block/by-name/userdata', os.O_RDWR)
@@ -109,13 +96,13 @@ def erase():
 
 def first_start():
     """What Android then does (AOSP, fs_mgr.cpp and vold's MetadataCrypt.cpp): an empty first block means a new key, a new volume of the
-    partition's own size, and a mount. Then a second start, with its check."""
+    partitions' own sizes, and a mount. Then a second start, with its check."""
     with open('/dev/block/by-name/userdata', 'rb') as f:
         if any(f.read(4096)):
             raise RuntimeError('userdata does not look erased')
-    part = table().find(layout.USER)
-    dev = lab.data(lab.DISK, part, key=NEW)
-    lab.run('/system/bin/make_f2fs', *lab.MAKE, dev, android=True)
+    t = table()
+    dev = lab.android_data(t, NEW, make=True)
+    want = sum(t.find(n).blocks for n in (layout.USER, layout.AI) if t.find(n))
     if not lab.mount(dev):
         raise RuntimeError('the new /data does not mount')
     files = lab.fill(200, 3)
@@ -123,12 +110,12 @@ def first_start():
     ok, mended = lab.start(dev)
     n, blocks = lab.wrong(files), lab.size(dev)
     v = os.statvfs(lab.AT)
-    print('/data: mounts %s, mended %s, wrong files %d, volume %d blocks, partition %d, %.1f GiB for Android' % (
-        ok, mended, n, blocks, part.blocks, v.f_blocks * v.f_frsize / (1 << 30)))
+    print('/data: mounts %s, mended %s, wrong files %d, volume %d blocks, its partitions %d; %.2f GiB, %.2f of them free' % (
+        ok, mended, n, blocks, want, *(x * v.f_frsize / (1 << 30) for x in (v.f_blocks, v.f_bavail))))
     with open(lab.AT + '/SUMS', 'w') as f:
         json.dump(files, f)
     lab.run('umount', lab.AT)
-    if not ok or n or blocks != part.blocks or not lab.check(dev):
+    if not ok or n or blocks != want or not lab.check(dev):
         raise RuntimeError('the new /data is not right')
     lab.close_data()
 
@@ -155,14 +142,17 @@ def same(found, t):
     print('the kernel finds the %d partitions as planned' % len(want))
 
 
-def first():
+def first(drop=0):
+    """The owner's whole order. With 1 for `drop` the AI partition goes."""
     phone()
+    how = ('--drop-ai',) if drop else ()
     with open('/sys/class/block/%s/queue/discard_max_bytes' % os.path.basename(lab.DISK)) as f:
         print('discard:', f.read().strip())
     t = table()
     layout.stock(t, lab.Disk(lab.DISK).blocks)
     same(names(), t)
-    dev = stock_data(t)
+    ai = kept.Packages(t)
+    dev = lab.android_data(t, make=True)
     lab.mount(dev)
     files = lab.fill(100, 1)
     v = os.statvfs(lab.AT)
@@ -171,25 +161,26 @@ def first():
     split('save')
     split('rehearse', real=True)
     # the split and the way back while Android runs, before anything is erased: nothing in /data is touched by either
-    split('split', real=True)
-    split('split', fails=True)
+    split('split', *how, real=True)
+    split('split', *how, fails=True)
     split('restore', real=True)
     print('after the way back: wrong files:', lab.wrong(files))
-    close_stock()
+    lab.close_data()
     same(restart(), t)
-    dev = stock_data(t, make=False)
+    ai.look('split and restore under a running Android')
+    dev = lab.android_data(t)
     if not lab.start(dev)[0] or lab.wrong(files):
         raise RuntimeError('Google\'s /data after split and restore')
     was = os.readlink('/dev/block/by-name/userdata')
     os.unlink('/dev/block/by-name/userdata')
     os.symlink('/dev/block/%s1' % os.path.basename(lab.SECOND), '/dev/block/by-name/userdata')
-    split('split', fails=True)          # another unit
+    split('split', *how, fails=True)    # another unit
     os.unlink('/dev/block/by-name/userdata')
     os.symlink(was, '/dev/block/by-name/userdata')
     lab.mark()                          # between the two marks the record is the change itself: test order
-    split('split', real=True)
+    split('split', *how, real=True)
     lab.mark()
-    close_stock()
+    lab.close_data()
     new = table()
     same(restart(), new)
     marks(new, True)
@@ -197,33 +188,40 @@ def first():
     first_start()
     marks(new, False)
     print('nothing of Android\'s in iOS\'s partition')
-    split('split', fails=True)
+    if not drop:
+        ai.look('the split, the erasing and Android\'s first start')
+    split('split', *how, fails=True)
     split('restore', real=True)
     same(restart(), t)
     erase()
-    dev = stock_data(table())
+    dev = lab.android_data(table(), make=True)
     print('all the way back: Google\'s /data mounts:', lab.mount(dev))
-    close_stock()
+    lab.close_data()
+    if not drop:
+        ai.look('all the way back')
     print('first: RIGHT')
 
 
 def android():
     """An empty phone split, and Android started on it: the disk another system is then put on (README.md)."""
     phone()
+    ai = kept.Packages(table())
     split('save')
     split('split', real=True)
     restart()
     erase()
     first_start()
+    ai.look('all of it')
     print('android: RIGHT')
 
 
 def still():
-    """Android's side of that disk after the other system ran: the table, /data and every file."""
+    """Android's side of that disk after the other system ran: the table, /data and every file, the AI partition's too."""
     t, stock = table(), dict((n, (a, b)) for n, a, b in layout.STOCK)
     if any((p.start, p.end) != stock[p.name] for p in t.parts if p.name not in layout.OURS):
         raise RuntimeError('the table')
-    dev = lab.data(lab.DISK, t.find(layout.USER), key=NEW)
+    kept.Packages(t)
+    dev = lab.android_data(t, NEW)
     ok, mended = lab.start(dev)
     print('/data: mounts %s, mended %s, wrong files %d of %d' % (ok, mended, lab.wrong(lab.sums()), len(lab.sums())))
     if not ok or mended or lab.wrong(lab.sums()):
