@@ -18,7 +18,11 @@
 /* false when a bit of `needed` is not known; `value` is then left alone */
 bool pvr_constant(uint32_t index, uint32_t needed, uint32_t *value);
 
-/* where a number is; false: it is not in the table, or nobody saw it there */
+/* 65536. A logic instruction of four words that reads it stopped a core for good, FreeSilicon's Mesa driver found
+ * (src/imagination/pco/pco_binary_volcanic.c), so it can be read here, but nobody is told of it */
+#define PVR_CONSTANT_STOPS      0x73u
+
+/* where a number is; false: it is not in the table, nobody saw it there, or it is the one above */
 bool pvr_constant_find(uint32_t value, uint32_t *index);
 
 #endif /* PVR_CONSTANTS_H */

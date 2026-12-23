@@ -85,12 +85,12 @@ tools/ios27/appstore/src/inject_storepages.m                3985  # ios-hyper aa
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
-tools/modem/shannon_test.c                                 982
+tools/modem/shannon_test.c                                 1038  # +13: the address taken off again
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534
 userland/src/HakiosMetalCA.m                              8721  # upstream sync 8 Dec (a181870: the w30r view, 29 lines)
 userland/src/audio_plugin.c                               1480  # 18 Dec: +15, a refused format or rate said (#813); #645: +77, the microphones iOS picks from (the rules are hakios_mic_select.h); #651: +45, a headset's microphone followed, the input's jack; 9 Dec: the speaker node opened again (#402); 12 Dec: the headphones (#622), the earpiece (one bundle, one file); upstream 9b8b928 (every haptic burst said, #446)
-userland/src/camera_device.c                              2453  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h; 18 Dec: worker() in its steps (#791)
+userland/src/camera_device.c                              2401  # upstream sync 22 Nov; 9 Dec: cam_idle_stop; 10 Dec: cam_pace (#537); upstream 9b8b928 behind cam_upstream=1 (#446); the worker's arithmetic out to camera_pace.h; 18 Dec: worker() in its steps (#791); 23 Dec: its cameras out to camera_table.h
 userland/src/camera_isp.c                                 1729  # upstream sync 22 Nov (HakiOS 741b7010); #446: upstream 9b8b928 (nearest and bilinear preview paths, behind cam_upstream=1) and their gains (pipe_whole); 18 Dec: render_nv12_bilinear() in its steps (#791)
 userland/src/eagl.c                                       4909  # upstream sync 22 Nov (HakiOS 54f5cbef; PR open). +64 (#891): Mali-G71 surface sharing, planar packing and mirror fill (S8-iOS, scion-greatlte)
 userland/src/gfx/gfx_gl.c                                 1083
