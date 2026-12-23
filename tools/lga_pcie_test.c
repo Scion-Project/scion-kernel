@@ -562,6 +562,8 @@ facts(void)
 	CHECK(a->rx_data_credits == 0x51 && b->rx_data_credits == 0x49, "frankel's Wi-Fi port has fewer receive credits");
 	CHECK(b->enable_delay_us == 200000 && b->perst_delay_us == 18000 && a->perst_delay_us == 20000, "the waits Android gives each endpoint");
 	CHECK(a->phy_pa == 0x0c550000 && b->phy_pa == 0x3c550000, "each PHY's program RAM");
+	CHECK(lga_pcie_speed(a, 0) == 4 && lga_pcie_speed(a, 1) == 1 && lga_pcie_speed(a, 4) == 4 && lga_pcie_speed(b, 4) == 2 && lga_pcie_speed(b, 0) == 2,
+	    "the generation asked for, never above the port's");
 }
 
 int

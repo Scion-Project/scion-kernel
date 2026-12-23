@@ -12,7 +12,8 @@
  * at byte 1024, 32- and 64-byte group descriptors, inodes of any size, extent trees of any depth (uninitialised extents
  * read as zeros), the classic direct/indirect block map, and directories read linearly (an htree directory's index
  * blocks look like empty entries to a linear reader). Not: inline data, encryption. A path is looked up from the root,
- * one name per component.
+ * one name per component; a symbolic link in it is followed, four of them at most, and one that begins with "/" starts at the
+ * root of this file system.
  *
  * Header-only (static functions), so a driver includes it and a host-side test builds the same code.
  */
@@ -40,6 +41,9 @@ struct ext4ro {
 #define EXT4RO_ROOT_INO         2
 #define EXT4RO_MAX_DEPTH        5
 #define EXT4RO_MAX_DIR_BYTES    (16u << 20)     /* a directory bigger than this is not looked through (EFBIG) */
+#define EXT4RO_MAX_LINK         256u            /* a symbolic link's target, its end counted */
+#define EXT4RO_MAX_LINKS        4u              /* one after the other in a path */
+#define EXT4RO_MAX_RUN          64u             /* blocks read at once */
 #define EXT4RO_MAX_BLOCKS       (1ull << 47)    /* so that block * block_size (at most 64 KB) stays inside 64 bits */
 
 static inline uint16_t
@@ -281,15 +285,43 @@ ext4ro_lookup(struct ext4ro *fs, uint32_t dir_ino, const char *name, size_t name
 	return ENOENT;
 }
 
-/* the inode of the regular file at path (e.g. "/nv_data.bin"); fs->blk and fs->blk2 must point at the caller's scratch blocks */
+/* the link's target, whole and ended with 0: short ones lie in the inode itself, longer ones in a block */
 static int
-ext4ro_find(struct ext4ro *fs, const char *path, uint8_t inode[256])
+ext4ro_link(struct ext4ro *fs, const uint8_t *inode, char target[EXT4RO_MAX_LINK])
 {
-	uint32_t ino = EXT4RO_ROOT_INO;
+	uint64_t size = ext4ro_size(inode), pblk;
+	int e;
+
+	if (size == 0 || size >= EXT4RO_MAX_LINK) {
+		return ENAMETOOLONG;
+	}
+	if (size < 60) {
+		memcpy(target, inode + 0x28, size);
+	} else if ((e = ext4ro_map(fs, inode, 0, &pblk)) != 0) {
+		return e;
+	} else if (pblk == 0) {
+		return EIO;
+	} else if ((e = ext4ro_read_block(fs, pblk, fs->blk)) != 0) {
+		return e;
+	} else {
+		memcpy(target, fs->blk, size);
+	}
+	target[size] = 0;
+	return 0;
+}
+
+/* the inode of what is at path from the directory `ino`, a symbolic link followed where it stands, `links` of them at most */
+static int
+ext4ro_walk(struct ext4ro *fs, uint32_t ino, const char *path, uint32_t links, uint32_t *found, uint8_t inode[256])
+{
 	const char *p = path;
 	int e;
 
+	if (*p == '/') {
+		ino = EXT4RO_ROOT_INO;
+	}
 	while (*p) {
+		uint32_t in = ino;
 		const char *q;
 
 		while (*p == '/') {
@@ -300,65 +332,86 @@ ext4ro_find(struct ext4ro *fs, const char *path, uint8_t inode[256])
 		}
 		for (q = p; *q && *q != '/'; q++) {
 		}
-		if ((e = ext4ro_lookup(fs, ino, p, (size_t)(q - p), &ino)) != 0) {
+		if ((e = ext4ro_lookup(fs, in, p, (size_t)(q - p), &ino)) != 0 || (e = ext4ro_inode(fs, ino, inode)) != 0) {
 			return e;
+		}
+		if ((ext4ro_le16(inode) & 0xF000) == 0xA000) {
+			char target[EXT4RO_MAX_LINK];
+
+			if (links == 0) {
+				return ELOOP;
+			}
+			if ((e = ext4ro_link(fs, inode, target)) != 0 || (e = ext4ro_walk(fs, in, target, links - 1, &ino, inode)) != 0) {
+				return e;
+			}
 		}
 		p = q;
 	}
-	if ((e = ext4ro_inode(fs, ino, inode)) != 0) {
+	*found = ino;
+	return ext4ro_inode(fs, ino, inode);
+}
+
+/* the regular file at path, its first 256 inode bytes for ext4ro_size() and ext4ro_read_at() */
+static int
+ext4ro_find(struct ext4ro *fs, const char *path, uint8_t inode[256])
+{
+	uint32_t ino;
+	int e;
+
+	if ((e = ext4ro_walk(fs, EXT4RO_ROOT_INO, path, EXT4RO_MAX_LINKS, &ino, inode)) != 0) {
 		return e;
 	}
 	return (ext4ro_le16(inode) & 0xF000) == 0x8000 ? 0 : EISDIR;
 }
 
-/*
- * len bytes from byte `at` on of a file ext4ro_find() found, all inside its size, into dst; `at` has to be the start of a
- * block. Blocks that lie one after another on the disk are read in one piece.
- */
-static inline int
-ext4ro_read_part(struct ext4ro *fs, const uint8_t inode[256], uint64_t at, uint8_t *dst, uint32_t len)
+/* n bytes from `at` of a file ext4ro_find() found; EINVAL past its end. Blocks that lie together are read together */
+static int
+ext4ro_read_at(struct ext4ro *fs, const uint8_t *inode, uint64_t at, uint8_t *dst, uint64_t n)
 {
+	uint64_t size = ext4ro_size(inode), done = 0;
 	int e;
 
-	if (at % fs->block_size != 0 || at > ext4ro_size(inode) || len > ext4ro_size(inode) - at) {
+	if (at > size || n > size - at) {
 		return EINVAL;
 	}
-	for (uint32_t done = 0; done < len;) {
-		const uint32_t first = (uint32_t)((at + done) / fs->block_size), whole = (len - done) / fs->block_size;
-		uint64_t pblk, next;
-		uint32_t n = 1;
+	while (done < n) {
+		uint32_t in = (uint32_t)((at + done) % fs->block_size), some;
+		uint64_t lblk = (at + done) / fs->block_size, pblk, next, run = 1;
 
-		if ((e = ext4ro_map(fs, inode, first, &pblk)) != 0) {
+		if (lblk > 0xffffffffu) {
+			return EFBIG;
+		}
+		if ((e = ext4ro_map(fs, inode, (uint32_t)lblk, &pblk)) != 0) {
 			return e;
 		}
-		if (whole == 0) {                       /* the last block, of which only a part is wanted */
-			if (pblk == 0) {
-				bzero(dst + done, len - done);
-				return 0;
-			}
+		if (pblk == 0) {
+			some = (uint32_t)(n - done < fs->block_size - in ? n - done : fs->block_size - in);
+			bzero(dst + done, some);
+		} else if (in != 0 || n - done < fs->block_size) {
+			some = (uint32_t)(n - done < fs->block_size - in ? n - done : fs->block_size - in);
 			if ((e = ext4ro_read_block(fs, pblk, fs->blk)) != 0) {
 				return e;
 			}
-			memcpy(dst + done, fs->blk, len - done);
-			return 0;
-		}
-		while (n < whole) {
-			if ((e = ext4ro_map(fs, inode, first + n, &next)) != 0) {
+			memcpy(dst + done, fs->blk + in, some);
+		} else {
+			while (run < EXT4RO_MAX_RUN && (run + 1) * fs->block_size <= n - done && lblk + run <= 0xffffffffu) {
+				if ((e = ext4ro_map(fs, inode, (uint32_t)(lblk + run), &next)) != 0) {
+					return e;
+				}
+				if (next != pblk + run) {
+					break;
+				}
+				run++;
+			}
+			if (pblk >= fs->blocks || run > fs->blocks - pblk) {
+				return EIO;
+			}
+			some = (uint32_t)(run * fs->block_size);
+			if ((e = fs->read(fs->ctx, pblk * fs->block_size, dst + done, some)) != 0) {
 				return e;
 			}
-			if (next != (pblk == 0 ? 0 : pblk + n)) {
-				break;
-			}
-			n++;
 		}
-		if (pblk == 0) {
-			bzero(dst + done, (size_t)n * fs->block_size);
-		} else if (pblk >= fs->blocks || n > fs->blocks - pblk) {
-			return EIO;
-		} else if ((e = fs->read(fs->ctx, pblk * fs->block_size, dst + done, n * fs->block_size)) != 0) {
-			return e;
-		}
-		done += n * fs->block_size;
+		done += some;
 	}
 	return 0;
 }
@@ -381,23 +434,7 @@ ext4ro_read_file(struct ext4ro *fs, const char *path, uint8_t *dst, uint64_t cap
 	if (*size > cap) {
 		return ENOSPC;
 	}
-	for (uint64_t done = 0; done < *size;) {
-		uint64_t pblk;
-		uint32_t n = (uint32_t)((*size - done) < fs->block_size ? (*size - done) : fs->block_size);
-
-		if ((e = ext4ro_map(fs, inode, (uint32_t)(done / fs->block_size), &pblk)) != 0) {
-			return e;
-		}
-		if (pblk == 0) {
-			bzero(dst + done, n);
-		} else if ((e = ext4ro_read_block(fs, pblk, fs->blk)) != 0) {
-			return e;
-		} else {
-			memcpy(dst + done, fs->blk, n);
-		}
-		done += n;
-	}
-	return 0;
+	return ext4ro_read_at(fs, inode, 0, dst, *size);
 }
 
 #endif /* HAKIOS_EXT4RO_H */

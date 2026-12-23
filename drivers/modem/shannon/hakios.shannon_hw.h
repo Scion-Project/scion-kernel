@@ -2,8 +2,8 @@
 /*
  * hakios.shannon_hw.h: the Galaxy S9's modem as the AP's registers see it - where the CP's memory, the PMU, the mailbox
  * and AP2CP_CFG are, the PMU's and the mailbox's words and bits, this phone's use of the mailbox's shared words, the
- * message word's bits and commands, and the secure monitor's call numbers. Numbers only: no code, no state, no
- * includes. What each one is, and where it comes from (the phone's device tree and Samsung's kernel, read as data), is in
+ * secure monitor's call numbers (the message word's bits and commands: hakios.sipc_ctl.h). Numbers only: no code, no state,
+ * no includes. What each one is, and where it comes from (the phone's device tree and Samsung's kernel, read as data), is in
  * hakios.shannon.c's head comment. Every part of the driver may include it. The registers it names are touched through
  * rd() and wr() (hakios.shannon_internal.h) by hakios.shannon_ctl.c, hakios.shannon_boot.c and hakios.shannon.c's start
  * and watch loop, and by no other file.
@@ -65,16 +65,6 @@
 #define AP_STATE_DS(v)          (((v) & 0x3u) << 14)
 #define CP_STATE_STATUS(w)      (((w) >> 1) & 0xfu)
 #define CP_STATE_ACTIVE(w)      (((w) >> 5) & 1u)
-
-#define MSG_VALID               0x80
-#define MSG_CMD                 0x40
-#define MSG_DATA                0x01
-#define CMD_INIT_START          0x01
-#define CMD_INIT_END            0x02
-#define CMD_CRASH_RESET         0x07
-#define CMD_PHONE_START         0x08
-#define CMD_CRASH_EXIT          0x09
-#define CMD_PIF_INIT_DONE       0x0d
 
 #define SMC_CP                  0x82000700u
 #define SMC_CP_READ             3

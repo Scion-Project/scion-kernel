@@ -153,7 +153,7 @@ hakios_vendor_part(struct hakios_vendor *v, const char *path, uint64_t at, void 
 
 	if (error == 0) {
 		*size = ext4ro_size(inode);
-		error = length == 0 ? 0 : ext4ro_read_part(&v->fs, inode, at, dst, length);
+		error = length == 0 ? 0 : ext4ro_read_at(&v->fs, inode, at, dst, length);
 	}
 	return error;
 }
