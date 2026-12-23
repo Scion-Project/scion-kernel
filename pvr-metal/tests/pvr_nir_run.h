@@ -18,6 +18,7 @@ struct run {
 	uint8_t buffer[RUN_BUFFERS][RUN_BYTES];
 	uint8_t texels[RUN_TEXTURES][RUN_TEXELS];
 	struct pvr_image image[RUN_TEXTURES];           /* address: RUN_TEXEL_ADDRESS(n) and on. No width: there is none */
+	uint32_t in_a_row[RUN_TEXTURES];                /* not 0: it is a texture buffer of as many texels */
 	struct pvr_sampler sampler[RUN_TEXTURES];
 	uint8_t *group_memory;
 	uint8_t *scratch;

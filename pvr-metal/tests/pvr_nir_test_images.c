@@ -286,6 +286,66 @@ test_two_images(void)
 	}
 }
 
+/* a texture buffer of a bit less than three rows: read as a texture and as an image, stored to and added to; what is behind
+ * its last texel is read as 0 and left alone */
+static void
+test_buffer(void)
+{
+	enum { TEXELS = 3 * PVR_TEXTURE_BUFFER_ROW - 100 };
+	nir_builder b = test_shader("a texture buffer", ASKS, 1, 1);
+	nir_def *i = nir_load_local_invocation_index(&b), *zero = nir_imm_int(&b, 0), *one = nir_imm_int(&b, 1), *two = nir_imm_int(&b, 2);
+	nir_def *at = test_load(&b, 1, 32, 1, nir_imul_imm(&b, i, 4)), *place = nir_vec4(&b, at, zero, zero, zero), *word[4];
+	nir_tex_instr *look = test_tex(&b, nir_texop_txf, GLSL_SAMPLER_DIM_BUF, false, nir_type_uint32, 1);
+	nir_tex_instr *size = test_tex(&b, nir_texop_txs, GLSL_SAMPLER_DIM_BUF, false, nir_type_uint32, 0);
+	uint32_t *asks = (uint32_t *)run.buffer[1], *texels[3];
+
+	test_tex_src(look, nir_tex_src_coord, at);
+	word[0] = nir_channel(&b, test_tex_put(&b, look), 0);
+	word[1] = nir_image_load(&b, 1, 32, zero, place, zero, zero, .image_dim = GLSL_SAMPLER_DIM_BUF, .dest_type = nir_type_uint32);
+	word[2] = nir_channel(&b, test_tex_put(&b, size), 0);
+	word[3] = nir_image_size(&b, 1, 32, one, zero, .image_dim = GLSL_SAMPLER_DIM_BUF);
+	nir_image_store(&b, one, place, zero, nir_replicate(&b, nir_iadd_imm(&b, i, 1000), 4), zero, .image_dim = GLSL_SAMPLER_DIM_BUF,
+	    .src_type = nir_type_uint32);
+	nir_image_atomic(&b, 32, two, place, zero, nir_iadd_imm(&b, i, 1), .image_dim = GLSL_SAMPLER_DIM_BUF, .atomic_op = nir_atomic_op_iadd,
+	    .format = PIPE_FORMAT_R32_UINT);
+	test_store(&b, nir_vec(&b, word, 4), 0, nir_imul_imm(&b, i, 16));
+	for (unsigned n = 0; n < 3; n++) {
+		test_image(&run, n, GLSL_SAMPLER_DIM_2D, false, PVR_PIXEL_R32_UINT, 1);
+		run.image[n].type = PVR_IMAGE_LINEAR;
+		run.image[n].width = run.image[n].stride = PVR_TEXTURE_BUFFER_ROW;
+		run.image[n].height = 3;
+		run.in_a_row[n] = TEXELS;
+		texels[n] = (uint32_t *)run.texels[n];
+		for (uint32_t k = 0; k < 3 * PVR_TEXTURE_BUFFER_ROW; k++) {
+			texels[n][k] = n == 0 ? k * 7u + 3u : 0;
+		}
+	}
+	/* no two the same; every fourth is behind the end */
+	for (uint32_t k = 0; k < ASKS; k++) {
+		asks[k] = k % 4 != 3 ? k * (TEXELS / ASKS) + test_random() % (TEXELS / ASKS) : k % 8 == 3 ? TEXELS + k % 100 : 0u - k;
+	}
+	asks[0] = TEXELS - 1;
+	asks[1] = PVR_TEXTURE_BUFFER_ROW - 1;
+	if (test_run(&b, &run)) {
+		for (uint32_t k = 0; k < ASKS; k++) {
+			const uint32_t *got = (const uint32_t *)run.buffer[0] + 4 * k;
+			bool there = asks[k] < TEXELS;
+
+			test_check(got[0] == (there ? asks[k] * 7u + 3u : 0), "a texel of a texture buffer", got[0], asks[k]);
+			test_check(got[1] == got[0], "... as an image's", got[1], got[0]);
+			test_check(got[2] == TEXELS && got[3] == TEXELS, "how many texels it has", got[2], TEXELS);
+			if (there) {
+				test_check(texels[1][asks[k]] == k + 1000, "a texel stored", texels[1][asks[k]], k + 1000);
+				test_check(texels[2][asks[k]] == k + 1, "a texel added to", texels[2][asks[k]], k + 1);
+			}
+		}
+		for (uint32_t k = TEXELS; k < 3 * PVR_TEXTURE_BUFFER_ROW; k++) {
+			test_check(texels[1][k] == 0 && texels[2][k] == 0, "behind a texture buffer", k, texels[1][k]);
+		}
+	}
+	memset(run.in_a_row, 0, sizeof(run.in_a_row));
+}
+
 void
 test_images(void)
 {
@@ -304,6 +364,7 @@ test_images(void)
 		}
 	}
 	test_two_images();
+	test_buffer();
 	for (unsigned n = 0; n < 5; n++) {
 		test_both_ways(dims[n % 3], n >= 3, 64);
 		test_both_ways(dims[n % 3], n >= 3, 192);

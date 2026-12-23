@@ -26,7 +26,7 @@ slope_at(unsigned part, const float at[3], float layer, float level)
 static unsigned
 shape_axes(enum glsl_sampler_dim dim)
 {
-	return dim == GLSL_SAMPLER_DIM_1D ? 1 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 3;
+	return dim == GLSL_SAMPLER_DIM_1D || dim == GLSL_SAMPLER_DIM_BUF ? 1 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 3;
 }
 
 uint8_t *

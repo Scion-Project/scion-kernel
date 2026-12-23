@@ -93,8 +93,13 @@ run_write(void *owner, uint64_t address, const void *in, unsigned bytes)
 
 /* what a driver says of an image: PVR_SHARED_TEXTURE_SIZE */
 static uint32_t
-run_size(const struct pvr_image *image, unsigned word)
+run_size(const struct run *run, uint32_t n, unsigned word)
 {
+	const struct pvr_image *image = &run->image[n];
+
+	if (run->in_a_row[n] != 0) {
+		return word == 0 ? run->in_a_row[n] : 1;
+	}
 	switch (word) {
 	case 0: return pvr_level_side(image->width, image->first_level);
 	case 1: return pvr_level_side(image->height, image->first_level);
@@ -125,7 +130,7 @@ run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 	case PVR_SHARED_GROUP_SIZE: return run->local[word];
 	case PVR_SHARED_SCRATCH_STRIDE: return RUN_SCRATCH_STRIDE;
 	case PVR_SHARED_TEXTURE: return RUN_IMAGE_HANDLE(s->index);
-	case PVR_SHARED_TEXTURE_SIZE: return run_size(&run->image[s->index % RUN_TEXTURES], word);
+	case PVR_SHARED_TEXTURE_SIZE: return run_size(run, s->index % RUN_TEXTURES, word);
 	case PVR_SHARED_TEXTURE_PACK: return run_pack(&run->image[s->index % RUN_TEXTURES], word);
 	case PVR_SHARED_SAMPLER: return RUN_SAMPLER_HANDLE(s->index);
 	case PVR_SHARED_SAMPLER_FETCH: return RUN_FETCH_HANDLE;

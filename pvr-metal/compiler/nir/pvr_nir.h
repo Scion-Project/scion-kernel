@@ -19,6 +19,9 @@ extern const nir_shader_compiler_options pvr_nir_options;
 #define PVR_GROUP_ID            0u      /* which group it is, three words: a small program puts them there first */
 #define PVR_GROUP_OWN           16u     /* Metal's threadgroup memory */
 
+/* a texture buffer is an image of rows this long; PVR_SHARED_TEXTURE_SIZE says how many texels it has, 1, 1 and 1 */
+#define PVR_TEXTURE_BUFFER_ROW  8192u
+
 struct pvr_program {
 	uint32_t *words;                /* free() */
 	unsigned count;
