@@ -115,14 +115,16 @@ pvr_ppp_stencil(const struct pvr_ppp *s, const struct pvr_stencil *side)
 	    (uint32_t)side->pass << 16 | (uint32_t)side->read << 8 | side->write;
 }
 
-/* how many words were written, PVR_PPP_WORDS_MOST and fewer */
+/* the viewport as the core has it, from -1..1, y up, to pixels, y down: six floats' bits */
+#define PVR_PPP_PLACE_WORDS     6u
+
+/* how many words were written, PVR_PPP_WORDS_MOST and fewer. s->viewport is not looked at: a kernel has no floats */
 static inline uint32_t
-pvr_ppp_block(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s)
+pvr_ppp_block_at(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s, const uint32_t place[PVR_PPP_PLACE_WORDS])
 {
 	const uint32_t front = pvr_ppp_side(s, &s->front), back = pvr_ppp_side(s, &s->back);
 	const uint32_t front_stencil = pvr_ppp_stencil(s, &s->front), back_stencil = pvr_ppp_stencil(s, &s->back);
 	const bool sides = front != back || front_stencil != back_stencil;
-	const struct pvr_viewport *v = &s->viewport;
 	const uint32_t varyings = (uint32_t)s->smooth + s->flat + s->linear;
 	uint32_t n = 0;
 
@@ -145,13 +147,9 @@ pvr_ppp_block(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s)
 		w[n++] = 0x80000000u | (uint32_t)s->tile_x0 << 16 | s->tile_x1;
 		w[n++] = (uint32_t)s->tile_y0 << 16 | s->tile_y1;
 	}
-	/* from -1..1, y up, to pixels, y down */
-	w[n++] = pvr_ppp_bits(v->x + v->width / 2);
-	w[n++] = pvr_ppp_bits(v->width / 2);
-	w[n++] = pvr_ppp_bits(v->y + v->height / 2);
-	w[n++] = pvr_ppp_bits(-v->height / 2);
-	w[n++] = pvr_ppp_bits(v->near);
-	w[n++] = pvr_ppp_bits(v->far - v->near);
+	for (uint32_t i = 0; i < PVR_PPP_PLACE_WORDS; i++) {
+		w[n++] = place[i];
+	}
 	w[n++] = 0x29e12e13u;           /* w is at least this, 1e-13 */
 	w[n++] = pvr_ppp_outputs(s) << 24 | (s->reads_depth ? 0x200000u : 0) | 0x10000u | (s->sized ? 0x40000u : 0) | s->clips;
 	w[n++] = (uint32_t)s->linear << 16 | (uint32_t)s->flat << 8 | s->smooth;
@@ -163,6 +161,19 @@ pvr_ppp_block(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s)
 	w[n++] = 0;
 	w[n++] = 0;
 	return n;
+}
+
+static inline uint32_t
+pvr_ppp_block(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_ppp *s)
+{
+	const struct pvr_viewport *v = &s->viewport;
+	const uint32_t place[PVR_PPP_PLACE_WORDS] = {
+		pvr_ppp_bits(v->x + v->width / 2), pvr_ppp_bits(v->width / 2),
+		pvr_ppp_bits(v->y + v->height / 2), pvr_ppp_bits(-v->height / 2),
+		pvr_ppp_bits(v->near), pvr_ppp_bits(v->far - v->near),
+	};
+
+	return pvr_ppp_block_at(w, s, place);
 }
 
 /* what a list ends with (pvr_vdm_end()): the picture is this many tiles wide and high */
