@@ -4,6 +4,7 @@
 82-mtl2-native.sh
 83-metal-everywhere.sh
 85-textdata-restore.sh
+86-coreimage-sw-context.sh
 90-sensors.sh
 91-wifi.sh
 92-audio-bt.sh

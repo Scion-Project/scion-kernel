@@ -90,6 +90,11 @@ for gone in ('com.apple.CommCenter', 'com.apple.bluetoothd'):
     if has and step and all((j.get('ProgramArguments') or [None])[0] == step[1] for j in on):
         print('ok    on by %s (through %s): %s' % (step[0], step[1], gone)); continue
     print(('FAIL  still enabled: ' if has else 'ok    off: ') + gone); bad |= has
+# audiomxd's Bluetooth plug-in asks for bluetoothd's service without a pause when there is none (steps.d/93-bt-hal-plugin.sh)
+bt = any(j.get('Label') == 'com.apple.bluetoothd' and not j.get('Disabled') for j in jobs.values()) and ov.get('com.apple.bluetoothd') is not True
+hal = os.path.isdir(r + '/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver')
+if hal and not bt: print('FAIL  BTAudioHALPlugin.driver without bluetoothd: audiomxd asks for it in a loop (93-bt-hal-plugin.sh)'); bad = 1
+else: print('ok    BTAudioHALPlugin.driver %s, bluetoothd %s' % ('in place' if hal else 'not loaded', 'on' if bt else 'off'))
 # imagent is on (lists/daemons-stopgap.list): what crash-looped was MessagesBlastDoorService, which imagent spawns; it must stay renamed
 # by steps.d/50-xpc-disable.sh until its own QuartzCore SIGTRAP is fixed
 bd = r + '/System/Library/PrivateFrameworks/MessagesBlastDoorSupport.framework/XPCServices/MessagesBlastDoorService.xpc'

@@ -195,6 +195,13 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 - **`46-timebase`**: iOS has 24 MHz built in as constants; the Tensor's counter runs at 38.4 MHz as every document says. The step puts 625/24
   in the places [TIMEBASE.md](TIMEBASE.md) lists. **The loader's first line prints `CNTFRQ=`**: another number there means building the root
   again with `TIMEBASE_HZ=` that number; until then every clock and animation of iOS runs at the wrong speed.
+- **`48-cache-words`**: four words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had the same ones since
+  October, at its own cache's addresses. PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
+  was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
+  context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
+  `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
+- **`93-bt-hal-plugin`**: audiomxd's Bluetooth plug-in is renamed while bluetoothd is off (it is, unless `ENABLE_BT=1`). It asks launchd for
+  bluetoothd's service again and again without a pause: 903608 of the 1086659 lines the system logged in one QEMU run, up to 66000 a minute.
 - **`93-thermald`**: iOS's `thermald` with a table for this phone, fed by the kernel's temperatures (`lga_thermal=`). It is iOS's own idea of heat (a dimmer
   screen, fewer frames); the phone's protection is the kernel's and needs none of it.
 - **`94-camera`**: `/usr/lib/cam.dylib` built arm64e from the repository. It does something only with `lga_camera=8`, which also makes the loader
@@ -214,7 +221,7 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 | `10-macho-a64e`, `85-textdata-restore`, `96-macho-lse` | rewrite programs for a CPU without pointer authentication and LSE atomics, and mend what that broke. The Tensor has both |
 | `80` to `83` (Metal, its cache, the list of programs) | the Mali driver and what is built on it. The PowerVR's is `79-pvr-metal` |
 | `30-overlay` | the private overlay is the S9's; nothing has been found that the Pixel needs from it. `WITH_OVERLAY=1` takes one |
-| `86-coreimage-sw-context` | needs the list of a private directory that has none for this phone: a picture through Core Image stays black |
+| `86-coreimage-sw-context` | `48-cache-words` changes the word it is for |
 | `90-sensors` | its library is arm64 and turns the S9's axes. The Pixel's driver speaks to iOS's HID services itself (`shub_hid=`) |
 | `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
 | `95-video`, `97-hevc-enc` | the S9's codec; the Pixel's decodes nothing yet |

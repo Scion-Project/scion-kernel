@@ -11,6 +11,13 @@ if [[ $hz == "$want" ]]; then
             && ok "the cache's $t clock uses $hz Hz" || bad "the cache's $t clock is not at $hz Hz (steps.d/46-timebase.sh)"
     done
 else bad "timebase: the root is made for '${hz:-24000000}' Hz, not $want: every Swift sleep returns at once (steps.d/46-timebase.sh)"; fi
+# the words of the cache this port changes (steps.d/48-cache-words.sh): the wallpaper's store, Core Image without Metal, Settings, kbd
+W=${CACHE_WORDS:-$H/../pixel/cache-words-$("$PY" -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1], "rb"))["ProductBuildVersion"])' "$R/System/Library/CoreServices/SystemVersion.plist").txt}
+if [[ -f $W ]]; then
+    while read -r va was new note; do [[ -n $va && $va != \#* ]] || continue
+        "$PY" -I "$H/../speed/cachepatch.py" "$C" "$va" "$was" "$new" --dry-run 2>&1 | grep -q "already patched" && ok "cache word ${note%% (*}" || bad "cache word $va is not $new (steps.d/48-cache-words.sh): $note"
+    done < "$W"
+else bad "no ${W##*/}: the cache's words are not changed for this iOS build (steps.d/48-cache-words.sh)"; fi
 # software rendering until the GPU is proven (steps.d/84-ca-software.sh), and no half of the S9's Metal
 /usr/bin/python3 - "$R" "${CA_SOFTWARE:-$([[ ${ENABLE_PVR_METAL:-0} == 1 ]] && echo 0 || echo 1)}" <<'PY' || fail=1
 import os, plistlib, sys
