@@ -13,21 +13,20 @@ import gpt
 import lab
 import layout
 
-TAKE = 0.39                     # GiB for iOS on the small disk
-SMALL = dict(least_user=1, least_ios=1)
+HAS, TAKE = 0.2, 0.59           # GiB for iOS on the small disk: when /data is made, and after more is taken
+SMALL = dict(system=0.1, least_user=1, least_ios=1)
 
 
 def make_data(t):
     """/data made as Android makes it."""
     dev = lab.data(lab.DISK, t.find(layout.USER))
-    lab.run('/system/bin/make_f2fs', '-f', '-d1', '-g', 'android', '-O', 'compression', '-O', 'extra_attr', '-O', 'casefold', '-C', 'utf8',
-            '-b', '4096', dev, android=True)
+    lab.run('/system/bin/make_f2fs', *lab.MAKE, dev, android=True)
     return dev
 
 
 def prepare():
     d = lab.Disk(lab.DISK)
-    gpt.change(d, layout.claim(gpt.read(d)))
+    gpt.change(d, layout.split(gpt.read(d), HAS, **SMALL)[0])
     dev = make_data(gpt.read(d))
     lab.mount(dev)
     sums, files = lab.fill(40, 5), []
@@ -41,7 +40,7 @@ def prepare():
         except OSError:
             break
         files.append((p, hashlib.sha256(x).hexdigest()))
-    end, far = lab.size(dev) - int(TAKE * layout.GIB), []
+    end, far = lab.size(dev) - int((TAKE - HAS) * layout.GIB), []
     for p, h in files:
         f = os.open(p, os.O_RDONLY)
         r = fcntl.ioctl(f, lab.FIEMAP, struct.pack('<QQIIII', 0, 1 << 40, 0, 0, 4, 0) + bytes(224))
@@ -61,7 +60,7 @@ def prepare():
 
 def take_from(d, dev, t):
     """On the mounted volume; the table after it."""
-    new, size = layout.split(t, TAKE, **SMALL)
+    new, size, _ = layout.split(t, TAKE, **SMALL)
     if lab.size(dev) > size:
         lab.shrink(size - layout.SEGMENT)       # the kernel keeps what the volume had past its last whole segment
     lab.settle(dev)
@@ -70,10 +69,10 @@ def take_from(d, dev, t):
     gpt.change(d, new)
 
 
-def give_back(d, path):
+def give_back(d, path, has=HAS):
     """With nothing mounted: the table, then the volume."""
     now = gpt.Table(*gpt.read_copy(d, 1))
-    gpt.change(d, layout.split(now, 0)[0])
+    gpt.change(d, layout.split(now, has, **SMALL)[0])
     part = gpt.read(d).find('userdata')
     dev = lab.data(path, part)
     v = lab.Disk(dev)
@@ -90,7 +89,7 @@ def take():
     t = gpt.read(d)
     dev = lab.data(lab.DISK, t.find('userdata'))
     lab.mount(dev)
-    d.write(0, d.read(0))       # a mark in the record: from here on the change is running
+    lab.mark()                  # from here on the change is running
     take_from(d, dev, t)
     print('wrong files:', lab.wrong(lab.sums()), lab.size(dev), gpt.read(d).find('userdata').blocks)
     lab.close_data()
@@ -133,7 +132,7 @@ class Cut:
         self.loop = lab.run('losetup', '-f').stdout.strip()
         lab.nodes()
         lab.run('losetup', self.loop, '/tmp/cow')
-        with open('/sys/class/block/nvme0n1/size') as f:
+        with open('/sys/class/block/%s/size' % os.path.basename(lab.DISK)) as f:
             self.dev = lab.mapping('cut', '0 %s snapshot %s %s N 8' % (f.read().strip(), lab.DISK, self.loop))
         self.disk = lab.Disk(self.dev)
 
@@ -151,7 +150,7 @@ def put_back(d, t, supers):
         d.write(t.find(layout.USER).start + i, b)
 
 
-def after(others, sums, supers, back):
+def after(others, sums, supers, back, full):
     """One cut: (what was found, whether all is right)."""
     c, said = Cut(), []
     try:
@@ -159,13 +158,14 @@ def after(others, sums, supers, back):
         if p is None:
             return 'no whole primary table', False
         t = gpt.Table(*p)
-        if [q.raw for q in t.parts if q.name not in (layout.USER, layout.DATA)] != others:
+        if [q.raw for q in t.parts if q.name not in (layout.USER, layout.SYSTEM)] != others:
             return 'another partition changed', False
-        said.append('new table' if t.find(layout.DATA) else 'old table')
+        new = t.find(layout.USER).blocks < full
+        said.append('new table' if new else 'old table')
         dev = lab.data(c.dev, t.find(layout.USER))
         ok, mended = lab.start(dev)
         said += ['mended by Android\'s check'] if mended else []
-        if not ok and not t.find(layout.DATA):      # between the kernel's superblocks and its checkpoint: README.md
+        if not ok and not new:      # between the kernel's superblocks and its checkpoint: README.md
             lab.close_data()
             put_back(c.disk, t, supers)
             dev = lab.data(c.dev, t.find(layout.USER))
@@ -182,7 +182,7 @@ def after(others, sums, supers, back):
             lab.close_data()
             dev, want = give_back(c.disk, c.dev)
         else:
-            if not t.find(layout.DATA):
+            if not new:
                 take_from(c.disk, dev, t)
             else:
                 gpt.change(c.disk, t)
@@ -201,9 +201,10 @@ def after(others, sums, supers, back):
 
 
 def cuts(first=0, last=1 << 30):
-    r, base, bad, tested, rnd = Record('/dev/nvme1n1'), lab.Disk(lab.DISK), 0, 0, random.Random(1)
+    r, base, bad, tested, rnd = Record(lab.SECOND), lab.Disk(lab.DISK), 0, 0, random.Random(1)
     t = gpt.read(base)
-    others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.DATA)]
+    others = [q.raw for q in t.parts if q.name not in (layout.USER, layout.SYSTEM)]
+    full = t.find(layout.USER).blocks
     supers = [base.read(t.find(layout.USER).start + i) for i in (0, 1)]
     lab.run('mount', '-t', 'f2fs', '-o', 'ro', lab.data(lab.DISK, t.find(layout.USER)), lab.AT)     # the record begins from this disk
     sums = lab.sums()
@@ -216,7 +217,7 @@ def cuts(first=0, last=1 << 30):
         if not first <= i <= last:
             return
         lab.forget(lab.DISK)
-        words, ok = after(others, sums, supers, back)
+        words, ok = after(others, sums, supers, back, full)
         tested, bad = tested + 1, bad + (not ok)
         print(i, what, 'ok:' if ok else 'BAD:', words)
     for i, op in enumerate(r.ops):
@@ -245,15 +246,15 @@ def cuts(first=0, last=1 << 30):
     print('cuts: %d, bad: %d' % (tested, bad))
 
 
-def whole(gib=32):
-    """On a disk as large as the phone's: everything once, without cuts, at the size that is planned."""
+def whole(gib=16):
+    """On a disk as large as the phone's: gib GiB more taken for iOS after the first split, once, without cuts, and given back."""
     d = lab.Disk(lab.DISK)
-    gpt.change(d, layout.claim(gpt.read(d)))
+    gpt.change(d, layout.split(gpt.read(d), layout.IOS)[0])
     t = gpt.read(d)
     dev = make_data(t)
     lab.mount(dev)
     files = lab.fill(300, 7)
-    new, size = layout.split(t, gib)
+    new, size, _ = layout.split(t, layout.IOS + gib)
     at = time.monotonic()
     lab.shrink(size - layout.SEGMENT)
     print('shrunk in %.1f s to %d, with %d for Android' % (time.monotonic() - at, lab.size(dev), size))
@@ -265,9 +266,30 @@ def whole(gib=32):
     lab.run('umount', lab.AT)
     print('nothing to mend:', lab.check(dev))
     lab.close_data()
-    dev, n = give_back(d, lab.DISK)
+    dev, n = give_back(d, lab.DISK, layout.IOS)
     print('given back; mounts:', lab.start(dev)[0], 'wrong files:', lab.wrong(files), lab.size(dev), n)
     lab.close_data()
 
 
-TESTS = {'whole': whole, 'prepare': prepare, 'take': take, 'give': give, 'cuts': cuts}
+def order(writes=11):
+    """The record of test `first`: between its two marks each block of the table is on the medium before the next is written."""
+    r, d = Record(lab.SECOND), lab.Disk(lab.DISK)
+    marks = [i for i, op in enumerate(r.ops) if op[:2] == (0, gpt.BS)]
+    if len(marks) != 2:
+        raise RuntimeError('%d marks, not two' % len(marks))
+    seen, flushed = [], True
+    for op in r.ops[marks[0] + 1:marks[1]]:
+        at, n = op[0] // gpt.BS, op[1] // gpt.BS
+        if op[1] and (at < 6 or at + n > d.blocks - 5):
+            if n != 1 or not flushed:
+                raise RuntimeError('block %d (%d) before the write in front of it was on the medium' % (at, n))
+            seen.append(at)
+            flushed = bool(op[2] & 2)
+        flushed = flushed or bool(op[2] & 1)
+    print('blocks written, each flushed before the next:', seen)
+    if len(seen) != writes or not flushed:
+        raise RuntimeError('%d writes, not %d' % (len(seen), writes))
+    print('order: RIGHT')
+
+
+TESTS = {'whole': whole, 'prepare': prepare, 'take': take, 'give': give, 'cuts': cuts, 'order': order}

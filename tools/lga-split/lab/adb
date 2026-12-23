@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT-0
+# In the virtual machine, in adb's place: the phone's commands run in /android, with Android's own shell and tools (README.md).
+[ "$1" != -s ] || shift 2
+case $1 in
+devices) echo 'VM device usb:1 product:frankel model:Pixel_10 device:frankel' ;;
+push) cp "$2" "/android$3" ;;
+shell) exec chroot /android /system/bin/env PATH=/stub:/system/bin /system/bin/sh -c "$3" ;;
+esac

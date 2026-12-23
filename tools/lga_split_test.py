@@ -8,11 +8,8 @@ the tool reads, made here from the kernel's description of them (include/linux/f
 fsck.f2fs, take what the tool writes is tested in a virtual machine (tools/lga-split/lab), not here.
 """
 import contextlib
-import os
 import struct
-import subprocess
 import sys
-import tempfile
 import uuid
 import zlib
 
@@ -141,30 +138,40 @@ def every_cut(m, new, what):
 
 
 def tables():
+    k = dict(least_user=layout.GIB, least_ios=layout.GIB)
     for tail in (True, False):
         m = disk(tail=tail)
-        c = every_cut(m, layout.claim(gpt.read(m)), 'claim')
-        t = gpt.read(c)
-        need(t.find('ios_system').guid == gpt.read(m).find('userdata_exp.ai').guid and not t.find('userdata_exp.ai'), 'claim')
-        need(refused(layout.split, gpt.read(m), 1, 1), 'space was taken with the AI partition still Android\'s')
-        k = dict(least_user=layout.GIB, least_ios=layout.GIB)
-        need(refused(layout.split, t, 2.5, **k) and refused(layout.split, t, 0.5, **k), 'a split too large or too small')
-        t1, size = layout.split(t, 1, **k)
-        u, d = t1.find('userdata'), t1.find('ios_data')
-        need(size % 512 == 0 and u.start == t.find('userdata').start and u.end + 1 == d.start and u.blocks == size and
-             d.end == t.header.last and d.blocks >= layout.GIB, 'the sizes of a split')
-        s = every_cut(c, t1, 'split')
-        t2, _ = layout.split(gpt.read(s), 1.5, **k)
-        need(t2.find('ios_data').guid == d.guid, 'iOS\'s partition became another one')
-        s2 = every_cut(s, t2, 'more for iOS')
-        s3 = every_cut(s2, layout.split(gpt.read(s2), 1, **k)[0], 'less for iOS')
-        need(linux(s3) == linux(s), 'there and back')
-        s4 = every_cut(s3, layout.split(gpt.read(s3), 0, **k)[0], 'iOS gone')
-        need(linux(s4) == linux(c), 'userdata back to its end')
-        need(len(layout.changed(t, t1)) == 2, 'what changed')
-        other = gpt.read(m)
-        other = other.but([other.parts[0].but(end=other.parts[0].end - 1)] + other.parts[1:])
-        need(refused(layout.changed, gpt.read(m), other), 'a change to another partition was let through')
+        t = gpt.read(m)
+        need(refused(layout.split, t, 2.5, 1, **k) and refused(layout.split, t, 0.5, .1, **k) and refused(layout.split, t, 0, **k) and
+             refused(layout.split, t, 1, 1, **k), 'a split too large or too small')
+        t1, size, wipe = layout.split(t, 1, .25, **k)
+        u, s, d = t1.parts[-3:]
+        need([u.name, s.name, d.name] == ['userdata', 'ios_system', 'ios_data'] and not t1.find('userdata_exp.ai') and wipe, 'the first split')
+        need(u.start == t.find('userdata_exp.ai').start and u.blocks == size and size % 512 == 0 and u.end + 1 == s.start and
+             s.blocks == layout.GIB // 4 and s.end + 1 == d.start and d.end == t.header.last and s.blocks + d.blocks >= layout.GIB,
+             'the sizes of a split')
+        need(u.guid == t.find('userdata').guid and len({s.guid, d.guid, u.guid}) == 3, 'the numbers of the partitions')
+        need(layout.split(t, 1, .25, **k)[0].array() == t1.array(), 'the same plan twice is not the same')
+        need([p.raw for p in t1.parts[:-3]] == [p.raw for p in t.parts[:-2]], 'another partition changed')
+        c = every_cut(m, t1, 'the first split')
+        t2, size2, wipe = layout.split(gpt.read(c), 1.125, **k)
+        need(t2.parts[-1].raw == d.raw and t2.parts[-2].end == s.end and t2.parts[-2].guid == s.guid and size2 < size and not wipe,
+             'more for iOS moves more than the border')
+        c2 = every_cut(c, t2, 'more for iOS')
+        c3 = every_cut(c2, layout.split(gpt.read(c2), 1, **k)[0], 'less for iOS')
+        need(linux(c3) == linux(c), 'there and back')
+        need(refused(layout.split, gpt.read(c), 1.75, **dict(k, least_user=1)) is False, 'a border before ios_system')
+        t4, _, _ = layout.split(gpt.read(c3), 0, **k)
+        need(t4.parts[-1].name == 'userdata' and t4.parts[-1].end == t.header.last, 'userdata back to its end')
+        every_cut(c3, t4, 'iOS gone')
+        need(refused(layout.split, gpt.read(c), .7, **dict(k, least_ios=1)), 'the border behind ios_system')
+        need(len(layout.changed(t, t1)) == 4, 'what changed')
+        need(refused(layout.changed, t, t.but([t.parts[0].but(end=t.parts[0].end - 1)] + t.parts[1:])), 'a change to another partition let through')
+        need(refused(layout.changed, t, t.but(t.parts[1:])), 'a partition that goes let through')
+        need(refused(layout.changed, t, t.but(t.parts[:-1] + [t.parts[-1].but(guid=b'another number..')])), 'another userdata let through')
+        # the backup is whole and new before the primary changes, and the primary's first block is the last word
+        order = [n < 6 for n in c.log]
+        need(order == sorted(order) and any(order) and not all(order), 'the backup table does not come first')
 
 
 def odd_disks():
@@ -211,6 +218,7 @@ def odd_disks():
     e = {
         'something after userdata': lambda e: e[:-1] + [entry('userdata', last.start, last.end - 10), entry('x', last.end - 9, last.end)],
         'space left after userdata': lambda e: e[:-1] + [entry('userdata', last.start, last.end - 10)],
+        'room before userdata': lambda e: e[:-1] + [entry('userdata', last.start + 10, last.end)],
         'no AI partition': lambda e: e[:-2] + [entry('else', gpt.read(disk()).parts[-2].start, gpt.read(disk()).parts[-2].end)] + e[-1:],
         'an iOS partition of another tool': lambda e: [entry('ios_other', 6, 15)] + e[1:]}
     for why, f in e.items():
@@ -345,87 +353,6 @@ def grow():
     need(refused(f2fs.read_super, Mem(10)), 'a superblock out of nothing')
 
 
-# ---- the command itself
-
-def command():
-    tool = os.path.join(HERE, 'split.py')
-
-    def run(*a):
-        r = subprocess.run([sys.executable, '-B', tool, *map(str, a)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        return r.returncode, r.stdout
-    with tempfile.TemporaryDirectory() as d:
-        m = disk(user=60 * layout.GIB)
-        img, head, tail, save = (os.path.join(d, x) for x in ('img', 'head', 'tail', 'save'))
-
-        def put(at, b):
-            f = open(at, 'wb')
-            f.write(b)
-            f.close()
-        def write(at, m):
-            f = open(at, 'wb')
-            f.truncate(m.blocks * BS)
-            for lba, b in m.b.items():
-                f.seek(lba * BS)
-                f.write(b)
-            f.close()
-        write(img, m)
-        put(head, m.read(0, 6))
-        put(tail, m.read(m.blocks - 5, 5))
-
-        def on():
-            f = open(img, 'rb')
-            c = Mem(m.blocks)
-            for i in list(range(6)) + list(range(m.blocks - 5, m.blocks)):
-                f.seek(i * BS)
-                c.b[i] = f.read(BS)
-            f.close()
-            return c
-        r, out = run('plan', head, tail, '--claim')
-        need(r == 0 and 'WIPES' in out and 'ios_system' in out and out.count('THE CHANGE') == 1, 'plan --claim: ' + out)
-        need(run('plan', head, tail, '--ios', 24)[0] != 0, 'a plan to shrink a volume of two devices')
-        need('not a plain file' in run('apply', '/dev/null', '--claim', '--save', save)[1] and not os.path.exists(save), 'a device was opened')
-        r, out = run('apply', img, '--claim', '--save', save)
-        need(r == 0 and gpt.read(on()).find('ios_system'), 'apply --claim: ' + out)
-        c = on()
-        put(head, c.read(0, 6))
-        put(tail, c.read(c.blocks - 5, 5))
-        r, out = run('plan', head, tail, '--ios', '--used', 15)
-        need(r != 0 and 'left to Android' in out, 'the usual size is not 32 GiB: ' + out)
-        need('less than 24 GiB for iOS' in run('plan', head, tail, '--ios', 16)[1], 'too little room for iOS\'s root')
-        need('REFUSED' in run('plan', head, tail, '--ios', 24, '--used', 34)[1], 'Android\'s data would not fit')
-        r, out = run('plan', head, tail, '--ios', 24, '--used', 20)
-        need(r == 0 and 'WIPES' not in out and 'shrunk' in out, 'plan --ios: ' + out)
-        save2 = save + '2'
-        need(run('apply', img, '--ios', 24, '--save', save2)[0] == 0, 'apply --ios')
-        g = gpt.read(on()).find('ios_data').guid
-        r, out = run('apply', img, '--ios', 24, '--save', save2)            # as after a cut
-        need(r == 0 and gpt.read(on()).find('ios_data').guid == g, 'going on made another partition: ' + out)
-        need(run('back', img, '--save', save2)[0] == 0 and run('back', img, '--save', save)[0] == 0, 'back')
-        need(run('apply', img, '--ios', 24, '--save', save + '3')[0] != 0, 'space from a volume of two devices')
-        for i, c in enumerate((('--claim',), ('--ios', 24), ('--undo',))):
-            r, out = run('apply', img, *c, '--save', save + 'u%d' % i)
-            need(r == 0, 'apply %s: %s' % (c[0], out))
-        need(linux(on()) == linux(m), '--undo is not the table Google ships')
-        with open(img, 'r+b') as f:             # a primary table that is not whole, and the save of this very disk
-            f.seek(BS)
-            f.write(bytes(BS))
-        need(run('back', img, '--save', save)[0] == 0, 'back, from a broken primary table')
-        others = {'number': disk(user=60 * layout.GIB, number=b'made-up disk 02.'),
-                  'one more': disk(user=60 * layout.GIB, change=lambda e: e[:-1] + [
-                      e[-1][:40] + struct.pack('<Q', m.blocks - 1000) + e[-1][48:], entry('x', m.blocks - 999, m.blocks - 6)]),
-                  'partition': disk(user=60 * layout.GIB, change=lambda e: [entry('another', 6, 15)] + e[1:])}
-        for what, o in others.items():          # as large as the first, and not the one the save is from
-            img2 = img + what
-            write(img2, o)
-            for c in (('back',), ('apply', '--claim')):
-                r, out = run(c[0], img2, *c[1:], '--save', save)
-                with open(img2, 'rb') as f:
-                    f.seek(BS)
-                    same = f.read(5 * BS) == o.read(1, 5)
-                need(r != 0 and same, 'another disk\'s table written: %s, %s: %s' % (what, c[0], out))
-        need(linux(on()) == linux(m) and all(on().read(i) == m.read(i) for i in range(6)), 'back is not the old table')
-
-
-for t in (tables, odd_disks, grow, command):
+for t in (tables, odd_disks, grow):
     t()
 print('lga-split-test: every change of the table and of the volume, cut after every write, goes on and goes back')

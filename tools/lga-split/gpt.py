@@ -31,13 +31,13 @@ def blocks_of(count):
 
 
 class Disk:
-    """Whole blocks of an image, or of what was saved of a disk's two ends."""
+    """Whole blocks of an image or a device."""
 
-    def __init__(self, f, blocks, base=0):
-        self.f, self.blocks, self.base = f, blocks, base
+    def __init__(self, f, blocks):
+        self.f, self.blocks = f, blocks
 
     def read(self, lba, n=1):
-        self.f.seek((lba - self.base) * BS)
+        self.f.seek(lba * BS)
         b = self.f.read(n * BS)
         if len(b) != n * BS:
             raise Refused('block %d cannot be read' % lba)
@@ -45,8 +45,33 @@ class Disk:
 
     def write(self, lba, block):
         assert len(block) == BS
-        self.f.seek((lba - self.base) * BS)
+        self.f.seek(lba * BS)
         self.f.write(block)
+
+
+class Copy:
+    """A disk of which only the first blocks and the last five are known; its writes stay in memory, and in `log`."""
+    HEAD, TAIL = 6, 5
+
+    def __init__(self, blocks, ends):
+        if len(ends) != (self.HEAD + self.TAIL) * BS or blocks < self.HEAD + self.TAIL:
+            raise Refused('these are not the two ends of a disk')
+        self.blocks, self.log = blocks, []
+        self.at = [*range(self.HEAD), *range(blocks - self.TAIL, blocks)]
+        self.b = {lba: ends[i * BS:(i + 1) * BS] for i, lba in enumerate(self.at)}
+
+    def read(self, lba, n=1):
+        if any(i not in self.b for i in range(lba, lba + n)):
+            raise Refused('block %d is not one of the table\'s' % lba)
+        return b''.join(self.b[i] for i in range(lba, lba + n))
+
+    def write(self, lba, block):
+        self.read(lba)
+        self.b[lba] = block
+        self.log.append((lba, block))
+
+    def ends(self):
+        return b''.join(self.b[i] for i in self.at)
 
 
 class Header:
@@ -204,10 +229,12 @@ def step(disk, new):
     h, a = now
     same = Table(h, a).array() == new.array()
     spare = ARRAY + blocks_of(HALF)
-    if (h.array, h.count) == (ARRAY, FULL) and same:
-        w = _put(backup_place(disk), new.array()) + [(disk.blocks - 1, backup_header(disk, new))]
-        w = [x for x in w if disk.read(x[0]) != x[1]]
+    w = _put(backup_place(disk), new.array()) + [(disk.blocks - 1, backup_header(disk, new))]
+    w = [x for x in w if disk.read(x[0]) != x[1]]
+    if w:                       # first, while the old primary table counts; from then on both the disk's ends know the new one
         return [(lba, b, 'the backup table') for lba, b in w]
+    if (h.array, h.count) == (ARRAY, FULL) and same:
+        return []
     if (h.array, h.count) == (ARRAY, FULL):
         return [(1, primary_header(h, ARRAY, HALF, Table(h, a)), 'the old table, said to be 64 entries long')]
     if h.array == ARRAY and h.count == HALF and not same:
@@ -223,16 +250,15 @@ def step(disk, new):
     raise Refused('the primary table is not laid out as this phone\'s is')
 
 
-def change(disk, new, wrote=lambda lba, why: None):
+def change(disk, new):
     """Write until the disk has `new`, one block at a time."""
     new.check()
     for _ in range(12):
         w = step(disk, new)
         if not w:
             return
-        for lba, block, why in w:
+        for lba, block, _ in w:
             disk.write(lba, block)
-            wrote(lba, why)
     raise Refused('the table does not settle')
 
 
