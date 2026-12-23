@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1113 arguments**: 1001 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1117 arguments**: 1005 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -566,7 +566,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `torch_max_s` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c`, `starlte_torch.c` | `CONFIG_TORCH_MAX_S` |  |
 | `torch_secs` | K | `hakios.s2mpb02_torch.c`, `hakios.torch.c` | `CONFIG_TORCH_SECS` |  |
 
-## Chip, thermal and PMIC (29)
+## Chip, thermal and PMIC (32)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -574,7 +574,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_aoc` | K | `hakios.lga_aoc.c`, `hakios.lga_gsa.c` | `CONFIG_LGA_AOC` |  |
 | `lga_aoc_power` | K | `hakios.lga_aoc.c` | `CONFIG_LGA_AOC_POWER` |  |
 | `lga_aoc_restart` | K | `hakios.lga_aoc.c` | `CONFIG_LGA_AOC_RESTART` |  |
-| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cpm` | K | `hakios.lga_cpm.c`, `hakios.lga_cpufreq.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_CPM` |  |
+| `lga_cpufreq` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ` |  |
+| `lga_cpufreq_log` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_LOG` |  |
+| `lga_cpufreq_max` | K | `hakios.lga_cpufreq.c` | `CONFIG_LGA_CPUFREQ_MAX` |  |
 | `lga_thermal` | K | `hakios.lga_cpm.c`, `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL` |  |
 | `lga_thermal_cut` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_CUT` |  |
 | `lga_thermal_park` | K | `hakios.lga_thermal.c` | `CONFIG_LGA_THERMAL_PARK` |  |
@@ -600,7 +603,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tmu_stop` | K | `(patch)`, `hakios.exynos_tmu.c` | `CONFIG_TMU_STOP` |  |
 | `tmu_ungate` | K | `hakios.exynos_tmu.c` | `CONFIG_TMU_UNGATE` |  |
 
-## CPU, memory and boot (179)
+## CPU, memory and boot (180)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -647,6 +650,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ids-compat` | K | `(patch)` | `CONFIG_IDS_COMPAT` |  |
 | `ios-auth-compat` | K | `(patch)` | `CONFIG_IOS_AUTH_COMPAT` |  |
 | `ktrace-bg` | K | `(patch)` | `CONFIG_KTRACE_BG` |  |
+| `lga_suspend` | K | `hakios.lga_suspend.c` | `CONFIG_LGA_SUSPEND` |  |
 | `loader_platform` | KLU | `(patch)`, `inject_sb.c`, `loader.c` | `CONFIG_LOADER_PLATFORM` |  |
 | `loader_return_after` | KL | `loader.c`, `loader_return.c` |  | xl (XL_SECS) |
 | `lowmem` | K | `(patch)` | `CONFIG_LOWMEM` |  |
@@ -1122,7 +1126,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `sweet_amfi_debug` | K | `sweet_amfi.c` | `CONFIG_SWEET_AMFI_DEBUG` |  |
 | `sweetafc` | K | `starlte_charger.c` | `CONFIG_SWEETAFC` |  |
 | `sweetbattery` | K | `SweetBattery.cpp` | `CONFIG_SWEETBATTERY` |  |
-| `sweetc2` | K | `sweet_c2.c` | `CONFIG_SWEETC2` |  |
+| `sweetc2` | K | `hakios.lga_idle_guard.c`, `sweet_c2.c` | `CONFIG_SWEETC2` |  |
 | `sweetc2cpu` | K | `sweet_c2.c` | `CONFIG_SWEETC2CPU` |  |
 | `sweetc2delay` | K | `sweet_c2.c` | `CONFIG_SWEETC2DELAY` |  |
 | `sweetc2dry` | K | `sweet_c2.c` | `CONFIG_SWEETC2DRY` |  |

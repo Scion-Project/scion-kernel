@@ -431,7 +431,10 @@ LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refu
 LGA_CAM_TELE	arg	lga_cam_tele	User space	k	hakios.lga_cam_live.c	
 LGA_CAM_TEST	arg	lga_cam_test	User space	k	hakios.lga_cam_capture.c	the sensor's own flat colours, to learn the order of its colours
 LGA_CAMERA	arg	lga_camera	User space	k	hakios.lga_camera.c	all four behind /dev/hakios-camera for iOS, each powered while it is read (live/hakios.lga_cam_live.c)
-LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+LGA_CPM	arg	lga_cpm	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_cpufreq.c,hakios.lga_thermal.c	a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
+LGA_CPUFREQ	arg	lga_cpufreq	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
+LGA_CPUFREQ_LOG	arg	lga_cpufreq_log	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
+LGA_CPUFREQ_MAX	arg	lga_cpufreq_max	Chip, thermal and PMIC	k	hakios.lga_cpufreq.c	no cluster over N MHz; it can only lower a limit
 LGA_DISPLAY	arg	lga_display	User space	k	hakios.lga_dpu.c	not started (the boot loader's picture stays, as before this driver)
 LGA_DPU	arg	lga_dpu	User space	k	hakios.lga_dpu.c	the controller elsewhere (a test with RAM there, on any machine)
 LGA_FB_DUMP	arg	lga_fb_dump	User space	k	hakios.lga_dpu.c	what the boot loader left, said once (hakios.lga_dpu_report.c); alone it writes nothing but selectors
@@ -471,6 +474,7 @@ LGA_SENSORS_TRACE	arg	lga_sensors_trace	User space	k	hakios.lga_sensors.c	so man
 LGA_SENSORS_VSYNC	arg	lga_sensors_vsync	User space	k	hakios.lga_sensors.c	light and proximity measured in step with the display (../chips/hakios.tmd3743.h)
 LGA_SPI	arg	lga_spi	User space	k	hakios.lga_spi.c	NULL with the bus powered and its loopback passed
 LGA_SPMI	arg	lga_spmi	User space	k	hakios.lga_spmi.c	a look: the block's CONTROL word as the boot loader left it, said
+LGA_SUSPEND	arg	lga_suspend	CPU, memory and boot	k	hakios.lga_suspend.c	off (the default), as any number not here: nothing read
 LGA_THERMAL	arg	lga_thermal	Chip, thermal and PMIC	k	hakios.lga_cpm.c,hakios.lga_thermal.c	one look: every sensor and what the CPM answers, in the log
 LGA_THERMAL_CUT	arg	lga_thermal_cut	Chip, thermal and PMIC	k	hakios.lga_thermal.c	
 LGA_THERMAL_PARK	arg	lga_thermal_park	Chip, thermal and PMIC	k	hakios.lga_thermal.c	leave every core in use, whatever the temperature
@@ -810,7 +814,7 @@ SWEETAFC	arg	sweetafc	User space	k	starlte_charger.c	(with sweetchg=2; OFF by de
 SWEETAPPSANDBOX	arg	sweetappsandbox	CPU, memory and boot	k	(patch)	
 SWEETATPATH	arg	sweetatpath	CPU, memory and boot	k	(patch)	
 SWEETBATTERY	arg	sweetbattery	User space	k	SweetBattery.cpp	read-only PM6150 polling every 30 seconds; voltage-derived SOC is an UNCALIBRATED estimate, not a replacement for the Linux QG algo
-SWEETC2	arg	sweetc2	User space	k	sweet_c2.c	
+SWEETC2	arg	sweetc2	User space	k	hakios.lga_idle_guard.c,sweet_c2.c	
 SWEETC2CPU	arg	sweetc2cpu	User space	k	sweet_c2.c	only logical CPU N (one of those sweetc2 allows), for the first tests
 SWEETC2DELAY	arg	sweetc2delay	User space	k	sweet_c2.c	arm S seconds after every core has started (default 60)
 SWEETC2DRY	arg	sweetc2dry	User space	k	sweet_c2.c	measure only: per core, how long each WFI was predicted (the next timer) and how long it lasted

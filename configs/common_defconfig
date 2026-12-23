@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1218 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1225 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -19,7 +19,7 @@
 CONFIG_FIRMWARE="device"
 
 #
-# Drivers built in (106)
+# Drivers built in (109)
 #
 
 # the audio DSP started and linked (adsp=1, adsp_step=N); the battery's state comes through it too. Needs the DSP's ... [hakios.adsp.c]
@@ -193,14 +193,23 @@ CONFIG_HAKIOS_PMIC=y
 # the run handed back to the loader before the battery is flat (battery_stop=<percent>) [hakios.battguard.c]
 CONFIG_HAKIOS_BATTGUARD=y
 
-# the Galaxy S9's CPU frequency governor (cpufreq_gov=1): both clusters' rates moved with the load through ACPM's ... [hakios.exynos_cpufreq.c, hakios.scion_gov.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
+# the Galaxy S9's CPU frequency governor (cpufreq_gov=1): both clusters' rates moved with the load through ACPM's ... [hakios.exynos_cpufreq.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
 # CONFIG_HAKIOS_EXYNOS_CPUFREQ is not set
+
+# the Pixel 10's CPU speed: each cluster's level in the chip's own table (lga_cpm=3), under a ceiling that falls with ... [hakios.lga_cpufreq.c; requires CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_CPUFREQ is not set
 
 # the Galaxy S9's battery: the fuel gauge and charger of its MAX77705, read over CMGP's HSI2C and handed to ... [hakios.max77705.c; requires CONFIG_HAKIOS_EXYNOS_HSI2C, CONFIG_HAKIOS_BATTERY]
 CONFIG_HAKIOS_MAX77705=y
 
 # the Pixel 10's battery: the fuel gauge and the charger's state of its MAX77779, read over the SPMI bus (lga_spmi=2) ... [hakios.max77779.c; requires CONFIG_HAKIOS_LGA_SPMI, CONFIG_HAKIOS_BATTERY]
 # CONFIG_HAKIOS_MAX77779 is not set
+
+# the Pixel 10's idle cores held on, whatever sweetc2= asks, in a kernel or behind a boot shim that cannot bring a ... [hakios.lga_idle_guard.c]
+# CONFIG_HAKIOS_LGA_IDLE_GUARD is not set
+
+# the Pixel 10's sleep, rehearsed (lga_suspend=1, with lga_gpio=1 and lga_cpm=3): which parts of the SoC have power, ... [hakios.lga_suspend.c; requires CONFIG_HAKIOS_LGA_GPIO, CONFIG_HAKIOS_LGA_CPM]
+# CONFIG_HAKIOS_LGA_SUSPEND is not set
 
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
@@ -341,7 +350,7 @@ CONFIG_HAKIOS_BRCMFMAC=y
 # CONFIG_HAKIOS_LYNX_WIFI is not set
 
 #
-# CPU, memory and boot (177)
+# CPU, memory and boot (178)
 #
 
 # CPU cores the kernel uses, 1 to 8; one if not set
@@ -469,6 +478,9 @@ CONFIG_HAKIOS_BRCMFMAC=y
 
 # read by the patch to Apple's files (kernel)
 # CONFIG_KTRACE_BG is not set
+
+# off (the default), as any number not here: nothing read
+# CONFIG_LGA_SUSPEND is not set
 
 # read by the patch to Apple's files, inject_sb.c, loader.c (kernel and loader and user space)
 # CONFIG_LOADER_PLATFORM is not set
@@ -2258,7 +2270,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (29)
+# Chip, thermal and PMIC (32)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2290,6 +2302,15 @@ CONFIG_MODEM_AGAIN=y
 
 # a look, reading only: the version, the two blocks' sizes, their configuration, events and counts
 # CONFIG_LGA_CPM is not set
+
+# a look, reading only: the clusters, their tables, the level each was last asked for, the speed a core of each
+# CONFIG_LGA_CPUFREQ is not set
+
+# a line every N seconds: each cluster's speed, its ceiling, its load and what a core really runs at
+# CONFIG_LGA_CPUFREQ_LOG is not set
+
+# no cluster over N MHz; it can only lower a limit
+# CONFIG_LGA_CPUFREQ_MAX is not set
 
 # one look: every sensor and what the CPM answers, in the log
 # CONFIG_LGA_THERMAL is not set
@@ -3376,7 +3397,7 @@ CONFIG_MODEM_AGAIN=y
 # read-only PM6150 polling every 30 seconds; voltage-derived SOC is an UNCALIBRATED estimate, not a replacement for ...
 # CONFIG_SWEETBATTERY is not set
 
-# read by sweet_c2.c (kernel)
+# read by hakios.lga_idle_guard.c, sweet_c2.c (kernel)
 # CONFIG_SWEETC2 is not set
 
 # only logical CPU N (one of those sweetc2 allows), for the first tests
