@@ -153,6 +153,8 @@ xnuloader platform `qemu-lga`, the FRANKEL kernel, QEMU's UFS with a GPT whose `
 | Setup | not shown: marked done by `40-prefs`, and `88-appstore`'s library in `mobileactivationd` answers for the activation state |
 | Home Screen | drawn with its wallpaper (`49-wallpaper-png`) and its icons, answers touch; the two widgets at the top stay blank, the status bar shows no time |
 | Settings, Phone, Clock | open by touch; the glass tab bar of Phone and Clock is torn |
+| Search | opens from the Home Screen in about 40 seconds, its keyboard types. iOS locks itself after 30 seconds without a touch and QEMU then keeps the last picture: touch the screen now and then before calling it hung |
+| a second start | the Lock Screen after about 5 minutes instead of 22, the Home Screen after 7 instead of 36: a new root registers its apps and draws their icons once |
 | App Store | opens and stays at "Loading": QEMU's phone has no network |
 
 What it needed after `mount-phase-1`, each a trap for the next board of this layer:
