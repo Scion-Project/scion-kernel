@@ -39,7 +39,8 @@ pvr_operand_source(const uint32_t *f)
 {
 	uint32_t axes = f[PVR_AXES] + 1u;
 
-	return axes + f[PVR_LAYER] + f[PVR_COMPARES] + f[PVR_LOD_EACH] + (f[PVR_LOD_HOW] == PVR_LOD_GRADIENTS ? 2u * axes : 0) + f[PVR_OFFSETS];
+	return axes + f[PVR_SAMPLE_NUMBER] + f[PVR_LAYER] + f[PVR_COMPARES] + f[PVR_LOD_EACH] +
+	    (f[PVR_LOD_HOW] == PVR_LOD_GRADIENTS ? 2u * axes : 0) + f[PVR_OFFSETS];
 }
 
 static void

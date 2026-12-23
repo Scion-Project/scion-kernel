@@ -32,6 +32,7 @@ void test_images(void);         /* pvr_nir_test_images.c: images written, and bo
 void test_vertex(void);         /* pvr_nir_test_vertex.c: attributes and results */
 void test_fragment(void);       /* pvr_nir_test_fragment.c: what a triangle gives them, slopes, those given up */
 void test_colors(void);         /* pvr_nir_test_colors.c: every kind of target, written, read and blended */
+void test_samples(void);        /* pvr_nir_test_samples.c: pixels with several samples */
 void test_starts(void);         /* pvr_nir_test_starts.c: the first colours of a tile, and how the core gets the last ones out */
 void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal function as Apple's compiler writes them */
 /* pvr_nir_test_air_draw.c: those for vertices and fragments. False: that is none it knows */

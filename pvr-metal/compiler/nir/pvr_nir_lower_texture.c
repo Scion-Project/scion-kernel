@@ -245,7 +245,8 @@ static bool
 pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 {
 	b->cursor = nir_before_instr(&tex->instr);
-	if (tex->sampler_dim == GLSL_SAMPLER_DIM_MS || tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
+	/* how many samples a texel has the driver does not say: it is not told of any that has several (native-metal) */
+	if (tex->sampler_dim == GLSL_SAMPLER_DIM_BUF || (tex->sampler_dim == GLSL_SAMPLER_DIM_MS && tex->op != nir_texop_txf_ms)) {
 		return false;
 	}
 	if (nir_tex_instr_is_query(tex)) {
@@ -265,6 +266,7 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 		break;
 	case nir_texop_txd:
 	case nir_texop_tg4:
+	case nir_texop_txf_ms:
 		break;
 	default:
 		return false;

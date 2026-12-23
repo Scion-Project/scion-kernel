@@ -428,6 +428,8 @@ static const struct pvr_isa_number texture_numbers[] = {
 	{ PVR_LAYER, 1, { 65 } },
 	{ PVR_FETCH, 1, { 59 } },
 	{ PVR_COMPARES, 1, { 71 } },
+	{ PVR_SAMPLE_NUMBER, 1, { 92 } },
+	{ PVR_OF_FRAGMENT, 1, { 35 } },
 	{ PVR_AXES, 2, { 54, 55 } },
 	{ PVR_MORE, 1, { 17 } },
 	{ PVR_COHERENT, 1, { 56 } },

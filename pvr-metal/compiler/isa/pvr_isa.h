@@ -161,6 +161,8 @@ enum pvr_field {
 	PVR_LAYER,             /* ... the layer of an array */
 	PVR_FETCH,             /* texels are counted, not from 0 to 1, and nothing is filtered: a read */
 	PVR_COMPARES,          /* ... what the texels are compared with */
+	PVR_SAMPLE_NUMBER,     /* ... which of a texel's samples: of an image that has several */
+	PVR_OF_FRAGMENT,       /* not understood: the stock driver's fragment shaders have it for all they look at, its kernels never */
 	PVR_AXES,              /* how many coordinates less one, without the layer */
 	PVR_MORE,              /* a hint: another one comes soon */
 	PVR_HAS_X,             /* which coordinates of a texel are there. The third is a depth, a layer or a side */
@@ -371,7 +373,8 @@ enum pvr_texture_op { PVR_TEXTURE_SAMPLE = 3, PVR_TEXTURE_GATHER = 4 };
  * What PVR_SRC of PVR_TEXTURE starts, a register each and in this order, what is not asked for left out: the coordinates,
  * the layer, what is compared with, the level of detail (PVR_LOD_EACH), the gradients, the offsets. The gradients are x
  * by x, x by y, y by x and so on. The offsets are one register, six bits with a sign for each axis from bit 0 on. All are
- * floats but for the offsets; with PVR_FETCH coordinates, layer and level are whole numbers.
+ * floats but for the offsets; with PVR_FETCH coordinates, layer and level are whole numbers. The number of a sample has
+ * been seen behind the two coordinates, with none of the others.
  */
 enum pvr_lod_how {
 	PVR_LOD_BIAS = 0,               /* a fragment's own, and what PVR_LOD_EACH says added to it */
