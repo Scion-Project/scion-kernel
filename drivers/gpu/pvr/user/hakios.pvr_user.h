@@ -26,6 +26,7 @@ enum pvr_user_call {
 	PVR_USER_SUBMIT = 6,            /* struct pvr_user_job */
 	PVR_USER_WAIT = 7,              /* struct pvr_user_wait */
 	PVR_USER_WRITTEN = 8,           /* struct pvr_user_written */
+	PVR_USER_DRAWN = 9,             /* struct pvr_user_drawn */
 	PVR_USER_CALLS
 };
 
@@ -175,7 +176,7 @@ struct pvr_user_wait {
 	uint32_t reserved;
 };
 
-/* the display does not show a surface before the job that draws it is through */
+/* this job draws that surface: the display does not show it before, and PVR_USER_DRAWN says "not yet" */
 struct pvr_user_written {
 	uint64_t job;
 	uint32_t surface;
@@ -183,14 +184,28 @@ struct pvr_user_written {
 };
 
 /*
+ * Before a job that reads a surface another program draws: jobs of two connections know nothing of each other's
+ * order. Those of the asking connection do not count: PVR_USER_SUBMIT is told what each of them comes
+ * after.
+ */
+struct pvr_user_drawn {
+	uint64_t ns;                    /* at most; 0: only look */
+	uint32_t surface;
+	uint32_t state;                 /* out: PVR_USER_DONE or PVR_USER_NOT_YET */
+};
+
+/*
  * A page the program can map and only read, so that it can see what is done without a call: the place of the last job of
  * each queue that is over, and how many jobs have failed so far. When that number is another than before, PVR_USER_WAIT
- * says which.
+ * says which. `drawing`: how many surfaces jobs of other connections are drawing now; while there are none PVR_USER_DRAWN is
+ * not needed. Whoever has a surface from another program heard of it after that program's PVR_USER_WRITTEN, and by then the
+ * number counts it.
  */
 #define PVR_USER_STATUS_TYPE    0x7fff0001u     /* IOConnectMapMemory64()'s type for it */
 struct pvr_user_status {
 	uint64_t over[PVR_USER_QUEUES];
 	uint64_t failed;
+	uint64_t drawing;
 };
 
 #endif /* _HAKIOS_PVR_USER_H_ */

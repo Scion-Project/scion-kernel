@@ -884,6 +884,8 @@ pub struct NmbSurfacePlane {
     pub chroma_offset: u64,
     pub chroma_bytes_per_row: u64,
     pub matrix: *const c_char,
+    /// its ID; this bridge does not ask for it
+    pub surface: u32,
 }
 
 /// # Safety
