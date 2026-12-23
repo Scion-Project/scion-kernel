@@ -36,5 +36,6 @@ void test_builtins(const char *cache);
 void test_pictures_drawn(void);
 void test_passes_in_order(void);
 void test_metal(void);
+void test_kernel_service(void);
 
 #endif /* DRIVER_TEST_H */

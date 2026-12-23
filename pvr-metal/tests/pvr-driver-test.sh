@@ -35,7 +35,7 @@ def folders(*patterns):
 mesa = shlex.split(open(out + "/mali-metal.cflags").read()) + ["-I" + out + "/build/src/compiler/nir"]
 libs = shlex.split(open(out + "/mali-metal.libs").read())
 warnings = ("-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-type-limits").split()
-apple = ["-framework", "CoreFoundation"] if sys.platform == "darwin" else []
+apple = ["-framework", "CoreFoundation", "-framework", "IOKit"] if sys.platform == "darwin" else []
 own = ["-I" + d for d in folders("pvr-metal/driver/*", "pvr-metal/stream", "pvr-metal/state", "pvr-metal/compiler", "pvr-metal/compiler/*",
     "pvr-metal/tests", "pvr-metal/tests/driver", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
     "native-metal/src", "tools/ios27/metal2/bridge")]
@@ -175,6 +175,27 @@ mistake("gpu/pvr_shares.c", "\t\tshare->old = share->last;\n", "", "more scratch
 mistake("gpu/pvr_shares.c", "if (share->old > over) {", "if (share->old >= over) {", "a wait for what is through")
 mistake("gpu/pvr_shares.c", "&job->pass.fragment_scratch, job->queue, over[job->queue], &job->pixels);", "&job->pass.fragment_scratch, job->queue, over[job->queue], &job->vertices);", "vertices that wait for pixels")
 mistake("gpu/pvr_shares.c", "= job->grid.scratch != 0 ? place :", "= 1 ? place :", "a job without scratch waited for")
+# the kernel's side of memory and jobs
+mistake("kernel/pvr_kernel.c", "(bytes + k->page - 1) & ~(k->page - 1)", "bytes", "sizes that are not whole pages")
+mistake("kernel/pvr_kernel.c", ".pages = (uintptr_t)cpu - inside,", ".pages = (uintptr_t)cpu,", "half a page of the caller's")
+mistake("kernel/pvr_kernel.c", ".gpu = is.gpu + inside,", ".gpu = is.gpu,", "the caller's memory at the start of its page")
+mistake("kernel/pvr_kernel.c", "is.size = size != 0 && size <= UINT64_MAX - inside ? pvr_kernel_pages(k, inside + size) : 0;", "is.size = pvr_kernel_pages(k, size);", "the caller's last page left out")
+mistake("kernel/pvr_kernel.c", ".flags = heap != PVR_USER_GENERAL ? PVR_USER_READ_ONLY : 0", ".flags = 0", "lists and code the core may write to")
+mistake("kernel/pvr_kernel.c", "if (k->memory[middle].gpu + k->memory[middle].size <= gpu) {", "if (k->memory[middle].gpu + k->memory[middle].size < gpu) {", "the piece in front of the one that is meant")
+mistake("kernel/pvr_kernel.c", "memmove(&k->memory[at + 1], &k->memory[at], (k->n++ - at) * sizeof(m));", "at = k->n++;", "memory by age and not by address")
+mistake("kernel/pvr_kernel.c", "\tif (m.cpu == NULL || !pvr_kernel_add(k, m, name)) {\n\t\tpvr_kernel_give_back(k, &m);\n", "\tif (m.cpu == NULL || !pvr_kernel_add(k, m, name)) {\n", "memory that could not be mapped is kept")
+mistake("kernel/pvr_kernel.c", "\t\tk->service.ops->unmap(k->service.ctx, m->handle, m->cpu);\n", "", "freed while it is mapped")
+mistake("kernel/pvr_kernel.c", "\t\tif (m->cpu == NULL) {\n", "\t\tif (true) {\n", "syncs of memory without a cache")
+mistake("kernel/pvr_kernel.c", "*from > m->gpu ? *from : m->gpu,", "m->gpu,", "syncs from the start of the memory on")
+mistake("kernel/pvr_kernel.c", "m->gpu + m->size < to ? m->gpu + m->size : to;", "m->gpu + m->size;", "syncs to the end of the memory")
+mistake("kernel/pvr_kernel.c", "!found && *from < to &&", "!found &&", "a sync that never ends")
+mistake("kernel/pvr_kernel.c", "if (memcmp(info.core, core, sizeof(core)) != 0) {", "if (memcmp(info.core, core, 8) != 0) {", "shaders for another core")
+mistake("kernel/pvr_kernel.c", "info.version != PVR_USER_VERSION ||", "", "another version of the interface")
+mistake("kernel/pvr_kernel.c", "(info.page & (info.page - 1)) != 0", "false", "pages of no power of two")
+mistake("kernel/pvr_kernel.c", "\tif (!pvr_kernel_known(k)) {\n\t\tpvr_kernel_close(k);\n", "\tif (!pvr_kernel_known(k)) {\n", "a refused connection left open")
+mistake("kernel/pvr_kernel.c", "\twhile (k->n != 0) {\n\t\tpvr_kernel_give_back(k, &k->memory[--k->n]);\n\t}\n", "", "memory that stays when the GPU is closed")
+mistake("kernel/pvr_kernel.c", "->status->over[queue]", "->status->over[0]", "one queue taken for the other")
+mistake("kernel/pvr_kernel.c", "\t*state = wait.state;\n", "", "a wait that says nothing")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

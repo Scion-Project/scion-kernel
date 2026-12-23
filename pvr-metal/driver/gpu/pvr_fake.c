@@ -3,6 +3,7 @@
 
 #include "hakios.pvr_heap.h"
 #include "mm_log.h"
+#include "pvr_stats.h"
 #include "pvr_submit.h"
 
 #include <stdlib.h>
@@ -59,11 +60,7 @@ pvr_fake_add(struct pvr_fake *fake, enum pvr_user_heap heap, uint8_t *cpu, uint6
 		m->cpu = cpu;
 		m->size = size;
 		m->imported = imported;
-		m->kind = imported ? MM_BO_KIND_IMPORT : mm_bo_kind(name);
-		fake->stats.live_bos[m->kind]++;
-		fake->stats.live_bytes[m->kind] += size;
-		fake->stats.creates_kind[m->kind]++;
-		*(imported ? &fake->stats.imports : &fake->stats.creates) += 1;
+		m->kind = pvr_stats_new(&fake->stats, name, imported, size);
 		*out = (struct mm_bo){ .cpu = cpu, .gpu = m->gpu, .size = size, .exec = heap == PVR_USER_SHADERS, .imported = imported, .name = name };
 	}
 	pthread_mutex_unlock(&fake->lock);
@@ -134,9 +131,7 @@ pvr_fake_free(void *impl, struct mm_bo *bo)
 	if (gone == NULL) {
 		abort();                /* given back twice */
 	}
-	fake->stats.live_bos[gone->kind]--;
-	fake->stats.live_bytes[gone->kind] -= gone->size;
-	fake->stats.closes++;
+	pvr_stats_gone(&fake->stats, gone->kind, gone->size);
 	pthread_mutex_unlock(&fake->lock);
 	if (!gone->imported) {
 		munmap(gone->cpu, gone->size + PVR_FAKE_PAGE);

@@ -20,7 +20,7 @@ What there is:
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
 | Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel |
 | Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests, starts of tiles with several samples loaded |
-| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, a GPU of the process's own memory for tests. Refused by name: more than one sample a pixel, alpha to coverage. Not here yet: the phone's kernel under it |
+| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, the phone's kernel under it (`driver/kernel/`), a GPU of the process's own memory for tests. Refused by name: more than one sample a pixel, alpha to coverage. Not run yet: any of it on a phone; the side to the kernel has only met a kernel of the test's own |
 
 Nothing here has run on a phone.
 
@@ -54,7 +54,8 @@ between 0 and 1. How it rounds nobody has measured.
   lock, and says when a room is full; then the driver changes the room and calls again.
 - `drivers/gpu/pvr/user/hakios.pvr_user.h`: what a program asks the kernel's driver for. Memory comes from one of six
   heaps, each for one use, and a job is a structure `stream/` has filled in. `driver/include/pvr_gpu.h` is that service as
-  the driver sees it; `driver/gpu/pvr_fake.h` stands in for it in tests.
+  the driver sees it: `driver/kernel/pvr_kernel.h` over a connection to the kernel (`pvr_service.h`, IOKit's on the phone),
+  or `driver/gpu/pvr_fake.h` in tests. A device opened without a name is over the first, one called "fake" over the second.
 
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and

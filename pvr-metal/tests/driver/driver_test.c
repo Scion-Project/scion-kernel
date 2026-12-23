@@ -93,6 +93,7 @@ main(int argc, char **argv)
 		return 2;
 	}
 	test_shaders = argv[1];
+	test_kernel_service();
 	test_memory();
 	test_images();
 	test_states();
