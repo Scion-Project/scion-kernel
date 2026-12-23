@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT-0
 /*
- * Two things the Pixel 10's boot loader says as text in its own device tree (hakios.lga_abl.c finds them): an address, and
- * which half of the phone's partitions Android runs from. Plain C, no kernel headers: tools/lga-wifi-test.sh.
+ * What the Pixel 10's boot loader says as text in its own device tree (hakios.lga_abl.c finds it): an address, the words of its
+ * command line, and which half of the phone's partitions Android runs from. Plain C, no kernel headers: tools/lga-wifi-test.sh.
  */
 #ifndef _HAKIOS_LGA_ABL_TEXT_H_
 #define _HAKIOS_LGA_ABL_TEXT_H_
@@ -56,30 +56,45 @@ lga_abl_mac(const uint8_t *text, size_t length, uint8_t address[6])
 }
 
 /*
+ * What a word of a command line says: the bytes after `key` ("name="), up to the next space or the line's end. False: the line
+ * has no such word.
+ */
+static inline bool
+lga_abl_word(const uint8_t *line, size_t length, const char *key, const uint8_t **value, size_t *n)
+{
+	for (size_t at = 0; at < length && line[at] != 0; at++) {
+		size_t i = 0, end;
+
+		if (at != 0 && line[at - 1] != ' ') {
+			continue;
+		}
+		while (key[i] != 0 && at + i < length && line[at + i] == (uint8_t)key[i]) {
+			i++;
+		}
+		if (key[i] != 0) {
+			continue;
+		}
+		for (end = at + i; end < length && line[end] != 0 && line[end] != ' '; end++) {
+		}
+		*value = line + at + i;
+		*n = end - (at + i);
+		return true;
+	}
+	return false;
+}
+
+/*
  * Which half of the phone's partitions Android runs from: androidboot.slot_suffix=_a on the boot loader's command line, 'a' or
  * 'b'; 0 when it does not say.
  */
 static inline char
 lga_abl_slot_of(const uint8_t *line, size_t length)
 {
-	static const char key[] = "androidboot.slot_suffix=_";
-	const size_t n = sizeof(key) - 1;
+	const uint8_t *value;
+	size_t n;
 
-	for (size_t at = 0; at + n < length && line[at] != 0; at++) {
-		size_t i = 0;
-
-		if (at != 0 && line[at - 1] != ' ') {
-			continue;
-		}
-		while (i < n && line[at + i] == (uint8_t)key[i]) {
-			i++;
-		}
-		if (i == n && (line[at + n] == 'a' || line[at + n] == 'b') &&
-		    (at + n + 1 == length || line[at + n + 1] == ' ' || line[at + n + 1] == 0)) {
-			return (char)line[at + n];
-		}
-	}
-	return 0;
+	return lga_abl_word(line, length, "androidboot.slot_suffix=_", &value, &n) && n == 1 && (value[0] == 'a' || value[0] == 'b') ?
+	    (char)value[0] : 0;
 }
 
 #endif /* _HAKIOS_LGA_ABL_TEXT_H_ */

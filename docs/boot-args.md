@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1093 arguments**: 981 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1110 arguments**: 998 read by the kernel, 24 by the loader, 113 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -205,7 +205,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_watch` | K | `hakios.wifi.c` | `CONFIG_WIFI_WATCH` |  |
 | `wifi_wide` | K | `lx_80211.c` | `CONFIG_WIFI_WIDE` | implied by wifi=1 |
 
-## Cellular (53)
+## Cellular (62)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -251,6 +251,15 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `modem_step` | K | `hakios.mpss.c` | `CONFIG_MODEM_STEP` |  |
 | `modem_wait` | K | `hakios.mpss.c` | `CONFIG_MODEM_WAIT` |  |
 | `modem_wda_off` | K | `hakios.mpss.c` | `CONFIG_MODEM_WDA_OFF` |  |
+| `s5400` | K | `hakios.s5400.c` | `CONFIG_S5400` |  |
+| `s5400_apn` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_APN` |  |
+| `s5400_hwid` | K | `hakios.s5400_files.c` | `CONFIG_S5400_HWID` |  |
+| `s5400_kb` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_KB` |  |
+| `s5400_power` | K | `hakios.s5400.c` | `CONFIG_S5400_POWER` |  |
+| `s5400_radio` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_RADIO` |  |
+| `s5400_route` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_ROUTE` |  |
+| `s5400_sim` | K | `hakios.s5400_radio.c` | `CONFIG_S5400_SIM` |  |
+| `s5400_sleep` | K | `hakios.s5400_link.c` | `CONFIG_S5400_SLEEP` |  |
 | `soc_cmd_db` | K | `hakios.mpss.c` | `CONFIG_SOC_CMD_DB` |  |
 | `soc_gsi_base` | K | `hakios.ipa.c` | `CONFIG_SOC_GSI_BASE` |  |
 | `soc_imem` | K | `hakios.mpss.c` | `CONFIG_SOC_IMEM` |  |
@@ -805,7 +814,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (376)
+## User space (384)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -984,6 +993,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_bt` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT` |  |
 | `lga_bt_alone` | K | `hakios.lga_bt.c` | `CONFIG_LGA_BT_ALONE` |  |
 | `lga_bt_power` | K | `hakios.lga_bt.c`, `hakios.lga_cpm.c` | `CONFIG_LGA_BT_POWER` |  |
+| `lga_cam` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAM` |  |
+| `lga_cam_full` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_FULL` |  |
+| `lga_cam_power` | K | `hakios.lga_cpm.c` | `CONFIG_LGA_CAM_POWER` |  |
+| `lga_cam_smmu` | K | `hakios.lga_cam_fe.c` | `CONFIG_LGA_CAM_SMMU` |  |
+| `lga_cam_tele` | K | `hakios.lga_cam_live.c` | `CONFIG_LGA_CAM_TELE` |  |
+| `lga_cam_test` | K | `hakios.lga_cam_capture.c` | `CONFIG_LGA_CAM_TEST` |  |
+| `lga_camera` | K | `hakios.lga_camera.c` | `CONFIG_LGA_CAMERA` |  |
 | `lga_display` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DISPLAY` |  |
 | `lga_dpu` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_DPU` |  |
 | `lga_fb_dump` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_FB_DUMP` |  |
@@ -996,6 +1012,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lga_gsa` | K | `hakios.lga_gsa.c` | `CONFIG_LGA_GSA` |  |
 | `lga_i2c` | K | `hakios.lga_i2c.c` | `CONFIG_LGA_I2C` |  |
 | `lga_kick` | K | `hakios.lga_dpu.c` | `CONFIG_LGA_KICK` |  |
+| `lga_lens` | K | `hakios.lga_cam_lens.c` | `CONFIG_LGA_LENS` |  |
 | `lga_panel` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL` |  |
 | `lga_panel_brightness` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_BRIGHTNESS` |  |
 | `lga_panel_dsi` | K | `hakios.lga_panel.c` | `CONFIG_LGA_PANEL_DSI` |  |

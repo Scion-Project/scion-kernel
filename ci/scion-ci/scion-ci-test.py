@@ -398,6 +398,10 @@ json.dump([(q["pr"], q["ref"]) for q in ci.plan()], open(os.path.join(ci.HOME, "
           [7, "b7"] not in q and [8, "b8"] in q, q)
     q = plan("plan4", dr)
     check("the VPS's queue (no skip_drafts): drafts are run", [7, "b7"] in q and [8, "b8"] in q, q)
+    # a draft older than the ready ones, and seen first
+    q = plan("plan5", prs[:3] + [a_pr(9, "an old draft", "2026-12-12T01:00:00Z", "9" * 40, draft=True)], seen={"9" * 40: "2026-12-12T01:00:00Z"})
+    check("the queue: ready pull requests before drafts, however long the draft has waited",
+          q == [[None, "main"], [3, "b3"], [1, "b1"], [2, "b2"], [9, "b9"]], q)
 
 
     # two runners of one context (claims): a fake GitHub keeps the statuses in memory; nothing leaves the process

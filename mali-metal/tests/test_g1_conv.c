@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * G1: the held formats' conversions as GPU passes (src/conv.h).
+ * G1: the held formats' conversions as GPU passes (held/conv.h).
  *
  *   math:     the conversion functions' arithmetic (mm_conv_emulate, the same lines as the NIR) against the CPU path,
  *             run by the driver with MM_CPU_SHADOWS=1 on the same bytes, for every held format, matrix, range and
@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "conv.h"
+#include "held/conv.h"
 #include "mm_test.h"
 #include "mmd_abi.h"
 #include "mm_tri_air.h"
@@ -205,7 +205,7 @@ g1_cc(const char *s)
    return (uint32_t)(uint8_t)s[0] << 24 | (uint32_t)(uint8_t)s[1] << 16 | (uint32_t)(uint8_t)s[2] << 8 | (uint8_t)s[3];
 }
 
-/* The two-plane YCbCr formats' codes and chroma (src/ycbcr.h, mo_ycc_format) */
+/* The two-plane YCbCr formats' codes and chroma (held/ycbcr.h, mo_ycc_format) */
 static const struct g1_ycc {
    uint64_t format;
    unsigned bits, sub; /* sub: 0 4:2:0, 1 4:2:2, 2 4:4:4 */

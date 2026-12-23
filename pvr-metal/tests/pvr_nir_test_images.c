@@ -13,7 +13,7 @@ static struct run run;
 
 /* -- formats -- */
 
-static const struct { enum pvr_pixel pixel; enum pipe_format format; } formats[] = {
+const struct test_format test_formats[] = {
 	{ PVR_PIXEL_A8_UNORM, PIPE_FORMAT_A8_UNORM }, { PVR_PIXEL_R8_UNORM, PIPE_FORMAT_R8_UNORM }, { PVR_PIXEL_R8_SNORM, PIPE_FORMAT_R8_SNORM },
 	{ PVR_PIXEL_R8_SRGB, PIPE_FORMAT_R8_SRGB }, { PVR_PIXEL_RG8_SRGB, PIPE_FORMAT_R8G8_SRGB },
 	{ PVR_PIXEL_R8_UINT, PIPE_FORMAT_R8_UINT }, { PVR_PIXEL_R8_SINT, PIPE_FORMAT_R8_SINT }, { PVR_PIXEL_R16_UNORM, PIPE_FORMAT_R16_UNORM },
@@ -34,6 +34,7 @@ static const struct { enum pvr_pixel pixel; enum pipe_format format; } formats[]
 	{ PVR_PIXEL_RGBA16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT }, { PVR_PIXEL_RGBA32_UINT, PIPE_FORMAT_R32G32B32A32_UINT },
 	{ PVR_PIXEL_RGBA32_SINT, PIPE_FORMAT_R32G32B32A32_SINT }, { PVR_PIXEL_RGBA32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT },
 };
+const unsigned test_formats_n = ARRAY_SIZE(test_formats);
 
 static nir_alu_type
 format_type(enum pipe_format f)
@@ -293,14 +294,14 @@ test_images(void)
 
 	memset(&run, 0, sizeof(run));
 	run.groups[0] = run.groups[1] = run.groups[2] = 1;
-	for (unsigned i = 0; i < ARRAY_SIZE(formats); i++) {
-		bool floats = format_type(formats[i].format) == nir_type_float32;
+	for (unsigned i = 0; i < test_formats_n; i++) {
+		bool floats = format_type(test_formats[i].format) == nir_type_float32;
 
-		test_format_store(formats[i].pixel, formats[i].format, false);
-		test_format_load(formats[i].pixel, formats[i].format, i % 2 != 0, false);
+		test_format_store(test_formats[i].pixel, test_formats[i].format, false);
+		test_format_load(test_formats[i].pixel, test_formats[i].format, i % 2 != 0, false);
 		if (floats) {
-			test_format_store(formats[i].pixel, formats[i].format, true);
-			test_format_load(formats[i].pixel, formats[i].format, i % 2 == 0, true);
+			test_format_store(test_formats[i].pixel, test_formats[i].format, true);
+			test_format_load(test_formats[i].pixel, test_formats[i].format, i % 2 == 0, true);
 		}
 	}
 	test_two_images();

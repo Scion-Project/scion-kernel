@@ -10,14 +10,14 @@ loads it: M1's phone test is `mmtest`, a separate program (`tools/ios27/metal2/m
 
 | | |
 |---|---|
-| `include/mali_metal.h` | the driver's C interface: GPU backend ops, the fake GPU, images, samplers, pipelines, the pass encoder |
+| `include/mali_metal.h` | the interface every back end implements (`../native-metal/include/`), and what only the Mali has: its ids, the fake GPU, what the tests ask about its jobs |
 | `src/encoder.c` | render pass → FBD + tiler context + fragment job; draw → vertex job + tiler job, attribute/varying records, push uniforms (viewport transform), texture and sampler tables |
 | `src/shaders.c` | the built-in shaders (nir_builder) compiled by Mesa's Bifrost compiler; M0.5 replaces them with AIR → NIR |
-| `src/objects.c` | the Metal objects: the bridge's `nmb_*` ABI as `mmd_*` (device, buffers incl. no-copy, textures incl. over a buffer, samplers, library, pipelines, queues, command buffers with a completion thread, render encoders, draws) |
+| `../native-metal/` | the Metal objects: the bridge's `nmb_*` ABI as `mmd_*` (device, buffers incl. no-copy, textures incl. over a buffer, samplers, library, pipelines, queues, command buffers with a completion thread, render encoders, draws) |
 | `src/drm_gpu.c` | the phone's GPU (M1): Panfrost's DRM requests through starbite-drm to StarbiteMali (CREATE_BO with NOEXEC for data, MMAP_BO, IMPORT_HOST, two SUBMITs per pass linked by a sync object, sync-object waits) |
 | `mmtest/` | the M1 phone test: `device`, `clear`, `triangle` through the `mmd_*` ABI, and `--reference` (the CPU's picture the GPU's must equal) |
 | `src/fake_gpu.c` | the host tests' GPU: buffers at addresses from the kernel's own allocator (`drivers/gpu/mali/hakios.mali_va.h`), submissions recorded |
-| `tools/gen-stubs.py` | generates, from the bridge's header, the `mmd_*` declarations, a refusing stub for every call not implemented, and the ABI table |
+| `../native-metal/tools/gen-stubs.py` | generates, from the bridge's header, the `mmd_*` declarations, a refusing stub for every call not implemented, and the ABI table |
 | `tools/mesa-host.sh` | fetches and builds the PanVK pin's Mesa (26.2.6 + the pin's patches) for the host: only the libraries linked here |
 | `tests/` | the host tests (below) |
 

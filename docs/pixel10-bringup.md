@@ -490,22 +490,22 @@ camera HAL, which holds the sensors' mode tables and the ISP's programming. None
 | Step | What | State |
 |---|---|---|
 | 1 | I2C bus 7 (`lga_i2c=`, `drivers/soc/lga/i2c/hakios.lga_i2c.c` over `drivers/soc/i2c/hakios.dw_i2c.h`) and the flash as a flashlight (`lga_flash=`, `drivers/camera/flash/`): the chip's ID, each LED lit, `/dev/hakios-torch` for iOS | written, tested on a computer, not run on a phone |
-| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | next |
-| 3 | The front camera's supplies in the stock tree's order, its clock and reset, its ID over I2C bus 8; everything off again | planned; the first rail writes, so with the owner present |
-| 4 | CSI-2 receive: one raw frame from a sensor into memory | needs the receiver's and the sensor's register programming; research |
-| 5 | The ISP, or raw frames demosaiced on the CPU as the S9's first frames were, then iOS's capture interface | research |
+| 2 | The cameras' power chips: the SLG51002's and RT6160's IDs (their enables are pads of the DA9188, asked of the CPM) | written, tested on a computer, not run on a phone: `lga_camera=2`, [pixel10-camera.md](pixel10-camera.md) |
+| 3 | Each camera's supplies in the stock tree's order, its clock and reset, its ID over its own I2C bus; everything off again | written, tested on a computer, not run on a phone: `lga_camera=3` and `4`; the first rail writes, so with the owner present |
+| 4 | CSI-2 receive: raw frames of each sensor into memory, and of the receiver's own test picture | written, tested on a computer, not run on a phone: `lga_camera=5` to `7` |
+| 5 | The frames given to iOS's capture stack, which makes the picture itself, as on the S9 | written, tested on a computer in parts, not run on a phone: `lga_camera=8` |
 
-Steps 1 to 3 are the same kind of work as the rest of this page. Steps 4 and 5 are not: they need register tables that
-exist only in Google's camera HAL, so each will start as a reading task (the HAL's sensor tables on the phone's own
-vendor partition are the owner's files, not ours to publish).
+Step 4 needed what only Google's camera HAL holds. A separate reader wrote the facts down; the long sensor tables stay on the
+phone's own vendor partition, where the driver reads them at run time.
 
 ## USB: the phone as a device (`lga_usb=`)
 
 The kernel's log and a line console on a computer's serial port (`/dev/ttyACM0`), USB 2.0 high speed, as on the Galaxy S9.
 **Written and tested on a computer, not run on a phone.** The controller is a DesignWare DWC3 (a DWC_usb31) at 0x0C400000
 and its driver is the S9's, `drivers/usb/dwc3`; the Tensor's half is `drivers/usb/lga`: the CPM switches the
-port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up in the order Google's own
-mainline drivers use (`dwc3-google.c`, `phy-google-usb.c`).
+port's subsystem, two power domains, clocks and resets on, then the USB 2.0 PHY is set up. The order is not quite that of
+mainline Linux's two drivers (`dwc3-google.c`, `phy-google-usb.c`): it has the two changes Omamobile's kernel (GPL-2.0, read for
+the fact) needed on a Pixel 10 Pro Fold: the PHY's clocks run before its registers are written, and VBUS is reported after its reset.
 
 `lga_usb=5` is the default where the driver is built, `0` leaves it out, `1` to `4` stop earlier (the driver's head says
 where). Nothing is switched without `lga_cpm=3`: the port's registers fault before their clocks run, so the kernel does not
@@ -585,10 +585,15 @@ from its Android at run time. Written, built and host-tested, not run on a phone
 [pixel10-bluetooth.md](pixel10-bluetooth.md): the other half of the same chip, on a serial port of the main processor (`lga_bt=1` to `7`, off by default; from 4 on also
 `lga_bt_power=1`, because it sets two pads of the main power chip). Written, built and host-tested, not run on a phone.
 
+## The modem
+
+[pixel10-modem.md](pixel10-modem.md): Samsung's S5400 on PCIe port 0 (`s5400=1` to `8`, off by default; from 3 on also `s5400_power=1`, for the radio
+`s5400_radio=1`). Its files are read from the phone and never written. Written, built and host-tested, not run on a phone. No calls, no emergency calls.
+
 ## GPS
 
 [pixel10-gnss.md](pixel10-gnss.md): Samsung's S5540 on SPI bus 6, which works its position out itself. The wire (`lga_gnss=`), the protocol and iOS 27's
-daemon are written and host-tested; the chip's firmware comes through the modem, which nothing here drives yet, so there is no position.
+daemon are written and host-tested; the chip's firmware comes through the modem (`s5400=7`, [pixel10-modem.md](pixel10-modem.md)), not run on a phone either.
 
 ## Temperatures
 

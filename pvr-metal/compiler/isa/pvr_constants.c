@@ -113,7 +113,7 @@ bool
 pvr_constant_find(uint32_t value, uint32_t *index)
 {
 	for (uint32_t i = 0; i < PVR_CONSTANTS; i++) {
-		if (pvr_constant_table[i].known == UINT32_MAX && pvr_constant_table[i].value == value) {
+		if (i != PVR_CONSTANT_STOPS && pvr_constant_table[i].known == UINT32_MAX && pvr_constant_table[i].value == value) {
 			*index = i;
 			return true;
 		}
