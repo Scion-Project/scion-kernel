@@ -98,7 +98,11 @@ mistake pvr_compute '		c->io->give(c->io->ctx, &c->memory);' '		;' 'the stack ne
 mistake pvr_client 'm->last[i] = c->line[i].sent;' 'm->last[i] = c->line[i].over;' 'memory taken from jobs on their way'
 mistake pvr_client 'm->last[PVR_USER_PICTURES] <= c->line[PVR_USER_PICTURES].gone &&' 'm->last[PVR_USER_PICTURES] <= c->line[PVR_USER_PICTURES].over &&' 'memory taken from a picture that hung'
 mistake pvr_client 'm->last[PVR_USER_COMPUTE] <= c->line[PVR_USER_COMPUTE].gone' 'true' 'memory taken from compute'
-mistake pvr_client '		if (!pvr_vm_release(&c->vm, &m->at)) {' '		if (!pvr_vm_release(&c->vm, &m->at) && m->at.state != PVR_BUFFER_LEAVING) {' 'memory given back before the GPU forgot it'
+mistake pvr_client 'm->state == PVR_MEMORY_DROPPED && pvr_vm_release(&c->vm, &m->at);' 'm->state == PVR_MEMORY_DROPPED;' 'memory given back before the cache is empty'
+mistake pvr_client 'return m->state == PVR_MEMORY_DROPPED && pvr_vm_release' 'return pvr_vm_release' 'memory given back once the page tables are forgotten'
+mistake pvr_client '		pvr_client_after_all(c, m, PVR_MEMORY_LEFT);    /* also those sent since the program gave it up */' '		m->state = PVR_MEMORY_LEFT;' 'a job that named it late not waited for'
+mistake pvr_client '	} else if (m->state == PVR_MEMORY_LEFT && idle && pvr_vm_drop' '	} else if (m->state == PVR_MEMORY_LEFT && pvr_vm_drop' 'the cache emptied under a job'
+mistake pvr_client 'pvr_vm_unmap(&c->vm, &m->at, false);' 'pvr_vm_unmap(&c->vm, &m->at, true);' 'the cache emptied for nothing'
 mistake pvr_client '		*at = m->next;
 ' '		*at = 0;
 ' 'the others that go forgotten'
@@ -164,7 +168,9 @@ mistake pvr_client '		pvr_compute_leave(&c->compute, false);
 mistake pvr_client '	return c->ending && c->goes == 0 && ' '	return c->ending && ' 'gone with memory still mapped'
 mistake pvr_client '	c->ending = true;
 ' '' 'an end that is none'
-mistake pvr_shown 's->n == PVR_SHOWN_MOST' 's->n == PVR_SHOWN_MOST + 1' 'one surface too many'
+mistake pvr_shown ' || s->n == PVR_SHOWN_MOST) {' ' || s->n == PVR_SHOWN_MOST + 1) {' 'one surface too many'
+mistake pvr_shown 'his >= PVR_SHOWN_EACH || ' '' 'one program with every place'
+mistake pvr_shown 'his += s->one[i].who == who;' 'his++;' 'the others'\'' places counted as his'
 mistake pvr_shown 's->one[i].who != who || ' '' 'the surfaces of others over too'
 mistake pvr_shown 'over == NULL || ' '' 'a program that ended asked for its jobs'
 mistake pvr_shown '	s->n = kept;' '' 'surfaces never over'

@@ -59,11 +59,16 @@ What is refused, and why:
 - The pages the core sorts triangles into are the kernel's, and must not be readable by shaders. They lie in a second set of page tables that only the
   firmware's sorting unit uses. A firmware that does not offer that (it says so when it starts) gets **no pictures from programs**, only compute.
 - One piece of memory is at most 1 GiB; all new memory together at most a third of the phone's. 64 connections, 5 seconds a job, and a connection whose jobs hung
-  sixteen times gets no more work.
+  sixteen times gets no more work. Page tables come from the firmware's 32 MiB: one connection gets at most as many as are left for the others.
+- **Memory goes back only when nothing can reach it**: the jobs sent before it was given up, then the page tables, then the jobs sent until those were changed,
+  then what the GPU's cache has of it. The command that empties the cache is as Google's published kernel module describes it; no phone has answered it yet.
+- Not limited yet: a program's own pages and surfaces are only bound by 4 GiB a connection, and nothing counts them, or the kernel's pages for its lists, against
+  the program that made them necessary.
 - Only new memory can be mapped through the service. A program chooses the cache mode of what it maps, and the processor's attributes hold for a page and not
   for a mapping: a surface of another program must not change under it.
 
-Surfaces between programs: the one that draws says so behind its submit (`PVR_USER_WRITTEN`). The display does not show the surface before that job is over,
+Any program that may open the service can map any surface by its number, as with the display's service. Surfaces between programs: the one that draws one it
+has mapped says so behind its submit (`PVR_USER_WRITTEN`, eight at a time). The display does not show the surface before that job is over,
 and another program can ask (`PVR_USER_DRAWN`). `drawing` in the status page is 0 while there is nothing to ask about.
 
 ## When it goes wrong

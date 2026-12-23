@@ -102,11 +102,23 @@ own(uint64_t size)
 {
 	static _Atomic uint64_t next = 0x900000000ull;
 	struct owned *o = calloc(1, sizeof(*o));        /* never freed: looked at in the end */
-	o->m = (struct hakios_pvr_memory){ owned_where, owned_back, NULL };
+	o->m = (struct hakios_pvr_memory){ owned_where, owned_back, 0, NULL };
 	o->pa = atomic_fetch_add(&next, round_page(size));
 	o->size = size;
 	owned_out++;
 	return o;
+}
+
+/* a surface's memory in a connection */
+static uint32_t
+map_surface(struct hakios_pvr_connection *c, uint32_t surface)
+{
+	struct owned *o = own(0x4000);
+	uint64_t gpu_va;
+	uint32_t h;
+	o->m.surface = surface;
+	CHECK(hakios_pvr_add(c, PVR_USER_GENERAL, 0x4000, false, &o->m, &h, &gpu_va) == 0);
+	return h;
 }
 
 static struct pvr_user_status *
@@ -206,7 +218,7 @@ test_one(void)
 	struct pvr_user_job j = a_picture(1080, 2424), k = a_grid(), bad = j;
 	struct pvr_user_info info;
 	struct owned *a = own(0x8000), *b = own(0x4000), *none = own(0x4000), *odd = own(0x1000);
-	uint32_t h, h2;
+	uint32_t h, h2, surface[2];
 	uint64_t gpu_va = 0, start;
 
 	hakios_pvr_info(&info);
@@ -238,6 +250,7 @@ test_one(void)
 	for (int i = 0; i < 20000 && a->back == 0; i++) usleep(100);
 	CHECK(a->back == 1 && b->back == 0 && wait_for(c, j.number, 0) == PVR_USER_DONE);
 	/* a wait that ends before the job does */
+	surface[0] = map_surface(c, 5); surface[1] = map_surface(c, 6); (void)map_surface(c, 0);
 	LOCKED(fw.hold_jobs = true);
 	CHECK(hakios_pvr_submit(c, &j) == 0 && wait_for(c, j.number, 0) == PVR_USER_NOT_YET);
 	start = mach_absolute_time();
@@ -245,7 +258,11 @@ test_one(void)
 	{
 		/* and the surface it draws */
 		const struct pvr_user_written w = { .job = j.number, .surface = 5 }, wrong = { .job = P(9999), .surface = 6 };
+		const struct pvr_user_written foreign = { .job = j.number, .surface = 7 }, none = { .job = j.number };
 		CHECK(hakios_pvr_written(c, &w) == 0 && hakios_pvr_written(c, &wrong) == EINVAL);
+		/* a surface that is not here, no surface, and one that was */
+		CHECK(hakios_pvr_written(c, &foreign) == EINVAL && hakios_pvr_drawn(NULL, 7, 0) && hakios_pvr_written(c, &none) == EINVAL && hakios_pvr_drawn(NULL, 0, 0));
+		CHECK(hakios_pvr_free(c, surface[1]) == 0 && hakios_pvr_written(c, &(struct pvr_user_written){ .job = j.number, .surface = 6 }) == EINVAL);
 		CHECK(!hakios_pvr_drawn(NULL, 5, 0) && hakios_pvr_drawn(NULL, 6, 0) && !hakios_pvr_drawn(NULL, 5, 3000000));
 		/* another connection sees it, this one does not wait for itself, and one opened now knows of it from the start */
 		{
@@ -312,6 +329,7 @@ test_ends(void)
 		pthread_t t;
 
 		CHECK(hakios_pvr_open(page, &c) == 0);
+		(void)map_surface(c, 8);
 		LOCKED(fw.hold_jobs = true);
 		CHECK(hakios_pvr_submit(c, &j) == 0);
 		{
@@ -355,6 +373,7 @@ program(void *p)
 		uint64_t last = 0, gpu_va;
 
 		CHECK(hakios_pvr_open(page, &c) == 0);
+		for (uint32_t i = 1; i < 5; i++) (void)map_surface(c, i);
 		for (int i = 0; i < 40; i++) {
 			const int what = rand_r(&seed) % 6, at = rand_r(&seed) % 4;
 			struct pvr_user_job j = rand_r(&seed) % 2 ? a_picture(64 + 64 * (rand_r(&seed) % 4), 256) : a_grid();
@@ -368,7 +387,7 @@ program(void *p)
 			} else if (what == 2 && last != 0) {
 				CHECK(wait_for(c, last, LONG) == PVR_USER_DONE);
 			} else {
-				struct pvr_user_written w = { .surface = rand_r(&seed) % 5 };
+				struct pvr_user_written w = { .surface = 1 + rand_r(&seed) % 4 };
 				CHECK(hakios_pvr_submit(c, &j) == 0);
 				w.job = last = j.number;
 				CHECK(hakios_pvr_written(c, &w) == 0);
@@ -433,6 +452,7 @@ test_trouble(void)
 	uint32_t h;
 
 	CHECK(hakios_pvr_open(page, &c) == 0 && hakios_pvr_add(c, PVR_USER_GENERAL, 0x4000, false, &a->m, &h, &gpu_va) == 0);
+	(void)map_surface(c, 9);
 	CHECK(hakios_pvr_submit(c, &j) == 0 && wait_for(c, P(1), LONG) == PVR_USER_DONE);
 	LOCKED({
 		const uint32_t say[7] = { PVR71_MSG_RESET, 0, c->client.draw.fragment.id, 1, 0, 2, 0 };

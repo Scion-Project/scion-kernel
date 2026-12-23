@@ -29,6 +29,7 @@ struct hakios_pvr_memory {
 	uint64_t (*where)(struct hakios_pvr_memory *m, uint64_t off, uint64_t *len);
 	/* nothing on the GPU can reach it any more. No lock is held; from the GPU's thread, or from hakios_pvr_add() */
 	void (*back)(struct hakios_pvr_memory *m);
+	uint32_t surface;                       /* the IOSurface it is, or 0 */
 	struct hakios_pvr_memory *next;         /* the device's */
 };
 

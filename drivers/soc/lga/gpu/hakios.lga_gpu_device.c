@@ -62,6 +62,7 @@ static struct lga_gpu_clients all;
 static struct hakios_pvr_memory *returned;      /* to be given back once the lock is free */
 static struct pvr_shown shown;                  /* shown_lock's; its address is what those who ask for one sleep on */
 static uint32_t connections;
+_Static_assert(PVR_SHOWN_MOST >= PVR_SHOWN_EACH * CONNECTIONS_MOST, "no program needs to wait for another's surfaces");
 static bool used;                               /* a program had the GPU, at any time */
 static uint32_t looks;                          /* its address: what everybody else sleeps on */
 
@@ -429,6 +430,23 @@ hakios_pvr_wait(struct hakios_pvr_connection *c, struct pvr_user_wait *wait)
 	return state == PVR_USER_NOT_YET && slept == EINTR ? EINTR : 0;
 }
 
+/* is the surface in memory of this connection's. With the lock held */
+static bool
+has_surface(const struct hakios_pvr_connection *c, uint32_t surface)
+{
+	uint32_t left = c->client.held;
+
+	for (uint32_t i = 0; i < PVR_CLIENT_MEMORIES && left != 0 && surface != 0; i++) {
+		if (c->memory[i].state == PVR_MEMORY_HELD) {
+			if (((const struct hakios_pvr_memory *)c->memory[i].owner)->surface == surface) {
+				return true;
+			}
+			left--;
+		}
+	}
+	return false;
+}
+
 int
 hakios_pvr_written(struct hakios_pvr_connection *c, const struct pvr_user_written *written)
 {
@@ -438,7 +456,8 @@ hakios_pvr_written(struct hakios_pvr_connection *c, const struct pvr_user_writte
 
 	lck_mtx_lock(&lock);
 	for (;;) {
-		state = c->closed ? PVR_CLIENT_ENDED : pvr_client_job(&c->client, written->job);
+		state = c->closed ? PVR_CLIENT_ENDED : !has_surface(c, written->surface) ? PVR_CLIENT_BAD :
+		    pvr_client_job(&c->client, written->job);
 		if (state == PVR_USER_NOT_YET) {
 			lck_mtx_lock(&shown_lock);
 			added = pvr_shown_add(&shown, c, written->job, written->surface);

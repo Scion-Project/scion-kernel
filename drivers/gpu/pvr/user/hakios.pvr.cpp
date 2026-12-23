@@ -81,21 +81,27 @@ public:
 
 OSDefineMetaClassAndStructors(HakiosPVRBuffer, IOBufferMemoryDescriptor);
 
-static SInt64 gPVRBufferBytes;          /* all there are; the kernel cannot page them out */
+/* all there are, or are being made: at most a third of the phone's memory, as none can be taken back while the programs live */
+static SInt64 gPVRBufferBytes;
 
 HakiosPVRBuffer *
 HakiosPVRBuffer::make(uint64_t size, IOOptionBits cache)
 {
-	HakiosPVRBuffer * b = OSTypeAlloc(HakiosPVRBuffer);
+	HakiosPVRBuffer * b;
 
-	if (b != NULL && !b->initWithPhysicalMask(kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared | cache, size, PAGE_SIZE, 0)) {
-		OSSafeReleaseNULL(b);
+	/* counted before it is there: of two that ask at once the second sees the first's */
+	if ((uint64_t) OSAddAtomic64((SInt64) size, &gPVRBufferBytes) + size > max_mem / 3) {
+		(void)OSAddAtomic64(-(SInt64) size, &gPVRBufferBytes);
+		return NULL;
 	}
-	if (b != NULL) {
+	b = OSTypeAlloc(HakiosPVRBuffer);
+	if (b != NULL && b->initWithPhysicalMask(kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared | cache, size, PAGE_SIZE, 0)) {
 		b->fCounted = size;
-		(void)OSAddAtomic64((SInt64) size, &gPVRBufferBytes);
+		return b;
 	}
-	return b;
+	OSSafeReleaseNULL(b);
+	(void)OSAddAtomic64(-(SInt64) size, &gPVRBufferBytes);
+	return NULL;
 }
 
 void
@@ -158,14 +164,15 @@ pvr_held_drop(struct hakios_pvr_memory * m)
 	IOFreeType(h, struct pvr_held);
 }
 
-/* takes `pages` as they are: a reference, and one prepare() where `wired` */
+/* takes `pages` as they are: a reference, and one prepare() where `wired`. surface: whose they are, or 0 */
 static struct hakios_pvr_memory *
-pvr_held_make(IOMemoryDescriptor * pages, bool wired, IOOptionBits cache)
+pvr_held_make(IOMemoryDescriptor * pages, bool wired, IOOptionBits cache, uint32_t surface)
 {
 	struct pvr_held * h = IOMallocType(struct pvr_held);
 
 	h->memory.where = pvr_held_where;
 	h->memory.back = pvr_held_drop;
+	h->memory.surface = surface;
 	h->users = 1;
 	h->pages = pages;
 	h->wired = wired;
@@ -403,10 +410,6 @@ HakiosPVRUserClient::newMemory(struct pvr_user_memory * r)
 		return kIOReturnBadArgument;
 	}
 	r->size = round_page_64(r->size);
-	/* all programs together a third of the phone's memory: none of it can be taken back while they live */
-	if ((uint64_t) gPVRBufferBytes + r->size > max_mem / 3) {
-		return kIOReturnNoMemory;
-	}
 	b = HakiosPVRBuffer::make(r->size, cache);
 	if (b == NULL) {
 		return kIOReturnNoMemory;
@@ -417,7 +420,7 @@ HakiosPVRUserClient::newMemory(struct pvr_user_memory * r)
 	if (cache == 0) {
 		pvr_flush(b, 0, r->size);
 	}
-	return pvr_answer(hakios_pvr_add(fConnection, r->heap, r->size, (r->flags & PVR_USER_READ_ONLY) != 0, pvr_held_make(b, false, cache),
+	return pvr_answer(hakios_pvr_add(fConnection, r->heap, r->size, (r->flags & PVR_USER_READ_ONLY) != 0, pvr_held_make(b, false, cache, 0),
 	           &r->handle, &r->gpu));
 }
 
@@ -438,7 +441,7 @@ HakiosPVRUserClient::ownPages(struct pvr_user_memory * r)
 	}
 	pvr_flush(pages, 0, r->size);
 	return pvr_answer(hakios_pvr_add(fConnection, r->heap, r->size, readOnly || (r->flags & PVR_USER_READ_ONLY) != 0,
-	           pvr_held_make(pages, true, 0), &r->handle, &r->gpu));
+	           pvr_held_make(pages, true, 0, 0), &r->handle, &r->gpu));
 }
 
 IOReturn
@@ -468,7 +471,7 @@ HakiosPVRUserClient::surface(struct pvr_user_surface * r)
 	r->format = s.format;
 	r->planes = s.planes;
 	return pvr_answer(hakios_pvr_add(fConnection, PVR_USER_GENERAL, r->size, (s.memory->getDirection() & kIODirectionIn) == 0,
-	           pvr_held_make(s.memory, true, 0), &r->handle, &r->gpu));
+	           pvr_held_make(s.memory, true, 0, r->surface), &r->handle, &r->gpu));
 }
 
 IOReturn

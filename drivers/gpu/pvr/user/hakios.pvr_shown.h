@@ -11,7 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PVR_SHOWN_MOST          64u             /* of all programs together: a few pictures of each are on their way */
+#define PVR_SHOWN_EACH          8u              /* of one program: a few pictures of it are on their way */
+#define PVR_SHOWN_MOST          512u            /* enough that nobody finds the others' in his way */
 
 struct pvr_shown {
 	uint32_t n;
@@ -22,11 +23,16 @@ struct pvr_shown {
 	} one[PVR_SHOWN_MOST];
 };
 
-/* false: no room until some are through */
+/* false: no room until some of his are through */
 static inline bool
 pvr_shown_add(struct pvr_shown *s, const void *who, uint64_t job, uint32_t surface)
 {
-	if (s->n == PVR_SHOWN_MOST) {
+	uint32_t his = 0;
+
+	for (uint32_t i = 0; i < s->n; i++) {
+		his += s->one[i].who == who;
+	}
+	if (his >= PVR_SHOWN_EACH || s->n == PVR_SHOWN_MOST) {
 		return false;
 	}
 	s->one[s->n++] = (struct pvr_shown_one){ who, job, surface };

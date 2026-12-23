@@ -67,6 +67,11 @@ mistake $D '		tell_shown();
 		lck_mtx_unlock(&shown_lock);
 		*out = c;' '		lck_mtx_unlock(&shown_lock);
 		*out = c;' 'a new connection told that nothing is being drawn'
+mistake $D '!has_surface(c, written->surface) ? PVR_CLIENT_BAD :' '' 'any surface held back from the display'
+mistake $D ' && left != 0 && surface != 0; i++' ' && left != 0; i++' 'memory that is no surface taken for one'
+mistake $D 'if (c->memory[i].state == PVR_MEMORY_HELD) {
+			if' 'if (c->memory[i].state != PVR_MEMORY_NONE) {
+			if' 'a surface that was given up'
 mistake $D 'pvr_shown_others(&shown, c)' 'pvr_shown_others(&shown, NULL)' 'its own surfaces counted'
 mistake $D '!(drawn = pvr_shown_drawn(&shown, c, surface))' '!(drawn = pvr_shown_drawn(&shown, NULL, surface))' 'a program waits for its own jobs'
 mistake $D '	if (pvr_shown_look(&shown, c, NULL)) {' '	if (0) {' 'surfaces of a program that ended never over'

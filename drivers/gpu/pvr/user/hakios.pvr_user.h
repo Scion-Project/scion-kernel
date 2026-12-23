@@ -74,7 +74,7 @@ struct pvr_user_handle {
 	uint32_t reserved;
 };
 
-/* an IOSurface's memory; the program needs the right to use the surface */
+/* an IOSurface's memory. Any there is, by its number: whoever may open the service sees them all, as with the display's */
 struct pvr_user_surface {
 	uint32_t surface;               /* its ID */
 	uint32_t handle;                /* out, as all that follows */
@@ -176,7 +176,8 @@ struct pvr_user_wait {
 	uint32_t reserved;
 };
 
-/* this job draws that surface: the display does not show it before, and PVR_USER_DRAWN says "not yet" */
+/* this job draws that surface, which is in the connection's memory (PVR_USER_SURFACE): the display does not show it before,
+ * and PVR_USER_DRAWN says "not yet" */
 struct pvr_user_written {
 	uint64_t job;
 	uint32_t surface;

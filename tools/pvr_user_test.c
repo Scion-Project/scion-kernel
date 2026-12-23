@@ -34,7 +34,7 @@ look(void)
 	for (int i = 0; i < 3; i++) if (c[i].vm.memctx != 0) pvr_client_look(&c[i], &share);
 	do {
 		again = false;
-		for (int i = 0; i < 3; i++) if (c[i].vm.memctx != 0 && (int32_t)(c[i].vm.holds_after - forget.sent) > 0) again = true;
+		for (int i = 0; i < 3; i++) if (c[i].vm.memctx != 0 && pvr_forget_wanted(&forget, c[i].vm.holds_after)) again = true;
 		if (again) CHECK(pvr_forget_send(&forget, &share, flush) >= 0);
 	} while (again);
 	CHECK(fw.unflushed == 0);
@@ -159,6 +159,15 @@ test_take(void)
 	REFUSED(u->root = 0); REFUSED(u->root = PVR_HEAP_LISTS_BASE); REFUSED(u->root++); REFUSED(u->root = PVR_HEAP_GENERAL_BASE - 16);
 	REFUSED(u->root = PVR_HEAP_GENERAL_BASE + PVR_HEAP_GENERAL_SIZE); REFUSED(u->root = PVR_MMU_KEEPS_BASE); REFUSED(u->root |= 1ull << 49);
 	TAKEN(u->root = PVR_HEAP_GENERAL_BASE + PVR_HEAP_GENERAL_SIZE - 16);
+	/* a ninth image, with words behind the eighth that would do for one: only the count is wrong */
+	*u = was;
+	for (i = 1; i < 8; i++) memcpy(u->end.image[i], u->end.image[0], sizeof(u->end.image[0]));
+	u->spill.program = 0x100; u->spill.images = 0;
+	u->spill.image[0][0] = u->height - 1; u->spill.image[0][1] = u->width - 1; u->spill.image[0][2] = 0; u->spill.image[0][3] = u->width;
+	u->end.images = 8;
+	CHECK(pvr_user_pass_take(&p, u));
+	u->end.images = 9;
+	CHECK(!pvr_user_pass_take(&p, u));
 	REFUSED(u->end.images = 9); REFUSED(u->spill.images = 9); REFUSED(u->end.images = 2); REFUSED(u->spill.images = 3);
 	REFUSED(u->end.image[0][0] |= 8); REFUSED(u->end.image[0][0] &= ~0x100u); REFUSED(u->end.image[0][0] |= 1u << 9); REFUSED(u->end.image[0][1] |= 4);
 	REFUSED(u->spill.image[1][1] |= 1u << 31); REFUSED(u->end.image[0][2]++); REFUSED(u->end.image[0][2] = 199); REFUSED(u->end.image[0][3]--); REFUSED(u->end.image[0][4] = 1);
@@ -226,7 +235,7 @@ test_memory(void)
 	step(); step();
 	CHECK(piece[1].out && piece[2].out && piece[3].out && pvr_client_busy(&c[0]) && c[0].bytes == 21 * 0x4000);
 	fw.hold_forget = false;
-	step();
+	step(); step();
 	CHECK(!piece[1].out && !piece[2].out && !piece[3].out && piece[0].out && piece[4].out && c[0].goes == 0 && c[0].bytes == 12 * 0x4000);
 	(void)end(0); (void)end(1);
 	all_gone();
@@ -245,6 +254,67 @@ test_memory(void)
 	piece[0].out = true;
 	c[0].bytes = PVR_CLIENT_BYTES_MOST - 0x4000;
 	CHECK(pvr_client_add(&c[0], 0, 0x8000, false, &piece[0], &x) == PVR_CLIENT_NO_ROOM && pvr_client_add(&c[0], 0, 0x4000, false, &piece[0], &x) == 0 && x == 10);
+}
+
+/* taken and given back for as long as one likes: the tables of a program do not grow with it, and nobody goes without */
+static void
+test_again_and_again(void)
+{
+	uint32_t h, taken = 0;
+	fresh(true);
+	for (uint32_t i = 0; i < 3000; i++) {
+		CHECK(pvr_client_add(&c[0], i % 6 == 4 ? 0 : i % 6, 0xa00000, false, a_piece(0, 0xa00000, 0xa00000), &h) == 0 && pvr_client_free(&c[0], h) == 0);
+		step(); step();
+		CHECK(!piece[0].out);
+		if (i == 5) taken = pool.taken;
+	}
+	CHECK(pool.taken == taken);
+	/* one that wants every table there is: half are for the others */
+	a_piece(0, 0x10000000, 0x10000000);
+	for (h = 1; h != 0;) {
+		c[0].bytes = 0;                                         /* more memory than one can have */
+		if (pvr_client_add(&c[0], 0, 0x10000000, false, &piece[0], &h) != 0) break;
+	}
+	CHECK(h != 0 && c[0].vm.mmu.tables - pvr_pool_left(&pool) <= 2 && pvr_pool_left(&pool) > 3000);
+	CHECK(open_client(1, true, false) == 0 && pvr_client_add(&c[1], 0, 0x4000, false, a_piece(1, 0x4000, 0x4000), &h) == 0);
+}
+
+/* a job sent behind the program's "I need it no more" can name the memory all the same, for as long as that is mapped */
+static void
+test_named_late(void)
+{
+	struct pvr_user_job k = a_grid();
+	uint32_t h, ran;
+	fresh(true);
+	fw.compute = core_grid;
+	CHECK(pvr_client_add(&c[0], 0, 0x10000, false, a_piece(0, 0x10000, 0x10000), &h) == 0);
+	CHECK(submit(0, &k) == 0 && pvr_client_free(&c[0], h) == 0 && submit(0, &k) == 0);
+	fw.hang_job = c[0].compute.queue.id << 16 | 2;
+	for (int i = 0; i < 6; i++) step();
+	CHECK(pvr_client_job(&c[0], G(1)) == PVR_USER_DONE && pvr_client_job(&c[0], G(2)) == PVR_USER_NOT_YET);
+	CHECK(piece[0].out && fw.drops == 0 && memory[0][0].at.state == PVR_BUFFER_LEAVING && pvr_mmu_walk(&c[0].vm.mmu, memory[0][0].at.range.va, shift) == 0);
+	/* one sent after that cannot: nobody waits for it */
+	CHECK(submit(0, &k) == 0 && k.number == G(3));
+	fw.hang_job = c[0].compute.queue.id << 16 | 3;
+	ran = fw.n_ran;
+	for (int i = 0; i < 4 && piece[0].out; i++) { CHECK(fw.ran_at_drop <= ran || !piece[0].out); step(); }
+	CHECK(!piece[0].out && piece[0].back == 1 && pvr_client_job(&c[0], G(3)) == PVR_USER_NOT_YET);
+	/* and the cache was emptied behind the last that could */
+	CHECK(fw.n_ran == ran + 1 && fw.ran_at_drop == fw.n_ran);
+	fw.hang_job = 0;
+	step(); step();
+	/* not back while the cache is not empty */
+	CHECK(pvr_client_add(&c[0], 0, 0x10000, false, a_piece(0, 0x10000, 0x10000), &h) == 0);
+	step(); step();
+	fw.hold_drop = true;
+	CHECK(pvr_client_free(&c[0], h) == 0);
+	for (int i = 0; i < 6; i++) step();
+	CHECK(piece[0].out);
+	fw.hold_drop = false;
+	step();
+	CHECK(!piece[0].out);
+	(void)end(0);
+	all_gone();
 }
 
 static void
@@ -288,7 +358,7 @@ test_jobs(void)
 	step();
 	CHECK(draw.sorted == 2);                /* the hang is at its end: its vertices are through, the next one's wait */
 	fw.hang_job = 0;
-	step(); step(); step();
+	step(); step(); step(); step();
 	CHECK(grids == 3 && draw.coloured == 3 && pvr_client_job(&c[0], P(3)) == PVR_USER_DONE && pvr_client_job(&c[0], G(3)) == PVR_USER_DONE && !piece[0].out);
 	before = fw.n_ran;
 	CHECK(before == 3 + 3 + 3);
@@ -541,6 +611,7 @@ static void
 test_shown(void)
 {
 	static struct pvr_shown s;
+	static char many[PVR_SHOWN_MOST / PVR_SHOWN_EACH];
 	const int a = 0, b = 0;
 
 	CHECK(pvr_shown_drawn(&s, NULL, 0) && !pvr_shown_look(&s, &a, NULL));
@@ -558,11 +629,15 @@ test_shown(void)
 	CHECK(pvr_shown_look(&s, &a, shown_over) && s.n == 1 && !pvr_shown_drawn(&s, NULL, 7));
 	CHECK(pvr_shown_look(&s, &b, shown_over) && s.n == 0 && pvr_shown_drawn(&s, NULL, 7));
 	/* full, and a program that ends takes only its own with it */
-	for (uint32_t i = 0; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_add(&s, i % 3 ? &a : &b, i, i));
-	CHECK(!pvr_shown_add(&s, &a, 99, 99) && pvr_shown_drawn(&s, NULL, 99));
-	CHECK(pvr_shown_look(&s, &b, NULL) && s.n == PVR_SHOWN_MOST - (PVR_SHOWN_MOST + 2) / 3);
-	for (uint32_t i = 0; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_drawn(&s, NULL, i) == (i % 3 == 0));
-	CHECK(pvr_shown_add(&s, &a, 99, 99) && !pvr_shown_drawn(&s, NULL, 99));
+	/* one has his share and no more, whatever the others have; then there is no room for anybody */
+	for (uint32_t i = 0; i < PVR_SHOWN_EACH; i++) CHECK(pvr_shown_add(&s, &a, i, i));
+	CHECK(!pvr_shown_add(&s, &a, 99, 999) && pvr_shown_drawn(&s, NULL, 999) && pvr_shown_add(&s, &b, 99, 999) && !pvr_shown_drawn(&s, NULL, 999));
+	CHECK(pvr_shown_look(&s, &b, NULL) && s.n == PVR_SHOWN_EACH);
+	for (uint32_t i = PVR_SHOWN_EACH; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_add(&s, &many[i / PVR_SHOWN_EACH], i, i));
+	CHECK(!pvr_shown_add(&s, &b, 99, 999) && pvr_shown_drawn(&s, NULL, 999));
+	CHECK(pvr_shown_look(&s, &many[1], NULL) && s.n == PVR_SHOWN_MOST - PVR_SHOWN_EACH);
+	for (uint32_t i = 0; i < PVR_SHOWN_MOST; i++) CHECK(pvr_shown_drawn(&s, NULL, i) == (i / PVR_SHOWN_EACH == 1));
+	CHECK(pvr_shown_add(&s, &b, 99, 999) && !pvr_shown_drawn(&s, NULL, 999));
 }
 
 int
@@ -574,6 +649,8 @@ main(void)
 	test_shown();
 	for (shift = 12; shift <= 14; shift += 2) {
 		test_memory();
+		test_again_and_again();
+		test_named_late();
 		test_jobs();
 		test_hang();
 		test_end();
