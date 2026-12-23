@@ -2,7 +2,7 @@
 
 What a native Metal driver does whatever its GPU is: the bridge's `nmb_*` calls
 (`tools/ios27/metal2/bridge/NativeMetalObjects.h`) as `mmd_*`, over the GPU's own half. The Galaxy S9's driver
-(`mali-metal/`) is built from it; the Pixel 10's (`pvr-metal/`) is to be.
+(`mali-metal/`) is built from it; the Pixel 10's (`pvr-metal/driver/`) is on its way.
 
 | | |
 |---|---|

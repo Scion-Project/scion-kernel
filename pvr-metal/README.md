@@ -20,14 +20,14 @@ What there is:
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
 | Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel |
 | Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests, starts of tiles with several samples loaded |
-| The Metal plug-in | - | not started |
+| The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, compiled shaders kept on the disk, a GPU of the process's own memory for tests. Not here yet: passes, so nothing can be drawn with it, and the phone's kernel under it |
 
 Nothing here has run on a phone.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
 `sh pvr-metal/tests/pvr-sim-test.sh` the simulator and `sh pvr-metal/tests/pvr-stream-test.sh` pictures and compute, on any machine with a C compiler and Python.
-`sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
-what they stored. That one needs the build of Mesa that `tools/mali-metal-test.sh` makes.
+`sh pvr-metal/tests/pvr-driver-test.sh` looks at the driver, `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
+what they stored. These two need the build of Mesa that `tools/mali-metal-test.sh` makes.
 
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.
@@ -39,3 +39,22 @@ weighs texels with a few bits.
 
 The core's own way to blend is a model too: `compiler/sim/pvr_sim_graphics.c` does it by Metal's sentences, with sRGB kept
 between 0 and 1. How it rounds nobody has measured.
+
+## What the driver is built on
+
+`driver/` implements native-metal's back end (`mm_device.h`, `mm_image.h`, `mm_state.h`, `mm_pipeline.h`, `mm_pass.h`,
+`mm_gpu.h`) and has no other caller. Below it are two interfaces, each a set of headers that both sides include:
+
+- `stream/`: what a pass becomes. It writes into rooms (`pvr_room.h`) the driver gives it, allocates nothing, takes no
+  lock, and says when a room is full; then the driver changes the room and calls again.
+- `drivers/gpu/pvr/user/hakios.pvr_user.h`: what a program asks the kernel's driver for. Memory comes from one of six
+  heaps, each for one use, and a job is a structure `stream/` has filled in. `driver/include/pvr_gpu.h` is that service as
+  the driver sees it; `driver/gpu/pvr_fake.h` stands in for it in tests.
+
+Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
+what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and
+samplers (`pvr_slots.h`) and the blocks pipelines are written into (`pvr_shelf.h`) wait for that.
+
+Vertices come from buffers like any other to the compiler, so a pipeline gives each of the shared layer's vertex buffers
+the highest number the vertex function has no buffer for (`slot_at` in `driver/pipeline/pvr_pipeline_object.h`). Buffer 31
+is the driver's own.
