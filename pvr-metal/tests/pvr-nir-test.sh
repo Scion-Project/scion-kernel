@@ -138,6 +138,7 @@ mistakes = [
     ("isa/pvr_operands.c", "+ f[PVR_OFFSETS]", "", "the offsets of a texture are nobody's"),
     ("nir/pvr_nir_memory.c", "pvr_nir_move(c, to, PVR_ZERO);", "", "an atomic beside an image gives what was there"),
     ("nir/pvr_nir_memory.c", "in.field[PVR_WHEN] = PVR_IF_CLEAR;", "", "an atomic beside an image"),
+    ("nir/pvr_nir_memory.c", "\tc->program->atomics = true;\n", "", "atomics nobody hears of"),
     ("nir/pvr_nir_intrinsic.c", "\t\tpvr_nir_fence(c);\n\t\tpvr_nir_fence(c);\n", "\t\tpvr_nir_fence(c);\n", "one fence between a texel stored and a look at it"),
     ("nir/pvr_nir_lower_texture.c", "nir_ushr(b, nir_channel(b, words, i), level)", "nir_channel(b, words, i)", "every level as large as the first"),
     ("nir/pvr_nir_lower_texture.c", "nir_channel(b, words, 2);", "nir_channel(b, words, 3);", "levels for layers"),

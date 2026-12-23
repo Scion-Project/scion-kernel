@@ -284,7 +284,7 @@ pvr_picture_end(struct pvr_picture *picture, struct pvr_user_job *job, struct pv
 	u->flags = (p->everywhere ? PVR_USER_EVERYWHERE : 0) | (p->depth.depth.here ? PVR_USER_DEPTH : 0) |
 	    (p->depth.depth.loads ? PVR_USER_DEPTH_LOADS : 0) | (p->depth.depth.stores ? PVR_USER_DEPTH_STORES : 0) |
 	    (p->depth.stencil.here ? PVR_USER_STENCIL : 0) | (p->depth.stencil.loads ? PVR_USER_STENCIL_LOADS : 0) |
-	    (p->depth.stencil.stores ? PVR_USER_STENCIL_STORES : 0);
+	    (p->depth.stencil.stores ? PVR_USER_STENCIL_STORES : 0) | (picture->list.fragment_atomics ? PVR_USER_PASS_ATOMICS : 0);
 	pvr_picture_user_stores(&u->end, &p->end);
 	pvr_picture_user_stores(&u->spill, &p->spill);
 	u->background = pvr_picture_user(&p->background);

@@ -27,6 +27,20 @@ job_of(const struct pvr_picture_state *s)
 	return job;
 }
 
+/* ... and with a draw whose fragment shader has atomics */
+static void
+test_atomics(void)
+{
+	struct pvr_user_job job;
+	enum pvr_result result;
+
+	WITH_ROOM(&rooms, result, pvr_picture_begin(&picture, &plain, &rooms, say));
+	CHECK(result == PVR_OK);
+	picture.list.fragment_atomics = true;
+	WITH_ROOM(&rooms, result, pvr_picture_end(&picture, &job, say));
+	CHECK(result == PVR_OK && job.pass.flags == (PVR_USER_EVERYWHERE | PVR_USER_PASS_ATOMICS));
+}
+
 static bool
 refused(const struct pvr_picture_state *s)
 {
@@ -269,6 +283,7 @@ test_pictures(void)
 	test_formats();
 	test_targets();
 	test_flags();
+	test_atomics();
 	test_starts();
 	test_refused();
 }

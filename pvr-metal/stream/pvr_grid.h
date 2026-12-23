@@ -36,6 +36,7 @@ struct pvr_grid {
 	uint32_t *at, *piece;                   /* where the next block goes, and the start of the piece that is in */
 	uint64_t list;                          /* the first piece */
 	uint32_t scratch;                       /* pvr_scratch() of the hungriest shader */
+	uint32_t flags;                         /* PVR_USER_GRID_: what the kernel has to know of the shaders */
 	bool running;                           /* there was a dispatch since the last barrier */
 };
 void pvr_grid_begin(struct pvr_grid *grid, struct pvr_rooms *rooms, const struct pvr_grid_parts *parts);

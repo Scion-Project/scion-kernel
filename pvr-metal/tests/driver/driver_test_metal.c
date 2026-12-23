@@ -86,7 +86,7 @@ metal_open(struct metal *m)
 {
 	static const char *const names[METAL_FUNCTIONS] = { "mm_tint_vs", "mm_tint_fs", "mm_sample_cs" };
 	static const float corners[32] = { -1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0 };
-	const struct NmbSurfacePlane plane = { .bytes_per_row = METAL_ROW };
+	const struct NmbSurfacePlane plane = { .bytes_per_row = METAL_ROW, .surface = 77 };
 	const struct NmbTextureDescriptor drawable = { .type = 2, .format = METAL_BGRA, .width = METAL_WIDTH, .height = METAL_HEIGHT, .levels = 1, .samples = 1, .usage = 5 };
 	const struct NmbSamplerDescriptor sampler = { .min_filter = 1, .mag_filter = 1, .normalized = 1, .lod_max = 1000 };
 
@@ -106,6 +106,7 @@ metal_open(struct metal *m)
 	m->out = mmd_buffer_new(m->device, 65536, 0, NULL);
 	m->pages = mmd_buffer_new_no_copy(m->device, m->surface, METAL_SURFACE, 0);
 	m->drawable = m->pages != NULL ? mmd_texture_new_iosurface(m->pages, &drawable, &plane) : NULL;
+	test_check(m->fake->surface == 77, "which surface the pages are", m->fake->surface);
 	m->icon = metal_texture(m, 70, METAL_ICON, 7, 0);
 	m->offscreen = metal_texture(m, METAL_BGRA, 128, 1, METAL_PRIVATE);
 	m->blurred = metal_texture(m, METAL_BGRA, 128, 5, METAL_PRIVATE);

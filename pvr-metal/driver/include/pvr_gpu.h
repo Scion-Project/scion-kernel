@@ -16,6 +16,10 @@ struct pvr_gpu_ops {
 	bool (*heap_new)(void *impl, enum pvr_user_heap heap, uint64_t size, const char *name, struct mm_bo *out);
 	/* the kernel takes a job: its number is in it, else false and the error is set */
 	bool (*kick)(void *impl, struct pvr_user_job *job);
+	/* Other programs and the display see IOSurfaces too. Before a job goes that uses these: nobody else draws what it
+	 * reaches any more. Behind its kick: what it writes is not to be seen before it is through. NULL: there are no others */
+	void (*surfaces_before)(void *impl, const struct pvr_ranges *uses);
+	void (*surfaces_behind)(void *impl, const struct pvr_ranges *uses, uint64_t job);
 	/* for one job, by its number; *state is an enum pvr_user_state. False: the kernel did not answer */
 	bool (*wait)(void *impl, uint64_t job, uint64_t ns, uint32_t *state);
 	/* without a call into the kernel: the place of the last job that is over, and how many have failed so far */

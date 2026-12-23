@@ -66,6 +66,9 @@ mmd_texture_new_iosurface(NmbBuffer *b, const struct NmbTextureDescriptor *desc,
       MMD_REFUSE(MM_DRIVER ": an IOSurface texture without a buffer, a descriptor or a plane");
       return NULL;
    }
+   const struct mm_gpu *gpu = b->device->gpu;
+   if (b->bo.imported && sp->surface && gpu->ops->bo_surface)
+      gpu->ops->bo_surface(gpu->impl, &b->bo, sp->surface);
    char cc[5];
    if (desc->format == 550 || desc->format == 551) {
       if (!sp->has_ycbcr || sp->plane != 0 || sp->pixel_format != 0x62336138 /* 'b3a8' */) {

@@ -41,7 +41,7 @@ it: 48 kHz, four slots of 32 bits, 16-bit samples, two channels), and the chip h
 
 `lga_amp=` needs `lga_cpm=3 lga_gpio=2 lga_spi=3`. `lga_sound=` needs those, `lga_aoc=5` and what that needs, and no `lga_amp=` (the
 amplifiers have one user at a time; it is refused). `tools/lga-sound-test.sh` runs all of `drivers/audio/aoc` and the amplifiers' driver as they
-are against a made-up always-on core, two made-up amplifiers and a made-up iOS: 67 scenarios, and 83 mistakes each caught.
+are against a made-up always-on core, two made-up amplifiers and a made-up iOS: 80 scenarios, and 92 mistakes each caught.
 
 ## The first runs
 
@@ -52,7 +52,7 @@ of them, with what [pixel10-aoc.md](pixel10-aoc.md) needs: `lga_cpm=3 lga_gpio=2
 |---|---|---|
 | 1 | nothing is sent. The four services are looked for, for two minutes at most | four lines `... a ring` or `a queue` with sizes that are not 0 |
 | 2 | one question, which changes nothing | `the always-on core answers: its sound processor's state is ...` |
-| 3 | three seconds of silence are played, with **both amplifiers held in reset** | `the core took 192000 bytes a second`, or within a hundred or so of it; `ran out of them 0 times` |
+| 3 | **both amplifiers are put in reset**, whatever the boot loader left them in, that is read back at the pad, and they stay there; then three seconds of silence are played | `the core took 192000 bytes a second`, or within a hundred or so of it; `ran out of them 0 times` |
 | 4 | the same with both amplifiers on and muted | the same line with `the amplifiers: on, muted`. A click in the speaker is possible |
 | 4 with `lga_sound_tone=1` | **the first sound**: one second of 1 kHz in the middle, very quiet | the same with `on, with the tone`. Hold the phone to the ear; nothing at all to hear is a possible result too |
 | 5 | what iOS plays. The amplifiers come on when there is sound and go off after three seconds of silence, or when iOS mutes | `iOS plays: the amplifiers are on`, then a line every five seconds |
@@ -67,6 +67,8 @@ of them, with what [pixel10-aoc.md](pixel10-aoc.md) needs: `lga_cpm=3 lga_gpio=2
 | `the core took` some other number of bytes | the format is not what was asked for. Do not go on to step 4 |
 | `the core took 0 bytes` or `the always-on core takes no samples` | the source did not start, or the speakers' port is asleep |
 | an amplifier has `no bit clock` or no lock | the port does not run, or not at 6.144 MHz. Neither amplifier was opened |
+| `step N is over:` and something of `lga_spi`, `lga_gpio` or the bus, before anything was played | the amplifiers could not be put in reset, so the port was not started. What SPI bus 18 said is further up |
+| `the amplifiers' reset does not go low` | lsion pad 6 was driven low and does not read so: something else holds it, or it is not their reset. The port was not started |
 | the amplifiers are on and nothing is heard at the tone | it may be too quiet, or [the test register](#open-until-a-phone-has-run-it) is needed. `lga_sound_below=` does not change the tone |
 | `the always-on core refuses` a command | its number and the firmware's error; everything done so far is taken back |
 | `failed 3 times in a row` | no more is tried until the next start |

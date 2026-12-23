@@ -163,6 +163,7 @@ CAM_COLOUR	arg	cam_colour	User space	u	camera_tuning.c
 CAM_COLOUR_ANY	arg	cam_colour_any	User space	u	camera_colour.c	
 CAM_FAKE	arg	cam_fake	Cameras	k	hakios.camera.c	
 CAM_FAKE_FPS	arg	cam_fake_fps	Cameras	k	hakios.camera.c	
+CAM_FAST	arg	cam_fast	User space	u	camera_tuning.c	camera_isp.c's pictures on every phone; 1: camera_fast.c's from a sensor that says its number; 2: from any
 CAM_FRAMES	arg	cam_frames	Cameras	k	hakios.camera.c	
 CAM_FRONT_AF	arg	cam_front_af	User space	u	inject_media.c	
 CAM_FUSION	arg	cam_fusion	User space	u	camera_stills.c	
@@ -426,6 +427,7 @@ LGA_BT	arg	lga_bt	User space	k	hakios.lga_bt.c	a look: the serial port's subsyst
 LGA_BT_ALONE	arg	lga_bt_alone	User space	k	hakios.lga_bt.c	steps 4 to 7 without waiting for Wi-Fi Off by default
 LGA_BT_POWER	arg	lga_bt_power	User space	k	hakios.lga_bt.c,hakios.lga_cpm.c	without it steps 4 to 7 do nothing: they set two pads of the main power chip (hakios.cpm_bt_pad.h)
 LGA_CAM	arg	lga_cam	User space	k	hakios.lga_camera.c	
+LGA_CAM_FACTORY	arg	lga_cam_factory	User space	k	hakios.lga_cam_factory.c	(also without the argument) no message to a module's memory for this
 LGA_CAM_FULL	arg	lga_cam_full	User space	k	hakios.lga_cam_live.c	
 LGA_CAM_POWER	arg	lga_cam_power	User space	k	hakios.lga_cpm.c	with lga_cpm=3, the camera driver may set the cameras' five pads and their one supply, at its one
 LGA_CAM_SMMU	arg	lga_cam_smmu	User space	k	hakios.lga_cam_fe.c	if that SMMU refuses everything after power-up, it is told to let addresses through

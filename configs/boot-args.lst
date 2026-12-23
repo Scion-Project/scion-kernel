@@ -169,6 +169,7 @@ cam_colour	u
 cam_colour_any	u
 cam_fake	k
 cam_fake_fps	k
+cam_fast	u
 cam_frames	k
 cam_front_af	u
 cam_fusion	u
@@ -443,6 +444,7 @@ lga_bt	k
 lga_bt_alone	k
 lga_bt_power	k
 lga_cam	k
+lga_cam_factory	k
 lga_cam_full	k
 lga_cam_power	k
 lga_cam_smmu	k

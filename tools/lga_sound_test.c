@@ -25,6 +25,8 @@ phone(uint32_t step)
 	M.play_size = 15360;
 	M.most_volume = -100000;
 	M.select = HAKIOS_MIC_MAIN;
+	chips_reset();
+	M.reset_high = true;                    /* as a boot loader may leave it */
 	if (step != 0) {
 		arg("lga_sound", step);
 	}
@@ -68,6 +70,8 @@ ids(unsigned in, const uint16_t *right, unsigned n)
 #define IDS(...) ids(0, (const uint16_t[]){ __VA_ARGS__ }, sizeof((const uint16_t[]){ __VA_ARGS__ }) / 2)
 
 #define MIC_IDS(...) ids(1, (const uint16_t[]){ __VA_ARGS__ }, sizeof((const uint16_t[]){ __VA_ARGS__ }) / 2)
+
+static uint16_t which_id;
 
 /* ---- the first steps ---- */
 static void
@@ -142,9 +146,41 @@ step_3(void)
 	phone(3);
 	runs(10000);
 	CHECK(IDS(233, 206, 298, 270, 271, 209, 201, 201, 271, 270), "the order, and back");
-	CHECK(M.spi == 0 && M.resets == 0, "the amplifiers are left in reset");
+	CHECK(M.spi == 0 && M.resets == 0, "the amplifiers are put in reset, and not a word to them");
 	CHECK(quiet_now() && told("the core took 192000 bytes a second") && told("ran out of them 0 times") && told("in reset"), "the rate is said");
 	CHECK(M.empty_before_more == 0 && M.took > 3000 * 192 && M.took < 3200 * 192, "the ring is never empty and everything is taken");
+}
+static void
+no_reset(void)
+{
+	phone((uint32_t)which_id);
+	M.no_bus = true;
+	runs(10000);
+	CHECK(IDS(233) && told("is over: lga_spi=3"), "amplifiers nobody can put in reset: the port does not run");
+}
+static void
+reset_not_low(void)
+{
+	phone((uint32_t)which_id);
+	M.reset_stuck = true;
+	runs(10000);
+	CHECK(IDS(233) && told("the amplifiers' reset does not go low"), "a reset that is asked for and does not come: the port does not run");
+}
+static void
+reset_write_lost(void)
+{
+	phone((uint32_t)which_id);
+	M.reset_lost = true;
+	runs(10000);
+	CHECK(IDS(233) && told("the amplifiers' reset does not go low"), "nor when the pad is not driven at all");
+}
+static void
+no_reset_of_ours(void)
+{
+	phone(3);
+	arg("lga_amp", 1);
+	runs(10000);
+	CHECK(IDS(233) && told("the amplifiers are its own"), "nor while lga_amp= has them");
 }
 static void
 rate_is_measured(void)
@@ -205,7 +241,6 @@ tone_only_with_1(void)
 }
 
 /* ---- the playback's failures ---- */
-static uint16_t which_id;
 static void
 one_refused(void)
 {
@@ -327,7 +362,7 @@ amps_taken(void)
 	arg("lga_amp", 1);
 	runs(20000);
 	CHECK(told("the amplifiers are its own") && M.opened == 0, "lga_amp= has them");
-	CHECK(!M.source && !M.tied && !M.sink, "the playback is taken back");
+	CHECK(IDS(233), "and the port does not run");
 }
 
 /* ---- iOS plays ---- */
@@ -391,6 +426,63 @@ no_sound_no_amplifiers(void)
 	until_ms = 0;
 	runs(5000);
 	CHECK(M.opened == 0 && IDS(233), "nothing written, nothing on");
+}
+static void
+sleeps(void)
+{
+	unsigned turns;
+	int16_t f[2] = { 9, 0 };
+
+	phone(5);
+	runs(4000);
+	turns = runs_[1].turns;
+	runs(10000);
+	CHECK(runs_[1].turns - turns < 110, "ten looks a second while nothing plays, no more");
+	while (runs_[1].wake - M.now < 40 * MS) {
+		runs(1);
+	}
+	(void)M.sink_fn(f, 1);
+	runs(4);
+	CHECK(M.log_n[0] > 1, "and none waited for when iOS plays");
+}
+static bool written;
+static void
+sound_meanwhile(void)
+{
+	int16_t f[2] = { 9, 0 };
+
+	if (!written && M.now >= 4000 * MS) {
+		written = true;
+		(void)M.sink_fn(f, 1);
+	}
+}
+static void
+sound_between_look_and_wait(void)
+{
+	phone(5);
+	M.meanwhile = sound_meanwhile;
+	for (unsigned ms = 0; !written && ms < 5000; ms++) {
+		runs(1);
+	}
+	runs(4);
+	CHECK(written && M.log_n[0] > 1, "a sound between the look and the wait is not slept over");
+}
+static void
+weeks_of_silence(void)
+{
+	static const uint64_t days[] = { 20, 30, 50, 99 };
+
+	phone(5);
+	M.tick = ios_plays;
+	from_ms = 4000;
+	until_ms = 5000;
+	runs(9000);
+	CHECK(M.opened == 2 && quiet_now(), "played, and over");
+	for (unsigned i = 0; i < 4; i++) {
+		M.now = days[i] * 86400000 * MS + 5000 * MS;
+		runs(500);
+		CHECK(M.opened == 2, "however long ago the last sound is, the amplifiers stay off");
+	}
 }
 static void
 silence_written(void)
@@ -689,10 +781,11 @@ main(int argc, char **argv)
 	static const uint16_t belows[] = { 0, 96, 200, 65535 }, mics[] = { 1, 3, 11 };
 	static const struct { const char *name; void (*run)(void); } all[] = {
 #define S(f) { #f, f }
-		S(no_argument), S(other_phone), S(no_such_step), S(step_1), S(step_2), S(no_core), S(one_after_the_other), S(no_aoc_argument), S(step_3),
+		S(no_argument), S(other_phone), S(no_such_step), S(step_1), S(step_2), S(no_core), S(one_after_the_other), S(no_aoc_argument), S(step_3), S(no_reset_of_ours),
 		S(rate_is_measured), S(step_4), S(tone), S(tone_not_at_3), S(tone_only_with_1), S(short_error), S(late_answer),
 		S(other_number_on_the_format), S(other_number_on_the_source), S(small_ring), S(smaller_ring), S(one_not_locked), S(trips),
-		S(trips_later), S(limits_lost), S(amps_taken), S(serves), S(no_sound_no_amplifiers), S(silence_written), S(volume_and_mute),
+		S(trips_later), S(limits_lost), S(amps_taken), S(serves), S(no_sound_no_amplifiers), S(sleeps), S(sound_between_look_and_wait), S(weeks_of_silence),
+		S(silence_written), S(volume_and_mute),
 		S(backlog), S(refused_the_second_time), S(core_crashes), S(gives_up), S(gives_up_later), S(silent_core), S(mic_trial), S(mic_not_wanted), S(deaf),
 		S(mic_refused_for_ios), S(mic_core_crashes), S(both_ways),
 	};
@@ -708,6 +801,11 @@ main(int argc, char **argv)
 	}
 	for (unsigned i = 0; i < sizeof(listen_ids) / 2; i++) {
 		ONE("one_mic_refused", one_mic_refused, listen_ids[i]);
+	}
+	for (uint16_t i = 3; i <= 5; i++) {
+		ONE("no_reset", no_reset, i);
+		ONE("reset_not_low", reset_not_low, i);
+		ONE("reset_write_lost", reset_write_lost, i);
 	}
 	for (unsigned i = 0; i < sizeof(belows) / 2; i++) {
 		ONE("below_argument", below_argument, belows[i]);
