@@ -1,7 +1,8 @@
 #define HAKIOS_SOC_FIXED
 /*
  * hakios.ssp_samples.c: the sensors' samples: the last of each, shub_say's tallies, the conversion to
- * sys/hakios.sensors.h's units, the HID tap, and the queue that /dev/hakios-sensors is read from.
+ * sys/hakios.sensors.h's units. From there they go the way every phone's samples go (hakios.sensor_feed.h): to iOS's
+ * HID services and into /dev/hakios-sensors.
  * Part of the sensor hub's driver; hakios.ssp.c's head comment says what it does and why.
  */
 #include <kern/clock.h>
@@ -33,7 +34,7 @@
 #include "hakios.ssp_internal.h"
 
 LCK_GRP_DECLARE(shub_lck_grp, "hakios_ssp");
-LCK_MTX_DECLARE(shub_lock, &shub_lck_grp);              /* last[], the queue: hub thread and readers */
+LCK_MTX_DECLARE(shub_lock, &shub_lck_grp);              /* last[], the tallies, the rates, the GNSS queue */
 
 struct ssp_last last[SSP_SENSORS];
 
@@ -142,11 +143,6 @@ on_text(void *ctx, const uint8_t *p, size_t n)
 	text_rpc("says", p, (uint16_t)(n > 150 ? 150 : n));
 }
 
-struct hakios_sensor_sample queue[QUEUE];
-uint32_t q_head, q_tail, q_lost;
-bool q_waiting;
-int q_readers;
-
 /*
  * Set by the console's "sensors fake X Y Z S": for S seconds the accelerometer samples handed to user space read X, Y,
  * Z (counts, Android's axes and sign; 4096 is 1 g at the 8 g range) instead of the hub's, to try iOS's rotation on a
@@ -206,43 +202,12 @@ convert(const struct shub_sample *s, struct hakios_sensor_sample *o)
 	}
 }
 
-/*
- * A consumer inside the kernel: `tap` is called on the hub's thread with every sample that is also queued for
- * /dev/hakios-sensors, readers or not. One consumer; the ios-27 tree's HID services take the accelerometer and the
- * gyroscope this way (the fork's iokit/Kernel/arm/hid/SweetHIDSensors.cpp, boot-arg shub_hid=N). It must not block.
- */
-void hakios_ssp_tap(void (*tap)(const struct hakios_sensor_sample *));
-static void (*volatile sample_tap)(const struct hakios_sensor_sample *);
-
-void
-hakios_ssp_tap(void (*tap)(const struct hakios_sensor_sample *))
-{
-	sample_tap = tap;
-}
-
 static void
 post_sample(const struct shub_sample *s)
 {
 	struct hakios_sensor_sample o;
-	void (*tap)(const struct hakios_sensor_sample *) = sample_tap;
 
-	if (!convert(s, &o)) {
-		return;
+	if (convert(s, &o)) {
+		hakios_sensor_feed_post(&o);
 	}
-	if (tap != NULL) {
-		tap(&o);
-	}
-	lck_mtx_lock(&shub_lock);
-	if (q_readers > 0) {
-		if (q_head - q_tail >= QUEUE) {
-			q_tail++;
-			q_lost++;
-		}
-		queue[q_head++ % QUEUE] = o;
-		if (q_waiting) {
-			q_waiting = false;
-			wakeup(&q_head);
-		}
-	}
-	lck_mtx_unlock(&shub_lock);
 }

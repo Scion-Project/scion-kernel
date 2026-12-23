@@ -1,0 +1,133 @@
+shub: /dev/hakios-sensors could not be made
+  node: device 9000000 kind 0 uid 0 gid 0 mode 666 "hakios-sensors"
+shub: /dev/hakios-sensors could not be made
+  node: device 9000000 kind 0 uid 0 gid 0 mode 666 "hakios-sensors"
+shub: /dev/hakios-sensors made
+at the start: to carry out 0, made 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+-- nobody listens
+-- the kernel's own consumer
+  tap: type 1 scale 8 at 1020000000 hub 1015000000: 24694 -4575 12714 0
+  tap: type 2 scale 0 at 1040000000 hub 1035000000: -174128323 -1497952948 -568587518 0
+  tap: type 3 scale 0 at 1060000000 hub 1055000000: -23293 -1251 -5395 236
+  tap: type 4 scale 0 at 1080000000 hub 1075000000: 43731145 -14706 0 0
+  tap: type 5 scale 0 at 1100000000 hub 1095000000: 135850640 1079484975 0 0
+  tap: type 6 scale 0 at 1120000000 hub 1115000000: 86 38541 0 0
+  tap: type 1 scale 8 at 1140000000 hub 1135000000: 12305 5418 23377 0
+  tap: type 2 scale 0 at 1160000000 hub 1155000000: 479384290 -621332717 288142814 0
+  tap: type 3 scale 0 at 1180000000 hub 1175000000: 30121 8719 5301 44
+  tap: type 4 scale 0 at 1200000000 hub 1195000000: 697112431 -4010 0 0
+  tap: type 5 scale 0 at 1220000000 hub 1215000000: 789297717 1939328247 0 0
+  tap: type 6 scale 0 at 1240000000 hub 1235000000: 252 34909 0 0
+  tap: type 1 scale 8 at 1240000000 hub 1235000000: 1 2 -4096 0
+  tap: type 1 scale 8 at 1240000002 hub 1235000002: -15206 23019 25868 0
+-- a program
+  may it open /dev/hakios-sensors? also /usr/libexec/backboardd
+open refused: 1
+  may it open /dev/hakios-sensors? also /usr/libexec/backboardd
+open: 0
+  a reader sleeps: lock held 1, priority 116, "hakios-sensors"
+read of 4 less 0: error 4, 0 samples, 160 left
+woken 0
+woken 1
+read of 3 less 1: error 0, 2 samples, 39 left
+  read: type 1 scale 8 at 1260000002 hub 1255000002: -6942 30805 17290 0
+  read: type 2 scale 0 at 1280000002 hub 1275000002: 2126350259 1384849484 -579133264 0
+read of 3 less 0: error 0, 3 samples, 0 left
+  read: type 3 scale 0 at 1300000002 hub 1295000002: 10618 -31429 -787 192
+  read: type 4 scale 0 at 1320000002 hub 1315000002: -1950823360 -10098 0 0
+  read: type 5 scale 0 at 1340000002 hub 1335000002: -1841926394 -349457104 0 0
+read of 10 less 0: error 0, 2 samples, 320 left
+  read: type 6 scale 0 at 1360000002 hub 1355000002: 204 46097 0 0
+  read: type 1 scale 8 at 1380000002 hub 1375000002: -19320 -24760 27985 0
+  a reader sleeps: lock held 1, priority 116, "hakios-sensors"
+read of 10 less 0: error 4, 0 samples, 400 left
+read to nowhere: 14
+read of 300 less 0: error 0, 256 samples, 1760 left
+  read: type 2 scale 0 at 1605000002 hub 1600000002: -473302600 -282872475 1841204000 0
+  read: type 2 scale 0 at 1610000002 hub 1605000002: -381182850 -849767930 -1600739302 0
+  read: type 2 scale 0 at 1615000002 hub 1610000002: -255508924 -1416728921 -747715564 0
+  read: type 2 scale 0 at 2880000002 hub 2875000002: 1527312704 -247385844 1793379893 0
+-- its rates
+write of 16: error 0, 0 left; to carry out 3
+after two: to carry out 3, made 1: 64 0 ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+write of 48: error 0, 0 left; to carry out b3
+after six: to carry out b3, made 1: 64 0 ffffffff ffffffff 5 3e8 ffffffff fa ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+write of 48: error 0, 0 left; to carry out b3
+  hub: command a4 type 1 arg 0: 00 64 00 00 00 00 00 00 00 00
+shub: sensor 0 every 100 ms (asked by user space)
+  hub: command a2 type 1 arg 0: 01 00 00 00 00
+shub: sensor 1 off (asked by user space)
+  hub: sensor 5 on, 1000 ms
+shub: sensor 5 every 1000 ms (asked by user space): on
+  hub: sensor 7 on, 250 ms
+shub: sensor 7 every 250 ms (asked by user space): on
+carried out: to carry out 0, made 1: 64 0 ffffffff ffffffff 5 3e8 ffffffff fa ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+write of 8: error 22, 0 left; to carry out 0
+write of 24: error 22, 8 left; to carry out 1
+write of 8: error 22, 0 left; to carry out 1
+write of 24: error 22, 8 left; to carry out 1
+sensors: backboardd[42] says: ....d...
+write of 8: error 0, 0 left; to carry out 1
+write of 24: error 22, 8 left; to carry out 1
+sensors: backboardd[42] says: ....d...
+write of 8: error 0, 0 left; to carry out 1
+write of 24: error 22, 8 left; to carry out 1
+write of 8: error 22, 0 left; to carry out 1
+write of 24: error 22, 8 left; to carry out 1
+  hub: command a4 type 1 arg 0: 00 2c 00 00 00 00 00 00 00 00
+  hub: command a2 type 1 arg 0: 00 2c 00 00 00
+  hub: sensor 0 on, 44 ms
+shub: sensor 0 every 44 ms (asked by user space): on
+after bad ones: to carry out 0, made 1: 2c 0 ffffffff ffffffff 5 3e8 ffffffff fa ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+sensors: backboardd[42] says: ....d..
+write of 7: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: 
+write of 0: error 0, 0 left; to carry out 0
+-- its text
+sensors: backboardd[42] says: orientation 6
+write of 15: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: eight ch
+write of 8: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: sixteen letters!
+write of 16: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: tab.here . .
+write of 12: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr
+write of 200: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr
+write of 201: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopq
+write of 199: error 0, 0 left; to carry out 0
+sensors: backboardd[42] says: abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr
+write of 592: error 0, 0 left; to carry out 0
+-- it closes
+close: 0
+closed: to carry out b3, made 1: ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+  hub: command a4 type 1 arg 0: 00 14 00 00 00 00 00 00 00 00
+shub: sensor 0 every 20 ms (asked by user space)
+  hub: sensor 1 on, 20 ms
+shub: sensor 1 every 20 ms (asked by user space): on
+  hub: command a4 type 1 arg 0: 05 c8 00 00 00 00 00 00 00 00
+shub: sensor 5 every 200 ms (asked by user space)
+  hub: command a4 type 1 arg 0: 07 c8 00 00 00 00 00 00 00 00
+shub: sensor 7 every 200 ms (asked by user space)
+  may it open /dev/hakios-sensors? also /usr/libexec/backboardd
+open: 0
+  a reader sleeps: lock held 1, priority 116, "hakios-sensors"
+read of 4 less 0: error 4, 0 samples, 160 left
+close: 0
+shub: accelerometer: 10 samples in 5 s, longest step 1500 ms, 4 late of 10: mean x -370 y -1184 z 20657 counts = -885 -2834 49458 mm/s2 (gravity 9807), most on +z
+shub: gyroscope: 303 samples, longest step 120 ms, 3 late of 303: mean x 29322313 y 19766616 z 91294093 counts = 1026280 691831 3195293 mdps; turned since the start x 8619203 y 1445995 z -1772893 mdeg
+ 20 20 20 20 20 200 20 200 20 200 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
+-- nobody listens for a long time
+lost 44, and 0 more of a reader that is not there
+-- read from inside the kernel
+  vnode_open /dev/hakios-sensors 1 0 0 0
+  may it open /dev/hakios-sensors? also /usr/libexec/backboardd
+shub: selfread: /dev/hakios-sensors opened from inside the kernel; reading for 3 s, 40 bytes a sample
+shub: selfread: 173 SAMPLES READ THROUGH /dev/hakios-sensors in 3160 ms, 17 reads (at most 16 samples in one), 44 lost in the queue, 0 of a type the header does not name
+shub: selfread: accelerometer 89 samples, 28.1 a second, the longest step between two 45 ms by the hub's clock, 0 out of order; the last: -9614 20106 -21676 0 (scale 8)
+shub: selfread: gyroscope     84 samples, 26.5 a second, the longest step between two 66 ms by the hub's clock, 0 out of order; the last: 1441955139 -345274602 1985202412 0 (scale 0)
+  vnode_open /dev/hakios-sensors 1 0 0 0
+  may it open /dev/hakios-sensors? also /usr/libexec/backboardd
+shub: selfread: /dev/hakios-sensors cannot be opened (1)
