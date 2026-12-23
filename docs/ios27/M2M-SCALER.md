@@ -144,8 +144,10 @@ same service and the same capability dictionary the hardware path will keep. Sta
 
 - **Formats**: Y'CbCr 4:2:0 in two planes, `420v` and `420f` (8 bits), `x420` and `xf20` (10 bits in 16-bit samples, high
   bits), any of them into any of them. Video and full range by H.273's equations; depths converted; no change of colour
-  matrix (none is needed from Y'CbCr to Y'CbCr of the same matrix). RGB formats are refused (they would need the surfaces'
-  colour matrix, which the port's IOSurface does not keep).
+  matrix (none is needed from Y'CbCr to Y'CbCr of the same matrix). Also `BGRA` (8 bits, one plane) into `BGRA`, byte by
+  byte, and each of the four into `BGRA` (`hakios.m2m_rgb.h`): H.273's equations with the matrix the source surface is tagged
+  with (the attachment `YCbCrMatrix` in its state page, taken as H.273's number: 1 BT.709, 9 BT.2020, everything else and an
+  untagged surface BT.601, a JPEG's), alpha 255; no change of primaries or transfer function. `BGRA` to 4:2:0 is refused.
 - **Geometry**: a source rectangle in 16.16 (fractional origin and size), scaled into a destination rectangle at up to 16
   times up and 16 times down on each axis, turned by 90 degrees clockwise and/or flipped (the flips after the turn, in the
   destination: inferred from VideoToolbox's mapping of 270 degrees to all three bits; a flip with a turn has not been seen
@@ -161,7 +163,7 @@ same service and the same capability dictionary the hardware path will keep. Sta
 - **Synchronous only**. A transfer with a completion callback, shared events, a colour-processing block, the caller's own
   filter, border fill, HDR, enhancement, noise estimation, read-only, write-only mode, film grain or colour remapping is
   refused with kIOReturnUnsupported, so that the caller takes its next way (VideoToolbox: its Metal session). So are
-  surfaces that are not two-plane 4:2:0 of those four formats, and surfaces the port keeps as snapshots of a process's
+  surfaces of any other format, and surfaces the port keeps as snapshots of a process's
   memory. Selectors other than 1, 2, 3, 5 and 10 answer kIOReturnUnsupported.
 - **Caches**: the source is cleaned and invalidated before it is read and the destination cleaned after it is written
   (`IOMemoryDescriptor::performOperation`), so a non-coherent writer or reader sees what the CPU saw.
@@ -194,10 +196,20 @@ Made in `hakios.m2m_scaler.cpp` from `m2m_caps_get()`, whose numbers are the con
 - The console: `hakios: m2m: AppleM2ScalerCSCDriver registered ...`, `client N opened (pid P)` (the first 32), each client's
   1st, 2nd, 30th, 300th and every 3000th transfer (and the service's 30th and 300th) with its surfaces, rectangles, transform,
   options and time (`pixels` the core, `caches` the cache maintenance), and the first 20 refusals with their reason.
-- `tools/m2m-scaler-test.sh` (CI): the core against reference pictures computed a second way in double precision (at most
+- `tools/m2m-scaler-test.sh` (CI): BGRA transfers byte for byte as the same numbers move as luma, Y'CbCr to BGRA within 0.52 of a
+  code of H.273 in double precision; and the core against reference pictures computed a second way in double precision (at most
   one code apart, positions within 2^-20 pixel), whole-picture turns and flips as exact permutations, four quarter turns as
   the picture again (luma; chroma is filtered by its siting), flat colours through every range and depth, and each published
   limit as the edge of what `m2m_check` accepts.
+
+## Why BGRA: a refusal is not always a way out
+
+"Refused, so that the caller takes its next way" holds for the rotation session. VideoToolbox's pixel **transfer** session has no
+next way once the service is there and answers: it returns the error to its caller. On the Pixel 10's root in QEMU (23 Dec 2026)
+the wallpaper's process (`CollectionsPoster`) decoded its pictures through it, 8 times `420f` to `BGRA` and 7 times `BGRA` to
+`BGRA`: 15 times `transfer N refused`, at the same milliseconds 15 times `VTPixelTransferSession ... err=-536870201`
+(kIOReturnUnsupported), and ImageIO's `decodeImageImp failed - NULL _blockArray`. The S9's consoles have the `BGRA` to `BGRA`
+refusals too, 2 to over 20 a boot.
 
 ## The phone test
 
@@ -235,7 +247,7 @@ cache), and the big cores reach 69 to 82 C in a camera window (M2 passed 78 C an
 - **Asynchronous transfers** (a completion callback, delivered through the notification port), shared events, histograms,
   border fill, the caller's own filter coefficients (selector 4), captures (selector 0): refused today, so their callers
   take their other way.
-- **Other formats**: RGB (needs the surfaces' colour matrix, which the port's IOSurface does not keep), 4:2:2, 4:4:4,
+- **Other formats**: `BGRA` to 4:2:0, 10-bit and half-float RGB, 4:2:2, 4:4:4,
   packed 10-bit, compressed (`MediaComp`, interchange) formats. Each would add its capability key when it is done.
 - **Flip and turn together** is taken as "turn, then flip in the destination" (inferred from VideoToolbox's numbers for 180
   and 270 degrees, where the order does not matter); the front camera's preview uses transform 6, whose picture could not be

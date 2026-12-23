@@ -36,6 +36,7 @@
 
 #if defined(SWEET)
 #include "hakios.m2m_core.h"
+#include "arm/hakios.sweetsurf_attach.h"
 
 #define M2M_LOG "hakios: m2m: "
 
@@ -174,7 +175,7 @@ AppleM2ScalerCSCDriver::start(IOService *provider)
 	caps->release();
 	setProperty(kIOUserClientClassKey, "HakiosM2MScalerUserClient");
 	registerService();
-	IOLog(M2M_LOG "AppleM2ScalerCSCDriver registered: the CPU's scaler, '420v' '420f' 'x420' 'xf20' in and out, "
+	IOLog(M2M_LOG "AppleM2ScalerCSCDriver registered: the CPU's scaler, '420v' '420f' 'x420' 'xf20' 'BGRA' in and out (no BGRA to 4:2:0), "
 	    "up %ux down %ux, rotation and flips, 256-phase bilinear, box when down\n", M2M_MAX_UPSCALE, M2M_MAX_DOWNSCALE);
 	return true;
 }
@@ -227,14 +228,29 @@ HakiosM2MScalerUserClient::registerNotificationPort(mach_port_t, UInt32, io_user
 	return kIOReturnSuccess;
 }
 
-/* A surface's two planes as the core's picture; false if the surface is not one the core can read or write. */
+/* The matrix a surface is tagged with (H.273's number, in the attachments its state page holds); 0 none. */
+static uint32_t
+m2m_matrix_of(SweetSurface *s)
+{
+	enum { kYCbCrMatrix = 5 };      /* the field's number in ssa_fields */
+
+	return s->state == NULL ? 0 : ((const uint8_t *)s->state->getBytesNoCopy())[SSA_STATE_OFFSET + ssa_fields[kYCbCrMatrix].offset];
+}
+
+/* A surface's planes as the core's picture; false if the surface is not one the core can read or write. */
 static bool
 m2m_image_of(SweetSurface *s, struct m2m_image *im, uintptr_t *base)
 {
 	unsigned bits, full;
 
-	if (s == NULL || s->memory == NULL || s->snapSize != 0 || s->planeCount != 2 ||
-	    !m2m_format_info(s->pixelFormat, &bits, &full)) {
+	if (s == NULL || s->memory == NULL || s->snapSize != 0 || !m2m_format_info(s->pixelFormat, &bits, &full)) {
+		return false;
+	}
+	/* a surface of one plane may say so with a list of one, or with none and its own row, offset and size */
+	unsigned planes = m2m_planes(s->pixelFormat);
+	struct sweet_surface_plane whole = {};
+	bool listed = s->planeCount != 0;
+	if (listed ? s->planeCount != planes : planes != 1 || s->offset > s->allocSize) {
 		return false;
 	}
 	*base = s->kernelAddress();
@@ -246,8 +262,13 @@ m2m_image_of(SweetSurface *s, struct m2m_image *im, uintptr_t *base)
 	im->format = s->pixelFormat;
 	im->width = s->width;
 	im->height = s->height;
-	for (unsigned i = 0; i < 2; i++) {
-		const struct sweet_surface_plane *p = &s->planes[i];
+	whole.width = s->width;
+	whole.height = s->height;
+	whole.bytesPerRow = s->bytesPerRow;
+	whole.offset = s->offset;
+	whole.size = s->allocSize - s->offset;
+	for (unsigned i = 0; i < planes; i++) {
+		const struct sweet_surface_plane *p = listed ? &s->planes[i] : &whole;
 		if ((uint64_t)p->offset + p->size > length) {
 			return false;
 		}
@@ -324,6 +345,7 @@ HakiosM2MScalerUserClient::transform(IOExternalMethodArguments *args)
 	j.dw = m2m_get32(t, 0x68);
 	j.dh = m2m_get32(t, 0x6c);
 	j.transform = (uint32_t)(bits & M2M_XF_ALL);
+	j.matrix = m2m_matrix_of(src);
 	j.options = ((bits & M2M_BIT_ZERO_FILL) ? M2M_OPT_ZERO_FILL : 0) | ((bits & M2M_BIT_NEAREST) ? M2M_OPT_NEAREST : 0);
 	{
 		/* rectangles past 2^31 are nonsense; the core's arithmetic is checked for what m2m_check lets through */
@@ -334,7 +356,7 @@ HakiosM2MScalerUserClient::transform(IOExternalMethodArguments *args)
 		int e = m2m_check(&j);
 		if (e != M2M_OK) {
 			ret = m2m_refuse(n, e == M2M_ESCALE ? "a scale past the published limits" : e == M2M_ERECT ?
-			    "a rectangle outside its surface, too small, or an odd destination origin" : e == M2M_EPLANE ?
+			    "a rectangle outside its surface, too small, or an odd origin in 4:2:0" : e == M2M_EPLANE ?
 			    "a surface's planes too small for it" : e == M2M_EFORMAT ? "a format" : "a Transform", (uint64_t)e);
 			goto out;
 		}

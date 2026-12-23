@@ -9,7 +9,9 @@
  *   - formats: Y'CbCr 4:2:0, two planes (luma, then Cb Cr interleaved), 8 bits ('420v' video range, '420f' full range)
  *     or 10 bits in 16-bit little-endian samples, high bits ('x420' video, 'xf20' full); any of them into any of them,
  *     the range and the depth converted (H.273's equations for video and full range; no change of colour matrix, which
- *     Y'CbCr to Y'CbCr of one matrix does not need);
+ *     Y'CbCr to Y'CbCr of one matrix does not need); 8-bit 'BGRA', one plane, into 'BGRA' (each of the four bytes by
+ *     itself, right for premultiplied pixels); and any of the Y'CbCr ones into 'BGRA' (hakios.m2m_rgb.h). Not from BGRA
+ *     to Y'CbCr;
  *   - a source rectangle in 16.16 fixed point (fractional origin and size), scaled to a destination rectangle in whole
  *     pixels, at most M2M_MAX_UPSCALE times up and M2M_MAX_DOWNSCALE times down on each axis;
  *   - turned by 90 degrees clockwise and/or flipped (the Transform bits: 1 flip vertical, 2 flip horizontal, 4 rotate;
@@ -42,6 +44,7 @@
 #define M2M_FMT_420F            M2M_FOURCC('4', '2', '0', 'f')
 #define M2M_FMT_X420            M2M_FOURCC('x', '4', '2', '0')
 #define M2M_FMT_XF20            M2M_FOURCC('x', 'f', '2', '0')
+#define M2M_FMT_BGRA            M2M_FOURCC('B', 'G', 'R', 'A')
 
 #define M2M_MAX_UPSCALE         16u     /* destination / source, each axis */
 #define M2M_MAX_DOWNSCALE       16u     /* source / destination, each axis (= the most taps of the box) */
@@ -64,7 +67,7 @@ enum {
 	M2M_OK = 0,
 	M2M_EFORMAT,            /* a format it does not do */
 	M2M_EPLANE,             /* a plane smaller than its picture, or not there */
-	M2M_ERECT,              /* a rectangle outside its picture, too small, or a destination origin that is odd */
+	M2M_ERECT,              /* a rectangle outside its picture, too small, or an odd origin in a 4:2:0 destination */
 	M2M_ESCALE,             /* more than the caps allow */
 	M2M_ETRANSFORM,         /* Transform bits it does not know */
 };
@@ -79,7 +82,7 @@ struct m2m_plane {
 struct m2m_image {
 	uint32_t format;
 	uint32_t width, height;
-	struct m2m_plane plane[2];      /* 0 luma, 1 chroma */
+	struct m2m_plane plane[2];      /* 0 luma, 1 chroma; BGRA has the first alone */
 };
 
 struct m2m_job {
@@ -88,6 +91,7 @@ struct m2m_job {
 	uint32_t dx, dy, dw, dh;        /* destination rectangle; dw or dh 0: the whole destination */
 	uint32_t transform;             /* M2M_XF_* */
 	uint32_t options;               /* M2M_OPT_* */
+	uint32_t matrix;                /* Y'CbCr to BGRA: the source's matrix coefficients, H.273's numbers; 0 not said */
 };
 
 struct m2m_caps {
@@ -113,7 +117,7 @@ m2m_caps_get(struct m2m_caps *c)
 	c->ten_bit = 1;
 }
 
-/* Depth (8 or 10) and range (1 full, 0 video) of a format; 0 if it is not one of the four. */
+/* Depth (8 or 10) and range (1 full, 0 video) of a format; 0 if it is not one it knows. */
 static inline int
 m2m_format_info(uint32_t format, unsigned *bits, unsigned *full)
 {
@@ -122,8 +126,22 @@ m2m_format_info(uint32_t format, unsigned *bits, unsigned *full)
 	case M2M_FMT_420F: *bits = 8; *full = 1; return 1;
 	case M2M_FMT_X420: *bits = 10; *full = 0; return 1;
 	case M2M_FMT_XF20: *bits = 10; *full = 1; return 1;
+	case M2M_FMT_BGRA: *bits = 8; *full = 1; return 1;
 	default: return 0;
 	}
+}
+
+static inline unsigned
+m2m_planes(uint32_t format)
+{
+	return format == M2M_FMT_BGRA ? 1 : 2;
+}
+
+/* Components of one sample of a plane. */
+static inline unsigned
+m2m_comps(uint32_t format, int chroma)
+{
+	return format == M2M_FMT_BGRA ? 4 : chroma ? 2 : 1;
 }
 
 /* Y' black, the span from black to white, the chroma centre and its span from -0.5 to +0.5, all doubled (a full-range
@@ -299,7 +317,7 @@ m2m_run_plane_bilinear(const struct m2m_job *j, int chroma, const struct m2m_geo
     const struct m2m_range *dr, int identity, uint32_t i0, uint32_t i1, uint32_t k0, uint32_t k1)
 {
 	const struct m2m_plane *sp = &j->src.plane[chroma], *dp = &j->dst.plane[chroma];
-	unsigned comps = chroma ? 2 : 1;
+	unsigned comps = m2m_comps(j->dst.format, chroma);
 	int64_t sx0, sy0, sx1, sy1, dx, dy;
 
 	if (i0 >= i1 || k0 >= k1) {
@@ -361,31 +379,25 @@ m2m_run_plane_bilinear(const struct m2m_job *j, int chroma, const struct m2m_geo
 	}
 }
 
-/*
- * One plane. chroma: the plane's samples are at half the luma rate both ways, sited at luma (2j + 0.5, 2k + 1); the
- * plane index of a luma position (x, y) is ((x - 0.5) / 2, (y - 1) / 2); for luma it is (x - 0.5, y - 0.5).
- */
+/* The geometry of the transfer in one plane of the source: chroma samples are at half the luma rate both ways, sited at
+ * luma (2j + 0.5, 2k + 1). */
 static inline void
-m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, const struct m2m_range *dr)
+m2m_geom_get(const struct m2m_job *j, int chroma, struct m2m_geom *g)
 {
-	const struct m2m_plane *sp = &j->src.plane[chroma], *dp = &j->dst.plane[chroma];
-	unsigned comps = chroma ? 2 : 1;
-	struct m2m_geom g;
-	int identity = sr->bits == dr->bits && sr->y_span2 == dr->y_span2 && sr->c_span2 == dr->c_span2;
-	uint32_t i0, i1, k0, k1;
+	const struct m2m_plane *sp = &j->src.plane[chroma];
 
-	g.sx = (int64_t)j->sx << 16;
-	g.sy = (int64_t)j->sy << 16;
-	g.transform = j->transform;
+	g->sx = (int64_t)j->sx << 16;
+	g->sy = (int64_t)j->sy << 16;
+	g->transform = j->transform;
 	if (j->transform & M2M_XF_ROTATE_90) {
-		g.kx = (int64_t)((j->sw << 16) / j->dh);
-		g.ky = (int64_t)((j->sh << 16) / j->dw);
+		g->kx = (int64_t)((j->sw << 16) / j->dh);
+		g->ky = (int64_t)((j->sh << 16) / j->dw);
 	} else {
-		g.kx = (int64_t)((j->sw << 16) / j->dw);
-		g.ky = (int64_t)((j->sh << 16) / j->dh);
+		g->kx = (int64_t)((j->sw << 16) / j->dw);
+		g->ky = (int64_t)((j->sh << 16) / j->dh);
 	}
-	g.nx = (j->options & M2M_OPT_NEAREST) || g.kx < ((int64_t)2 << 32) ? 1 : (unsigned)((g.kx + 0xffffffffLL) >> 32);
-	g.ny = (j->options & M2M_OPT_NEAREST) || g.ky < ((int64_t)2 << 32) ? 1 : (unsigned)((g.ky + 0xffffffffLL) >> 32);
+	g->nx = (j->options & M2M_OPT_NEAREST) || g->kx < ((int64_t)2 << 32) ? 1 : (unsigned)((g->kx + 0xffffffffLL) >> 32);
+	g->ny = (j->options & M2M_OPT_NEAREST) || g->ky < ((int64_t)2 << 32) ? 1 : (unsigned)((g->ky + 0xffffffffLL) >> 32);
 
 	/* the source rectangle's samples, in this plane */
 	int64_t rx0 = (int64_t)(j->sx >> 16), ry0 = (int64_t)(j->sy >> 16);
@@ -393,9 +405,49 @@ m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, c
 	if (chroma) {
 		rx0 /= 2; ry0 /= 2; rx1 /= 2; ry1 /= 2;
 	}
-	g.lo_x = rx0; g.hi_x = rx1 < (int64_t)sp->width - 1 ? rx1 : (int64_t)sp->width - 1;
-	g.lo_y = ry0; g.hi_y = ry1 < (int64_t)sp->height - 1 ? ry1 : (int64_t)sp->height - 1;
+	g->lo_x = rx0; g->hi_x = rx1 < (int64_t)sp->width - 1 ? rx1 : (int64_t)sp->width - 1;
+	g->lo_y = ry0; g->hi_y = ry1 < (int64_t)sp->height - 1 ? ry1 : (int64_t)sp->height - 1;
+}
 
+/* One component of the source, filtered, at the luma position (px, py): its code times 256. The plane index of a luma
+ * position (x, y) is ((x - 0.5) / 2, (y - 1) / 2) for chroma, (x - 0.5, y - 0.5) for luma. */
+static inline int64_t
+m2m_sample(const struct m2m_job *j, int chroma, unsigned bits, unsigned c, unsigned comps, const struct m2m_geom *g,
+    int64_t px, int64_t py)
+{
+	const struct m2m_plane *sp = &j->src.plane[chroma];
+	uint64_t acc = 0;
+
+	for (unsigned ty = 0; ty < g->ny; ty++) {
+		int64_t oy = g->ny == 1 ? 0 : ((int64_t)(2 * ty + 1) - (int64_t)g->ny) * (g->ky / (2 * (int64_t)g->ny));
+		for (unsigned tx = 0; tx < g->nx; tx++) {
+			int64_t ox = g->nx == 1 ? 0 : ((int64_t)(2 * tx + 1) - (int64_t)g->nx) * (g->kx / (2 * (int64_t)g->nx));
+			int64_t x = px + ox, y = py + oy;
+			if (chroma) {
+				x = (x - ((int64_t)1 << 31)) / 2;
+				y = (y - ((int64_t)1 << 32)) / 2;
+			} else {
+				x -= (int64_t)1 << 31;
+				y -= (int64_t)1 << 31;
+			}
+			acc += (j->options & M2M_OPT_NEAREST) ? m2m_nearest(sp, bits, c, comps, g, x, y) :
+			    m2m_bilinear(sp, bits, c, comps, g, x, y);
+		}
+	}
+	return (int64_t)((acc / (g->nx * g->ny) + 128) >> 8);
+}
+
+/* One plane into the same plane of the same kind of format. */
+static inline void
+m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, const struct m2m_range *dr)
+{
+	const struct m2m_plane *dp = &j->dst.plane[chroma];
+	unsigned comps = m2m_comps(j->dst.format, chroma);
+	struct m2m_geom g;
+	int identity = sr->bits == dr->bits && sr->y_span2 == dr->y_span2 && sr->c_span2 == dr->c_span2;
+	uint32_t i0, i1, k0, k1;
+
+	m2m_geom_get(j, chroma, &g);
 	/* the destination samples whose centres are in the rectangle */
 	if (chroma) {
 		i0 = j->dx / 2; i1 = (j->dx + j->dw + 1) / 2;
@@ -407,8 +459,7 @@ m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, c
 	if (i1 > dp->width) { i1 = dp->width; }
 	if (k1 > dp->height) { k1 = dp->height; }
 
-	unsigned n = g.nx * g.ny;
-	if (n == 1 && !(j->options & M2M_OPT_NEAREST)) {
+	if (g.nx * g.ny == 1 && !(j->options & M2M_OPT_NEAREST)) {
 		m2m_run_plane_bilinear(j, chroma, &g, sr, dr, identity, i0, i1, k0, k1);
 		return;
 	}
@@ -420,26 +471,7 @@ m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, c
 			int64_t px, py;
 			m2m_map(&g, j->dw, j->dh, a2, b2, &px, &py);
 			for (unsigned c = 0; c < comps; c++) {
-				uint64_t acc = 0;
-				for (unsigned ty = 0; ty < g.ny; ty++) {
-					int64_t oy = g.ny == 1 ? 0 : ((int64_t)(2 * ty + 1) - (int64_t)g.ny) * (g.ky / (2 * (int64_t)g.ny));
-					for (unsigned tx = 0; tx < g.nx; tx++) {
-						int64_t ox = g.nx == 1 ? 0 :
-						    ((int64_t)(2 * tx + 1) - (int64_t)g.nx) * (g.kx / (2 * (int64_t)g.nx));
-						int64_t x = px + ox, y = py + oy;
-						/* luma position to this plane's index */
-						if (chroma) {
-							x = (x - ((int64_t)1 << 31)) / 2;
-							y = (y - ((int64_t)1 << 32)) / 2;
-						} else {
-							x -= (int64_t)1 << 31;
-							y -= (int64_t)1 << 31;
-						}
-						acc += (j->options & M2M_OPT_NEAREST) ? m2m_nearest(sp, sr->bits, c, comps, &g, x, y) :
-						    m2m_bilinear(sp, sr->bits, c, comps, &g, x, y);
-					}
-				}
-				int64_t s256 = (int64_t)((acc / n + 128) >> 8);
+				int64_t s256 = m2m_sample(j, chroma, sr->bits, c, comps, &g, px, py);
 				int32_t code;
 				if (identity) {
 					code = (int32_t)((s256 + 128) >> 8);
@@ -454,12 +486,13 @@ m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, c
 	}
 }
 
-/* ZERO_FILL: black in every sample of a plane outside [i0, i1) x [k0, k1). */
+#include "hakios.m2m_rgb.h"
+
+/* ZERO_FILL: black in every sample of a plane outside [i0, i1) x [k0, k1); all four bytes 0 in BGRA. */
 static inline void
-m2m_fill_outside(const struct m2m_plane *p, const struct m2m_range *r, int chroma, uint32_t i0, uint32_t i1, uint32_t k0,
-    uint32_t k1)
+m2m_fill_outside(const struct m2m_plane *p, const struct m2m_range *r, unsigned comps, int chroma, uint32_t i0, uint32_t i1,
+    uint32_t k0, uint32_t k1)
 {
-	unsigned comps = chroma ? 2 : 1;
 	int32_t v = chroma ? (int32_t)(r->c_mid2 / 2) : (int32_t)(r->y_black2 / 2);
 
 	for (uint32_t k = 0; k < p->height; k++) {
@@ -488,11 +521,13 @@ m2m_plane_ok(const struct m2m_plane *p, uint32_t width, uint32_t height, unsigne
 static inline int
 m2m_image_ok(const struct m2m_image *im, unsigned bits)
 {
+	unsigned comps = m2m_comps(im->format, 0);
+
 	if (im->width < M2M_MIN_SIZE || im->height < M2M_MIN_SIZE || im->width > M2M_MAX_SIZE || im->height > M2M_MAX_SIZE) {
 		return 0;
 	}
-	return m2m_plane_ok(&im->plane[0], im->width, im->height, bits, 1) &&
-	       m2m_plane_ok(&im->plane[1], (im->width + 1) / 2, (im->height + 1) / 2, bits, 2);
+	return m2m_plane_ok(&im->plane[0], im->width, im->height, bits, comps) && (m2m_planes(im->format) == 1 ||
+	       m2m_plane_ok(&im->plane[1], (im->width + 1) / 2, (im->height + 1) / 2, bits, 2));
 }
 
 /* Fill the defaults (whole pictures) and check everything; M2M_OK when m2m_run may go. */
@@ -501,7 +536,8 @@ m2m_check(struct m2m_job *j)
 {
 	unsigned sbits, sfull, dbits, dfull;
 
-	if (!m2m_format_info(j->src.format, &sbits, &sfull) || !m2m_format_info(j->dst.format, &dbits, &dfull)) {
+	if (!m2m_format_info(j->src.format, &sbits, &sfull) || !m2m_format_info(j->dst.format, &dbits, &dfull) ||
+	    m2m_planes(j->src.format) < m2m_planes(j->dst.format)) {
 		return M2M_EFORMAT;
 	}
 	if (j->transform & ~M2M_XF_ALL) {
@@ -523,7 +559,7 @@ m2m_check(struct m2m_job *j)
 	if (j->sw < ((uint64_t)M2M_MIN_SIZE << 16) || j->sh < ((uint64_t)M2M_MIN_SIZE << 16) ||
 	    j->sx + j->sw > ((uint64_t)j->src.width << 16) || j->sy + j->sh > ((uint64_t)j->src.height << 16) ||
 	    j->dw < M2M_MIN_SIZE || j->dh < M2M_MIN_SIZE || (uint64_t)j->dx + j->dw > j->dst.width ||
-	    (uint64_t)j->dy + j->dh > j->dst.height || (j->dx & 1) || (j->dy & 1)) {
+	    (uint64_t)j->dy + j->dh > j->dst.height || (m2m_planes(j->dst.format) == 2 && ((j->dx | j->dy) & 1))) {
 		return M2M_ERECT;
 	}
 	/* the turned destination's size against the source's, each axis */
@@ -544,12 +580,20 @@ m2m_run(const struct m2m_job *j)
 
 	m2m_range_get(j->src.format, &sr);
 	m2m_range_get(j->dst.format, &dr);
-	m2m_run_plane(j, 0, &sr, &dr);
-	m2m_run_plane(j, 1, &sr, &dr);
+	if (m2m_planes(j->src.format) != m2m_planes(j->dst.format)) {
+		m2m_run_to_bgra(j, &sr);
+	} else {
+		for (unsigned p = 0; p < m2m_planes(j->dst.format); p++) {
+			m2m_run_plane(j, (int)p, &sr, &dr);
+		}
+	}
 	if (j->options & M2M_OPT_ZERO_FILL) {
-		m2m_fill_outside(&j->dst.plane[0], &dr, 0, j->dx, j->dx + j->dw, j->dy, j->dy + j->dh);
-		m2m_fill_outside(&j->dst.plane[1], &dr, 1, j->dx / 2, (j->dx + j->dw + 1) / 2, j->dy / 2,
-		    (j->dy + j->dh + 1) / 2);
+		m2m_fill_outside(&j->dst.plane[0], &dr, m2m_comps(j->dst.format, 0), 0, j->dx, j->dx + j->dw, j->dy,
+		    j->dy + j->dh);
+		if (m2m_planes(j->dst.format) == 2) {
+			m2m_fill_outside(&j->dst.plane[1], &dr, 2, 1, j->dx / 2, (j->dx + j->dw + 1) / 2, j->dy / 2,
+			    (j->dy + j->dh + 1) / 2);
+		}
 	}
 }
 
