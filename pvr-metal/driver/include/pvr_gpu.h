@@ -19,7 +19,7 @@ struct pvr_gpu_ops {
 };
 
 struct pvr_gpu {
-	struct mm_gpu gpu;              /* first: a pointer to it is one to the whole. submit() takes a struct pvr_user_job * as vtc_jc */
+	struct mm_gpu gpu;              /* first: a pointer to it is one to the whole. submit() takes a struct pvr_work * (gpu/pvr_order.h) as vtc_jc */
 	const struct pvr_gpu_ops *ops;
 };
 

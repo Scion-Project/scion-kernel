@@ -13,8 +13,7 @@
 #define MTL_SWIZZLE_RED         2u
 #define MTL_SWIZZLE_ALPHA       5u
 
-/* where red, green, blue and alpha are for a format this driver looks at in a way of its own */
-static void
+void
 pvr_view_components(enum pvr_format_view view, uint8_t from[4])
 {
 	static const uint8_t views[][4] = {
@@ -39,13 +38,12 @@ pvr_image_components(const struct mm_image *image, uint8_t out[4])
 	}
 }
 
-static void
-pvr_image_words(struct mm_image *image)
+struct pvr_texture_words
+pvr_image_words(const struct pvr_image *i, uint64_t state)
 {
-	const struct pvr_image *i = &image->seen;
 	const struct pvr_pixel_info *info = pvr_pixel_info(i->pixel);
 
-	image->words = (struct pvr_texture_words){ .handle = pvr_handle(image->state->slot.gpu),
+	return (struct pvr_texture_words){ .handle = pvr_handle(state),
 		.size = { pvr_level_side(i->width, i->first_level), pvr_level_side(i->height, i->first_level),
 		    i->type == PVR_IMAGE_3D ? pvr_level_side(i->depth, i->first_level) : i->layers, i->level_count },
 		.pack = { info->pack, info->srgb != 0 } };
@@ -75,7 +73,7 @@ pvr_image_tell(struct mm_image *image)
 	memcpy(state->slot.words, word, sizeof(word));
 	state->before = image->state;
 	image->state = state;
-	pvr_image_words(image);
+	image->words = pvr_image_words(&image->seen, state->slot.gpu);
 	return true;
 }
 

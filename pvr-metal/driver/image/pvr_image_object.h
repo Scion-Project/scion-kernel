@@ -37,4 +37,16 @@ struct mm_image {
 /* The state written again, as the image is now. False, with the error set: the core cannot be told that, or no memory */
 bool pvr_image_tell(struct mm_image *image);
 
+/* what a shader is given of an image whose state is at `state` */
+struct pvr_texture_words pvr_image_words(const struct pvr_image *seen, uint64_t state);
+/* where red, green, blue and alpha are for a format this driver looks at in a way of its own */
+void pvr_view_components(enum pvr_format_view view, uint8_t from[4]);
+/* the memory of the layers it shows, every level of them */
+struct pvr_extent {
+	uint64_t gpu, bytes;            /* 0: it has none */
+};
+struct pvr_extent pvr_image_extent(const struct mm_image *image);
+/* ... of one level of its first layer alone */
+struct pvr_extent pvr_image_level_extent(const struct mm_image *image, unsigned level);
+
 #endif /* PVR_IMAGE_OBJECT_H */

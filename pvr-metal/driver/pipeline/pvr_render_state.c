@@ -6,6 +6,8 @@
 #include "hakios.pvr_pass.h"
 #include "pvr_formats.h"
 
+#include "util/format/u_format.h"
+
 #include "mesa/air_function.h"
 
 /* -- targets -- */
@@ -45,7 +47,7 @@ pvr_blend_channel(const struct mm_blend_state *blend, unsigned part)
 
 /* the targets' words are one behind the other in a pixel, as pvr_picture_words() puts them for the pass */
 bool
-pvr_render_targets(const struct mm_pipeline_desc *desc, struct pvr_fragment_state *state)
+pvr_render_targets(const struct mm_pipeline_desc *desc, struct mm_pipeline *pipeline, struct pvr_fragment_state *state)
 {
 	unsigned at = 0;
 
@@ -67,7 +69,7 @@ pvr_render_targets(const struct mm_pipeline_desc *desc, struct pvr_fragment_stat
 		t->blend.rgb = pvr_blend_channel(&desc->blend[i], 0);
 		t->blend.alpha = pvr_blend_channel(&desc->blend[i], 1);
 		t->blend.colormask = desc->blend[i].set ? desc->blend[i].color_mask : 0xf;
-		t->at = (uint8_t)at;
+		t->at = pipeline->at[i] = (uint8_t)at;
 		at += words;
 	}
 	return true;
@@ -133,6 +135,9 @@ pvr_render_attributes(const struct mm_pipeline_desc *desc, struct mm_pipeline *p
 			mm_set_error(MM_DRIVER ": not supported: vertex format %u of attribute %u", a->format, i);
 			return false;
 		}
+		pipeline->slot_stride[a->buffer] = desc->buffer_stride[a->buffer];
+		pipeline->slot_bytes[a->buffer] = MAX2(pipeline->slot_bytes[a->buffer],
+		    a->offset + util_format_get_blocksize(state->attribute[i].format));
 	}
 	return true;
 }

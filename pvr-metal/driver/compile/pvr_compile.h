@@ -12,6 +12,8 @@
 struct pvr_facts {
 	uint32_t constant_buffers, device_buffers;      /* bit n: Metal's buffer n is one */
 	uint32_t images;                                /* bit n: texture n is written, or read as an image */
+	uint32_t written_buffers, written_images;       /* ... and there is something in the shader that stores into it */
+	uint32_t constant_bytes[32];                    /* how much of a constant buffer it can read; 0: nobody says */
 	uint32_t threadgroup_bytes;                     /* arrays of its own in threadgroup memory */
 	uint32_t threadgroup_arg, threadgroup_arg_base; /* it takes some of the dispatch's, and from there on */
 };

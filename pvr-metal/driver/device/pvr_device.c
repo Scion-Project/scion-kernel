@@ -2,6 +2,7 @@
 #include "pvr_device.h"
 
 #include "mm_log.h"
+#include "pvr_pass_object.h"
 
 #include "compiler/glsl_types.h"
 
@@ -20,9 +21,12 @@ mm_device_new(struct mm_gpu *gpu)
 	dev->gpu = pvr_gpu(gpu);
 	pthread_mutex_init(&dev->counts, NULL);
 	pvr_turns_begin(&dev->turns);
+	pvr_blocks_begin(&dev->blocks, dev->gpu);
 	mm_bo_cache_init(&dev->memory, gpu);
+	pvr_common_begin(&dev->common, dev->gpu);
 	pvr_slots_begin(&dev->states, dev->gpu, &dev->turns);
 	pvr_shelf_begin(&dev->shelf, dev->gpu, &dev->turns);
+	pvr_starts_begin(&dev->starts);
 	return dev;
 }
 
@@ -32,10 +36,21 @@ mm_device_destroy(struct mm_device *dev)
 	if (dev == NULL) {
 		return;
 	}
+	while (dev->passes != NULL) {
+		struct mm_pass *pass = dev->passes;
+
+		dev->passes = pass->next;
+		free(pass->uses.ranges);
+		free(pass->early.ranges);
+		free(pass);
+	}
+	pvr_starts_end(dev);
 	pvr_shelf_drop(&dev->shelf, &dev->parts_use);
 	pvr_shelf_end(&dev->shelf);
+	pvr_common_end(&dev->common, &dev->states);
 	pvr_slots_end(&dev->states);
 	mm_bo_cache_finish(&dev->memory);
+	pvr_blocks_end(&dev->blocks);
 	pvr_turns_end(&dev->turns);
 	pthread_mutex_destroy(&dev->counts);
 	glsl_type_singleton_decref();

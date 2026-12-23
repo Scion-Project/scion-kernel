@@ -70,12 +70,15 @@ pvr_facts_take(struct pvr_facts *facts, const struct air_shader_info *info)
 		switch (r->kind) {
 		case AIR_RESOURCE_CONSTANT_BUFFER:
 			facts->constant_buffers |= 1u << r->index;
+			facts->constant_bytes[r->index] = r->size;
 			break;
 		case AIR_RESOURCE_DEVICE_BUFFER:
 			facts->device_buffers |= 1u << r->index;
+			facts->written_buffers |= (uint32_t)r->ir_write << r->index;
 			break;
 		case AIR_RESOURCE_IMAGE:
 			facts->images |= 1u << r->index;
+			facts->written_images |= (uint32_t)r->write << r->index;
 			break;
 		default:
 			break;

@@ -58,6 +58,7 @@ mm_kernel_new(struct mm_device *dev, const struct mm_air_function *function)
 		pvr_shelf_open(&dev->shelf);
 		made = pvr_kernel_shelve(k, mm_air_function_name(function));
 		pvr_shelf_close(&dev->shelf);
+		pvr_wants_take(&k->wants, &k->compiled);
 	}
 	if (!made) {
 		mm_kernel_destroy(k);

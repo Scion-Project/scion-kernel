@@ -86,6 +86,26 @@ mm_image_level_bytes(const struct mm_image *image, unsigned level)
 	return pvr_layout_level_bytes(&image->layout, image->seen.first_level + level);
 }
 
+struct pvr_extent
+pvr_image_extent(const struct mm_image *image)
+{
+	const uint64_t bytes = image->row != 0 ? (uint64_t)image->row * image->seen.height : image->layout.layer * image->layers;
+
+	return (struct pvr_extent){ image->base != 0 ? image->base + image->first_layer * image->layout.layer : 0, bytes };
+}
+
+struct pvr_extent
+pvr_image_level_extent(const struct mm_image *image, unsigned level)
+{
+	struct pvr_extent e = pvr_image_extent(image);
+
+	if (e.gpu != 0 && image->row == 0) {
+		e.gpu += image->layout.level[image->seen.first_level + level];
+		e.bytes = mm_image_level_bytes(image, level);
+	}
+	return e;
+}
+
 uint64_t
 mm_image_gpu(const struct mm_image *image)
 {

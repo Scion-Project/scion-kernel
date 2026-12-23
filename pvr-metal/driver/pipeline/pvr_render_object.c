@@ -27,7 +27,7 @@ pvr_render_compile(struct mm_pipeline *p, const struct mm_pipeline_desc *desc)
 	struct pvr_fragment_state targets;
 	struct pvr_vertex_state attributes;
 
-	if (!pvr_render_targets(desc, &targets) || !pvr_render_attributes(desc, p, &attributes) ||
+	if (!pvr_render_targets(desc, p, &targets) || !pvr_render_attributes(desc, p, &attributes) ||
 	    !pvr_compile_fragment(p->device, &fragment, desc->vs_air, &targets, &p->fragment)) {
 		return false;
 	}
@@ -82,6 +82,11 @@ mm_pipeline_new(struct mm_device *dev, const struct mm_pipeline_desc *desc)
 		pvr_shelf_open(&dev->shelf);
 		made = pvr_render_shelve(p, desc);
 		pvr_shelf_close(&dev->shelf);
+		pvr_wants_take(&p->vertex_wants, &p->vertex);
+		pvr_wants_take(&p->fragment_wants, &p->fragment);
+		for (unsigned slot = 0; slot < p->slots; slot++) {
+			p->vertex_wants.slots |= 1u << p->slot_at[slot];
+		}
 	}
 	if (!made) {
 		mm_pipeline_destroy(p);

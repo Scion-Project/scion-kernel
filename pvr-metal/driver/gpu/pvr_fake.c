@@ -178,18 +178,28 @@ pvr_fake_live(struct pvr_fake *fake, enum pvr_user_heap heap)
 static bool
 pvr_fake_submit(void *impl, uint64_t address, uint64_t nothing, uint64_t *number)
 {
-	struct pvr_user_job *job = (struct pvr_user_job *)(uintptr_t)address;
+	struct pvr_work *work = (struct pvr_work *)(uintptr_t)address;
+	struct pvr_user_job *job = &work->job;
 	struct pvr_fake *fake = impl;
+	uint64_t over[PVR_USER_QUEUES];
 
 	(void)nothing;
 	if (job->queue >= PVR_USER_QUEUES || job->size != sizeof(*job)) {
 		return false;
 	}
 	pthread_mutex_lock(&fake->lock);
-	job->number = PVR_USER_JOB(job->queue, ++fake->over[job->queue]);
+	memcpy(over, fake->over, sizeof(over));
+	pthread_mutex_unlock(&fake->lock);
+	pvr_order_before(&fake->order, work, over);
+	pthread_mutex_lock(&fake->lock);
+	job->number = PVR_USER_JOB(job->queue, ++fake->last[job->queue]);
+	if (!fake->slow) {
+		fake->over[job->queue] = fake->last[job->queue];
+	}
 	fake->job[fake->jobs++ % PVR_FAKE_JOBS] = *job;
 	fake->stats.submits++;
 	pthread_mutex_unlock(&fake->lock);
+	pvr_order_behind(&fake->order, work, job->number);
 	if (fake->run != NULL) {
 		fake->run(fake, job, fake->context);
 	}
@@ -200,6 +210,7 @@ pvr_fake_submit(void *impl, uint64_t address, uint64_t nothing, uint64_t *number
 static int
 pvr_fake_wait(void *impl, uint64_t number, uint64_t ns)
 {
+	const uint32_t queue = PVR_USER_JOB_QUEUE(number);
 	struct pvr_fake *fake = impl;
 	int result;
 
@@ -207,6 +218,9 @@ pvr_fake_wait(void *impl, uint64_t number, uint64_t ns)
 	pthread_mutex_lock(&fake->lock);
 	fake->stats.waits++;
 	result = number == fake->failed && number != 0 ? -1 : 0;
+	if (queue < PVR_USER_QUEUES) {
+		fake->over[queue] = PVR_USER_JOB_PLACE(number) > fake->over[queue] ? PVR_USER_JOB_PLACE(number) : fake->over[queue];
+	}
 	pthread_mutex_unlock(&fake->lock);
 	return result;
 }
@@ -245,6 +259,7 @@ pvr_fake_close(void *impl)
 			pvr_fake_free(fake, &(struct mm_bo){ .gpu = fake->memory[heap]->gpu });
 		}
 	}
+	pvr_order_end(&fake->order);
 	pthread_mutex_destroy(&fake->lock);
 	free(fake);
 }
@@ -259,6 +274,7 @@ pvr_fake_new(void)
 
 	if (fake != NULL) {
 		pthread_mutex_init(&fake->lock, NULL);
+		pvr_order_begin(&fake->order);
 		fake->gpu = (struct pvr_gpu){ .gpu = { .ops = &common, .impl = fake, .simulated = true }, .ops = &own };
 	}
 	return fake;
