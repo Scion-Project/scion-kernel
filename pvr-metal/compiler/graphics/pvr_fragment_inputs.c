@@ -26,7 +26,7 @@ pvr_fragment_kind(nir_intrinsic_instr *in)
 	return nir_intrinsic_interp_mode(where) == INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR : PVR_INPUT_SMOOTH;
 }
 
-/* a pixel has one sample, in its middle: every place is that one but for one the shader counts out */
+/* a pixel has one sample, in its middle: every place is that one, or so far from it as the shader says */
 static bool
 pvr_fragment_place(nir_intrinsic_instr *in)
 {
@@ -35,6 +35,7 @@ pvr_fragment_place(nir_intrinsic_instr *in)
 	case nir_intrinsic_load_barycentric_centroid:
 	case nir_intrinsic_load_barycentric_sample:
 	case nir_intrinsic_load_barycentric_at_sample:
+	case nir_intrinsic_load_barycentric_at_offset:
 		return true;
 	default:
 		return false;
@@ -111,7 +112,7 @@ pvr_fragment_count(nir_builder *b, nir_intrinsic_instr *in, void *data)
 	}
 	slot = pvr_fragment_slot(in);
 	if (slot >= NUM_TOTAL_VARYING_SLOTS || (in->intrinsic == nir_intrinsic_load_interpolated_input && !pvr_fragment_place(in))) {
-		return pvr_stage_stop(rows->wrong, "an input that is chosen at run time, or worked out somewhere else in the pixel");
+		return pvr_stage_stop(rows->wrong, "an input that is chosen at run time, or worked out at a place that is not known");
 	}
 	kind = pvr_fragment_kind(in);
 	pvr_fragment_wants(rows, kind, slot, nir_intrinsic_component(in) + in->def.num_components);
@@ -153,6 +154,35 @@ pvr_fragment_varying(nir_builder *b, unsigned parts, unsigned at, bool over_w)
 	    .io_semantics = { .location = VARYING_SLOT_VAR0, .num_slots = 1 });
 }
 
+/* ... and as far from there as `apart` says, in pixels: the core has no instruction for it, but gives the slopes */
+static nir_def *
+pvr_fragment_beside(nir_builder *b, unsigned parts, unsigned at, nir_def *apart)
+{
+	nir_def *part[NIR_MAX_VEC_COMPONENTS];
+
+	for (unsigned i = 0; i < parts; i++) {
+		nir_def *slope = nir_load_fs_input_interp_deltas(b, 32, nir_imm_int(b, 0), .base = (int)(at + i)), *is;
+
+		is = nir_ffma(b, nir_channel(b, apart, 0), nir_channel(b, slope, 2), pvr_fragment_varying(b, 1, at + i, false));
+		part[i] = nir_ffma(b, nir_channel(b, apart, 1), nir_channel(b, slope, 1), is);
+	}
+	return nir_vec(b, part, parts);
+}
+
+static nir_def *
+pvr_fragment_interpolated(nir_builder *b, nir_intrinsic_instr *in, unsigned at, bool over_w, unsigned w)
+{
+	nir_intrinsic_instr *where = nir_def_as_intrinsic(in->src[0].ssa);
+	nir_def *apart, *is;
+
+	if (where->intrinsic != nir_intrinsic_load_barycentric_at_offset) {
+		return pvr_fragment_varying(b, in->def.num_components, at, over_w);
+	}
+	apart = nir_f2f32(b, where->src[0].ssa);
+	is = pvr_fragment_beside(b, in->def.num_components, at, apart);
+	return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, w, apart))) : is;
+}
+
 static nir_def *
 pvr_fragment_input(nir_builder *b, nir_intrinsic_instr *in, const struct pvr_fragment_rows *rows)
 {
@@ -161,7 +191,7 @@ pvr_fragment_input(nir_builder *b, nir_intrinsic_instr *in, const struct pvr_fra
 	nir_def *is;
 
 	if (in->intrinsic == nir_intrinsic_load_interpolated_input) {
-		is = pvr_fragment_varying(b, in->def.num_components, at, kind == PVR_INPUT_SMOOTH);
+		is = pvr_fragment_interpolated(b, in, at, kind == PVR_INPUT_SMOOTH, rows->at[PVR_INPUT_OVER_W][0]);
 	} else {
 		is = nir_load_input(b, in->def.num_components, 32, nir_imm_int(b, 0), .base = (int)at, .dest_type = nir_type_uint32,
 		    .io_semantics = { .location = kind == PVR_INPUT_PRIMITIVE ? VARYING_SLOT_PRIMITIVE_ID : VARYING_SLOT_VAR0, .num_slots = 1 });

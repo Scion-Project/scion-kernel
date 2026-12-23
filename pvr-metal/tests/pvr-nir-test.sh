@@ -170,6 +170,8 @@ mistakes = [
     ("graphics/pvr_fragment_kill.c", "nir_lower_helper_writes, true", "nir_lower_helper_writes, false", "neighbours that load less"),
     ("graphics/pvr_fragment_lower.c", "program->stores && !program->early", "false", "the core is not told how deep a fragment is that stores"),
     ("graphics/pvr_fragment_inputs.c", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_SMOOTH", "everything over w"),
+    ("graphics/pvr_fragment_inputs.c", "nir_channel(b, apart, 0), nir_channel(b, slope, 2)", "nir_channel(b, apart, 0), nir_channel(b, slope, 1)", "beside the middle by the wrong slope"),
+    ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, w, apart))) : is;", "return is;", "beside the middle, and still over w"),
     ("graphics/pvr_fragment_inputs.c", "of = nir_f2f32(b, of);", "of = nir_f2f32(b, nir_fneg(b, of));", "a half's slope the other way"),
     ("graphics/pvr_fragment_inputs.c", "+ nir_intrinsic_component(in);\n\tnir_def *is;", ";\n\tnir_def *is;", "always the first parts of an input"),
     ("graphics/pvr_select_fragment.c", "PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE", "PVR_PERSPECTIVE_NONE : PVR_PERSPECTIVE_NONE", "nothing over w"),

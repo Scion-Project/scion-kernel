@@ -38,6 +38,18 @@ pvr_select_plane(struct pvr_nir *c, nir_intrinsic_instr *in)
 	}
 }
 
+/* what NIR calls deltas: the value where the tile starts, its slope by y and the one by x */
+static void
+pvr_select_slopes(struct pvr_nir *c, nir_intrinsic_instr *in)
+{
+	static const enum pvr_plane planes[] = { PVR_PLANE_AT, PVR_PLANE_Y, PVR_PLANE_X };
+	struct pvr_register to = pvr_nir_make(c, &in->def);
+
+	for (unsigned i = 0; i < in->def.num_components; i++) {
+		pvr_ir_put(&c->ir, pvr_make_plane(pvr_ir_word(to, i), (uint32_t)nir_intrinsic_base(in), planes[i]));
+	}
+}
+
 /* whether a special register is 0, or with `not` whether it is anything else */
 static void
 pvr_select_is_zero(struct pvr_nir *c, nir_def *def, uint32_t from, bool not)
@@ -149,6 +161,7 @@ pvr_select_fragment(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_load_barycentric_pixel: return true;         /* the inputs say it themselves */
 	case nir_intrinsic_load_interpolated_input: pvr_select_varying(c, in); return true;
 	case nir_intrinsic_load_input: pvr_select_plane(c, in); return true;
+	case nir_intrinsic_load_fs_input_interp_deltas: pvr_select_slopes(c, in); return true;
 	case nir_intrinsic_load_frag_coord_xy: pvr_ir_put(&c->ir, pvr_make_place(pvr_nir_make(c, &in->def))); return true;
 	case nir_intrinsic_load_front_face: pvr_select_is_zero(c, &in->def, PVR_SPECIAL_FRONT, true); return true;
 	case nir_intrinsic_load_helper_invocation: pvr_select_is_zero(c, &in->def, PVR_SPECIAL_SAMPLES, false); return true;
