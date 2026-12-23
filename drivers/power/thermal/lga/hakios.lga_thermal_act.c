@@ -79,6 +79,15 @@ lga_thermal_shut_down(void)
 	}
 	if (++calls > HARD_AFTER) {
 		say("lga_thermal: still on after %u s: switched off\n", HARD_AFTER);
-		(void)PE_halt_restart(kPEHaltCPU);
+		lga_thermal_cut_off();
+	}
+}
+
+void
+lga_thermal_cut_off(void)
+{
+	if (PE_halt_restart != NULL) {
+		(void)PE_halt_restart(kPEHaltCPU);      /* PSCI's power-off: it does not come back when the firmware takes it */
+		(void)PE_halt_restart(kPERestartCPU);   /* the boot loader at least lowers the load */
 	}
 }

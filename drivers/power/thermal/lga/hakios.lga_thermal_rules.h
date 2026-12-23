@@ -28,6 +28,10 @@
  * zone of the chip that is warm too (45 C): the chip is one piece of silicon and the thermistor sits beside it, so one of them
  * that is nearly boiling next to nine that are cool is a broken sensor. It still holds level 3. If no other zone can be read
  * there is nothing to say it is wrong, and it is believed.
+ *
+ * Shutting down in good order takes seconds, and at full load the chip gains 32 degrees in each. So there is a second point,
+ * 120 C, for the zones alone, where the phone is switched off on the spot: two readings in a row, and another zone at 60 C or more.
+ * That number is this file's choice: five over stock's last point, where the shutdown in good order has been ordered already.
  */
 #ifndef HAKIOS_LGA_THERMAL_RULES_H
 #define HAKIOS_LGA_THERMAL_RULES_H
@@ -51,6 +55,9 @@
 #define LGA_THERMAL_LOST_LEVEL  2
 #define LGA_THERMAL_LOST_AFTER  3
 #define LGA_THERMAL_STOP_AFTER  3
+#define LGA_THERMAL_CUT_MC      120000                          /* a zone: switched off at once */
+#define LGA_THERMAL_CUT_AFTER   2
+#define LGA_THERMAL_CUT_WARM_MC 60000
 #define LGA_THERMAL_WARM_MC     45000
 #define LGA_THERMAL_HYST_MC     5000
 #define LGA_THERMAL_SLOW_MS     250                             /* from one round to the next */
@@ -79,8 +86,8 @@ lga_thermal_sensor(uint32_t i)
 	if (i < CPM_THERMAL_ZONES) {
 		const struct cpm_thermal_stock *z = &cpm_thermal_stock[i];
 
-		/* the CPM gives whole degrees and never a negative one: a 0 is an answer with nothing in it */
-		return (struct lga_thermal_sensor){ z->name, { 1000, 125000, 25000 },
+		/* the CPM gives whole degrees and never a negative one: a 0 is an answer with nothing in it. Over 150 nothing would answer */
+		return (struct lga_thermal_sensor){ z->name, { 1000, 150000, 25000 },
 			{ 0, z->trip_c[2] * 1000, z->trip_c[3] * 1000, z->trip_c[6] * 1000 }, z->trip_c[7] * 1000 };
 	}
 	if (i == CPM_THERMAL_ZONES + LGA_THERMAL_NTC_SOC) {
@@ -99,6 +106,7 @@ struct lga_thermal {
 		struct thermal_reading reading;
 		uint32_t stay;                  /* the level its last believed reading still justifies */
 		uint32_t at_stop;               /* believed readings in a row at its shutdown point */
+		uint32_t at_cut;                /* and at the point where nothing waits any longer */
 	} s[LGA_THERMAL_SENSORS];
 };
 
@@ -108,25 +116,33 @@ struct lga_thermal_verdict {
 	uint32_t cause;                 /* the sensor that holds the level up; nobody while it only runs out its time */
 	uint32_t hottest;               /* the hottest zone of the chip whose last reading is believed */
 	uint32_t lost;                  /* a sensor that is lost (the first) */
-	uint32_t stop;                  /* the sensor that says: shut down, now */
+	uint32_t stop;                  /* the sensor that says: shut down, in good order */
+	uint32_t cut;                   /* the one that says: off, at once */
 	uint32_t odd;                   /* one at its shutdown point that nothing else agrees with */
 };
 
-/* is another zone of the chip than `but` warm, or none to be read that could say otherwise? */
+/* is another zone of the chip than `but` at `warm_mc`, or none to be read that could say otherwise? */
 static inline bool
-lga_thermal_agreed(const struct lga_thermal *t, uint32_t but)
+lga_thermal_agreed(const struct lga_thermal *t, uint32_t but, int32_t warm_mc)
 {
 	bool any = false;
 
 	for (uint32_t i = 0; i < CPM_THERMAL_ZONES; i++) {
 		if (i != but && t->s[i].reading.seen && t->s[i].reading.missed == 0) {
 			any = true;
-			if (t->s[i].reading.last_mc >= LGA_THERMAL_WARM_MC) {
+			if (t->s[i].reading.last_mc >= warm_mc) {
 				return true;
 			}
 		}
 	}
 	return !any;
+}
+
+/* does its silence mean anything: a core's zone from the start, another sensor once it was read */
+static inline bool
+lga_thermal_expected(const struct lga_thermal *t, uint32_t i)
+{
+	return t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;
 }
 
 /* how long to wait for the next round */
@@ -138,20 +154,21 @@ lga_thermal_pause_ms(const struct lga_thermal *t)
 	for (uint32_t i = 0; i < LGA_THERMAL_FAST_ZONES; i++) {
 		const struct thermal_reading *r = &t->s[i].reading;
 
-		fast = fast || (r->seen && r->last_mc >= LGA_THERMAL_FAST_MC) || (r->missed != 0 && (r->seen || i < LGA_THERMAL_CORE_ZONES));
+		fast = fast || (r->seen && r->last_mc >= LGA_THERMAL_FAST_MC) || (r->missed != 0 && lga_thermal_expected(t, i));
 	}
 	return fast ? LGA_THERMAL_FAST_MS : LGA_THERMAL_SLOW_MS;
 }
 
 /*
- * One round: mc[i] is sensor i's temperature, THERMAL_NOT_READ_MC, LGA_THERMAL_OFF_MC or LGA_THERMAL_NOT_ASKED_MC. stop_mc lowers every shutdown point to
- * it and never raises one; 0 leaves them.
+ * One round: mc[i] is sensor i's temperature, THERMAL_NOT_READ_MC, LGA_THERMAL_OFF_MC or LGA_THERMAL_NOT_ASKED_MC. stop_mc lowers
+ * every shutdown point to it and cut_mc the one where the phone is switched off at once; neither raises one, and 0 leaves them.
  */
 static inline struct lga_thermal_verdict
-lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], int32_t stop_mc)
+lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], int32_t stop_mc, int32_t cut_mc)
 {
 	struct lga_thermal_verdict v = { false, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY,
-		LGA_THERMAL_NOBODY };
+		LGA_THERMAL_NOBODY, LGA_THERMAL_NOBODY };
+	const int32_t cut = cut_mc != 0 && cut_mc < LGA_THERMAL_CUT_MC ? cut_mc : LGA_THERMAL_CUT_MC;
 	uint32_t want = 0, stay = 0;
 
 	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {
@@ -159,7 +176,7 @@ lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], i
 		struct thermal_reading *r = &t->s[i].reading;
 
 		if (mc[i] == LGA_THERMAL_OFF_MC && i >= LGA_THERMAL_CORE_ZONES) {
-			t->s[i].stay = t->s[i].at_stop = 0;
+			t->s[i].stay = t->s[i].at_stop = t->s[i].at_cut = 0;
 			*r = (struct thermal_reading){ .rejected = r->rejected };
 			continue;
 		}
@@ -171,8 +188,8 @@ lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], i
 			want = level > want ? level : want;
 			t->s[i].stay = thermal_level_at(sensor.trip_mc, LGA_THERMAL_LEVELS, mc[i], LGA_THERMAL_HYST_MC);
 			t->s[i].at_stop = stop != 0 && mc[i] >= stop ? t->s[i].at_stop + 1 : 0;
-		} else if (r->missed >= LGA_THERMAL_LOST_AFTER && sensor.trip_mc[1] != 0 &&
-		    (r->seen || i < LGA_THERMAL_CORE_ZONES)) {
+			t->s[i].at_cut = i < CPM_THERMAL_ZONES && mc[i] >= cut ? t->s[i].at_cut + 1 : 0;
+		} else if (r->missed >= LGA_THERMAL_LOST_AFTER && sensor.trip_mc[1] != 0 && lga_thermal_expected(t, i)) {
 			want = want > LGA_THERMAL_LOST_LEVEL ? want : LGA_THERMAL_LOST_LEVEL;
 			t->s[i].stay = t->s[i].stay > LGA_THERMAL_LOST_LEVEL ? t->s[i].stay : LGA_THERMAL_LOST_LEVEL;
 			v.lost = v.lost == LGA_THERMAL_NOBODY ? i : v.lost;
@@ -188,11 +205,15 @@ lga_thermal_step(struct lga_thermal *t, const int32_t mc[LGA_THERMAL_SENSORS], i
 	}
 	for (uint32_t i = 0; i < LGA_THERMAL_SENSORS; i++) {            /* (after the loop: every zone's reading is this round's) */
 		if (t->s[i].at_stop >= LGA_THERMAL_STOP_AFTER && t->s[i].reading.missed == 0) {
-			if (lga_thermal_agreed(t, i)) {
+			if (lga_thermal_agreed(t, i, LGA_THERMAL_WARM_MC)) {
 				v.stop = v.stop == LGA_THERMAL_NOBODY ? i : v.stop;
 			} else {
 				v.odd = i;
 			}
+		}
+		if (t->s[i].at_cut >= LGA_THERMAL_CUT_AFTER && t->s[i].reading.missed == 0 &&
+		    lga_thermal_agreed(t, i, LGA_THERMAL_CUT_WARM_MC)) {
+			v.cut = v.cut == LGA_THERMAL_NOBODY ? i : v.cut;
 		}
 	}
 	v.changed = thermal_ladder_step(&t->ladder, want, stay, LGA_THERMAL_HOLD, LGA_THERMAL_DWELL);

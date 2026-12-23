@@ -19,6 +19,7 @@
 #endif
 #define __startup_func
 #define STARTUP(a, b, f) void test_starts(void); void test_starts(void) { f(); }
+#undef __DECONST
 #define __DECONST(t, v) ((t)(uintptr_t)(v))
 
 int say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -48,9 +49,26 @@ void clock_interval_to_deadline(uint32_t n, uint64_t unit, uint64_t *deadline);
 typedef struct { unsigned cpu_id; uint32_t phys_id; } ml_topology_cpu_t;
 typedef struct { unsigned num_cpus; ml_topology_cpu_t *cpus, *boot_cpu; } ml_topology_info_t;
 const ml_topology_info_t *ml_get_topology_info(void);
+
+/* <mach/processor.h>, <mach/processor_info.h>: a core's ticks; <kern/clock.h>'s time, a nanosecond a unit here */
+typedef struct processor *processor_t;
+typedef void *host_t;
+typedef int *processor_info_t;
+typedef unsigned mach_msg_type_number_t;
+enum { CPU_STATE_USER, CPU_STATE_SYSTEM, CPU_STATE_IDLE, CPU_STATE_NICE, CPU_STATE_MAX };
+enum { PROCESSOR_BASIC_INFO = 1, PROCESSOR_CPU_LOAD_INFO };
+typedef struct { int cpu_type, cpu_subtype, running, slot_num, is_master; } processor_basic_info_data_t;
+typedef struct { unsigned cpu_ticks[CPU_STATE_MAX]; } processor_cpu_load_info_data_t;
+#define PROCESSOR_BASIC_INFO_COUNT      (sizeof(processor_basic_info_data_t) / sizeof(int))
+#define PROCESSOR_CPU_LOAD_INFO_COUNT   (sizeof(processor_cpu_load_info_data_t) / sizeof(int))
+processor_t cpu_to_processor(int cpu);
+kern_return_t processor_info(processor_t p, int flavor, host_t *host, processor_info_t info, mach_msg_type_number_t *count);
+void clock_get_uptime(uint64_t *now);
+static inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) { *ns = t; }
 void sched_perfcontrol_update_recommended_cores(uint32_t mask);
 #define RB_HALT         0x08
 #define kPEHaltCPU      0
+#define kPERestartCPU   1
 int reboot_kernel(int how, char *message);
 extern int (*PE_halt_restart)(unsigned int type);
 

@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1175 symbols in 20 groups; 56 are set, 47 of them drivers built in.
+# 1177 symbols in 20 groups; 56 are set, 47 of them drivers built in.
 #
 
 #
@@ -187,7 +187,7 @@ CONFIG_HAKIOS_MAX77705=y
 # the Galaxy S9's temperatures: the Exynos 9810's TMU (BIG, LITTLE, G3D, ISP), read with each sensor's fuses (tmu=1), ... [hakios.exynos_tmu.c; requires CONFIG_HAKIOS_EXYNOS_POWEROFF]
 CONFIG_HAKIOS_EXYNOS_TMU=y
 
-# the Pixel 10's temperatures, asked of the Tensor G5's power-management processor (lga_cpm=3): lga_thermal=1 one look ... [hakios.lga_thermal.c, hakios.lga_thermal_act.c; requires CONFIG_HAKIOS_LGA_CPM]
+# the Pixel 10's temperatures, asked of the Tensor G5's power-management processor (lga_cpm=3): lga_thermal=1 one look ... [hakios.lga_thermal.c, hakios.lga_thermal_act.c, hakios.lga_thermal_watch.c; requires CONFIG_HAKIOS_LGA_CPM]
 # CONFIG_HAKIOS_LGA_THERMAL is not set
 
 # the Galaxy S9 powered off: PS_HOLD let go in the Exynos 9810's PMU, for the TMU's tmu_off=1 and for a halt ... [hakios.exynos_poweroff.c]
@@ -2204,7 +2204,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_TORCH_SECS is not set
 
 #
-# Chip, thermal and PMIC (24)
+# Chip, thermal and PMIC (26)
 #
 
 # read the chip's identity from the firmware's shared memory: kern.hakios.soc_* (SoC number, revision, board)
@@ -2231,11 +2231,17 @@ CONFIG_MODEM_AGAIN=y
 # one look: every sensor and what the CPM answers, in the log
 # CONFIG_LGA_THERMAL is not set
 
+# read by hakios.lga_thermal.c (kernel)
+# CONFIG_LGA_THERMAL_CUT is not set
+
 # leave every core in use, whatever the temperature
 # CONFIG_LGA_THERMAL_PARK is not set
 
 # read by hakios.lga_thermal.c (kernel)
 # CONFIG_LGA_THERMAL_STOP is not set
+
+# with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+# CONFIG_LGA_THERMAL_WATCH is not set
 
 # only the clock, not the inventory of every block
 # CONFIG_PMIC_LIST is not set

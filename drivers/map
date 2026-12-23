@@ -471,6 +471,8 @@ power/thermal/lga bsd/dev/hakios.lga_thermal_act.c
 power/thermal/lga bsd/dev/hakios.lga_thermal_act.h
 power/thermal/lga bsd/dev/hakios.lga_thermal_cores.h
 power/thermal/lga bsd/dev/hakios.lga_thermal_rules.h
+power/thermal/lga bsd/dev/hakios.lga_thermal_watch.c
+power/thermal/lga bsd/dev/hakios.lga_thermal_watch.h
 power/thermal/lga bsd/dev/hakios.lga_ntc.h
 power/pmic   bsd/dev/hakios.pmic.c
 power/pmic   bsd/dev/hakios.s2mps18_rtc.c

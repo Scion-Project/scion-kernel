@@ -33,7 +33,10 @@ static void (*world)(void);            /* what the phone does by itself as time 
 static void (*callback)(thread_call_param_t, thread_call_param_t);
 static ml_topology_cpu_t cpus[8];
 static ml_topology_info_t topology = { 8, cpus, &cpus[0] };
-static bool cut;
+static bool cut;                        /* a text was cut short */
+static int restarts;
+static uint32_t idle[8];
+static bool core_off[8];
 
 int (*PE_halt_restart)(unsigned int type);
 void test_starts(void);
@@ -89,7 +92,23 @@ kernel_thread_start(void (*run)(void *, wait_result_t), void *arg, thread_t *thr
 const ml_topology_info_t *ml_get_topology_info(void) { return &topology; }
 void sched_perfcontrol_update_recommended_cores(uint32_t m) { mask = m; masks++; }
 int reboot_kernel(int how, char *message) { CHECK(how == RB_HALT && message == NULL, "a halt, in order"); reboots++; return 0; }
-static int switch_off(unsigned int type) { CHECK(type == kPEHaltCPU, "off, not a restart"); halts++; return 0; }
+static int switch_off(unsigned int type) { if (type == kPERestartCPU) { CHECK(halts > 0, "a restart only after an off"); restarts++; } else { CHECK(type == kPEHaltCPU, "off"); halts++; } return -1; }
+void clock_get_uptime(uint64_t *now) { *now = now_ms * NSEC_PER_MSEC; }
+processor_t cpu_to_processor(int cpu) { return (processor_t)(uintptr_t)(cpu + 1); }
+kern_return_t
+processor_info(processor_t p, int flavor, host_t *host, processor_info_t info, mach_msg_type_number_t *count)
+{
+	const int cpu = (int)(uintptr_t)p - 1;
+	*host = NULL;
+	if (flavor == PROCESSOR_BASIC_INFO) {
+		CHECK(*count == PROCESSOR_BASIC_INFO_COUNT, "room for it");
+		((processor_basic_info_data_t *)(void *)info)->running = !core_off[cpu];
+	} else {
+		CHECK(flavor == PROCESSOR_CPU_LOAD_INFO && *count == PROCESSOR_CPU_LOAD_INFO_COUNT, "room for it");
+		((processor_cpu_load_info_data_t *)(void *)info)->cpu_ticks[CPU_STATE_IDLE] = idle[cpu];
+	}
+	return KERN_SUCCESS;
+}
 
 const char *
 hakios_lga_cpm_temperature(uint8_t zone, uint16_t *celsius, bool *off)
@@ -221,6 +240,7 @@ everyday(void)
 	for (const char *p = said; (p = strstr(p, "BIG=")) != NULL; p++) {
 		lines++;
 	}
+	CHECK(!strstr(said, "watch"), "no line a second unless asked for");
 	CHECK(lines == 2 && strstr(said, "clock limits 17 times"), "a line a minute, with what the CPM did by itself");
 	CHECK(strstr(ask_text(test_ask_thermal), "pressure 0 (nothing is hot)\n") && strstr(a_text, "BIG          40.0     85     95    102    115\n") &&
 	    strstr(a_text, "soc_therm    35.0     65     70     75     80\n") && strstr(a_text, "battery      30.0     46     48     55      -\n"), "the table");
@@ -230,7 +250,8 @@ everyday(void)
 	for (int i = 0; i < 100; i++) {         /* the GPU sleeps between two pictures */
 		zone_why[4] = i % 2 ? NULL : cpm_thermal_not_ready; rounds(1);
 	}
-	CHECK(ask_int(test_ask_thermal_pressure) == 0 && strstr(said, "GPU: the sensor is not ready") && !strstr(said, "GPU: reads again"), "nor is a GPU that rests, and it is said once");
+	CHECK(ask_int(test_ask_thermal_pressure) == 0 && strstr(said, "GPU: the sensor is not ready") && !strstr(said, "GPU: reads again") &&
+	    !strstr(strstr(said, "GPU: the sensor is not ready") + 1, "GPU: the sensor is not ready"), "nor is a GPU that rests, and it is said once");
 
 	zone_c[1] = 60; seconds(1);
 	zone_c[1] = 80; seconds(1);
@@ -268,18 +289,19 @@ too_hot(void)
 }
 
 /* eight cores at full load from the fifth second on: 40 to 103 C in two seconds, as measured on a phone, and nothing cools it */
-static uint64_t rested_ms, two_left_ms, stopped_ms;
+static uint64_t rested_ms, two_left_ms, stopped_ms, off_ms;
 static void
 heating(void)
 {
 	const int32_t mc = now_ms < 5000 ? 40000 : 40000 + (int32_t)(now_ms - 5000) * 63 / 2;
 
 	for (int i = 0; i < 4; i++) {
-		zone_c[i] = (uint16_t)(mc < 125000 ? mc / 1000 : 125);
+		zone_c[i] = (uint16_t)(mc < 140000 ? mc / 1000 : 140);
 	}
 	rested_ms = rested_ms == 0 && masks != 0 ? now_ms : rested_ms;
 	two_left_ms = two_left_ms == 0 && mask == 0xffffff03u ? now_ms : two_left_ms;
 	stopped_ms = stopped_ms == 0 && reboots != 0 ? now_ms : stopped_ms;
+	off_ms = off_ms == 0 && halts != 0 ? now_ms : off_ms;
 }
 
 static void
@@ -288,11 +310,54 @@ full_load(void)
 	boot("lga_cpm=3 lga_thermal=2");
 	world = heating;
 	seconds(12);
-	/* each is seen a round after it was done; BIG's first point, 85 C, is reached at 6430 ms, its third, 102, at 6970, 115 at 7382 */
+	/* each is seen a round after it was done; BIG's first point, 85 C, is reached at 6430 ms, its third, 102, at 6970, 115 at 7382, 120 at 7540 */
 	CHECK(rested_ms >= 6430 && rested_ms <= 6630, "the big core rests 0.1 s after 85 C");
 	CHECK(two_left_ms >= 6970 && two_left_ms <= 7170, "two cores left 0.1 s after 102");
 	CHECK(stopped_ms >= 7382 && stopped_ms <= 7782, "the shutdown 0.3 s after 115");
+	CHECK(off_ms >= 7540 && off_ms <= 7840 && strstr(said, "FAR TOO HOT: BIG at 12"), "switched off 0.2 s after 120, iOS down or not");
+	CHECK(restarts == halts && halts < 8, "a restart if that does not work, and tried again once a second");
 	CHECK(reboots == 1 && !strstr(said, "gives nothing") && !strstr(said, "has given nothing"), "and every reading believed");
+}
+
+/* the first runs on a phone: a line a second */
+static void
+at_work(void)
+{
+	static uint64_t last;
+
+	zone_c[2] = now_ms % 1000 == 500 ? 47 : 41;
+	for (int i = 0; i < 8; i++) {           /* core 1 half idle, 2 never, 6 and 7 not started, the others always */
+		idle[i] += (uint32_t)(now_ms - last) / 10 / (i == 1 ? 2 : 1) * (i != 2 && i < 6);
+	}
+	last = now_ms;
+}
+
+static void
+watched(void)
+{
+	boot("lga_cpm=3 lga_thermal=2 lga_thermal_watch=1 lga_thermal_cut=45");
+	world = at_work;
+	core_off[6] = core_off[7] = true;
+	seconds(1);
+	CHECK(strstr(said, "watch 0: BIG=40 BIG_MID=40 MID=41 LITTLE=40 GPU=40 TPU=40 AUR=40 ISP=40 MEM=40 AOC=40; idle 0:- 1:- 2:- 3:- 4:- 5:- 6:- 7:-; level 0\n"),
+	    "the first line: no share of a second yet");
+	zone_why[5] = "refused";
+	seconds(2);
+	CHECK(strstr(said, "watch 1: BIG=40 BIG_MID=40 MID=47 ") && strstr(said, " TPU=? ") && strstr(said, "; idle 0:100 1:4") &&
+	    strstr(said, " 2:0 3:100 4:100 5:100 6:- 7:-; level 0\n") && strstr(said, "watch 2: ") && !strstr(said, "watch 3: "),
+	    "then a line a second: the highest reading in it, the idle share");
+	CHECK(halts == 0, "one zone at 47, the others at 40: not cut off at 45");
+	world = NULL;
+	for (int i = 0; i < 10; i++) {
+		zone_c[i] = 60;
+	}
+	seconds(1);
+	zone_c[2] = 41;
+	const char *before = strstr(said, "watch 3: ");
+	CHECK(before != NULL && halts > 0 && strstr(said, "FAR TOO HOT: BIG at 60.0 C"), "at 60 it is: lga_thermal_cut=45");
+	seconds(2);
+	before = strstr(said, "watch 5: ");
+	CHECK(before != NULL && strstr(before, " MID=41 "), "the highest of its own second, not of all time");
 }
 
 static void
@@ -352,7 +417,8 @@ stock_settings(void)
 static void
 odd_limits(void)
 {
-	boot("lga_cpm=3 lga_thermal=2 lga_thermal_stop=130");
+	boot("lga_cpm=3 lga_thermal=2 lga_thermal_stop=130 lga_thermal_cut=120");
+	CHECK(strstr(said, "lga_thermal_cut=120 is not 40 to 119"), "nor the cut-off");
 	CHECK(strstr(said, "lga_thermal_stop=130 is not 40 to 114"), "a limit over the stock one: refused");
 	zone_c[2] = 120;
 	seconds(10);
@@ -382,7 +448,7 @@ another_phone(void)
 int
 main(void)
 {
-	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, full_load, critical, blind, stock_settings, odd_limits };
+	static void (*const boots[])(void) = { another_phone, not_started, one_look, everyday, too_hot, full_load, watched, critical, blind, stock_settings, odd_limits };
 	int bad = 0;
 
 	for (unsigned i = 0; i < sizeof(boots) / sizeof(boots[0]); i++) {

@@ -69,6 +69,9 @@ In stock the third trip is where throttling starts, the fourth what the governor
   kernel started on always stays, and two always work.
 - **The shutdown** takes three believed readings in a row at the point, from one sensor. iOS is then shut down in order (every
   process told, disks written) and the phone switched off by PSCI. If that hangs for a minute, it is switched off anyway.
+- **The cut-off**: a zone of the chip at 120 °C twice in a row, with another at 60 °C or more, switches the phone off on the spot by
+  PSCI, with nothing written; a restart is asked for if the firmware does not take that. Shutting down in order takes seconds that the chip may not have. The
+  number is our choice, five over stock's last point, where the shutdown in order was given already.
 
 ### Fast enough?
 
@@ -77,7 +80,7 @@ would take the real rise for a broken sensor. So the zones of the cores and of t
 one of them is at 60 °C, gives nothing, or a level holds. The other sensors are asked once a second.
 
 At that rise, with nothing cooling the chip, the test finds for every moment the load can begin: **each level at the first reading
-after its point (at most 0.1 s and 4 °C later), the order to shut down 0.3 s after 115 °C, and no reading rejected.** From 85 °C, where
+after its point (at most 0.1 s and 4 °C later), the order to shut down 0.3 s after 115 °C, off 0.2 s after 120 °C (before 127), and no reading rejected.** From 85 °C, where
 the big core is told to rest, to 115 °C it takes one second at that rise; whether resting cores slows it enough is for the phone to
 show. It is a blunt tool: the zone that got hottest was the mid cores', and those rest only at level 3.
 
@@ -86,7 +89,7 @@ cent of a core if the CPM answers at once.
 
 ### A reading that is wrong
 
-- No answer, 0 °C or less from a zone, over 125 °C, or a jump of more than 25 °C from one reading to the next (15 for a thermistor) is **not believed**. It is never
+- No answer, 0 °C or less from a zone, over 150 °C (130 for a thermistor), or a jump of more than 25 °C from one reading to the next (15 for a thermistor) is **not believed**. It is never
   taken for cool: the level the sensor last justified stays, and after three in a row the level is at least 2 until it reads
   again. The temperature published is then "none", not the last one.
 - It does not shut the phone down either. A believed reading at the limit also needs **one other zone of the chip at 45 °C or
@@ -110,7 +113,7 @@ These notices also shared the way of every other answer of the CPM, where they c
 counted and set aside. With no driver asking the CPM anything nobody takes them out of the mailbox; what the CPM does when it is
 full is not known.
 
-`lga_thermal_stop=` can only lower a limit. No command that makes up a temperature, switches a sensor off or moves a hardware trip is in this kernel.
+`lga_thermal_stop=` and `lga_thermal_cut=` can only lower a limit. No command that makes up a temperature, switches a sensor off or moves a hardware trip is in this kernel.
 
 ## iOS and tools
 
@@ -138,6 +141,15 @@ before the next:
 5. `lga_thermal=4`: the CPM is given the stock tree's settings, zone by zone, so that it lowers the clocks. Each zone's answer is in the log. Only
    after 1 to 4.
 
+**`lga_thermal_watch=1`**, with any step from 2 on, writes a line a second for these runs:
+
+    lga_thermal: watch 12: BIG=61 BIG_MID=58 MID=57 LITTLE=55 GPU=48 TPU=? AUR=? ISP=46 MEM=47 AOC=46; idle 0:97 1:99 2:- ... 7:-; level 0
+
+Each zone's highest reading in that second (`?` none), and per core of the chip the per cent of it that was idle (`-` not running). A core
+that should have nothing to do and shows a low number is spinning, and eight of those are full load. "Idle" is what the scheduler counts: a
+core whose WFI returns at once, again and again, still counts as idle, so **watch the temperature as well**: it should settle, not climb.
+Before eight cores: one core, then two for 20 seconds, and only if the lines show idle cores and a temperature that settles.
+
 `lga_thermal_park=0` keeps every core in use, to tell a scheduling problem from a thermal one.
 
 For daily use on iOS 27 step 2 is the least, and 4 the aim: idle cores are a blunt tool, and clocks are what stock uses.
@@ -146,10 +158,10 @@ For daily use on iOS 27 step 2 is the least, and 4 the aim: idle cores are a blu
 
 | | What |
 |---|---|
-| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, ten boots, one of them with 40 to 103 °C in two seconds; 68 planted mistakes, all caught |
+| `tools/lga-thermal-test.sh` | the rules, the thermistors, the cores; the driver as it stands with the shared provider on a made-up phone, eleven boots, one of them with 40 to 103 °C in two seconds and on; 83 planted mistakes, all caught |
 | `tools/lga-cpm-test.sh` | the questions and the stock settings against a model of the CPM, also with its own notices in between; 48 mistakes, all caught |
 | `tools/thermal-gov-test.sh` | the S9's governor does to the letter what it did before the split: three hashes over runs of its output, taken from the old code |
-| QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. **This was before the faster readings and the stronger levels**; those were run by the tests above only. With no CPM there: every sensor missing, level 2, a core left idle, the system goes on. **With the CPM's answers replaced by a made-up heating chip (a throwaway change, not in the repository)**: levels 1, 2, 3, one and then three cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI |
+| QEMU, whole FRANKEL iOS 27 kernel, eight cores | it links and starts. With no CPM there: every sensor missing, level 2, three cores left idle, the line a second with every core 98 to 100 % idle, the system goes on. **With the CPM's answers replaced by a made-up heating chip (a throwaway change, not in the repository)**: levels 1, 2, 3 and their cores idle, at 116 °C three readings, disks written and unmounted, power off by PSCI. That second run was made with the first, slower version; the cut-off at 120 °C was run by the test above only |
 
 QEMU had a small test program in place of iOS, and `thermald` was not in it. The model of the CPM was written from the same description as
 the code: **what both have wrong, no test here can show.**

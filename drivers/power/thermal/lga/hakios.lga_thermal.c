@@ -18,11 +18,15 @@
  *   lga_thermal=0   (or nothing) not started
  *   lga_thermal_stop=N   shut down at N degrees (40 to 114) where the stock limit is higher; it can only lower it. To try the
  *                   shutdown on a phone that is not hot
+ *   lga_thermal_cut=N    switch the phone off on the spot at N degrees (40 to 119) in place of 120; it can only lower it
+ *   lga_thermal_watch=1  with lga_thermal=2 to 4: a line a second in the log, each zone's highest reading and each core's idle
+ *                   share (hakios.lga_thermal_watch.c)
  *   lga_thermal_park=0   leave every core in use, whatever the temperature
  *
  * What is not here: a clock, a voltage, the GPU's power, the display's brightness, the charger. The chip's own limits stay as
  * they are: the CPM's throttling with whatever settings it has (it says when it lowers the CPU's clocks, and the log counts
- * that), and whatever trip the hardware has behind it. Nothing here sets or needs either. Off until the first run has passed: a request the CPM never answers stops its mailbox for every driver.
+ * that), and whatever trip the hardware has behind it. Nothing here sets or needs either. Off until the first run has passed: a
+ * request the CPM never answers stops its mailbox for every driver.
  *
  * Run on a made-up phone by tools/lga-thermal-test.sh, and with the whole kernel in QEMU, which has no CPM. Not run on a phone.
  */
@@ -41,17 +45,18 @@
 #include "hakios.lga_ntc.h"
 #include "hakios.lga_thermal_act.h"
 #include "hakios.lga_thermal_rules.h"
+#include "hakios.lga_thermal_watch.h"
 #include "hakios.thermal_provider.h"
 #include "hakios.thermal_say.h"
 
-#define FIRST_MS                1000            /* the CPM's mailbox has begun its start by then, and a question waits for its end */
+#define FIRST_MS                1000            /* the CPM's mailbox is starting by then, and a question waits for its end */
 #define SAY_EVERY               60              /* rounds that ask every sensor, one a second */
 #define STEP_MOST               4
 #define BATTERY_UNKNOWN_C       (-273)
 
 static thread_call_t round_call;
-static uint32_t step, rest_cores = 1;
-static int32_t stop_mc;
+static uint32_t step, rest_cores = 1, watch;
+static int32_t stop_mc, cut_mc;
 static struct lga_thermal state;
 static const char *why_not[LGA_THERMAL_SENSORS];        /* why a sensor gave nothing the last time */
 static uint32_t rounds;                                 /* that asked every sensor */
@@ -205,9 +210,18 @@ static void
 limit(const struct lga_thermal_verdict *v, bool all)
 {
 	static bool said;
+	static bool cut;
 	bool now = false;
 	char t[16];
 
+	if (v->cut != LGA_THERMAL_NOBODY && (!cut || all)) {            /* it does not come back, unless there is no way to do it */
+		if (!cut) {
+			thermal_text(t, sizeof(t), state.s[v->cut].reading.last_mc);
+			say("lga_thermal: FAR TOO HOT: %s at %s C: the phone is switched off at once\n", lga_thermal_sensor(v->cut).name, t);
+		}
+		cut = true;
+		lga_thermal_cut_off();
+	}
 	if (v->stop != LGA_THERMAL_NOBODY && !said) {
 		said = now = true;
 		thermal_text(t, sizeof(t), state.s[v->stop].reading.last_mc);
@@ -249,7 +263,7 @@ one_round(thread_call_param_t a __unused, thread_call_param_t b __unused)
 		tell_cpm();
 	}
 	read_round(mc, all);
-	v = lga_thermal_step(&state, mc, stop_mc);
+	v = lga_thermal_step(&state, mc, stop_mc, cut_mc);
 	publish(&v);
 	say_round(&v, all);
 	rounds += all;
@@ -257,21 +271,36 @@ one_round(thread_call_param_t a __unused, thread_call_param_t b __unused)
 		say("lga_thermal: a look only (lga_thermal=1): nothing is done when it gets hot\n");
 		return;
 	}
+	limit(&v, all);
 	if (rest_cores != 0) {
 		lga_thermal_rest_cores(state.ladder.level);
 	}
-	limit(&v, all);
+	if (watch != 0) {
+		lga_thermal_watch(&state, all);
+	}
 	pause = lga_thermal_pause_ms(&state);
 	since_all = pause + (all ? 0 : since_all);
 	clock_interval_to_deadline(pause, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(round_call, deadline);
 }
 
+/* a limit from the command line, `least` to `most` degrees, or 0: none */
+__startup_func
+static int32_t
+lower_limit(const char *name, uint32_t celsius, uint32_t least, uint32_t most)
+{
+	if (celsius < least || celsius > most) {
+		say("lga_thermal: %s=%u is not %u to %u: the driver's own limits hold\n", name, celsius, least, most);
+		return 0;
+	}
+	return (int32_t)celsius * 1000;
+}
+
 __startup_func
 static void
 lga_thermal_init(void)
 {
-	uint32_t cpm = 0, stop = 0;
+	uint32_t cpm = 0, celsius = 0;
 	uint64_t deadline;
 
 	if (!PE_parse_boot_argn("lga_thermal", &step, sizeof(step)) || step == 0) {
@@ -285,13 +314,13 @@ lga_thermal_init(void)
 		say("lga_thermal: the temperatures are the CPM's, and lga_cpm=3 is not on the command line: not started\n");
 		return;
 	}
-	if (PE_parse_boot_argn("lga_thermal_stop", &stop, sizeof(stop))) {
-		if (stop >= 40 && stop <= 114) {
-			stop_mc = (int32_t)stop * 1000;
-		} else {
-			say("lga_thermal: lga_thermal_stop=%u is not 40 to 114: the stock limits hold\n", stop);
-		}
+	if (PE_parse_boot_argn("lga_thermal_stop", &celsius, sizeof(celsius))) {
+		stop_mc = lower_limit("lga_thermal_stop", celsius, 40, 114);
 	}
+	if (PE_parse_boot_argn("lga_thermal_cut", &celsius, sizeof(celsius))) {
+		cut_mc = lower_limit("lga_thermal_cut", celsius, 40, 119);
+	}
+	(void)PE_parse_boot_argn("lga_thermal_watch", &watch, sizeof(watch));
 	(void)PE_parse_boot_argn("lga_thermal_park", &rest_cores, sizeof(rest_cores));
 	round_call = thread_call_allocate(one_round, NULL);
 	if (round_call == NULL) {

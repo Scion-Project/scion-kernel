@@ -10,6 +10,7 @@
 #include "hakios.lga_ntc.h"
 #include "hakios.lga_thermal_cores.h"
 #include "hakios.lga_thermal_rules.h"
+#include "hakios.lga_thermal_watch.h"
 
 static int checks, failed;
 #define CHECK(c, what) do { checks++; if (!(c)) { if (failed++ < 40) printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
@@ -38,7 +39,7 @@ static void
 step(int n)
 {
 	while (n-- > 0) {
-		v = lga_thermal_step(&t, mc, 0);
+		v = lga_thermal_step(&t, mc, 0, 0);
 	}
 }
 
@@ -173,7 +174,7 @@ static void
 failure_tests(void)
 {
 	/* a zero, a wild number, a jump, silence: never cool */
-	static const int32_t bad[] = { MISSING, 0, 126000, 255000, -5000 };
+	static const int32_t bad[] = { MISSING, 0, 151000, 255000, -5000 };
 
 	for (unsigned b = 0; b < sizeof(bad) / sizeof(bad[0]); b++) {
 		rest();
@@ -346,27 +347,99 @@ stop_tests(void)
 	rest();
 	for (int i = 0; i < 5; i++) {
 		mc[LITTLE] = 50000;
-		v = lga_thermal_step(&t, mc, 50000);
+		v = lga_thermal_step(&t, mc, 50000, 0);
 	}
 	CHECK(v.stop == NOBODY && v.odd == LITTLE, "50 by itself in a chip at 40");
 	mc[BIG] = 46000;
-	v = lga_thermal_step(&t, mc, 50000);
+	v = lga_thermal_step(&t, mc, 50000, 0);
 	CHECK(v.stop == LITTLE, "the limit lowered to 50");
 	rest();
 	mc[LITTLE] = 60000;
 	mc[BATTERY] = 60000;
 	warm_to(BIG, 115000);
 	for (int i = 0; i < 2; i++) {
-		v = lga_thermal_step(&t, mc, 200000);
+		v = lga_thermal_step(&t, mc, 200000, 200000);
 	}
 	CHECK(v.stop == BIG, "a higher one is not taken");
 	rest();
 	mc[BATTERY] = 55000;
 	for (int i = 0; i < 9; i++) {
 		mc[BIG] = 46000;
-		v = lga_thermal_step(&t, mc, 50000);
+		v = lga_thermal_step(&t, mc, 50000, 0);
 	}
 	CHECK(v.stop == NOBODY, "the battery has no shutdown point, lowered or not");
+}
+
+static void
+cut_tests(void)
+{
+	/* 120: off at once, at the second reading, if the chip is hot around it */
+	for (int i = BIG; i <= AOC; i++) {
+		rest();
+		mc[i == LITTLE ? BIG : LITTLE] = 60000;
+		warm_to(i, 119000);
+		step(20);
+		CHECK(v.cut == NOBODY && v.stop == (uint32_t)i, "119: iOS is shut down, not cut off");
+		mc[i] = 120000;
+		step(1);
+		CHECK(v.cut == NOBODY, "one reading at 120");
+		mc[i] = 128000;
+		step(1);
+		CHECK(v.cut == (uint32_t)i, "two: off, and over 125 is still a temperature");
+	}
+	rest();
+	mc[LITTLE] = 59000;
+	warm_to(BIG, 125000);
+	step(100);
+	CHECK(v.cut == NOBODY && v.stop == BIG, "125 beside a chip that is only warm: in good order");
+	mc[LITTLE] = 60000;
+	step(1);
+	CHECK(v.cut == BIG, "until another is hot");
+	mc[BIG] = MISSING;
+	step(1);
+	CHECK(v.cut == NOBODY, "not on a reading of a while ago");
+	mc[BIG] = 119000;
+	step(1);
+	mc[BIG] = 121000;
+	step(1);
+	CHECK(v.cut == NOBODY, "a cooler one starts the count again");
+	rest();
+	mc[LITTLE] = 90000;
+	warm_to(SOC, 125000);
+	mc[QUIET] = 125000;
+	step(50);
+	CHECK(v.cut == NOBODY && v.stop == SOC, "the board is slow: in good order");
+	rest();
+	mc[LITTLE] = 90000;
+	warm_to(GPU, 125000);
+	mc[GPU] = OFF;
+	step(1);
+	mc[GPU] = 125000;
+	step(1);
+	CHECK(v.cut == NOBODY, "what a block read before it was off is forgotten here too");
+
+	/* lga_thermal_cut= lowers, never raises */
+	rest();
+	mc[LITTLE] = 62000;
+	mc[BIG] = 61000;
+	v = lga_thermal_step(&t, mc, 0, 61000);
+	CHECK(v.cut == NOBODY, "once");
+	v = lga_thermal_step(&t, mc, 0, 61000);
+	CHECK(v.cut == BIG && v.stop == NOBODY, "the point lowered to 61");
+	rest();
+	mc[LITTLE] = 90000;
+	warm_to(BIG, 120000);
+	v = lga_thermal_step(&t, mc, 200000, 200000);
+	CHECK(v.cut == BIG, "a higher one is not taken");
+}
+
+static void
+watch_tests(void)
+{
+	CHECK(lga_watch_idle_percent(100, 200, 1000) == 100 && lga_watch_idle_percent(100, 150, 1000) == 50 &&
+	    lga_watch_idle_percent(100, 100, 1000) == 0, "all of a second, half, nothing");
+	CHECK(lga_watch_idle_percent(100, 201, 1000) == 100 && lga_watch_idle_percent(0, 5, 0) == 0, "never over 100, and no time is no share");
+	CHECK(lga_watch_idle_percent(UINT32_MAX - 9, 40, 1000) == 50, "the count wrapped round");
 }
 
 /* one round the way the driver has them: all sensors, or the fast zones alone */
@@ -378,7 +451,7 @@ step_fast(void)
 	for (int i = 0; i < N; i++) {
 		some[i] = i <= GPU ? mc[i] : NOT_ASKED;
 	}
-	v = lga_thermal_step(&t, some, 0);
+	v = lga_thermal_step(&t, some, 0, 0);
 }
 
 static void
@@ -466,6 +539,7 @@ fast_heat_tests(void)
 				at[k] = at[k] != 0 ? at[k] : mc[MID];
 			}
 			at[4] = v.stop != NOBODY ? mc[MID] : 0;
+			CHECK(v.cut == NOBODY || at[4] != 0, "the order to shut down is never after the cut");
 			const uint32_t pause = lga_thermal_pause_ms(&t);
 			since_all = pause + (all ? 0 : since_all);
 			now += pause;
@@ -473,7 +547,13 @@ fast_heat_tests(void)
 		for (int k = 1; k <= 3; k++) {
 			CHECK(at[k] >= point[k] && at[k] <= point[k] + 4000, "a level at the first reading after its point");
 		}
-		CHECK(at[4] >= 115000 && at[4] <= 125000, "the shutdown before the end of what a zone is believed at");
+		CHECK(at[4] >= 115000 && at[4] <= 125000, "the shutdown at the third");
+		while (v.cut == NOBODY && now < 5000) {         /* iOS is on its way down and it goes on getting hotter */
+			mc[MID] = (40000 + (int32_t)(now - begin) * 63 / 2) / 1000 * 1000;
+			step_fast();
+			now += lga_thermal_pause_ms(&t);
+		}
+		CHECK(v.cut == MID && mc[MID] >= 120000 && mc[MID] <= 127000, "and off before 127");
 		CHECK(t.s[MID].reading.rejected == 0, "and no reading taken for a jump");
 	}
 }
@@ -515,6 +595,8 @@ main(void)
 	level_tests();
 	failure_tests();
 	stop_tests();
+	cut_tests();
+	watch_tests();
 	pace_tests();
 	fast_heat_tests();
 	core_tests();

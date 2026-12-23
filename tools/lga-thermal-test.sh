@@ -11,11 +11,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the kernel's headers those files name: all of them tools/lga_thermal_kernel.h
 for h in IOKit/IOPlatformExpert.h kern/clock.h kern/processor.h kern/startup.h kern/thread.h kern/thread_call.h libkern/libkern.h \
+    mach/processor.h mach/processor_info.h \
     machine/machine_routines.h pexpert/pexpert.h sys/errno.h sys/hakios.input.h sys/hakios.log.h sys/hakios.xnu.h sys/reboot.h \
     sys/sysctl.h sys/systm.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_thermal_kernel.h"' > "$tmp/kernel/$h"
 done
+echo '#include_next <sys/errno.h>' >> "$tmp/kernel/sys/errno.h"
 echo 'int hakios_battery_temperature(void);' >> "$tmp/kernel/sys/hakios.input.h"
 mkdir "$tmp/right"
 cp drivers/power/thermal/lga/*.[ch] drivers/power/thermal/hakios.thermal_provider.[ch] drivers/power/thermal/hakios.thermal_ladder.h \
@@ -26,7 +28,7 @@ plain() {       # plain <directory of the files> <more>: the test of its plain C
 }
 driver() {      # driver <directory of the files> <more>: the test that runs its driver
 	cc -O1 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-parameter $2 -fsanitize=address,undefined -fno-sanitize-recover=all -I "$tmp/kernel" -I "$1" \
-	    -I drivers/soc/lga/cpm -I tools tools/lga_thermal_driver_test.c "$1/hakios.lga_thermal.c" "$1/hakios.lga_thermal_act.c" \
+	    -I drivers/soc/lga/cpm -I tools tools/lga_thermal_driver_test.c "$1/hakios.lga_thermal.c" "$1/hakios.lga_thermal_act.c" "$1/hakios.lga_thermal_watch.c" \
 	    "$1/hakios.thermal_provider.c" -o "$1/driver"
 }
 plain "$tmp/right"
@@ -66,6 +68,7 @@ A=hakios.lga_thermal_act.c
 C=hakios.lga_thermal_cores.h
 N=hakios.lga_ntc.h
 P=hakios.thermal_provider.c
+W=hakios.lga_thermal_watch.c
 mistake $B 'mc >= range->min_mc &&' '' 'a zero believed: a dead sensor reads as cool'
 mistake $B '&& mc <= range->max_mc;' ';' 'any number believed'
 mistake $B 'ok = d <= allow && -d <= allow;' 'ok = d <= allow;' 'a fall of any size believed'
@@ -79,18 +82,24 @@ mistake $R 'z->trip_c[2] * 1000, z->trip_c[3] * 1000,' 'z->trip_c[3] * 1000, z->
 mistake $R 'z->trip_c[7] * 1000 };' '125000 };' 'the shutdown over the stock limit'
 mistake $R '{ 0, 65000, 70000, 75000 }, 80000 };' '{ 0, 65000, 70000, 75000 }, 85000 };' "stock's critical point taken for its hot one"
 mistake $R '#define LGA_THERMAL_NTC_SOC     7' '#define LGA_THERMAL_NTC_SOC     6' 'another thermistor'
-mistake $R '(r->seen || i < LGA_THERMAL_CORE_ZONES)' 'true' 'a block that is not there taken for a failure'
-mistake $R '(r->seen || i < LGA_THERMAL_CORE_ZONES)' 'r->seen' 'a kernel that never sees a temperature calls it cool'
+mistake $R 'return t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'return true;' 'a block that is not there taken for a failure'
+mistake $R 'return t->s[i].reading.seen || i < LGA_THERMAL_CORE_ZONES;' 'return t->s[i].reading.seen;' 'a kernel that never sees a temperature calls it cool'
 mistake $R '&& sensor.trip_mc[1] != 0 &&' '&&' 'a thermistor that is only shown holds the level up'
 mistake $R '			want = want > LGA_THERMAL_LOST_LEVEL ? want : LGA_THERMAL_LOST_LEVEL;' '' 'a lost sensor changes nothing'
 mistake $R 't->s[i].stay = t->s[i].stay > LGA_THERMAL_LOST_LEVEL ? t->s[i].stay : LGA_THERMAL_LOST_LEVEL;' 't->s[i].stay = LGA_THERMAL_LOST_LEVEL;' 'a hot sensor that fails lets the level fall'
 mistake $R 'mc[i] == LGA_THERMAL_OFF_MC && i >= LGA_THERMAL_CORE_ZONES' 'mc[i] == LGA_THERMAL_OFF_MC' "a core's zone believed off"
-mistake $R '			t->s[i].stay = t->s[i].at_stop = 0;' '' 'a block switched off stays hot'
+mistake $R '			t->s[i].stay = t->s[i].at_stop = t->s[i].at_cut = 0;' '' 'a block switched off stays hot'
 mistake $R '#define LGA_THERMAL_STOP_AFTER  3' '#define LGA_THERMAL_STOP_AFTER  1' 'one reading shuts the phone down'
 mistake $R 'mc[i] >= stop ? t->s[i].at_stop + 1 : 0' 'mc[i] >= stop ? t->s[i].at_stop + 1 : t->s[i].at_stop' 'readings at the limit counted over a whole day'
 mistake $R 'stop_mc != 0 && stop_mc < sensor.stop_mc ? stop_mc : sensor.stop_mc;' 'stop_mc != 0 ? stop_mc : sensor.stop_mc;' 'the limit raised from the command line'
 mistake $R 'int32_t stop = stop_mc != 0 &&' 'int32_t stop = 0 &&' 'the shutdown cannot be tried on a cool phone'
-mistake $R 'if (lga_thermal_agreed(t, i)) {' 'if (1) {' 'one broken sensor shuts the phone down'
+mistake $R 'if (lga_thermal_agreed(t, i, LGA_THERMAL_WARM_MC)) {' 'if (1) {' 'one broken sensor shuts the phone down'
+mistake $R '#define LGA_THERMAL_CUT_MC      120000' '#define LGA_THERMAL_CUT_MC      130000' 'the cut-off far over the stock limit'
+mistake $R '#define LGA_THERMAL_CUT_AFTER   2' '#define LGA_THERMAL_CUT_AFTER   1' 'one reading cuts the phone off'
+mistake $R '#define LGA_THERMAL_CUT_WARM_MC 60000' '#define LGA_THERMAL_CUT_WARM_MC 45000' 'a broken sensor in a warm phone cuts it off'
+mistake $R 'cut_mc != 0 && cut_mc < LGA_THERMAL_CUT_MC ? cut_mc' 'cut_mc != 0 ? cut_mc' 'the cut-off raised'
+mistake $R 'i < CPM_THERMAL_ZONES && mc[i] >= cut ?' 'mc[i] >= cut ?' 'the slow board cuts the phone off'
+mistake $R '{ 1000, 150000, 25000 }' '{ 1000, 119000, 25000 }' 'the hottest readings not believed'
 mistake $R '	return !any;' '	return false;' 'the last sensor that reads not believed'
 mistake $R 'i != but &&' '' 'a sensor agreeing with itself'
 mistake $R '&& t->s[i].reading.missed == 0) {
@@ -102,7 +111,7 @@ mistake $R 'bool fast = t->ladder.level != 0;' 'bool fast = false;' 'a level hel
 mistake $R '#define LGA_THERMAL_FAST_MS     100' '#define LGA_THERMAL_FAST_MS     1000' 'one reading a second: 32 degrees further at full load'
 mistake $R '#define LGA_THERMAL_FAST_MC     60000' '#define LGA_THERMAL_FAST_MC     110000' 'asked faster only when it is too late'
 mistake $R '#define LGA_THERMAL_FAST_ZONES  5 ' '#define LGA_THERMAL_FAST_ZONES  1 ' 'one zone watched, another heats'
-mistake $R '(r->missed != 0 && (r->seen || i < LGA_THERMAL_CORE_ZONES))' 'false' 'a silent zone asked again at leisure'
+mistake $R '(r->missed != 0 && lga_thermal_expected(t, i))' 'false' 'a silent zone asked again at leisure'
 mistake $R 'v.cause = t->ladder.level != 0 ? v.cause : LGA_THERMAL_NOBODY;' '' 'a sensor blamed for nothing'
 mistake $N '55584, 53087,' '53087, 53087,' 'a point of the table wrong'
 mistake $N '#define LGA_NTC_FIRST_C         (-25)' '#define LGA_NTC_FIRST_C         (-20)' 'five degrees off'
@@ -115,7 +124,6 @@ mistake $C 'mpidr >> 8 & 0xff : mpidr & 0xff' 'mpidr & 0xff : mpidr & 0xff' 'eve
 mistake $D 'step == 0) {' 'false) {' 'started without being asked'
 mistake $D 'if (step > STEP_MOST) {' 'if (0) {' 'a step there is not'
 mistake $D 'cpm < 3) {' 'cpm < 2) {' 'started without the CPM'
-mistake $D 'stop >= 40 && stop <= 114' 'stop >= 40' 'any limit taken'
 mistake $D 'if (step >= 3) {' 'if (step >= 2) {' 'the CPM told something at the step that only asks'
 mistake $D 'step >= 4 && z <' 'step >= 3 && z <' 'the governor set up a step early'
 mistake $D 'if (step < 2) {' 'if (0) {' 'one look that never ends'
@@ -136,4 +144,14 @@ mistake $A 'if (++calls > HARD_AFTER) {' 'if (0) {' 'a shutdown that hangs keeps
 mistake $A '#define HARD_AFTER              60' '#define HARD_AFTER              3' 'switched off while iOS still writes'
 mistake $A 'if (PE_halt_restart == NULL) {' 'if (0) {' 'a system shut down that then cannot switch off'
 mistake $P 'provider->pressure != NULL;' 'true;' 'a pressure from a driver that has none'
+mistake $A '		(void)PE_halt_restart(kPERestartCPU);' '		;' 'a power-off that is refused, and nothing else tried'
+mistake $D 'celsius < least || celsius > most' 'celsius < least' 'a limit over the highest taken'
+mistake $D 'v->cut != LGA_THERMAL_NOBODY && (!cut || all)' 'false' 'far too hot, and nothing done'
+mistake $D 'if (watch != 0) {' 'if (1) {' 'a line a second that nobody asked for'
+mistake $W 'r->last_mc > peak[i])' 'false)' 'the first reading of a second for its highest'
+mistake $W '		seen[i] = false;' '' 'the highest of all time'
+mistake $W '|| !basic.running ||' '||' 'a core that is not there shown as busy'
+mistake $W 'runs && ran[i]' 'runs' 'a share of a time nobody counted'
+mistake $W '		before[i] = ticks;' '' 'the idle time since the start taken for a second'
+mistake hakios.lga_thermal_watch.h 'return share < 100 ? (uint32_t)share : 100;' 'return (uint32_t)share;' 'more idle than there was time'
 echo "lga-thermal-test: all $n mistakes caught"

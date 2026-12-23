@@ -338,6 +338,8 @@ drivers/power/thermal/lga/hakios.lga_thermal_act.c bsd/dev/hakios.lga_thermal_ac
 drivers/power/thermal/lga/hakios.lga_thermal_act.h bsd/dev/hakios.lga_thermal_act.h
 drivers/power/thermal/lga/hakios.lga_thermal_cores.h bsd/dev/hakios.lga_thermal_cores.h
 drivers/power/thermal/lga/hakios.lga_thermal_rules.h bsd/dev/hakios.lga_thermal_rules.h
+drivers/power/thermal/lga/hakios.lga_thermal_watch.c bsd/dev/hakios.lga_thermal_watch.c optional scion_frankel
+drivers/power/thermal/lga/hakios.lga_thermal_watch.h bsd/dev/hakios.lga_thermal_watch.h
 drivers/power/thermal/lga/hakios.lga_ntc.h bsd/dev/hakios.lga_ntc.h
 drivers/power/thermal/hakios.thermal_ladder.h bsd/dev/hakios.thermal_ladder.h
 drivers/power/thermal/hakios.thermal_reading.h bsd/dev/hakios.thermal_reading.h
