@@ -12,10 +12,11 @@ cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 d=drivers/modem/shannon
+s=drivers/modem/sipc                 # what it shares with the Pixel 10's: pdp_ip0, kern.hakios.cp.info
 sed -e '/^#include </d' -e '/^smc(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t a3)$/,/^}$/c\
 smc(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t a3) { return test_smc(fid, a1, a2, a3); }' \
     $d/hakios.shannon_ctl.c $d/hakios.shannon_load.c $d/hakios.shannon_boot.c $d/hakios.shannon_link.c \
-    $d/hakios.shannon_fmt.c $d/hakios.shannon_rfs.c $d/hakios.shannon_pdp.c $d/hakios.shannon_data.c \
+    $d/hakios.shannon_fmt.c $d/hakios.shannon_rfs.c $s/hakios.cell_pdp.c $d/hakios.shannon_pdp.c $d/hakios.shannon_data.c $s/hakios.cell_info.c \
     $d/hakios.shannon_sysctl.c $d/hakios.shannon.c > "$tmp/shannon_body.c"
 [ "$(ls $d/*.c | wc -l)" -eq 10 ] || { echo "shannon-test: drivers/modem/shannon/ has a .c this script does not name" >&2; exit 1; }
 grep -q 'return test_smc' "$tmp/shannon_body.c" || { echo "shannon-test: the driver's smc() was not found" >&2; exit 1; }

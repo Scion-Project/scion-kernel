@@ -38,7 +38,24 @@ struct cpm_client {
 	uint32_t kept[CPM_KEPT][CPM_MSG_WORDS];
 	uint32_t nkept;
 	uint32_t dropped;                       /* messages that were neither the response awaited nor the CPM's own */
+	uint32_t caps;                          /* times the CPM said it changed the CPU's highest clocks by itself */
 };
+
+/*
+ * When the chip is hot the CPM sends notices to this side's thermal number without being asked, some 200 a minute under load:
+ * type 1 a highest clock for the GPU or TPU, 2 a thermistor, 3 that it changed the CPU clusters' highest clocks (facts from
+ * omamobile's GPL-2.0 kernel, which has run on a Tensor G5 phone; no code taken). Nobody here waits for one, so they are counted
+ * and go no further: kept, they would push out the end of a power-up.
+ */
+static inline bool
+cpm_thermal_notice(struct cpm_client *c, const uint32_t msg[CPM_MSG_WORDS])
+{
+	if ((msg[0] & CPM_HDR_VALID) == 0 || CPM_HDR_TYPE(msg[0]) == CPM_TYPE_RESPONSE || CPM_HDR_DST(msg[0]) != CPM_AP_THERMAL) {
+		return false;
+	}
+	c->caps += (msg[1] & 0xff) == CPM_THERMAL_NOTICE_CPU;
+	return true;
+}
 
 static inline bool
 cpm_poll_ack(struct cpm_client *c, uint32_t polls)
@@ -117,6 +134,9 @@ cpm_call(struct cpm_client *c, uint8_t src, uint8_t dst, const uint32_t p[CPM_PA
 			c->started = false;
 			return "the CPM started the queue protocol over";
 		}
+		if (cpm_thermal_notice(c, msg)) {
+			continue;
+		}
 		if ((msg[0] & CPM_HDR_VALID) && CPM_HDR_TYPE(msg[0]) != CPM_TYPE_RESPONSE && c->nkept < CPM_KEPT) {
 			memcpy(c->kept[c->nkept++], msg, sizeof(msg));
 		} else {
@@ -141,6 +161,9 @@ cpm_event(struct cpm_client *c, uint32_t msg[CPM_MSG_WORDS], uint32_t polls)
 		if (!mba_q_recv(&c->resp, msg)) {
 			c->wait_us(c->ctx, CPM_POLL_US);
 			continue;
+		}
+		if (cpm_thermal_notice(c, msg)) {
+			continue;               /* uses up a poll: a stream of them does not keep the caller here */
 		}
 		if ((msg[0] & CPM_HDR_VALID) && CPM_HDR_TYPE(msg[0]) != CPM_TYPE_RESPONSE) {
 			return true;

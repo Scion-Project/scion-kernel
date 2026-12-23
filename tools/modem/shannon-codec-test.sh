@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 # The Galaxy S9 modem driver's codecs (drivers/modem/shannon/hakios.shannon_{sipc,toc,inet}.h: the shared memory's
 # layout and SIPC5 frames, RADIO's table of contents and CRC-32, the Internet checksum and the boot arguments' text) on
-# this machine: tools/modem/shannon_codec_test.c built against them under the address and undefined-behaviour sanitizers,
+# this machine (the table's entry and the CRC are shared: drivers/modem/sipc/hakios.sipc_toc.h): tools/modem/shannon_codec_test.c built against them under the address and undefined-behaviour sanitizers,
 # and run; then built again against each deliberately wrong copy of a header below (one line of the real header bent),
 # every one of which must fail. The headers are plain C.
 # usage: tools/modem/shannon-codec-test.sh
@@ -21,15 +21,16 @@ while IFS='|' read -r file what expr; do
 	[ -n "$file" ] || continue
 	n=$((n + 1))
 	mkdir -p "$tmp/w$n"
-	cp "$H"/hakios.shannon_*.h "$tmp/w$n/"
-	sed -e "$expr" "$H/$file" > "$tmp/w$n/$file"
-	if cmp -s "$H/$file" "$tmp/w$n/$file"; then
+	cp "$H"/hakios.shannon_*.h drivers/modem/sipc/*.h "$tmp/w$n/"
+	cp "$tmp/w$n/$file" "$tmp/right"
+	sed -e "$expr" "$tmp/right" > "$tmp/w$n/$file"
+	if cmp -s "$tmp/right" "$tmp/w$n/$file"; then
 		echo "shannon-codec-test: wrong copy $n ($what) did not change $file: the list is out of date"
 		exit 1
 	fi
 	# (a wrong copy may leave a parameter unused: warnings are not errors there)
 	# shellcheck disable=SC2086
-	cc $CF -Wno-error -w -I "$tmp/w$n" -I drivers/modem/sipc tools/modem/shannon_codec_test.c -o "$tmp/w$n/t"
+	cc $CF -Wno-error -w -I "$tmp/w$n" tools/modem/shannon_codec_test.c -o "$tmp/w$n/t"
 	if "$tmp/w$n/t" > "$tmp/w$n/out" 2>&1; then
 		echo "shannon-codec-test: wrong copy $n ($what) passed: the test does not see it"
 		exit 1
@@ -38,8 +39,8 @@ while IFS='|' read -r file what expr; do
 done <<'LIST'
 hakios.shannon_sipc.h|the file ring's index one off|s/^#define RING_RFS                3u/#define RING_RFS                4u/
 hakios.shannon_sipc.h|the zero-copy slots without headroom|s/^#define ZMB_HEADROOM            64u/#define ZMB_HEADROOM            0u/
-hakios.shannon_toc.h|CRC-32 with a wrong polynomial|s/0xedb88320, 0xf00f9344/0xedb88321, 0xf00f9344/
-hakios.shannon_toc.h|a name of 12 bytes not ended|/e->name\[sizeof(e->name) - 1\] = 0;/d
+hakios.sipc_toc.h|CRC-32 with a wrong polynomial|s/0xedb88320, 0xf00f9344/0xedb88321, 0xf00f9344/
+hakios.sipc_toc.h|a name of 12 bytes not ended|/e->name\[sizeof(e->name) - 1\] = 0;/d
 hakios.shannon_toc.h|BOOT exactly up to MAIN refused|s/boot->size > main->address - boot->address/boot->size >= main->address - boot->address/
 hakios.shannon_toc.h|a memory table of six entries taken|s/count <= 5 ? count : 0/count <= 6 ? count : 0/
 hakios.shannon_toc.h|an IPC entry's size not compared|s/ || s != CP_IPC_BYTES//

@@ -43,10 +43,10 @@ import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
 flags = shlex.split(open(out + "/mali-metal.cflags").read())
 libs = shlex.split(open(out + "/mali-metal.libs").read())
-flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Itests"]
+flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir", "-Istate", "-Istream", "-I../drivers/gpu/pvr/program", "-Itests"]
 parts = ["isa", "sim", "ir", "back", "nir", "graphics"]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + glob.glob("tests/pvr_nir_*.c"))
+sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + ["stream/pvr_pixel_store.c"] + glob.glob("tests/pvr_nir_*.c"))
 pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
 
 def compile_one(source, to, extra, root="compiler"):
@@ -105,6 +105,8 @@ mistakes = [
     ("back/pvr_registers.c", "r->ir->temps = s->index + words >", "r->ir->temps = s->index >", "fewer registers than are used"),
     ("back/pvr_waits.c", "pvr_waits_need(w, i + 1u, pvr_waits_unit_of(&w->block->list[i]));", "", "a block that starts before the one in front is through"),
     ("back/pvr_waits.c", "pvr_waits_readers(w, reg, unit);", "", "a register written before a store has read it"),
+    ("back/pvr_waits.c", "if (pvr_waits_alone(&list[at])) {", "if (0) {", "a texture's wait taken for everybody's"),
+    ("back/pvr_waits.c", "in->field[PVR_WAIT_FINE] |= 1u << (in->field[PVR_ISSUE] - PVR_ISSUE_FINE0);", "", "a fragment's result with its wait behind it"),
     ("back/pvr_waits.c", "w->through[unit] = tells;", "w->through[unit] = at + 1u;", "a wait that is taken for more than it is"),
     ("back/pvr_waits.c", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC1", "in->field[PVR_WAIT_SYNC] == 1 ? PVR_ISSUE_SYNC0", "a counter told and waited for at once"),
     ("ir/pvr_scratch.c", "PVR_SCRATCH_APART, near));", "PVR_SCRATCH_APART, 0));", "another value's place in scratch"),
@@ -136,6 +138,7 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "least != NULL ? nir_fmax(b, level, pvr_texture_wide(b, least, nir_type_float)) :", "", "no least level"),
     ("nir/pvr_nir_lower_texture.c", ".lower_txd_clamp = true,", "", "gradients that do not stop at a level"),
     ("nir/pvr_nir_lower_texture.c", "nir_pop_if(b, NULL);\n\treturn nir_if_phi(b, curved, color);", "nir_pop_if(b, NULL);\n\treturn color;", "sRGB stored as it is"),
+    ("nir/pvr_nir_lower_texture.c", "nir_umin(b, level, nir_iadd_imm(b, levels, -1))", "level", "a texel of a level that is not there"),
     ("nir/pvr_nir_lower_texture.c", "shared ? PVR_TEXTURE_SHARED : 0", "0", "an image read as if nobody wrote it"),
     ("nir/pvr_nir_texture.c", "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);",
      "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t}\n\tfor (unsigned i = 0; i < axes; i++) {\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);", "gradients one after the other"),
@@ -151,6 +154,12 @@ mistakes = [
     ("graphics/pvr_vertex_fetch.c", "a->stride), a->offset)", "a->stride), 0)", "an attribute's offset"),
     ("graphics/pvr_vertex_lower.c", "<< nir_intrinsic_component(in));", "<< 0);", "always the first parts of an attribute"),
     ("graphics/pvr_vertex_lower.c", "VARYING_SLOT_PSIZ, VARYING_SLOT_VIEWPORT, VARYING_SLOT_LAYER", "VARYING_SLOT_PSIZ, VARYING_SLOT_LAYER, VARYING_SLOT_VIEWPORT", "results in another order than the core's"),
+    ("graphics/pvr_vertex_lower.c", "{ PVR_INPUT_FLAT, &program->flat }, { PVR_INPUT_LINEAR, &program->linear }", "{ PVR_INPUT_LINEAR, &program->linear }, { PVR_INPUT_FLAT, &program->flat }", "what is not over w in front of what is flat"),
+    ("graphics/pvr_vertex_lower.c", "to->input[i].slot, to->input[i].parts,", "to->input[i].slot, 4,", "a fragment shader given more than it reads"),
+    ("graphics/pvr_vertex_lower.c", "slot++) {\n\t\tall->parts[slot] = 0;\n\t}\n\treturn true;", "slot++) {\n\t}\n\treturn true;", "outputs nobody reads behind those that are read"),
+    ("graphics/pvr_vertex_lower.c", "- 1u) << 4);", "- 1u) << 3);", "the fifth clip distance taken for the fourth"),
+    ("graphics/pvr_fragment_colors.c", "(all.color[i] == NULL || all.target[i].how != PVR_STORES_OVER)", "all.color[i] == NULL", "blending over what the core has thrown away"),
+    ("graphics/pvr_fragment_colors.c", "all.targets > 1 || program->reads_pixel;", "all.targets > 1;", "a pixel read that the core has thrown away"),
     ("graphics/pvr_vertex_lower.c", "nir_imm_int(b, 0);\n\n\t\tnir_store_output", "nir_imm_int(b, 0);\n\n\t\tif (all->word[slot][i] != NULL) nir_store_output", "a word nobody stores is left out"),
     ("graphics/pvr_select_vertex.c", "less.field[PVR_S1_NEG] = 1;", "", "an instance's number with the draw's first one"),
     ("graphics/pvr_select_vertex.c", "+ 1u == c->program->vertex.words", "== c->program->vertex.words", "nobody says which result is the last"),
@@ -179,6 +188,13 @@ mistakes = [
     ("graphics/pvr_storage.c", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, false);", "first->size == 10) {\n\t\tpvr_storage_halves(s, 4, true);\n\t\ts->format = PVR_PIXEL_UNORM8;", "ten bits stored as eight"),
     ("nir/pvr_nir_memory.c", "pvr_ir_number(&c->ir, (uint32_t)nir_intrinsic_base(in)), PVR_ZERO));\n\t}\n\treturn place;", "PVR_ZERO, PVR_ZERO));\n\t}\n\treturn place;", "always the first table"),
     ("back/pvr_words.c", "(w->starts[one.field[PVR_OFF]] - w->count)", "(w->starts[one.field[PVR_OFF]] - w->count + 1u)", "every branch a word too far"),
+    ("graphics/pvr_start.c", "(int)rt * 16)", "0)", "every target cleared to the first one's colour"),
+    ("graphics/pvr_start.c", "tex->texture_index = rt;", "tex->texture_index = 0;", "every target loaded from the first image"),
+    ("graphics/pvr_start.c", "== PVR_BEGINS_COLOR ?", "!= PVR_BEGINS_COLOR ?", "loading and clearing mixed up"),
+    ("graphics/pvr_start.c", " || state->target[rt].begins == PVR_BEGINS_ANYHOW", "", "a target that may begin anyhow started all the same"),
+    ("../stream/pvr_pixel_store.c", "[PVR_PIXEL_RG8_SRGB] = { PVR_PACK_8_8, true, true, true }", "[PVR_PIXEL_RG8_SRGB] = { PVR_PACK_8_8, true, true, false }", "the end of a tile reads bytes where the shader left halves"),
+    ("../stream/pvr_pixel_store.c", "store->swizzle[0] = 0;", ";", "a lone alpha looked for where alpha is"),
+    ("../stream/pvr_pixel_store.c", "swizzle[i] = (uint8_t)k;", "swizzle[i] = (uint8_t)i;", "red and blue the wrong way round"),
 ]
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)

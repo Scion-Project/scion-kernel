@@ -470,7 +470,8 @@ test_fetch(enum glsl_sampler_dim dim, bool array, bool offset, unsigned bits)
 		}
 		/* one a side too far now and then */
 		ask[i % axes] += i % 8 == 7 ? 64u : 0;
-		ask[4] = level;
+		/* and levels there are none of: the last one */
+		ask[4] = level == 2 && i % 4 == 1 ? 2u | i * 0x9e3779b9u : level;
 	}
 	if (!test_run(&b, &run)) {
 		return;
@@ -482,7 +483,7 @@ test_fetch(enum glsl_sampler_dim dim, bool array, bool offset, unsigned bits)
 		for (unsigned k = 0; k < axes; k++) {
 			at[k] = ask[k] + (offset ? (uint32_t)look_offset[k] : 0);
 		}
-		want = i % 8 == 7 ? 0 : texel_name(ask[4], at[0], at[1], at[2], array ? ask[axes] : 0);
+		want = i % 8 == 7 ? 0 : texel_name(ask[4] < 2 ? ask[4] : 2, at[0], at[1], at[2], array ? ask[axes] : 0);
 		test_check(got == (bits == 16 ? want & 0xffffu : want), "a texel", got, want);
 	}
 }

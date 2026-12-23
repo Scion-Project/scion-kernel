@@ -18,13 +18,14 @@ What there is:
 | Registers, waits and words | `compiler/back/` | done for what is above. Values there is no register for go to memory |
 | What the GPU is told about images and samplers, and where their texels are | `state/` | every format Metal and this GPU both have, 1D to 3D, cubes, arrays, levels. Not here yet: more than one sample a pixel, and images compressed without loss |
 | From Apple's AIR to NIR | [tools/mesa/air](../tools/mesa/air) | shared with mali-metal |
-| Pictures: what the GPU is told about triangles, targets and passes | - | not started |
+| Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel |
+| Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests, starts of tiles with several samples loaded |
 | The Metal plug-in | - | not started |
 
 Nothing here has run on a phone.
 
 `sh pvr-metal/tests/pvr-isa-test.sh` tests the instructions, `sh pvr-metal/tests/pvr-state-test.sh` images and samplers,
-and `sh pvr-metal/tests/pvr-sim-test.sh` the simulator, on any machine with a C compiler and Python.
+`sh pvr-metal/tests/pvr-sim-test.sh` the simulator and `sh pvr-metal/tests/pvr-stream-test.sh` pictures and compute, on any machine with a C compiler and Python.
 `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
 what they stored. That one needs the build of Mesa that `tools/mali-metal-test.sh` makes.
 
@@ -35,6 +36,11 @@ What the instructions do was found the same way: small shaders with known answer
 gave those answers for random inputs. Half floats are worked out in full precision, and what the core does with numbers
 that are none (NaN) is not known, so neither is tested against a core. The same goes for the simulator's filters: a core
 weighs texels with a few bits.
+
+Some things only a real core shows, and FreeSilicon's Vulkan driver is reported to run on this one. Its notes and fixes were
+read for facts and compared with what is done here. Three things changed: a wait for arithmetic (`SYNC`) counts as holding back
+only the instruction it is on, a fragment's result waits for itself, and a texel is only read by number from a level that is
+there. The simulator stops at a shader that gets one of the first two wrong.
 
 The core's own way to blend is a model too: `compiler/sim/pvr_sim_graphics.c` does it by Metal's sentences, with sRGB kept
 between 0 and 1. How it rounds nobody has measured.

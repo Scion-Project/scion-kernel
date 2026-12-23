@@ -380,8 +380,9 @@ test_msaa_resolve(unsigned k)
          pan_pack(&st, STENCIL, cfg) {
             cfg.compare_function = MALI_FUNC_ALWAYS;
          }
-         d.zs = (struct mm_draw_zs){.set = true, .multisample_misc = ms.opaque[0], .stencil_mask_misc = sm.opaque[0],
-                                    .stencil_front = st.opaque[0], .stencil_back = st.opaque[0]};
+         d.zs = (struct mm_draw_zs){.set = true,
+                                    .state = {.multisample_misc = ms.opaque[0], .stencil_mask_misc = sm.opaque[0],
+                                              .stencil_front = st.opaque[0], .stencil_back = st.opaque[0]}};
       }
       CHECK(mm_pass_draw(pass, &d), "draw: %s", mm_last_error());
       /* a pipeline of one sample does not draw into it */

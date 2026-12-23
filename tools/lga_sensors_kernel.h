@@ -47,5 +47,7 @@ void clock_interval_to_deadline(uint32_t n, uint64_t unit, uint64_t *deadline);
 uint64_t mach_absolute_time(void);
 static inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) { *ns = t; }
 void delay_for_interval(uint32_t n, uint64_t unit);
+/* sys/hakios.sensors.h of a tree whose HID services say how often iOS wants samples (-DHAKIOS_SENSOR_HID_RATES) */
+void hakios_sensors_hid_rates(void (*wants)(uint32_t type, uint32_t period_ms));
 
 #endif /* LGA_SENSORS_KERNEL_H */
