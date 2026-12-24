@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # How the IOSurface stand-in stores a surface's attachments (drivers/display/sweetsurf/hakios.sweetsurf_attach.h, which
-# the ios-27 kernel's iokit/Kernel/arm/SweetSurface.cpp takes through profiles/ios-27.copy for user client selector 27),
+# the ios-27 kernel's iokit/Kernel/arm/SweetSurface.cpp takes through profiles/ios-27.copy for user client selector 27 and
+# traps 8 and 9),
 # on this machine: tools/sweetsurf_attach_test.c under the address and undefined-behaviour sanitizers. Then the same test
 # against copies of the header each with one rule broken on purpose: every one must fail.
 # usage: tools/sweetsurf-attach-test.sh
@@ -41,5 +42,9 @@ the iOS 16 struct (size at +0x70)|s/#define SSA_IN_SIZE             0x88u/#defin
 the struct's mask and size swapped|s/req->size = ssa_get64(in + SSA_IN_SIZE);/req->size = ssa_get64(in + SSA_IN_MASK);/
 a size past the room accepted|s/return req->size <= SSA_BYTES;/return 1;/
 the boot argument's way back lost|s/return !found || value != 0;/(void)found; (void)value; return 1;/
+removal clears nothing (the old stand-in)|s/page\[ssa_fields\[i\].offset + b\] = 0;/(void)page;/
+removal ignores its mask|s/(mask \& (1ull << i)) != 0 \&\& b < ssa/b < ssa/
+removal leaves a field's last byte|s/b < ssa_fields\[i\].size; b++/b + 1 < ssa_fields[i].size; b++/
+unknown bits reported as cleared|s/mask \&= SSA_ALL_FIELDS;//
 BROKEN
 echo "sweetsurf-attach: $n broken variants, every one failed"

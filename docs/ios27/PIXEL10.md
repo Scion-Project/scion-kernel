@@ -203,9 +203,12 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
   was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
   context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
   `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
-- **`49-wallpaper-png`**: Apple's wallpaper layers as PNG data under their own names. Without Apple's video decoder a HEIC is decoded in
-  software, in tiles, and the tile at the picture's edge fails (`CMPhotoScaleAndRotateSession`, -16990): the layer stayed empty, the Home
-  Screen's wallpaper black. The S9 has the same layers as PNG in its private overlay. Other HEIC pictures are not helped by it.
+- **HEIC pictures** (the wallpaper's layers, photographs) need no step. Without Apple's video decoder they are decoded in software, and that
+  asked three things of the kernel's IOSurface stand-in that it answered "done" and did not do; they stayed black. Attachments are taken away
+  again (a picture's second tile was refused, `CMPhotoScaleAndRotateSession`, -16990), a surface knows whether another process still uses it
+  (tiles were drawn from buffers already filled again), and a plane carries its extended pixels (a picture of one piece, 1000 x 700, was
+  refused by the decoder, which writes 1008 x 704). `sweetsurfbook=N` (1 use counts, 2 taking away, 4 extended pixels; default 7 here, 0 on
+  the S9, where nobody tried them yet) turns each off: `drivers/display/sweetsurf/`.
 - **`93-bt-hal-plugin`**: audiomxd's Bluetooth plug-in is renamed while bluetoothd is off (it is, unless `ENABLE_BT=1`). It asks launchd for
   bluetoothd's service again and again without a pause: 903608 of the 1086659 lines the system logged in one QEMU run, up to 66000 a minute.
 - **`93-thermald`**: iOS's `thermald` with a table for this phone, fed by the kernel's temperatures (`lga_thermal=`). It is iOS's own idea of heat (a dimmer
@@ -226,7 +229,7 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 |---|---|
 | `10-macho-a64e`, `85-textdata-restore`, `96-macho-lse` | rewrite programs for a CPU without pointer authentication and LSE atomics, and mend what that broke. The Tensor has both |
 | `80` to `83` (Metal, its cache, the list of programs) | the Mali driver and what is built on it. The PowerVR's is `79-pvr-metal` |
-| `30-overlay` | the private overlay is the S9's. The one thing the Pixel needed from it, the wallpaper's layers, `49-wallpaper-png` makes. `WITH_OVERLAY=1` takes one |
+| `30-overlay` | the private overlay is the S9's. The wallpaper's layers in it are not needed: HEIC pictures decode here. `WITH_OVERLAY=1` takes one |
 | `86-coreimage-sw-context` | `48-cache-words` changes the word it is for |
 | `90-sensors` | its library is arm64 and turns the S9's axes. The Pixel's driver speaks to iOS's HID services itself (`shub_hid=`) |
 | `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
