@@ -172,6 +172,9 @@ What it needed after `mount-phase-1`, each a trap for the next board of this lay
   to open". MobileGestalt keeps the old answer in its cache on a root that has already run.
 - **CoreAnimation without asynchronous drawing** (`84-ca-software`): backboardd's software renderer aborts in
   `CA::OGL::Context::push_surface` when the Lock Screen is swiped up. Off until the PowerVR driver draws.
+- **Bars without Liquid Glass** (`84-ca-software`): the software renderer has no glass, so the tab bar of Phone and Clock was one torn grey
+  pill. SwiftUI's feature flag `Solarium` is off while the CPU draws, and UIKit follows it: whole bars, as before iOS 26. The price, seen on
+  Home: the dock and the Search button are solid white, where the glass had simply been missing. Reduce Transparency does not mend that.
 - **Setup's version.** Setup's own check asks for it again when `SetupVersion` is 14 or lower, although `SetupDone` is set: `40-prefs`
   writes 15. This alone does not reach Home.
 - **The Apple service steps** (75, 76, 87, 88, 89), which the S9's root has too. Without `88-appstore` MobileActivation says
@@ -216,7 +219,8 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
   screen, fewer frames); the phone's protection is the kernel's and needs none of it.
 - **`94-camera`**: `/usr/lib/cam.dylib` built arm64e from the repository. It does something only with `lga_camera=8`, which also makes the loader
   put the cameras' nodes under `/arm-io/isp`; and the kernel inserts it only if the boot image's line says so (`mkimage.sh -j`).
-- **`84-ca-software`**: everything drawn by the CPU. This is the default and the only thing the root draws with until the GPU was seen.
+- **`84-ca-software`**: everything drawn by the CPU, without Liquid Glass. This is the default and the only thing the root draws with until the GPU was seen;
+  `ENABLE_PVR_METAL=1` (or `CA_SOFTWARE=0`) brings the glass back.
 - **Options, off**: `ENABLE_PVR_METAL=1` with a bundle built by `tools/ios27/metal/mk-bundle27.sh` (`79-pvr-metal`); `ENABLE_WIFI=1` (`91-wifid`: iOS's `wifid`; the
   radio needs `lga_wifi=5`); `ENABLE_BT=1` (`92-bt`, [pixel10-bluetooth.md](../pixel10-bluetooth.md)); `ENABLE_SILEO=1`.
 - `flash` refuses for `DEVICE=frankel`: nothing in the repository writes to a Pixel.

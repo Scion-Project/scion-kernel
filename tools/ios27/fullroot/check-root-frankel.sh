@@ -27,6 +27,10 @@ def job(l): return next((j for j in jobs if j.get('Label') == l), None)
 off = (job('com.apple.backboardd') or {}).get('EnvironmentVariables', {}).get('CA_DISABLE_ASYNCHRONOUS') == '1'
 good = off == (soft == '1'); bad |= not good
 print(('ok    ' if good else 'FAIL  ') + 'backboardd: CoreAnimation\'s asynchronous drawing %s, CA_SOFTWARE=%s' % ('off' if off else 'on', soft))
+flags = r + '/private/var/preferences/FeatureFlags/Domain/SwiftUI.plist'
+plain = (plistlib.load(open(flags, 'rb')) if os.path.exists(flags) else {}).get('Solarium', {}).get('Enabled') is False
+good = plain == (soft == '1'); bad |= not good
+print(('ok    ' if good else 'FAIL  ') + 'Liquid Glass %s, CA_SOFTWARE=%s' % ('off' if plain else 'as Apple has it', soft))
 metal = os.path.exists(r + '/private/var/local/mtl2-native')
 if metal and soft == '1':
     print('FAIL  software rendering is asked for, yet /private/var/local/mtl2-native names Metal processes'); bad = 1
