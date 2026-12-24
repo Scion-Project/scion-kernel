@@ -43,6 +43,12 @@ def main() -> int:
             plistlib.dump({"LaunchDaemons": {"/Library/LaunchDaemons/org.scion.testd.plist": job}}, fh,
                           fmt=plistlib.FMT_BINARY)
 
+        # 20-launchd switched our job off on a root that already had it; another job there is not ours to touch
+        off = root / "System/Library/xpc/launchd-disabled.plist"
+        with off.open("wb") as fh:
+            plistlib.dump({"/System/Library/LaunchDaemons/org.scion.testd.plist": job, "other": {"Label": "other"}}, fh,
+                          fmt=plistlib.FMT_BINARY)
+
         # Install twice (idempotency check)
         for _ in range(2):
             subprocess.run([sys.executable, str(SCRIPT), str(root), str(job_plist)], check=True)
@@ -56,6 +62,8 @@ def main() -> int:
         assert cache["LaunchDaemons"] == {"/System/Library/LaunchDaemons/org.scion.testd.plist": want}
         disabled = plistlib.loads(ov.read_bytes())
         assert "org.scion.testd" not in disabled
+
+        assert plistlib.loads(off.read_bytes()) == {"other": {"Label": "other"}}
 
         # Undo restores disabled override and removes job
         subprocess.run([sys.executable, str(SCRIPT), str(root), str(job_plist), "--undo"], check=True)

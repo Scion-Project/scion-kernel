@@ -7,7 +7,7 @@
 #   IOS27_BUILD              their build, e.g. 24C69
 #   TUNE                     the private directory's tune script (setup marked done, containers' skeleton)
 #   BASE_IMG=IMG             start from an image this script or its forerunner made (a clone: no copy, no 22 GB): only the steps run again,
-#                            each of them changes only what is not as it wants. Without it: staged new, needs 26 GB
+#                            each of them changes only what is not as it wants. It may have run: what iOS made in it keeps its owner. Without it: staged new, needs 26 GB
 #   KEEP=1                   leave the work directory. WORK=DIR (default OUT.work)
 #   and the steps' own switches: ENABLE_BT, ENABLE_WIFI, ENABLE_CAMERA, ENABLE_THERMALD, ENABLE_PVR_METAL, ENABLE_SILEO, TIMEBASE_HZ
 # Steps left out: fullroot/lists/skip-frankel.list; 30-overlay and 60/61 (package managers) only with their inputs (WITH_OVERLAY=1,
@@ -72,7 +72,7 @@ sync; df -h "$T" | tail -1; hdiutil detach "$T" >/dev/null
 
 log "owners"
 det; att on "$W/os.dmg" os; att off "$W/os-noown.dmg" os2; att on "$W/sys.dmg" sys; att on "$W/app.dmg" app
-OS_SHADOW=$M/os2 "$PY" "$H/hfs-sync-owners.py" "$OUT" "$M/os" "$M/sys" "$M/app"
+BASE_IMG=${BASE_IMG:-} OS_SHADOW=$M/os2 "$PY" "$H/hfs-sync-owners.py" "$OUT" "$M/os" "$M/sys" "$M/app"
 det
 log "checks"
 hdiutil attach -readonly -nobrowse -owners on -imagekey diskimage-class=CRawDiskImage -mountpoint "$M/root" "$OUT" >/dev/null

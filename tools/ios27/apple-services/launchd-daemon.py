@@ -67,6 +67,19 @@ def drop_legacy(root: Path, jobs: dict, label: str) -> bool:
     return jobs.pop(f"/{LEGACY_DIR}/{label}.plist", None) is not None
 
 
+def take_back(root: Path, key: str) -> None:
+    """Drop KEY from launchd-disabled.plist, where fullroot's 20-launchd puts the jobs it switches off.
+
+    On a root that already carries our job, that step can take it for Apple's: its hardware list matches parts of names,
+    and "fairplayd" is one of them. Registering the job switches it on, so it must not stay in the list of the others
+    (check-root.sh refuses a job in both).
+    """
+    path = root / "System/Library/xpc/launchd-disabled.plist"
+    disabled = load_plist(path)
+    if isinstance(disabled, dict) and disabled.pop(key, None) is not None:
+        write_plist(path, disabled, plistlib.FMT_BINARY, 0o644)
+
+
 def install_daemon(root: Path, plist_path: Path) -> None:
     job = load_plist(plist_path)
     if not isinstance(job, dict) or not job.get("Label"):
@@ -106,6 +119,7 @@ def install_daemon(root: Path, plist_path: Path) -> None:
 
     cache["LaunchDaemons"][key] = job
     write_plist(lp_path, cache, plistlib.FMT_BINARY, 0o644)
+    take_back(root, key)
 
     if isinstance(ov, dict) and ov.get(label) is True:
         ov.pop(label, None)
