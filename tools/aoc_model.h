@@ -27,7 +27,19 @@
 #include "hakios.trusty.h"
 #include "hakios.vendor_file.h"
 
+#ifdef __APPLE__
+static int
+memfd_create(const char *name, unsigned flags)  /* macOS has none: a file without a name */
+{
+	FILE *f = tmpfile();
+
+	(void)name;
+	(void)flags;
+	return f != NULL ? fileno(f) : -1;
+}
+#else
 int memfd_create(const char *name, unsigned flags);
+#endif
 
 #define SHARED          0x1c00000u              /* where the shared memory starts, as in the phone's own image */
 #define BODY            0x9345u                 /* a small image: the sizes are not the test's subject */
