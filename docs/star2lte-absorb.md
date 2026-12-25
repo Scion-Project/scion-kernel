@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| The decoder's pictures | the hardware decoder's frames stay in its process, a copy is given out; 20 pictures held, not 6 | `tools/ios27/video/mfc27_frames.h` |
 
 ### Already here, or here in another form
 
