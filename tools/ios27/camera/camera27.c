@@ -71,6 +71,7 @@
 #include <unistd.h>
 #include "camera_audio.h"
 #include "camera_oslog.h"
+#include "camera_encode.h"
 #include "camera_trace.h"
 
 #define PROGRAM         "cameracaptured"
@@ -305,6 +306,7 @@ replace_methods(void)
 
 /* every image, those already there and each one after (CMCapture is linked by cameracaptured, so it is there) */
 static int trace_level;
+static bool block_encoder;              /* the chip makes H.264 (camera_encode.c) */
 
 static void
 image_added(const struct mach_header *header, intptr_t slide)
@@ -314,6 +316,7 @@ image_added(const struct mach_header *header, intptr_t slide)
 	scioncam_layout_fallback();
 	scioncam_no_thumbnails();
 	scioncam_colour_info();
+	scioncam_film(block_encoder);           /* camera_film.c */
 	if (trace_level > 0) {
 		scioncam_trace_vendor();
 		scioncam_trace_state();
@@ -385,6 +388,7 @@ scion_camera_init(void)
 		trace_start(name);
 	}
 	register_hevc_encoder();
+	block_encoder = hakios_register_h264_encoder();
 	scioncam_metal_client();                /* camera_metal.c: cam_metal=1 only */
 	_dyld_register_func_for_add_image(image_added);
 }
