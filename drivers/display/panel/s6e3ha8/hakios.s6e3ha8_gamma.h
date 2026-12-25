@@ -691,13 +691,15 @@ ha8_panel_of_device(uint32_t id, bool star2)
 }
 
 /*
- * The Galaxy S9's tables by the ID alone, as this was called before the S9+ had tables of its own: the ios-27 tree's own
- * copy of the panel driver (the fork's bsd/dev/hakios.s6e3ha8.c) still calls it so, and that tree's one machine is the S9.
+ * The tables by the ID alone: the ios-27 tree's own copy of the panel driver (the fork's bsd/dev/hakios.s6e3ha8.c) calls it
+ * so, because its one kernel starts on the S9 and on the S9+. 0x911443 is the S9+'s panel, as TWRP names it on an SM-G965F
+ * (SDC_911443, lcd_type and window_type; danstronics); the S9's panels are 0x9104xx.
  */
+#define HA8_ID_STAR2    0x911443u
 __attribute__((unused)) static const struct ha8_panel *
 ha8_panel_of(uint32_t id)
 {
-	return ha8_panel_of_device(id, false);
+	return ha8_panel_of_device(id, id == HA8_ID_STAR2);
 }
 
 /* the row for a level 0-255: the first that begins at or above it (get_actual_brightness_index) */
