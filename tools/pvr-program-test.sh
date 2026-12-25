@@ -59,7 +59,13 @@ mistake pvr_cdm '(end ? PVR_CDM_ALL_PROCESSORS : 0)' '0' 'the last fence for one
 mistake pvr_cdm 'd->own ? PVR_CDM_SIDE_BY_SIDE_OWN : PVR_CDM_SIDE_BY_SIDE' 'PVR_CDM_SIDE_BY_SIDE' 'eight workgroups with memory of their own in a task'
 mistake pvr_cdm '|| (d->meets && instances > PVR_CDM_TASK)' '' 'a large workgroup that meets beside another in a task'
 mistake pvr_cdm '(d->meets && instances > PVR_CDM_TASK)' '(instances > PVR_CDM_TASK)' '... said of one that does not'
-mistake pvr_cdm '(uint32_t)(d->own != 0) << PVR_CDM_SHARED_SHIFT' '0u' 'a workgroup without registers for its setup'
+mistake pvr_cdm 'own = d->own != 0' 'own = 0' 'a workgroup without registers for its setup'
+mistake pvr_cdm '!d->meets || tasks < 2' 'true || tasks < 2' 'workgroups that wait for each other for ever'
+mistake pvr_cdm '!d->meets || tasks < 2' 'tasks < 2' 'few at once of those that never wait'
+mistake pvr_cdm 'registers = d->temps + d->inputs' 'registers = d->temps' 'registers a task has for its inputs left out'
+mistake pvr_cdm '(fit - 1) / (tasks - 1)' 'fit / tasks' 'fewer at once than are safe'
+mistake pvr_cdm '(fit - 1) / (tasks - 1)' 'fit / (tasks - 1)' 'as many at once as have a task left waiting'
+mistake pvr_cdm 'PVR_CDM_SHARED_ROOM / (groups + 1) + 1' 'PVR_CDM_SHARED_ROOM / (groups + 1)' 'room for one workgroup more than is safe'
 mistake pvr_cdm 'out[n++] = (uint32_t)(d->arguments >> 32);
 		out[n++] = (uint32_t)d->arguments;' 'out[n++] = (uint32_t)d->arguments;
 		out[n++] = (uint32_t)(d->arguments >> 32);' 'arguments looked for at a turned round address'

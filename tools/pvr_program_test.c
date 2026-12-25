@@ -57,6 +57,24 @@ refused(struct pvr_dispatch d)
 	return pvr_cdm_dispatch(w, &d) == 0 && w[0] == 0x55555555 && w[7] == 0x55555555;
 }
 
+/* workgroups that wait for all of themselves, and how many of them have room beside each other */
+static void
+test_cdm_meets(struct pvr_dispatch d)
+{
+	/* the first three on the core itself: more at once than this stop now and then (hakios.pvr_cdm.h) */
+	static const struct { uint32_t local, temps, inputs; int own, meets; uint32_t units; } g[] = {
+		{ 256, 91, 4, 1, 1, 26 }, { 256, 110, 4, 1, 1, 33 }, { 256, 240, 4, 1, 1, 65 }, { 256, 92, 4, 1, 1, 26 }, { 256, 93, 4, 1, 1, 33 },
+		{ 384, 56, 4, 1, 1, 33 }, { 1024, 56, 4, 1, 1, 65 }, { 1024, 0, 0, 1, 1, 15 }, { 256, 91, 4, 0, 1, 26 }, { 128, 91, 4, 1, 1, 1 },
+		{ 256, 91, 4, 1, 0, 1 }, { 256, 91, 4, 0, 0, 0 }, { 1024, 470, 4, 1, 1, 65 },
+	};
+	uint32_t w[8];
+
+	for (unsigned i = 0; i < sizeof(g) / sizeof(g[0]); i++) {
+		d.local[0] = g[i].local; d.temps = g[i].temps; d.inputs = g[i].inputs; d.own = g[i].own; d.meets = g[i].meets;
+		CHECK(pvr_cdm_dispatch(w, &d) == 8 && w[6] == (0x1000 | g[i].units));
+	}
+}
+
 /* workgroups of many sizes, as the stock driver had them: size, memory of their own, whether they meet; words 0 and 6 */
 static void
 test_cdm_groups(struct pvr_dispatch d)
@@ -65,8 +83,8 @@ test_cdm_groups(struct pvr_dispatch d)
 		{ 1, 1, 0, 0x2085, 0x04001001 }, { 4, 0, 0, 0x2085, 0x40001000 }, { 4, 1, 0, 0x2085, 0x10001001 }, { 16, 1, 0, 0x2085, 0x40001001 },
 		{ 32, 0, 0, 0x2085, 0x00001000 }, { 32, 1, 0, 0x2085, 0x80001001 }, { 48, 1, 0, 0x2085, 0xc0001001 }, { 64, 1, 0, 0x2085, 0x00001001 },
 		{ 100, 1, 0, 0x2085, 0x00001001 }, { 128, 0, 0, 0x102085, 0x00001000 }, { 128, 1, 0, 0x102085, 0x00001001 },
-		{ 129, 0, 0, 0x2085, 0x00001000 }, { 129, 1, 1, 0x102085, 0x00001001 }, { 256, 0, 0, 0x102085, 0x00001000 },
-		{ 256, 1, 1, 0x102085, 0x00001001 }, { 1024, 1, 1, 0x102085, 0x00001001 },
+		{ 129, 0, 0, 0x2085, 0x00001000 }, { 129, 1, 1, 0x102085, 0x00001003 }, { 256, 0, 0, 0x102085, 0x00001000 },
+		{ 256, 1, 1, 0x102085, 0x00001003 }, { 1024, 1, 1, 0x102085, 0x0000100f },
 	};
 	uint32_t w[8];
 
@@ -143,6 +161,7 @@ test_cdm(void)
 	b = d; b.arguments = 0x8000380002; CHECK(refused(b));
 	b = d; b.arguments = 1ull << 48; CHECK(refused(b));
 	test_cdm_groups(d);
+	test_cdm_meets(d);
 	pvr_cdm_fence(w, 0x19a80, 0x19b00, 0);
 	CHECK(w[0] == 0xc8000002 && w[1] == 0x19a84 && w[2] == 0x19b00 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0x10000000 && w[7] == 0);
 	pvr_cdm_fence(w, 0x19a80, 0x19b00, 1);
