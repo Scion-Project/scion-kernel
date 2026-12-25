@@ -147,8 +147,9 @@ play_pass(struct compare_play *play, struct NmbCommandBuffer *commands)
 {
 	struct NmbRenderPassDescriptor pass = { .array_length = 0, .samples = 1 };
 
-	for (uint32_t i = 0; i < 8; i++) {
+	for (uint32_t i = 0; i <= COMPARE_DEPTH; i++) {
 		const struct compare_piece *p = compare_find(play->is, COMPARE_TARGET, 0, i);
+		struct NmbPassAttachment *to = i == COMPARE_DEPTH ? &pass.depth : &pass.colors[i];
 		const struct NmbTextureDescriptor *t;
 
 		if (p == NULL) {
@@ -157,12 +158,27 @@ play_pass(struct compare_play *play, struct NmbCommandBuffer *commands)
 		t = play_bytes(p, sizeof(*t));
 		pass.width = t->width;
 		pass.height = t->height;
-		pass.colors[i] = (struct NmbPassAttachment){ .texture = play_texture(play, p), .load = 1, .store = 1 };
-		if (pass.colors[i].texture == NULL) {
+		*to = (struct NmbPassAttachment){ .texture = play_texture(play, p), .load = 1, .store = 1 };
+		if (to->texture == NULL) {
 			return NULL;
 		}
 	}
 	return mmd_render_encoder_new(commands, &pass);
+}
+
+/* a depth that is always taken, where there is one */
+static bool
+play_depth(struct compare_play *play, struct NmbEncoder *e)
+{
+	const struct NmbStencil none = { .compare = 7, .read_mask = ~0u, .write_mask = ~0u };
+	const struct NmbDepthStencilDescriptor always = { .compare = 7, .write = 1, .front = none, .back = none };
+	struct NmbDepthStencil *state;
+
+	if (compare_find(play->is, COMPARE_TARGET, 0, COMPARE_DEPTH) == NULL) {
+		return true;
+	}
+	state = mmd_depth_stencil_new(play->device, &always);
+	return state != NULL && mmd_render_set_depth_stencil(e, state);
 }
 
 static bool
@@ -177,7 +193,7 @@ play_draw(struct compare_play *play, struct NmbCommandBuffer *commands)
 	d.fragment = play->function[COMPARE_FRAGMENT];
 	pipeline = mmd_render_pipeline_new(play->device, &d);
 	return pipeline != NULL && (e = play_pass(play, commands)) != NULL && mmd_render_set_pipeline(e, pipeline) &&
-	    mmd_render_set_blend_color(e, draw->blend) && play_bind(play, e) &&
+	    play_depth(play, e) && mmd_render_set_blend_color(e, draw->blend) && play_bind(play, e) &&
 	    mmd_render_draw(e, draw->primitive, draw->start, draw->count, draw->instances, 0) && mmd_encoder_end(e);
 }
 

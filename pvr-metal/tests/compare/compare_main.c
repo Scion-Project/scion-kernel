@@ -61,6 +61,7 @@ compare_piece_seen(const struct compare_job *job, const struct compare_piece *af
 	}
 	result->compare_parts += seen.parts;
 	result->compare_wrong += seen.wrong;
+	result->compare_left += kind != COMPARE_BUFFER ? seen.open : 0;
 	if (seen.wrong != 0 && result->why[0] == 0) {
 		snprintf(result->why, sizeof(result->why), "%s %u at %u is %s, not %s (%.3g)", kind == COMPARE_BUFFER ? "buffer" : kind == COMPARE_TEXTURE ? "texture" :
 		    "target", after->index, seen.at, seen.is, seen.should, seen.worst);
@@ -102,7 +103,7 @@ compare_one(void *with, struct sweep_result *result)
 		}
 	}
 	fflush(stdout);
-	result->compare_left = core.open;
+	result->compare_left += core.open;
 	result->end = SWEEP_MADE;
 }
 

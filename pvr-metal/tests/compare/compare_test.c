@@ -83,7 +83,9 @@ static void
 test_far(void)
 {
 	static const uint8_t bytes[3][4] = { { 100, 100, 100, 255 }, { 102, 99, 100, 255 }, { 100, 100, 100, 252 } };
-	static const uint16_t halves[4][4] = { { 0x3c00, 0x7e00, 0x4900, 0 }, { 0x3c08, 0x7e01, 0x4908, 0 }, { 0x3c10, 0x7e00, 0x4900, 0 }, { 0x3c00, 0x3c00, 0x4900, 0 } };
+	static const uint16_t halves[5][4] = { { 0x3c00, 0x7e00, 0x4900, 0 }, { 0x3c08, 0x7e01, 0x4908, 0 }, { 0x3c10, 0x7e00, 0x4900, 0 },
+	    { 0x3c00, 0x3c00, 0x4900, 0 }, { 0x4000, 0x3c00, 0x4900, 0 } };
+	static const uint16_t near[3][4] = { { 5, 0, 300, 0x7e00 }, { 6, 1, 299, 0x7e01 }, { 5, 0, 302, 0x7e00 } };
 	const float floats[4] = { 1000, 1009, 1.1f, 1.122f };
 	const uint32_t whole[4] = { 5, 6, 0x00010002, 0x00010003 };
 	struct compare_seen seen;
@@ -93,8 +95,12 @@ test_far(void)
 	test_check(test_texel(80, bytes[2], bytes[0], &seen) > 1 && seen.wrong == 1 && seen.parts == 1, "three steps of 255", 0);
 	test_check(test_texel(115, halves[1], halves[0], &seen) <= 1 && seen.worst > 0, "halves near each other, and two that are no numbers", 0);
 	test_check(test_texel(115, halves[2], halves[0], &seen) > 1, "halves a hundredth and a half apart", 0);
-	test_check(test_texel(115, halves[3], halves[0], &seen) > 100, "one for no number", 0);
-	test_check(test_texel(113, halves[1], halves[0], &seen) > 100, "whole numbers", 0);
+	test_check(test_texel(115, halves[0], halves[3], &seen) > 100 && seen.open == 0, "no number for one", 0);
+	test_check(test_texel(115, halves[3], halves[0], &seen) == 0 && seen.wrong == 0 && seen.open == 1, "one where Apple has no number", 0);
+	test_check(test_texel(115, halves[4], halves[0], &seen) > 1 && seen.wrong == 1, "the same, and another part is wrong", 0);
+	test_check(test_texel(115, halves[1], halves[0], &seen) <= 1 && seen.open == 0, "no number for no number", 0);
+	test_check(test_texel(113, near[1], near[0], &seen) <= 1, "whole numbers one apart", 0);
+	test_check(test_texel(113, near[2], near[0], &seen) > 1, "whole numbers two apart", 0);
 
 	memcpy(words[0], (const float[4]){ floats[1], floats[0], floats[2], 0 }, 16);
 	memcpy(words[1], (const float[4]){ floats[0], floats[0], floats[3], 0 }, 16);

@@ -30,6 +30,7 @@ uint8_t *compare_play_read(const struct compare_play *play, const struct compare
 
 struct compare_seen {
 	uint32_t parts, wrong;                  /* texels, or words of four bytes; those too far from Apple's */
+	uint32_t open;                          /* texels that are something else where Apple's have a part that is no number */
 	float worst;                            /* 1: as much as is allowed */
 	uint32_t at, stage;                     /* the worst one, and what it is in */
 	bool target;

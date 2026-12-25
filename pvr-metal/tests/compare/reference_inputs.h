@@ -13,6 +13,10 @@
 /* xorshift: any start but 0 */
 uint32_t reference_random(uint32_t *state);
 
+enum reference_constants { REFERENCE_ZEROS, REFERENCE_ONES, REFERENCE_RANDOM };
+/* the bytes of a function constant. `state` is for REFERENCE_RANDOM */
+void reference_constant(uint8_t to[16], MTLDataType type, enum reference_constants what, uint32_t *state);
+
 /* The bytes of a buffer. NULL: nothing that numbers alone could make, and why */
 NSMutableData *reference_buffer(id<MTLBufferBinding> binding, uint32_t *state, NSString **why);
 /* A rectangle that is nearly all of the picture, as a strip; `leans`: its corners have a w each */

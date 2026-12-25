@@ -32,6 +32,8 @@ enum compare_kind {
 
 enum compare_stage { COMPARE_COMPUTE, COMPARE_VERTEX, COMPARE_FRAGMENT, COMPARE_STAGES };    /* as Metal's calls have them */
 
+#define COMPARE_DEPTH   8u      /* the index of the target that is the depth, behind the colours */
+
 struct compare_piece {
 	uint32_t kind, stage, index, bytes;
 };

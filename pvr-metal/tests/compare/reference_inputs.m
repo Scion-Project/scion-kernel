@@ -45,6 +45,30 @@ reference_scalars(uint8_t *to, MTLDataType type, uint32_t *state)
 	return false;
 }
 
+/* a function constant: a switch is on or off, a number is small, and a row of whole numbers is a row of switches */
+void
+reference_constant(uint8_t to[16], MTLDataType type, enum reference_constants what, uint32_t *state)
+{
+	const bool real = type >= MTLDataTypeFloat && type <= MTLDataTypeFloat4, half = type >= MTLDataTypeHalf && type <= MTLDataTypeHalf4;
+	const bool row = type > MTLDataTypeUInt && type <= MTLDataTypeUInt4, one = !real && !half && !row;
+
+	memset(to, 0, 16);
+	for (unsigned i = 0; i < 4 && what != REFERENCE_ZEROS; i++) {
+		const float f = what == REFERENCE_ONES ? 1 : reference_part(state);
+		const __fp16 h = f;
+		const uint32_t some = what == REFERENCE_ONES ? 1 : reference_random(state) & reference_random(state);
+
+		if (real || row) {
+			memcpy(to + 4 * i, real ? (const void *)&f : &some, 4);
+		} else if (half) {
+			memcpy(to + 2 * i, &h, 2);
+		}
+		if (one && i == 0) {
+			to[0] = (uint8_t)(what == REFERENCE_ONES ? 1 : (some >> 8) % (type == MTLDataTypeBool ? 2 : 5));
+		}
+	}
+}
+
 /* one on the diagonal, and next to nothing elsewhere: places stay about where they are */
 static bool
 reference_matrix(uint8_t *to, MTLDataType type, uint32_t *state)
@@ -68,7 +92,7 @@ reference_matrix(uint8_t *to, MTLDataType type, uint32_t *state)
 	return true;
 }
 
-/* names that say more than their type: Core Animation's */
+/* names that say more than their type: Core Animation's, and SwiftUI's */
 static bool
 reference_named(uint8_t *to, NSString *name, MTLDataType type, uint32_t *state)
 {
@@ -77,10 +101,18 @@ reference_named(uint8_t *to, NSString *name, MTLDataType type, uint32_t *state)
 		{ "min", MTLDataTypeFloat2, { -0.9f, -0.9f } }, { "max", MTLDataTypeFloat2, { 0.9f, 0.9f } },
 		{ "st_min", MTLDataTypeFloat2, { 0, 0 } }, { "st_max", MTLDataTypeFloat2, { 1, 1 } },
 	};
+	/* RenderBox's shader for everything (uber_fragment): each is one of so many functions */
+	static const struct { const char *name; uint32_t functions; } pieces[] = { { "fragment_shape", 10 }, { "fragment_color", 14 }, { "fragment_output", 3 } };
 
 	for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
 		if (type == known[i].type && [name isEqualToString:@(known[i].name)]) {
 			memcpy(to, known[i].value, type == MTLDataTypeFloat4 ? 16 : 8);
+			return true;
+		}
+	}
+	for (unsigned i = 0; i < sizeof(pieces) / sizeof(pieces[0]); i++) {
+		if (type == MTLDataTypeShort && [name isEqualToString:@(pieces[i].name)]) {
+			memcpy(to, &(uint16_t){ (uint16_t)((reference_random(state) >> 8) % pieces[i].functions) }, 2);
 			return true;
 		}
 	}
@@ -97,6 +129,11 @@ static bool reference_struct(uint8_t *to, MTLStructType *type, uint32_t *state);
 static bool
 reference_value(uint8_t *to, NSString *name, MTLDataType type, MTLStructType *structure, MTLArrayType *array, uint32_t *state)
 {
+	/* RenderBox's row of switches in a buffer, whose parts of a few bits the reflection cannot tell apart */
+	if (type == MTLDataTypeStruct && [name isEqualToString:@"shader_state"]) {
+		reference_constant(to, MTLDataTypeUInt4, REFERENCE_RANDOM, state);
+		return true;
+	}
 	if (type == MTLDataTypeStruct) {
 		return structure != nil && reference_struct(to, structure, state);
 	}
@@ -122,6 +159,18 @@ reference_struct(uint8_t *to, MTLStructType *type, uint32_t *state)
 	return true;
 }
 
+/* a buffer that only the shader knows the inside of: numbers from 0 to 1, and here and there how far on in a buffer to look */
+static void
+reference_untold(uint8_t *to, uint32_t *state)
+{
+	reference_scalars(to, MTLDataTypeFloat4, state);
+	for (unsigned i = 0; i < 4; i++) {
+		if (reference_random(state) >> 8 & 1) {
+			memcpy(to + 4 * i, &(uint32_t){ (reference_random(state) >> 8) % 32 * 16 }, 4);
+		}
+	}
+}
+
 NSMutableData *
 reference_buffer(id<MTLBufferBinding> binding, uint32_t *state, NSString **why)
 {
@@ -132,10 +181,9 @@ reference_buffer(id<MTLBufferBinding> binding, uint32_t *state, NSString **why)
 	uint8_t *to = data.mutableBytes;
 
 	for (NSUInteger i = 0; i < n; i++) {
-		const bool good = binding.bufferDataSize == 0 ? reference_scalars(to + i * each, MTLDataTypeFloat4, state) :
-		    reference_value(to + i * each, binding.name, binding.bufferDataType, binding.bufferStructType, nil, state);
-
-		if (!good) {
+		if (binding.bufferDataSize == 0) {
+			reference_untold(to + i * each, state);
+		} else if (!reference_value(to + i * each, binding.name, binding.bufferDataType, binding.bufferStructType, nil, state)) {
 			*why = [NSString stringWithFormat:@"a buffer with more than numbers in it"];
 			return nil;
 		}

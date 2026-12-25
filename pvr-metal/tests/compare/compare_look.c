@@ -116,12 +116,19 @@ compare_texels(const struct NmbTextureDescriptor *t, const uint8_t *is, const ui
 	*seen = (struct compare_seen){ 0 };
 	for (uint32_t i = 0; i < n; i++) {
 		float far = 0;
+		bool open = false;
 
 		a = look_texel(t->format, is + i * each);
 		b = look_texel(t->format, should + i * each);
 		for (unsigned k = 0; k < a.parts; k++) {
-			far = fmaxf(far, look_far(a.kind, a.part[k], b.part[k]));
+			const float apart = look_far(a.kind, a.part[k], b.part[k]);
+			/* most of Apple's shaders promise that this does not happen ("fast math"), and then every answer is right */
+			const bool any = apart > 1 && isnan(b.part[k]);
+
+			far = fmaxf(far, any ? 0 : apart);
+			open = open || any;
 		}
+		seen->open += open;
 		look_at(seen, far, i);
 		if (far > 1 && seen->wrong <= compare_lines) {
 			look_say(seen->is, sizeof(seen->is), &a);

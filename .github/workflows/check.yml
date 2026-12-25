@@ -203,6 +203,8 @@ jobs:
         run: sh pvr-metal/tests/pvr-driver-test.sh
       - name: "pvr-sweep, which counts how many functions of a Metal library become programs of the Pixel 10's GPU and why the others do not: a crash, a hang and an exit are one function's, reasons are counted without names and numbers, nine mistakes each caught (sanitizers; the tool itself skips, saying so, without mali-metal's Mesa)"
         run: sh pvr-metal/tests/pvr-sweep-test.sh
+      - name: "pvr-compare, which holds what the Pixel 10's driver draws on a software core against what Apple's GPU drew: files with pieces that lie, how near two pictures are, small shaders whose answers are worked out here, twenty mistakes each caught (sanitizers; skips, saying so, without mali-metal's Mesa)"
+        run: sh pvr-metal/tests/pvr-compare-test.sh
 
       - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"
         run: sh tools/mali-metal-tables-test.sh
