@@ -63,7 +63,7 @@ pvr_common_fetch(struct pvr_common *common, struct pvr_slots *slots)
 	uint32_t word[PVR_SAMPLER_WORDS], handle = 0;
 
 	pthread_mutex_lock(&common->lock);
-	if (common->fetch.words == NULL && pvr_slot_take(slots, &common->fetch)) {
+	if (common->fetch.words == NULL && pvr_slot_take(slots, 1, &common->fetch)) {
 		pvr_sampler_state(&pvr_sampler_fetch, word);
 		memcpy(common->fetch.words, word, sizeof(word));
 	}

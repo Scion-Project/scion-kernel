@@ -234,7 +234,7 @@ test_kernel(const char *file)
 		{ "mm_texsz_cs", kernel_size },
 	};
 	static uint8_t code[65536];
-	const struct air_to_nir_options options = { .fold_through_scratch = true };
+	const struct air_to_nir_options options = { .fold_through_scratch = true, .image_levels = true };
 	struct air_shader_info about;
 	const char *error = "cannot be read";
 	void *all = ralloc_context(NULL);
@@ -256,6 +256,6 @@ test_kernel(const char *file)
 			return;
 		}
 	}
-	test_check(test_air_draw(file, &b), "a kernel nobody has a test for", 0, 1);
+	test_check(test_more(file, &b) || test_air_draw(file, &b), "a kernel nobody has a test for", 0, 1);
 	ralloc_free(all);
 }

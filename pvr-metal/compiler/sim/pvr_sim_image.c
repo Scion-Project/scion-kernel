@@ -110,6 +110,7 @@ pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr
 	if (!pvr_sim_get(sim, bank, index, &handle)) {
 		return false;
 	}
+	sim->handle[0] = handle;
 	if (!sim->memory.read(sim->memory.owner, PVR_SIM_STATES + ((uint64_t)handle << 4), word, sizeof(word))) {
 		return pvr_sim_stop(sim, "an image that is not there");
 	}

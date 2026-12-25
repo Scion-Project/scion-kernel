@@ -37,5 +37,7 @@ void test_starts(void);         /* pvr_nir_test_starts.c: the first colours of a
 void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal function as Apple's compiler writes them */
 /* pvr_nir_test_air_draw.c: those for vertices and fragments. False: that is none it knows */
 bool test_air_draw(const char *file, nir_builder *b);
+/* pvr_nir_test_more.c: those tests/air/make.py writes. False: that is none of them */
+bool test_more(const char *file, nir_builder *b);
 
 #endif /* PVR_NIR_TEST_H */

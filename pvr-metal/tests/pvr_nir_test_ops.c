@@ -14,7 +14,7 @@ enum with {
 	ABOVE_ZERO,     /* ... above 0 */
 	PLACES,         /* the second and third are a place and a width that fit into a register */
 	DIVISOR,        /* the second is not 0 */
-	WHOLE,          /* floats that are in range of whole numbers */
+	WHOLE,          /* floats that are in range of the whole number they become */
 };
 
 #define OPS_AT_ONCE     64u
@@ -61,6 +61,10 @@ static const struct operation ops[] = {
 	{ nir_op_i2i8, 32, ANY }, { nir_op_i2i16, 8, ANY }, { nir_op_i2i32, 8, ANY }, { nir_op_i2i32, 16, ANY }, { nir_op_i2i64, 32, ANY },
 	{ nir_op_i2i32, 64, ANY }, { nir_op_i2f32, 32, ANY }, { nir_op_u2f32, 32, ANY }, { nir_op_i2f32, 8, ANY }, { nir_op_u2f32, 16, ANY },
 	{ nir_op_f2i32, 32, WHOLE }, { nir_op_f2u32, 32, WHOLE }, { nir_op_f2f16, 32, TAME }, { nir_op_f2f32, 16, TAME },
+	{ nir_op_i2f16, 32, ANY }, { nir_op_u2f16, 32, ANY }, { nir_op_i2f16, 16, ANY }, { nir_op_u2f16, 16, ANY }, { nir_op_i2f16, 8, ANY },
+	{ nir_op_u2f16, 8, ANY }, { nir_op_f2i32, 16, WHOLE }, { nir_op_f2u32, 16, WHOLE }, { nir_op_f2i16, 32, WHOLE }, { nir_op_f2u16, 32, WHOLE },
+	{ nir_op_f2i16, 16, WHOLE }, { nir_op_f2u16, 16, WHOLE }, { nir_op_f2i8, 32, WHOLE }, { nir_op_f2u8, 16, WHOLE },
+	{ nir_op_b2f16, 1, ANY }, { nir_op_b2f32, 1, ANY }, { nir_op_b2i32, 1, ANY }, { nir_op_b2i8, 1, ANY },
 	{ nir_op_pack_half_2x16_split, 32, TAME }, { nir_op_pack_64_2x32_split, 32, ANY }, { nir_op_unpack_64_2x32_split_x, 64, ANY },
 	{ nir_op_unpack_64_2x32_split_y, 64, ANY }, { nir_op_pack_32_2x16_split, 16, ANY }, { nir_op_unpack_32_2x16_split_x, 32, ANY },
 	{ nir_op_unpack_32_2x16_split_y, 32, ANY },
@@ -80,6 +84,17 @@ ops_float(enum with with)
 	return fui((float)(int32_t)(test_random() % 200001 - 100000) / 1009.0f);
 }
 
+static uint64_t
+ops_whole(const struct operation *o, unsigned bits)
+{
+	const nir_alu_type to = nir_op_infos[o->op].output_type;
+	/* a byte and a half have room for these; three quarters of them below */
+	const uint32_t whole = bits == 16 || nir_alu_type_get_type_size(to) != 32 ? test_random() % 160u : test_random() >> (1 + test_random() % 30);
+	const float f = (float)whole * (nir_alu_type_get_base_type(to) == nir_type_int && test_random() % 2 ? -0.75f : 0.75f);
+
+	return bits == 16 ? _mesa_float_to_half(f) : fui(f);
+}
+
 /* what an operand can be */
 static uint64_t
 ops_operand(const struct operation *o, unsigned n, unsigned bits)
@@ -94,15 +109,21 @@ ops_operand(const struct operation *o, unsigned n, unsigned bits)
 		f = ops_float(o->with);
 		return bits == 16 ? _mesa_float_to_half(uif(f)) : f;
 	case WHOLE:
-		return fui((float)(test_random() >> (1 + test_random() % 30)) * (o->op == nir_op_f2i32 && test_random() % 2 ? -0.75f : 0.75f));
+		return ops_whole(o, bits);
 	case PLACES:
 		return nir_op_infos[o->op].num_inputs - n <= 2 ? test_random() % 17 : test_number(bits);
 	case DIVISOR:
 		value = test_number(bits);
 		return n == 1 && value == 0 ? 1 : value;
 	default:
-		return test_number(bits);
+		return bits == 1 ? test_random() & 1u : test_number(bits);
 	}
+}
+
+static nir_def *
+ops_load(nir_builder *b, unsigned bits, nir_def *at)
+{
+	return bits == 1 ? nir_ine_imm(b, test_load(b, 1, 32, 0, at), 0) : test_load(b, 1, bits, 0, at);
 }
 
 static unsigned
@@ -157,7 +178,7 @@ ops_test(const struct operation *o, struct run *run)
 			in[i][n] = nir_const_value_for_raw_uint(value, bits);
 			memcpy(run->buffer[0] + 32 * i + 8 * n, &value, 8);
 		}
-		src[n] = test_load(&b, 1, bits, 0, nir_iadd_imm(&b, nir_imul_imm(&b, which, 32), 8 * n));
+		src[n] = ops_load(&b, bits, nir_iadd_imm(&b, nir_imul_imm(&b, which, 32), 8 * n));
 	}
 	result = nir_build_alu(&b, o->op, src[0], src[1], src[2], src[3]);
 	bits = result->bit_size;

@@ -17,6 +17,9 @@ bool pvr_nir_lower_simd(nir_shader *nir);
 #define PVR_TEXTURE_SHARED      1u
 void pvr_nir_lower_textures(nir_shader *nir);
 
+/* conversions between halves or bytes and the other kind of number, through words (pvr_nir_lower_convert.c) */
+bool pvr_nir_lower_convert(nir_shader *nir);
+
 /* arrays of a shader's own (pvr_nir_scratch.c): into registers or scratch, then to where its words are */
 void pvr_nir_lower_arrays(nir_shader *nir);
 void pvr_nir_lower_scratch(nir_shader *nir);

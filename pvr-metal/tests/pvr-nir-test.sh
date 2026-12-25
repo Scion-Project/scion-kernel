@@ -6,7 +6,8 @@
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
 # Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
 # usage: pvr-metal/tests/pvr-nir-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa;
-#                                                   PVR_ONCE=1: without the mistakes)
+#                                                   PVR_ONCE=1: without the mistakes; PVR_ONLY=TEXT: only those
+#                                                   in files with TEXT in their name; JOBS: how many at once)
 set -e
 cd "$(dirname "$0")/.."
 OUT=${MESA_OUT:-$(cd .. && pwd)/mali-metal/out/mesa}
@@ -35,6 +36,10 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	tests/pvr_simd_cs; do
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
+python3 tests/air/make.py "$tmp"
+for k in more slots levels depths; do
+	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
+done
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
 	tri_fs tint_fs ptint_fs ctex_fs tex3d_fs txs_fs sm_fs np_fs mrt_fs fetch_fs devbuf_fs; do
 	"$LLVM_AS" ../mali-metal/shaders/mm_$k.ll -o "$tmp/mm_$k.bc"
@@ -48,7 +53,7 @@ flags = ["-std=gnu11", "-Wall"] + flags + ["-I" + out + "/build/src/compiler/nir
 parts = ["isa", "sim", "ir", "back", "nir", "graphics"]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 sources = sorted(sum((glob.glob("compiler/%s/*.c" % p) for p in parts), []) + glob.glob("state/*.c") + ["stream/pvr_pixel_store.c"] + glob.glob("tests/pvr_nir_*.c"))
-pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
+pool = concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count())))
 
 def compile_one(source, to, extra, root="compiler"):
     subprocess.run(["cc"] + extra + ["-I%s/%s" % (root, p) for p in parts] + flags + ["-c", source, "-o", to], check=True)
@@ -70,6 +75,7 @@ if run(tmp + "/test", 400):
 if os.environ.get("PVR_ONCE"):
     sys.exit(0)
 
+AIR = "../../tools/mesa/air/"     # the front end is a library of Mesa's: what is linked in front of it is taken instead
 # file, text as it is, text with the mistake, what it is
 mistakes = [
     ("nir/pvr_nir_alu.c", "a.neg ^= b.neg;", "", "the sign of the second factor"),
@@ -81,6 +87,8 @@ mistakes = [
     ("nir/pvr_nir_integer.c", "with_sign ? PVR_TYPE_S8 : PVR_TYPE_U8", "PVR_TYPE_U8", "a byte without its sign"),
     ("nir/pvr_nir_integer.c", "in.field[PVR_S0_PART] = part;", "", "always the lowest part of a word"),
     ("nir/pvr_nir_integer.c", "if (bits != 32) {", "if (0) {", "a float made of what is above a byte"),
+    ("nir/pvr_nir_lower_convert.c", "\tif (half_in) {", "\tif (false) {", "a half taken for a float where it becomes a whole number"),
+    ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, pvr_nir_lower_convert);", "", "a whole number from or into a half"),
     ("nir/pvr_nir_memory.c", "\t\tpvr_nir_move(c, both, pvr_nir_src(c, in->src[data + 1]));\n\t\tpvr_nir_move(c, pvr_ir_word(both, 1), from);",
      "\t\tpvr_nir_move(c, both, from);\n\t\tpvr_nir_move(c, pvr_ir_word(both, 1), pvr_nir_src(c, in->src[data + 1]));", "the two values of an exchange"),
     ("nir/pvr_nir_memory.c", "in.field[PVR_BYTES] = def->bit_size / 8;", "", "a load wider than what is loaded"),
@@ -178,6 +186,19 @@ mistakes = [
     ("graphics/pvr_fragment_lower.c", "program->stores && !program->early", "false", "the core is not told how deep a fragment is that stores"),
     ("graphics/pvr_fragment_inputs.c", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_LINEAR", "INTERP_MODE_NOPERSPECTIVE ? PVR_INPUT_SMOOTH", "everything over w"),
     ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, texel, nir_imm_int(b, -1))", "texel", "what is behind a texture buffer"),
+    ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, nir_ieq(b, turn, level));", "nir_push_if(b, nir_imm_true(b));", "one level for all instances"),
+    ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, there);", "nir_push_if(b, nir_imm_true(b));", "a texel stored to a level there is none of"),
+    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, of, number, half, PVR_ZERO", "PVR_TYPE_U32, of, PVR_ZERO, half, PVR_ZERO", "states half as far apart"),
+    (AIR + "air_more.c", "nir_ushr(b, nir_ushr_imm(b, lo, 1), rest)", "nir_ushr(b, lo, rest)", "a funnel shift one place short"),
+    (AIR + "air_more.c", "nir_u2u32(b, x)), 32 - bits), bits)", "nir_u2u32(b, x)), 0), bits)", "sixteen bits turned round in a word"),
+    (AIR + "air_more.c", "op[0] == 'r'", "false", "a mean that is rounded the other way"),
+    (AIR + "air_more.c", "nir_flt_imm(b, x, 0.0), nir_fneg(b, r), r)", "nir_imm_false(b), r, r)", "asinh without its sign"),
+    (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
+    (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
+    (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),
+    (AIR + "air_to_nir.c", " || (a && b && a->kind == AIR_TYPE_POINTER && b->kind == AIR_TYPE_POINTER && a->addrspace == b->addrspace)", "", "the place of a place not stored"),
+    (AIR + "air_intrinsics.c", "if (t.depth && strcmp(t.op, \"get\")) {", "if (t.depth) {", "a level taken for an aspect"),
+    (AIR + "air_intrinsics.c", "nir_pad_vector(&c->b, value, 4), lod,", "nir_pad_vector(&c->b, value, 4), nir_imm_int(&c->b, 0),", "every level the first"),
     ("nir/pvr_nir_lower_texture.c", "nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW)", "nir_imm_int(b, 0)", "a texture buffer of one row"),
     ("graphics/pvr_fragment_inputs.c", "nir_channel(b, apart, 0), nir_channel(b, slope, 2)", "nir_channel(b, apart, 0), nir_channel(b, slope, 1)", "beside the middle by the wrong slope"),
     ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, rows->at[PVR_INPUT_OVER_W][0], apart))) : is;", "return is;", "beside the middle, and still over w"),
@@ -231,14 +252,15 @@ def one(n):
     os.mkdir(d)
     source = d + "/" + os.path.basename(path)
     open(source, "w").write(text.replace(was, bad))
-    o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0]])
-    link([o if x.endswith("/" + os.path.basename(path) + ".o") else x for x in objects], d + "/test", [])
+    o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0], "-Icompiler/" + AIR])
+    link([o] + [x for x in objects if not x.endswith("/" + os.path.basename(path) + ".o")], d + "/test", [])
     try:
         r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "PVR_FIRST": "1"})
     except subprocess.TimeoutExpired:
         r = 1
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
+mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0]]
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]
 if missed:
     sys.exit("\n".join("pvr-nir-test: " + m for m in missed))

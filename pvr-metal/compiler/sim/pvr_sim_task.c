@@ -231,6 +231,24 @@ pvr_sim_mask(struct pvr_sim *sims, unsigned n, const uint32_t *f)
 	return true;
 }
 
+/* an image and a sampler are looked up once for all of them: what the core does with two nobody has seen */
+static bool
+pvr_sim_one_handle(struct pvr_sim *sims, unsigned n, enum pvr_kind kind)
+{
+	const struct pvr_sim *first = NULL;
+
+	for (unsigned i = 0; i < n && (kind == PVR_TEXTURE || kind == PVR_TEXEL); i++) {
+		if (sims[i].level != 0) {
+			continue;
+		}
+		first = first != NULL ? first : &sims[i];
+		if (sims[i].handle[0] != first->handle[0] || (kind == PVR_TEXTURE && sims[i].handle[1] != first->handle[1])) {
+			return pvr_sim_all_stop(sims, "instances of a task with an image or a sampler each");
+		}
+	}
+	return true;
+}
+
 bool
 pvr_sim_together(struct pvr_sim *sims, unsigned n, const struct pvr_instruction *in,
     const struct pvr_sim_register was[PVR_SIM_LOCALS])
@@ -267,5 +285,5 @@ pvr_sim_together(struct pvr_sim *sims, unsigned n, const struct pvr_instruction 
 		}
 		sims[0].local[r] = now;
 	}
-	return true;
+	return pvr_sim_one_handle(sims, n, in->kind);
 }

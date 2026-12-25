@@ -259,6 +259,58 @@ test_image_atomics(enum glsl_sampler_dim dim, bool array)
 	}
 }
 
+/*
+ * A level for each instance, some of them of levels there are none of. Metal's blurs write all levels of one texture; the
+ * level comes with the dispatch there and is the same for all, which is easier than this.
+ */
+static void
+test_levels_stored(enum glsl_sampler_dim dim, bool array)
+{
+	enum { LEVELS = 4, FIRST = 1 };
+	nir_builder b = test_shader("levels stored to", ASKS, 1, 1);
+	nir_def *i = nir_load_local_invocation_index(&b), *zero = nir_imm_int(&b, 0), *x = nir_ushr_imm(&b, i, 3);
+	nir_def *level = test_load(&b, 1, 32, 1, nir_imul_imm(&b, i, 4)), *two = nir_imm_int(&b, array ? 2 : 0);
+	nir_def *at = dim == GLSL_SAMPLER_DIM_1D ? nir_vec4(&b, x, two, zero, zero) : nir_vec4(&b, x, zero, two, zero);
+	uint32_t *asks = (uint32_t *)run.buffer[1];
+
+	nir_image_store(&b, nir_imm_int(&b, 2), at, zero, nir_replicate(&b, nir_iadd_imm(&b, i, 5), 4), level, .image_dim = dim,
+	    .image_array = array, .src_type = nir_type_uint32);
+	/* one that is known now is not the first either */
+	nir_image_store(&b, nir_imm_int(&b, 2), nir_iadd(&b, at, nir_imm_ivec4(&b, 8, 0, 0, 0)), zero, nir_replicate(&b, i, 4),
+	    nir_imm_int(&b, 1), .image_dim = dim, .image_array = array, .src_type = nir_type_uint32);
+	test_image(&run, 2, dim, array, PVR_PIXEL_R32_UINT, FIRST + LEVELS);
+	run.image[2].width = 128;
+	run.image[2].first_level = FIRST;
+	run.image[2].level_count = LEVELS;
+	memset(run.texels[2], 0xff, sizeof(run.texels[2]));
+	for (uint32_t k = 0; k < ASKS; k++) {
+		asks[k] = k % 8 == 6 ? UINT32_MAX : (k * 5u) % 8u;
+	}
+	if (!test_run(&b, &run)) {
+		return;
+	}
+	for (uint32_t k = 0; k < ASKS; k++) {
+		if (asks[k] < LEVELS) {
+			uint32_t *texel = (uint32_t *)test_texel(&run, 2, FIRST + asks[k], k / 8, 0, 0, array ? 2 : 0);
+
+			test_check(*texel == k + 5, "a texel of a level", *texel, k + 5);
+			*texel = UINT32_MAX;
+		}
+		if (k / 8 < 8 && k % 8 == 0) {
+			uint32_t *texel = (uint32_t *)test_texel(&run, 2, FIRST + 1, 8 + k / 8, 0, 0, array ? 2 : 0);
+
+			test_check(*texel / 8 == k / 8, "a texel of level 1", *texel, k);
+			*texel = UINT32_MAX;
+		}
+	}
+	for (unsigned k = 0; k < sizeof(run.texels[2]) / 4; k++) {
+		if (((const uint32_t *)run.texels[2])[k] != UINT32_MAX) {
+			test_check(false, "a texel of another level", k, ((const uint32_t *)run.texels[2])[k]);
+			break;
+		}
+	}
+}
+
 /* one store right after the other, and what is beside one image is not beside the other */
 static void
 test_two_images(void)
@@ -365,6 +417,9 @@ test_images(void)
 		}
 	}
 	test_two_images();
+	for (unsigned n = 0; n < 5; n++) {
+		test_levels_stored(dims[n % 3], n >= 3);
+	}
 	test_buffer();
 	for (unsigned n = 0; n < 5; n++) {
 		test_both_ways(dims[n % 3], n >= 3, 64);

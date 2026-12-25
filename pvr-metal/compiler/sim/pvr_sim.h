@@ -73,6 +73,7 @@ struct pvr_sim {
 	uint32_t fence;                 /* the fence behind the last place where the group met; UINT32_MAX: none yet */
 	uint64_t written;               /* the image this instance stored to last, and the fences since then */
 	uint64_t placed;                /* the image PVR_TEXEL looked at last */
+	uint32_t handle[2];             /* of the image and the sampler the instruction at work was given */
 	uint32_t fences;
 
 	/* a fragment, four of them next to each other: x, y, and what the triangle has for it, as enum pvr_plane says, all from

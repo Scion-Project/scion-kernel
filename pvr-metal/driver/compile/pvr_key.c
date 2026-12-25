@@ -62,7 +62,7 @@ pvr_key_vertex(blake3_hash key, const struct pvr_source *source, const struct pv
 
 		_mesa_blake3_update(&b, attribute, sizeof(attribute));
 	}
-	for (unsigned i = 0; i < state->fragment->n_inputs; i++) {
+	for (unsigned i = 0; state->fragment != NULL && i < state->fragment->n_inputs; i++) {
 		const struct pvr_input *in = &state->fragment->input[i];
 		const uint32_t input[] = { in->kind, in->slot, in->parts };
 

@@ -18,9 +18,10 @@
 #define RUN_SLOT                5u
 /* where the states of images and samplers are, in the 16 bytes a handle counts */
 #define RUN_STATE_ADDRESS       0xf000000000ull
-#define RUN_IMAGE_HANDLE(n)     (0x40u + 2u * (n))
-#define RUN_SAMPLER_HANDLE(n)   (0x60u + (n))
-#define RUN_FETCH_HANDLE        0x7fu
+#define RUN_SAMPLER_HANDLE(n)   (0x20u + (n))
+#define RUN_FETCH_HANDLE        0x3fu
+#define RUN_LEVELS              16u             /* a state for each level an image can have */
+#define RUN_IMAGE_HANDLE(n)     (0x40u + PVR_IMAGE_HANDLES * RUN_LEVELS * (n))
 
 static uint8_t *
 run_memory(struct run *run, uint64_t address, unsigned bytes)
@@ -50,14 +51,27 @@ run_memory(struct run *run, uint64_t address, unsigned bytes)
 static bool
 run_state(const struct run *run, uint32_t handle, uint32_t *word, unsigned bytes)
 {
+	struct pvr_image image;
+	uint32_t level;
+
 	if (handle == RUN_FETCH_HANDLE) {
 		return bytes == PVR_SAMPLER_WORDS * 4u && pvr_sampler_state(&pvr_sampler_fetch, word);
 	}
 	if (handle >= RUN_SAMPLER_HANDLE(0) && handle < RUN_SAMPLER_HANDLE(RUN_TEXTURES)) {
 		return bytes == PVR_SAMPLER_WORDS * 4u && pvr_sampler_state(&run->sampler[handle - RUN_SAMPLER_HANDLE(0)], word);
 	}
-	return handle >= RUN_IMAGE_HANDLE(0) && handle < RUN_IMAGE_HANDLE(RUN_TEXTURES) && handle % 2u == 0 && bytes == PVR_IMAGE_WORDS * 4u &&
-	    pvr_image_state(&run->image[(handle - RUN_IMAGE_HANDLE(0)) / 2u], word);
+	if (handle < RUN_IMAGE_HANDLE(0) || handle >= RUN_IMAGE_HANDLE(RUN_TEXTURES) || handle % PVR_IMAGE_HANDLES != 0 || bytes != PVR_IMAGE_WORDS * 4u) {
+		return false;
+	}
+	handle = (handle - RUN_IMAGE_HANDLE(0)) / PVR_IMAGE_HANDLES;
+	image = run->image[handle / RUN_LEVELS];
+	level = handle % RUN_LEVELS;
+	if (level != 0 && level >= image.level_count) {
+		return false;
+	}
+	image.first_level += level;
+	image.level_count -= level;
+	return pvr_image_state(&image, word);
 }
 
 static bool

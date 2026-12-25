@@ -72,38 +72,61 @@ pvr_slot_block_sweep(struct pvr_slots *slots, struct pvr_slot_block *block, unsi
 	block->back[side].n = 0;
 }
 
+/* the first of `count` free ones next to each other, all in one word of the map, or PVR_BLOCK_SLOTS */
+static unsigned
+pvr_slot_block_row(const struct pvr_slot_block *block, unsigned count)
+{
+	for (unsigned word = 0; block->used + count <= PVR_BLOCK_SLOTS && word < PVR_BLOCK_SLOTS / PVR_SLOT_BITS; word++) {
+		uint64_t starts = ~block->taken[word];
+
+		for (unsigned i = 1; i < count; i++) {
+			starts &= starts >> 1;
+		}
+		if (starts != 0) {
+			return word * PVR_SLOT_BITS + (unsigned)__builtin_ctzll(starts);
+		}
+	}
+	return PVR_BLOCK_SLOTS;
+}
+
 static struct pvr_slot_block *
-pvr_slot_block_free(struct pvr_slots *slots)
+pvr_slot_block_free(struct pvr_slots *slots, unsigned count, unsigned *at)
 {
 	for (struct pvr_slot_block *block = slots->blocks; block != NULL; block = block->next) {
-		if (block->used == PVR_BLOCK_SLOTS) {
+		if ((*at = pvr_slot_block_row(block, count)) == PVR_BLOCK_SLOTS) {
 			pvr_slot_block_sweep(slots, block, 0);
 			pvr_slot_block_sweep(slots, block, 1);
+			*at = pvr_slot_block_row(block, count);
 		}
-		if (block->used < PVR_BLOCK_SLOTS) {
+		if (*at < PVR_BLOCK_SLOTS) {
 			return block;
 		}
 	}
+	*at = 0;
 	return pvr_slot_block_new(slots);
 }
 
+/* a bit for each slot, in the word of the map they are all in */
+static uint64_t
+pvr_slot_bits(unsigned at, unsigned count)
+{
+	return ((1ull << count) - 1u) << at % PVR_SLOT_BITS;
+}
+
 bool
-pvr_slot_take(struct pvr_slots *slots, struct pvr_slot *slot)
+pvr_slot_take(struct pvr_slots *slots, unsigned count, struct pvr_slot *slot)
 {
 	struct pvr_slot_block *block;
-	unsigned word = 0, at;
+	unsigned at;
 
 	*slot = (struct pvr_slot){ 0 };
 	pthread_mutex_lock(&slots->lock);
-	if ((block = pvr_slot_block_free(slots)) != NULL) {
-		while (~block->taken[word] == 0) {
-			word++;
-		}
-		at = word * PVR_SLOT_BITS + (unsigned)__builtin_ctzll(~block->taken[word]);
-		block->taken[word] |= 1ull << at % PVR_SLOT_BITS;
-		block->used++;
-		slots->used++;
-		*slot = (struct pvr_slot){ block, (uint32_t *)((uint8_t *)block->bo.cpu + at * PVR_SLOT_BYTES), block->bo.gpu + at * PVR_SLOT_BYTES };
+	if ((block = pvr_slot_block_free(slots, count, &at)) != NULL) {
+		block->taken[at / PVR_SLOT_BITS] |= pvr_slot_bits(at, count);
+		block->used += count;
+		slots->used += count;
+		*slot = (struct pvr_slot){ block, (uint32_t *)((uint8_t *)block->bo.cpu + at * PVR_SLOT_BYTES), block->bo.gpu + at * PVR_SLOT_BYTES,
+			count };
 	}
 	pthread_mutex_unlock(&slots->lock);
 	return block != NULL;
@@ -127,8 +150,8 @@ pvr_slot_give(struct pvr_slots *slots, struct pvr_slot *slot)
 		pvr_slot_block_sweep(slots, block, side);       /* of two turns ago or more: over */
 		block->back[side].turn = turn;
 	}
-	block->back[side].slots[at / PVR_SLOT_BITS] |= 1ull << at % PVR_SLOT_BITS;
-	block->back[side].n++;
+	block->back[side].slots[at / PVR_SLOT_BITS] |= pvr_slot_bits(at, slot->count);
+	block->back[side].n += slot->count;
 	pthread_mutex_unlock(&slots->lock);
 	*slot = (struct pvr_slot){ 0 };
 }

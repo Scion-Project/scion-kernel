@@ -12,6 +12,11 @@
 #include "pvr_pixel.h"
 
 #define PVR_IMAGE_WORDS 8u
+/*
+ * What a handle becomes by one such state. An instruction that stores says no level, so an image has a state for each: the
+ * one of level L is L states behind the first, and tells of the image as a view that starts there.
+ */
+#define PVR_IMAGE_HANDLES       2u
 #define PVR_SAMPLES_LOG2_MOST   3u
 #define PVR_SAMPLES_ALIGN       4096u   /* bytes: where an image of several samples may start */
 
