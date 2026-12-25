@@ -1,11 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
-# make-boot-image.sh : the iOS 27 BOOT image for the Galaxy S9 (SM-G960F) from the three things you made yourself:
+# make-boot-image.sh : the iOS 27 BOOT image for the Galaxy S9 (SM-G960F), or the S9+ (SM-G965F), from the three things you made yourself:
 #   --kernel K      the kernel `OS_PROFILE=ios-27 make kernel` left (./hakios-kernel)
 #   --donor-adt A   the iPhone 11 device tree of YOUR OWN IPSW (inputs/n104ap.adt, tools/ios27/s9/fetch-apple-inputs.sh)
 #   --template T    an Android boot image that boots on YOUR phone: a copy of its RECOVERY partition with TWRP in it
 #                   (adb pull /dev/block/by-name/RECOVERY: tools/ios27/s9/flash.sh pull-template), or the TWRP .img you installed.
 #                   Its header, DTBH (Samsung's device tree for S-Boot) and nothing else are kept.
+#   [--board starlte|star2lte]   the phone the image is for: the S9 (the default) or the S9+ (docs/ios27/INSTALL-S9PLUS.md; run by
+#                   one contributor on one phone, never by us). star2lte: a device tree that names it, tools/ios27/cmdline/
+#                   star2lte.txt, the firmware of devices/star2lte, and no camera node (its cameras are not in this kernel).
+#                   The board is written into the image, and flash.sh refuses it on the other phone.
 #   [--cmdline S | --cmdline-file F]   default tools/ios27/cmdline/starlte-rc.txt (the rest is built into the kernel)
 #                   sweetepoch=<now> is added to it unless it names one (the clock's floor)
 #   [--inject-record R | --inject-record none]   the record of the libraries the root build installed for the kernel to
@@ -67,11 +71,12 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); T27=$ROOT/tools/ios27
 PY=${PY:-python3}
 KERNEL= DONOR= TEMPLATE= LINE= OUT=$ROOT/out/xnu-boot-ios27.img LOADER=$ROOT/xnuloader/sboot/out/xnu_boot.Image
-LINEFILE=$T27/cmdline/starlte-rc.txt
+LINEFILE= BOARD=starlte
 RECORD=default CAMERA_NODE=auto FIRMWARE=auto CANVAS=828x1702
 RAMDISK= LOADER_KIND=sboot SCION_BOOT= SCION_CHAIN=0 SCION_ENTRIES=() PAYLOAD=
 while [ $# -gt 0 ]; do
 	case "$1" in
+	--board) BOARD=$2; shift ;;
 	--kernel) KERNEL=$2; shift ;; --donor-adt) DONOR=$2; shift ;; --template) TEMPLATE=$2; shift ;;
 	--cmdline) LINE=$2; LINEFILE=; shift ;; --cmdline-file) LINEFILE=$2; shift ;;
 	--loader) LOADER=$2; shift ;; --out) OUT=$2; shift ;; --inject-record) RECORD=$2; shift ;;
@@ -84,16 +89,28 @@ while [ $# -gt 0 ]; do
 	--scion-chain-sboot) SCION_CHAIN=1 ;;
 	--payload) PAYLOAD=$2; shift ;;
 	--ramdisk) RAMDISK=$2; shift ;;
-	-h | --help) sed -n '3,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) sed -n '3,69p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) echo "make-boot-image: unknown argument $1" >&2; exit 2 ;;
 	esac
 	shift
 done
 die() { echo "make-boot-image: $*" >&2; exit 1; }
+case "$BOARD" in
+starlte) BOARDLINE=$T27/cmdline/starlte-rc.txt ;;
+star2lte)
+	BOARDLINE=$T27/cmdline/star2lte.txt
+	[ "$LOADER_KIND" = sboot ] || die "--board star2lte: scion-boot's loader is built for the S9 only (--loader-kind sboot)"
+	case "$CAMERA_NODE" in auto | no) CAMERA_NODE=no ;; *) die "--board star2lte: its cameras are not in this kernel (--camera-node no)" ;; esac
+	# the S9+'s own files, also when this shell has just prepared the S9's
+	export FIRMWARE_DEVICE=star2lte; unset FIRMWARE_READY ;;
+*) die "--board starlte or star2lte (got '$BOARD')" ;;
+esac
+[ -n "$LINE$LINEFILE" ] || LINEFILE=$BOARDLINE
 if [ -n "$PAYLOAD" ]; then
 	[ -f "$PAYLOAD" ] || die "--payload: no file at '$PAYLOAD'"
 	[ -z "$KERNEL$DONOR" ] || die "--payload replaces --kernel and --donor-adt: give one or the other"
 	[ "$(head -c 8 "$PAYLOAD")" = SWEETXNU ] || die "--payload: $PAYLOAD is not a SWEETXNU payload"
+	"$PY" "$T27/s9/image-board.py" --want "$BOARD" "$PAYLOAD" || die "--payload: made for the other phone (above): --board"
 	[ -z "$RAMDISK" ] || die "--ramdisk makes a new payload: not with --payload"
 else
 	[ -f "$KERNEL" ] || die "--kernel: no kernel at '$KERNEL' (OS_PROFILE=ios-27 make kernel)"
@@ -154,7 +171,7 @@ esac
 if [ -n "$LINEFILE" ]; then [ -f "$LINEFILE" ] || die "no command line file $LINEFILE"; LINE=$(cat "$LINEFILE"); fi
 case "$LINE" in *$'\n'*) die "the command line has more than one line" ;; esac
 # the default line and a canvas other than its own: the line's framebuffer size follows the canvas (a line of your own does not)
-if [ -n "$CANVAS" ] && [ "$CANVAS" != 828x1702 ] && [ "$LINEFILE" = "$T27/cmdline/starlte-rc.txt" ]; then
+if [ -n "$CANVAS" ] && [ "$CANVAS" != 828x1702 ] && [ "$LINEFILE" = "$BOARDLINE" ]; then
 	LINE=$(printf ' %s ' "$LINE" | tr ' ' '\n' | grep -v -e '^sweetfb_lw=' -e '^sweetfb_lh=' -e '^$' | tr '\n' ' ')
 	LINE="${LINE}sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
 	echo "make-boot-image: canvas $CANVAS: the default line's framebuffer is sweetfb_lw=${CANVAS%x*} sweetfb_lh=${CANVAS#*x}"
@@ -185,7 +202,7 @@ fi
 n=$(printf '%s' "$LINE" | wc -c | tr -d ' ')
 [ "$n" -le 607 ] || die "the command line is $n bytes; the payload holds 607 (it would be cut)"
 cp "$KERNEL" "$W/kernel.x"; xcrun strip -x "$W/kernel.x"
-"$PY" "$T27/mkadt_starlte.py" --big --bank2 --bank2-mb 1536 --iphone11 "$DONOR" ${CANVAS:+--canvas "$CANVAS"} "$W/base.adt" >/dev/null
+"$PY" "$T27/mkadt_starlte.py" --board "$BOARD" --big --bank2 --bank2-mb 1536 --iphone11 "$DONOR" ${CANVAS:+--canvas "$CANVAS"} "$W/base.adt" >/dev/null
 "$PY" "$T27/adt-extra-ram.py" "$W/base.adt" "$W/ram.adt"
 if [ -n "$SHUB_FILES" ]; then
 	"$PY" "$T27/adt-firmware.py" "$W/ram.adt" "$W/fw.adt" $SHUB_FILES | sed 's/^/make-boot-image: \/scion-firmware: /'
