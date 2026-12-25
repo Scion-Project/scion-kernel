@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
-"""pvr-sweep out of these sources, on the host build of Mesa that mali-metal/tools/mesa-host.sh makes.
-usage: pvr-metal/tests/sweep/build.py MESA_OUT TO [the compiler's options]        (TO: a folder, made; the tool is TO/pvr-sweep)"""
+"""A program around the whole Metal driver, out of these sources, on the host build of Mesa that mali-metal/tools/mesa-host.sh makes.
+usage: pvr-metal/tests/build-tool.py TOOL MESA_OUT TO [the compiler's options]       (TO: a folder, made; the program is TO/TOOL)
+pvr-sweep: how many functions of a Metal library become programs. pvr-compare: what they draw against what Apple's GPU drew."""
 import concurrent.futures
 import glob
 import os
@@ -9,10 +10,14 @@ import shlex
 import subprocess
 import sys
 
-SOURCES = ("pvr-metal/driver/*/*.c", "pvr-metal/stream/*.c", "pvr-metal/state/*.c", "pvr-metal/compiler/*/*.c", "native-metal/src/*/*.c",
-           "pvr-metal/tests/sweep/*.c")
+SOURCES = ("pvr-metal/driver/*/*.c", "pvr-metal/stream/*.c", "pvr-metal/state/*.c", "pvr-metal/compiler/*/*.c", "native-metal/src/*/*.c")
+TOOLS = {
+    "pvr-sweep": ("pvr-metal/tests/sweep/sweep_[!t]*.c",),
+    "pvr-compare": ("pvr-metal/tests/compare/compare_[!t]*.c", "pvr-metal/tests/core/*.c", "pvr-metal/tests/sweep/sweep_alone.c", "pvr-metal/tests/sweep/sweep_reasons.c",
+                    "pvr-metal/tests/pvr_fake_memory.c", "pvr-metal/tests/pvr_stream_walk.c"),
+}
 FOLDERS = ("pvr-metal/driver/*", "pvr-metal/stream", "pvr-metal/state", "pvr-metal/compiler", "pvr-metal/compiler/*", "pvr-metal/tests",
-           "pvr-metal/tests/sweep", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
+           "pvr-metal/tests/sweep", "pvr-metal/tests/core", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
            "native-metal/src", "tools/ios27/metal2/bridge")
 
 
@@ -20,8 +25,8 @@ def named(patterns):
     return sorted(f for p in patterns for f in glob.glob(p))
 
 
-def main(mesa, to, *options):
-    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
+def main(tool, mesa, to, *options):
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
     os.makedirs(to, exist_ok=True)
     options = list(options) or ["-O1", "-g"]
     # each call of Metal's that native-metal does not have refuses
@@ -33,20 +38,20 @@ def main(mesa, to, *options):
     def compiled(source):
         o = os.path.join(to, source.replace("/", "_") + ".o")
         careful = ["-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Wno-missing-field-initializers", "-Werror"]
-        done = subprocess.run(["cc", "-std=gnu11", *options, *flags, *(careful if "/sweep/" in source else ["-w"]), "-c", source, "-o", o])
+        done = subprocess.run(["cc", "-std=gnu11", *options, *flags, *(careful if "pvr-metal/tests/" in source else ["-w"]), "-c", source, "-o", o])
         return o if done.returncode == 0 else None
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count()))) as pool:
-        objects = list(pool.map(compiled, [f for f in [*named(SOURCES), to + "/stubs.c"] if not f.endswith("/sweep_test.c")]))
+        objects = list(pool.map(compiled, [*named(SOURCES + TOOLS[tool]), to + "/stubs.c"]))
     if None in objects:
-        sys.exit("pvr-sweep: not built")
+        sys.exit(tool + ": not built")
     apple = ["-framework", "CoreFoundation", "-framework", "IOKit"] if sys.platform == "darwin" else []
     done = subprocess.run(["cc", *options, *objects, *shlex.split(open(mesa + "/mali-metal.libs").read()), *apple, "-lm", "-lpthread", "-o",
-                           to + "/pvr-sweep"])
+                           to + "/" + tool])
     if done.returncode != 0:
-        sys.exit("pvr-sweep: not linked")
+        sys.exit(tool + ": not linked")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    if len(sys.argv) < 4 or sys.argv[1] not in TOOLS:
         sys.exit(__doc__)
     main(*sys.argv[1:])

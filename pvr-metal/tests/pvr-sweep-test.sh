@@ -61,7 +61,7 @@ for t in ${LLVM_AS:-llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-
 	LLVM_AS=
 done
 [ -n "$LLVM_AS" ] || skip "no llvm-as"
-python3 $S/build.py "$OUT" "$tmp/tool"
+python3 pvr-metal/tests/build-tool.py pvr-sweep "$OUT" "$tmp/tool"
 for k in tri_vs tint_fs tg_cs; do
 	"$LLVM_AS" mali-metal/shaders/mm_$k.ll -o "$tmp/$k.bc"
 done
