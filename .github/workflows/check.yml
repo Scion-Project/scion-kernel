@@ -128,7 +128,7 @@ jobs:
         run: bash tools/ios27/fullroot/frankel-steps-test.sh
       - name: "Root step 99-var-temp: a booted root's leftover temp (/private/var/dirs_cleaner, folders/*/*/T, tmp) emptied, the directories, caches and the rest kept, on a synthetic root"
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
-      - name: "What a run in QEMU leaves in a Pixel root is taken out before a phone gets it (warm-clean.sh): on a made-up root, and broken in eight ways"
+      - name: "What a run in QEMU leaves in a Pixel root is taken out before a phone gets it (warm-clean.sh): on a made-up root, and broken in nine ways"
         run: bash tools/ios27/pixel/warm-clean-test.sh
       - name: "Root switches and time zone: mtl2-env.required written by step 83 and enforced by mtl2-env-check.sh; step 41 sets Europe/Dublin (synthetic root)"
         run: bash tools/ios27/fullroot/root-env-test.sh

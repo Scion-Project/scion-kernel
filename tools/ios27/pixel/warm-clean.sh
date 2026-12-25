@@ -6,6 +6,7 @@
 #
 #   logs     the unified log, its string files, crash reports, the programs' own text logs. `.migrated` stays: build-root.sh puts it
 #            there so that logd does not look for an older layout
+#   private  the test root's Enable-Private-Data (docs/ios27/LOGS.md): with it the log has names, addresses and identifiers in plain text
 #   machine  what holds for the machine it was made on and for no other:
 #              Keychains         securityd's items are wrapped with a key from the storage chip's serial number (docs/ios27/KEYSTORE.md).
 #                                QEMU's disk has another one, so the phone could open none of them
@@ -48,6 +49,7 @@ drop() {
 for d in db/diagnostics db/uuidtext log logs mobile/Library/Logs root/Library/Logs db/systemstats db/DumpPanic db/analyticsd db/scion-sapd/sapd.log dextcores audit msgs; do
 	drop logs "$d" ! -name .migrated
 done
+drop private preferences/Logging/com.apple.system.logging.plist
 drop machine Keychains
 drop machine preferences/SystemConfiguration/NetworkInterfaces.plist
 drop machine containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache -name 'com.apple.MobileGestalt.plist'
