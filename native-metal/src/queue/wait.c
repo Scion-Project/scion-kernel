@@ -180,29 +180,43 @@ mo_watchdog_fire(NmbCommandBuffer *cb, int what, uint64_t quiet_ns)
    _exit(70);
 }
 
+/* How often the watchdog's wait looks at the queue, and the most that one look's time counts. A look that comes much later
+ * than that says that the whole process was suspended (an app behind another one) or starved, and then the queue's threads
+ * did not run either: that time is no hang (danstronics/ios27-s9plus-exynos, 25 December 2026). */
+#define MO_WATCHDOG_LOOK_NS 500000000ull
+#define MO_WATCHDOG_COUNTS_NS 600000000ull
+
 /* A wait from any thread but the queue's own (backboardd's render thread): for as long as it takes while the queue
- * makes progress; once it has made none for MM_WATCHDOG_S (5 s; 0: never), the watchdog. */
+ * makes progress; once it has made none for MM_WATCHDOG_S (5 s; 0: never) of this process's running, the watchdog. */
 void
 mo_wait_watched(NmbCommandBuffer *cb, int what)
 {
    NmbQueue *q = cb->queue;
    uint64_t bound = mo_watchdog_ns();
-   const uint64_t start = mo_now_ns();
+   uint64_t last = mo_now_ns(), still = 0;
+   uint64_t seen = __atomic_load_n(&q->progress, __ATOMIC_ACQUIRE);
    pthread_mutex_lock(&cb->lock);
    while (!mo_reached(cb, what)) {
       if (!bound) {
          pthread_cond_wait(&cb->done, &cb->lock);
          continue;
       }
-      const uint64_t p = __atomic_load_n(&q->progress, __ATOMIC_ACQUIRE);
-      const uint64_t from = p > start ? p : start;
-      const uint64_t now = mo_now_ns();
-      if (now < from + bound) {
-         mo_cond_wait_ns(&cb->done, &cb->lock, from + bound - now);
+      const uint64_t now = mo_now_ns(), p = __atomic_load_n(&q->progress, __ATOMIC_ACQUIRE);
+      const uint64_t gone = now - last;
+      last = now;
+      if (p != seen) {
+         seen = p;
+         still = 0;
+      } else {
+         still += gone < MO_WATCHDOG_COUNTS_NS || (mm_queue_mutation & MM_QM_SUSPENDED_COUNTS) ? gone : MO_WATCHDOG_COUNTS_NS;
+      }
+      if (still < bound) {
+         const uint64_t left = bound - still;
+         mo_cond_wait_ns(&cb->done, &cb->lock, left < MO_WATCHDOG_LOOK_NS ? left : MO_WATCHDOG_LOOK_NS);
          continue;
       }
       pthread_mutex_unlock(&cb->lock);
-      mo_watchdog_fire(cb, what, now - from);
+      mo_watchdog_fire(cb, what, still);
       bound = 0; /* it stayed (MTL2_NATIVE_FAILED_EXIT=0), or another wait fired it: wait on */
       pthread_mutex_lock(&cb->lock);
    }

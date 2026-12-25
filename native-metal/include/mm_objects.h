@@ -35,6 +35,7 @@ enum {
    MM_QM_FLOW_AFTER_HANDLERS = 8,  /* a command buffer is retired for the submit thread only after its handlers */
    MM_QM_SKIP_GPU_WAIT = 16,       /* retirement does not wait for the GPU (the in-flight guard's twin) */
    MM_QM_SIGNALS_SYNCED = 32,      /* a command buffer whose only steps are event signals runs synced (P7's) */
+   MM_QM_SUSPENDED_COUNTS = 64,    /* the watchdog counts the time its whole process did not run */
 };
 extern unsigned mm_queue_mutation;
 /* The AIR function behind an nmb function (NULL: a built-in one), for the same host tools */
