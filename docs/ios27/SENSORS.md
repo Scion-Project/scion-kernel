@@ -80,6 +80,19 @@ gyroscope's counts), read both by the driver (`hakios.ssp_samples.c`) and by `Sw
 | 0x40 | magnetometer, 0xFF00/0x0A | type 21; x, y, z in uT (16.16) | every sample while a client asked for reports (or with 4), as the motion sensors |
 | 0x80 | barometer, HID sensor page 0x20, usage 0x31 (what locationd opens) | type 31; the level in kPa (16.16), a sequence number | the same |
 
+**What auto-brightness needs of the light's service** (since 25 December 2026, from danstronics' Galaxy S9+; bit 0x100
+of `shub_hid` gives the service as it was before, so `shub_hid=0x1f3` for a line that has 0xf3):
+- The properties CoreBrightness reads before it follows a light sensor: `Placement`, `Orientation`, `SensorLocation`,
+  `ALSSensorType`, the three integration times. The names, values and what each is for come from UniXNU's
+  [QcomQshSensors](https://github.com/UniXNU/QcomQshSensors) (`QcomQshAlsHidCore.h`), read for the facts.
+- An answer to `copyMatchingEvent`: the last event.
+- Readings that keep coming. A hub that gives no sample while the light is steady left CoreBrightness half way to its
+  level. The last reading is now given again once a second, for a minute at most. The S9's hub and the Pixel 10's sensor
+  read five times a second, and where they do so nothing is given again.
+
+The author saw the backlight at 255 for 20000 lux and at 131 for 300 lux (readings his console made up, on one S9+). When
+the brightness never changes, turn Auto-Brightness off and on once: iOS then forgets what it learned from the slider.
+
 The rule over all four: **a reading that is not one gives no event.**
 - What is not a reading:
   - a lux the hub's unsigned field could not hold, or more than 200000;
@@ -98,7 +111,7 @@ The rule over all four: **a reading that is not one gives no event.**
 - no conversion overflows over the hub's whole range;
 - each sensor's sample taken apart from bytes gives its fields: little-endian, signed where the hub's field is, each at
   its offset, and the accelerometer's and gyroscope's counts become mm/s2 and mdps as the driver logs them;
-- 22 copies of the headers, each with one decoder, conversion or rule broken on purpose (the pressure in hPa or Pa, a
+- 26 copies of the headers, each with one decoder, conversion or rule broken on purpose (the pressure in hPa or Pa, a
   range not checked, a negative lux taken, the magnetometer at 0.15 uT, the gyroscope read as s16, the samples read
   big-endian, ...), must each fail.
 
