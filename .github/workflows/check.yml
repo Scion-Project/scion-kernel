@@ -158,6 +158,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/air-stages-test.sh
       - name: "Metal frontend: every pipeline call answers reflection (StageReflection.h): the three places checked everywhere, on macOS each binding compared with the device's own"
         run: sh tools/ios27/metal2/tests/stage-reflection-test.sh
+      - name: "Metal frontend: a function refused once is not read again (RefusedFunctions.h; kept by the library's bytes and the name, bounded; address, undefined and thread sanitizers, 6 broken variants)"
+        run: sh tools/ios27/metal2/tests/refused-functions-test.sh
       - name: "Metal frontend: libraries from Metal source and stitched libraries as our own objects, their functions' reflection (KernelLibraries.h, only in the processes SWEET_MTL2_KERNEL_LIBS lists; unset by default): off by default checked everywhere (one install site behind the list; no root step, boot line or S9 build sets it); compared with a real Metal device where there is one (macOS)"
         run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
       - name: "Metal frontend: every selector Metal's _MTLDevice base methods send to the device (device-selectors.txt; 24C69's newIndirectArgumentBufferLayoutWithStructType: aborted the Poster extensions) has a method in NBDeviceMethods"

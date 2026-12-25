@@ -37,6 +37,7 @@
 #include "PassLog.h"
 #include "CompileQueue.h"
 #include "FunctionName.h"   // -[MTLLibrary functionNames]: names of any length
+#include "RefusedFunctions.h"   // newFunctionWithName: does not read a module again for a function it has refused
 #include "SurfaceSweep.h"   // SWEET_MTL2_SURFACE_SWEEP: the import cache lets go of surfaces nothing else holds
 #import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
 #import "StageReflection.h"   // what a pipeline's functions bind, by name: the reflection of render and compute pipelines
@@ -692,6 +693,7 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 @interface NBLibrary : NBObject {
  @public
  uint8_t _libraryHash[CC_SHA256_DIGEST_LENGTH];
+ bool _hashOfBytes;     // of the library's bytes; else of this object alone
 }
 @property(nonatomic) NmbLibrary *handle;
 - (void)computeLibraryHash:(const void *)bytes length:(size_t)length;
@@ -789,6 +791,7 @@ static std::string quartzCoreCallers();
 - (void)computeLibraryHash:(const void *)bytes length:(size_t)length {
  if(bytes && length) {
   CC_SHA256(bytes,(CC_LONG)(length>0x40000000u?0x40000000u:length),_libraryHash);
+  _hashOfBytes=length<=0x40000000u;
  } else {
   const uintptr_t tag=(uintptr_t)self;
   CC_SHA256(&tag,(CC_LONG)sizeof tag,_libraryHash);
@@ -908,9 +911,11 @@ static std::string quartzCoreCallers();
  return names;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name {
+ static SweetRefusedFunctions &gRefused=*new SweetRefusedFunctions;std::string key;
+ if(name && _hashOfBytes){key=SweetRefusedFunctions::key(_libraryHash,sizeof _libraryHash,name.UTF8String);if(gRefused.has(key))return nil;}
  const uint64_t functionBegan=nowUs();
  NmbFunction *handle=name?nmb_function_new(_handle,name.UTF8String):nullptr;gTimeFunction.add(functionBegan);
- if(!handle)return nil;
+ if(!handle){if(!key.empty())gRefused.add(key);return nil;}
  NBFunction *function=[NBFunction new];function.handle=handle;function.name=name;function.functionType=(MTLFunctionType)nmb_function_type(handle);
  [function computeBitCodeHashWithLibrary:_libraryHash originalName:name.UTF8String specializedName:nullptr constants:nullptr count:0];
  return (id<MTLFunction>)function;
