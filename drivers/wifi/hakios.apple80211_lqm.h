@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
  * The link's quality as the kernel tells it to wifid: Apple80211's link event (4) and RSSI event (39), filled from what
- * the radio's firmware measured and nothing else. Plain C over integers, no kernel: bsd/dev/hakios.apple80211.c
- * (drivers/wifi/hakios.apple80211.c) includes it, tools/apple80211_lqm_test.c checks it on a host
+ * the radio's firmware measured and nothing else; and the outcome of a join (event 9). Plain C over integers, no kernel:
+ * bsd/dev/hakios.apple80211.c (drivers/wifi/hakios.apple80211.c) includes it, tools/apple80211_lqm_test.c checks it on a host
  * (tools/apple80211-lqm-test.sh).
  *
  * What iOS 27 (24B156) does with these, read from its IO80211.framework, wifid and SpringBoard (behaviour only):
@@ -73,6 +73,32 @@ _Static_assert(sizeof(struct apple80211_rssi_changed) == 0x250 && offsetof(struc
 _Static_assert(sizeof(struct apple80211_link_changed) == 32 && offsetof(struct apple80211_link_changed, snr) == 8 &&
     offsetof(struct apple80211_link_changed, involuntary) == 0x10 && offsetof(struct apple80211_link_changed, reason) == 0x14,
     "the link event as Darwin userland reads it");
+
+/*
+ * The outcome of a join, the data of iOS 27's event 9 (ASSOC_DONE). IO80211.framework (27.2) reads it without a look at the
+ * event's length: with nothing in the event it reads the 0xaa its own buffer is filled with, and wifid takes the join for
+ * failed, does not keep the network among the known ones and never joins it by itself. Found and tested by danstronics on
+ * a Galaxy S9+ (docs/star2lte-absorb.md). 16.5 reads nothing here: its event stays empty.
+ */
+struct apple80211_assoc_done {
+	uint8_t steps[10][52];                  /* how each step of the join went: zero, nothing told */
+	uint32_t flags, unused;
+	uint32_t extended_status;
+	uint32_t status;                        /* as ASSOCIATE_RESULT's: 1 joined, 2, 9, 21 why not */
+	uint32_t status_here;                   /* 1: the two above are the answer; 0: it asks with ASSOCIATE_RESULT */
+};
+
+_Static_assert(sizeof(struct apple80211_assoc_done) == 0x21c && offsetof(struct apple80211_assoc_done, extended_status) == 0x210 &&
+    offsetof(struct apple80211_assoc_done, status) == 0x214 && offsetof(struct apple80211_assoc_done, status_here) == 0x218,
+    "the outcome of a join as iOS 27 reads it");
+
+static inline void
+hakios_assoc_done_event(struct apple80211_assoc_done *done, uint32_t result)
+{
+	memset(done, 0, sizeof(*done));
+	done->status = result;
+	done->status_here = 1;
+}
 
 /* A kernel event's size as kev_post_msg() counts it: its header, the interface's name, the payload. */
 #define HAKIOS_LQM_KEV_HEADER   24u
