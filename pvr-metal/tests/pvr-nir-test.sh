@@ -103,6 +103,7 @@ mistakes = [
     ("nir/pvr_nir_flow.c", "\t\tpvr_nir_levels(c, pvr_make_levels(PVR_MASK_ELSE, 1), behind);\n", "", "both sides for the same instances"),
     ("nir/pvr_nir_flow.c", "leave.field[PVR_ASKS_NOT] = !set;", "leave.field[PVR_ASKS_NOT] = set;", "those leave that should stay"),
     ("nir/pvr_nir_intrinsic.c", "pvr_ir_put(&c->ir, pvr_make_fence());", "", "a barrier that is none for memory"),
+    ("nir/pvr_nir_intrinsic.c", "\t\t\tpvr_nir_fence(c);\n\t\t\tpvr_ir_put", "\t\t\tpvr_ir_put", "a group that meets while its stores are on their way"),
     ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, nir_lower_returns);\n", "", "a shader that ends early"),
     ("nir/pvr_nir_flow.c", "c->loop_end = was_end;", "", "out of the inner loop again and not the outer one"),
     ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, nir_lower_continue_constructs);\n", "", "what a loop does before it goes round"),

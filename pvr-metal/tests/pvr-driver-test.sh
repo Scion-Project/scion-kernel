@@ -6,7 +6,8 @@
 # (native-metal). Then with one mistake at a time, each of which has to be caught.
 # It needs the host build of Mesa that mali-metal's checks make (mali-metal/tools/mesa-host.sh) and LLVM's assembler.
 # Without them it is skipped, saying so; PVR_METAL_REQUIRE_MESA=1 makes that a failure.
-# usage: pvr-metal/tests/pvr-driver-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa)
+# usage: pvr-metal/tests/pvr-driver-test.sh           (MESA_OUT: where the Mesa build is, default mali-metal/out/mesa;
+#        PVR_ONCE=1: no mistakes; PVR_ONLY=TEXT: only those in files with TEXT in their names)
 set -e
 cd "$(dirname "$0")/../.."
 OUT=${MESA_OUT:-$PWD/mali-metal/out/mesa}
@@ -86,7 +87,8 @@ def mistake(name, was, bad, what):
     text = open(path).read()
     if text.count(was) != 1:
         sys.exit("pvr-driver-test: the line of a mistake is not there exactly once: " + was)
-    mistakes.append((path, text.replace(was, bad), what))
+    if os.environ.get("PVR_ONLY", "") in path:
+        mistakes.append((path, text.replace(was, bad), what))
 # memory
 mistake("memory/pvr_turns.c", "turns->now < turn + 2 &&", "turns->now < turn + 1 &&", "a turn that is never over while passes come and go")
 mistake("memory/pvr_turns.c", "alive[(turns->now + 1) % 2] == 0", "alive[turns->now % 2] == 0", "a turn that ends under a pass")
@@ -175,11 +177,23 @@ mistake("pass/pvr_pass_draw.c", "from = MIN2((uint64_t)p->slot_stride[slot] * d-
 mistake("pass/pvr_pass_draw.c", "\t\tpass->pipeline = NULL;\n\t\tpass->encoder.changed = PVR_CHANGED_ALL;\n", "", "a refused draw that takes the next one's changes with it")
 mistake("pass/pvr_pass_compute.c", "pvr_pass_lend(pass, each * PVR_CDM_GROUPS)", "pvr_pass_lend(pass, each)", "memory for one group of many")
 mistake("pass/pvr_pass_compute.c", "pass->drawn.draws != 0 ? pvr_grid_barrier", "false ? pvr_grid_barrier", "dispatches side by side")
+mistake("pass/pvr_pass_compute.c", "pvr_dispatch_is_stale(&pass->wrote, d) ?", "false ?", "an image read in the job that wrote it")
+mistake("pass/pvr_pass_compute.c", "\tpass->wrote = (struct pvr_wrote){ 0 };\n", "", "what an earlier job wrote taken for this one's")
+mistake("pass/pvr_pass_compute.c", "if (i < MM_MAX_TEXTURES) {", "if (false) {", "images taken for buffers")
+mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "", "a job for each dispatch that reads a buffer")
+mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "reach->image &&", "a buffer over an image that was written")
+mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "wrote->at[i].image &&", "an image over a buffer that was written")
+mistake("pass/pvr_pass_parts.c", "\t\twrote->more = true;\n", "", "more memory written than there is room to say")
+mistake("pass/pvr_pass_parts.c", "return wrote->more && reach->image;", "return wrote->more;", "a job for each buffer when much was written")
+mistake("pass/pvr_pass.c", "pass->uses.nr = pass->early.nr = pass->parts.n = 0;", "pass->uses.nr = pass->early.nr = 0;", "the parts of the pass before")
+mistake("gpu/pvr_submit.c", "i < work->n_before && taken;", "i < work->n_before;", "a part behind one that was not taken")
+mistake("gpu/pvr_submit.c", "\t\twork->before[i] = part.job;\n", "", "parts whose numbers are lost")
+mistake("gpu/pvr_submit.c", "taken = taken && pvr_submit_one(gpu, work, last);", "taken = pvr_submit_one(gpu, work, last);", "the last part of a pass whose first was not taken")
 # numbers
 mistake("gpu/pvr_submit.c", "if (gpu->ops->over(impl, (enum pvr_user_queue)queue) >= place) {", "if (queue != (number >> PVR_PLACE_BITS != 0 ? 0 : 1)) {", "a wait for one queue of two")
 mistake("gpu/pvr_submit.c", "return last - (uint32_t)((uint32_t)last - low);", "return low;", "a place without its high bits")
-mistake("gpu/pvr_submit.c", "if (work->job.number == 0 || gpu->ops->failures(gpu->gpu.impl) == work->failures) {", "if (true) {", "a failure nobody hears of")
-mistake("gpu/pvr_submit.c", "|| state == PVR_USER_FAILED;", "|| state != PVR_USER_NOT_YET;", "all passes failed for one")
+mistake("gpu/pvr_submit.c", "if (gpu->ops->failures(gpu->gpu.impl) == work->failures) {", "if (true) {", "a failure nobody hears of")
+mistake("gpu/pvr_submit.c", "|| state == PVR_USER_FAILED);", "|| state != PVR_USER_NOT_YET);", "all passes failed for one")
 # what a job waits for
 mistake("gpu/pvr_hazards.c", "(r->written || past->range[k].written) &&", "", "two that only read, one behind the other")
 mistake("gpu/pvr_hazards.c", "(r->written || past->range[k].written) &&", "past->range[k].written &&", "what is written over while it is read")

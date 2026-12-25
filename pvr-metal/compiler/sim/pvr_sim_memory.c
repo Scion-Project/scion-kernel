@@ -122,7 +122,7 @@ pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (f[PVR_OP] == PVR_MEMORY_FENCE) {
 		/* one that was not waited for is no other one */
 		sim->fences += sim->given[PVR_SIM_MEMORY] <= sim->through[PVR_SIM_MEMORY];
-		sim->fence = sim->count;
+		sim->fence = sim->drained = sim->count;
 		return (f[PVR_X32] == 2 && f[PVR_COHERENT] == 1) || pvr_sim_stop(sim, "a fence that is not known");
 	}
 	if (sim->fence > sim->through[PVR_SIM_MEMORY]) {

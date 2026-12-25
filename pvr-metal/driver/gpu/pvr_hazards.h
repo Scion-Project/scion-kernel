@@ -26,6 +26,8 @@ struct pvr_ranges {
 /* what a pass gives to be submitted: the job is first, for whoever wants no more than that */
 struct pvr_work {
 	struct pvr_user_job job;
+	struct pvr_user_job *before;    /* jobs that go first, each of them with the same ->uses, so one behind the other: */
+	unsigned n_before;              /* ... a compute pass in parts (pass/pvr_pass_parts.h) */
 	struct pvr_ranges uses;         /* all it reads and writes */
 	struct pvr_ranges early;        /* of a picture: what its vertices do */
 	uint64_t failures;              /* how many jobs had failed before this one was submitted */

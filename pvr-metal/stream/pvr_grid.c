@@ -239,7 +239,7 @@ pvr_grid_dispatch(struct pvr_grid *grid, const struct pvr_dispatch_state *s, str
 	const struct pvr_kernel *kernel = s->kernel;
 	const struct pvr_program *program = kernel->shader->program;
 	struct pvr_dispatch d = { .data = kernel->data, .code = kernel->code, .data_words = kernel->data_words, .inputs = kernel->inputs,
-		.arguments = s->arguments, .own = program->group_bytes != 0, .meets = program->meets };
+		.temps = program->temps, .arguments = s->arguments, .own = program->group_bytes != 0, .meets = program->meets };
 	uint32_t block[PVR_CDM_WORDS], words;
 	struct pvr_need need = { 0 };
 	enum pvr_result result;

@@ -5,8 +5,10 @@
  * registers of the dispatches behind it is a block of its own; a fence waits for what came before it; the list ends with
  * a fence that says so. Plain C with no kernel headers (tools/pvr_program_test.c).
  *
- * Sources: a dispatch's fields from the Pixel 10 Pro port's native/metal/streams (Anders Madsen, MIT; see NOTICE); all
- * else measured on lists the stock driver writes for shaders of this project's own.
+ * Sources: a dispatch's fields from the Pixel 10 Pro port's native/metal/streams (Anders Madsen, MIT; see NOTICE); how many
+ * workgroups may run at once when they wait for all of themselves, from FreeSilicon's Mesa driver (MIT, pull request 330 of
+ * github.com/freesilicon/mesa: measured on this core); all else measured on lists the stock driver writes for shaders of
+ * this project's own.
  */
 #ifndef _HAKIOS_PVR_CDM_H_
 #define _HAKIOS_PVR_CDM_H_
@@ -21,6 +23,9 @@
 #define PVR_CDM_SIDE_BY_SIDE    8u              /* workgroups in one task, when they fit */
 #define PVR_CDM_SIDE_BY_SIDE_OWN 2u             /* ... of those that have memory of their own */
 #define PVR_CDM_GROUP_MOST      1024u           /* instances of one workgroup, in as many tasks as it takes */
+#define PVR_CDM_SHARED_ROOM     128u            /* units of PVR_CDM_SHARED_UNIT that all workgroups of a shader processor share */
+#define PVR_CDM_HALF_TEMPS      480u            /* temporary registers in each of the two halves tasks get them from */
+#define PVR_CDM_TASK_TEMPS      8u              /* ... in pieces of so many */
 #define PVR_CDM_GROUPS          (9u * 128u)     /* workgroups with memory of their own that run at once, at most */
 
 /* the first word */
@@ -48,12 +53,36 @@ struct pvr_dispatch {
 	uint32_t data, code;                    /* the PDS program: offsets in its heap, multiples of 16 */
 	uint32_t data_words;
 	uint32_t inputs;                        /* registers it fills for each instance */
+	uint32_t temps;                         /* registers of its own that the shader has for each */
 	uint32_t groups[3];                     /* how many workgroups each way, 1 and up */
 	uint64_t arguments;                     /* not 0: three words there are ->groups; nothing in this list may write them */
 	uint32_t local[3];                      /* how many instances each way in one */
 	int own;                                /* a workgroup has memory of its own, which its setup writes to */
 	int meets;                              /* the shader waits for all of a workgroup that is in several tasks */
 };
+
+/*
+ * Shared registers of a workgroup in units, for how many fit beside each other. A workgroup in several tasks that waits for
+ * all of itself needs them all to run: the core starts the next workgroup as soon as there are shared registers for it, and
+ * if tasks of several take the last temporary registers while each waits for a task that has none, nothing goes on. The
+ * firmware then gives the job up, and says it was done. So each takes as many shared registers as leaves room for no more
+ * workgroups than can all get to their end.
+ */
+static inline uint32_t
+pvr_cdm_shared_units(const struct pvr_dispatch *d, uint32_t instances)
+{
+	const uint32_t tasks = (instances + PVR_CDM_TASK - 1) / PVR_CDM_TASK, own = d->own != 0, registers = d->temps + d->inputs;
+	const uint32_t each = registers == 0 ? PVR_CDM_TASK_TEMPS : (registers + PVR_CDM_TASK_TEMPS - 1) & ~(PVR_CDM_TASK_TEMPS - 1);
+	const uint32_t fit = PVR_CDM_HALF_TEMPS / each;
+	uint32_t groups;
+
+	if (!d->meets || tasks < 2) {
+		return own;
+	}
+	/* all but one task of every workgroup may be waiting, and there is still room for one more */
+	groups = fit > tasks ? (fit - 1) / (tasks - 1) : 1;
+	return PVR_CDM_SHARED_ROOM / (groups + 1) + 1;
+}
 
 /* how many words it became; 0 with nothing written: a grid or a program the block cannot say */
 static inline uint32_t
@@ -86,7 +115,7 @@ pvr_cdm_dispatch(uint32_t out[PVR_CDM_WORDS], const struct pvr_dispatch *d)
 		out[n++] = d->groups[2] - 1;
 	}
 	out[n++] = (together < PVR_CDM_TASK ? together : 0) << PVR_CDM_INSTANCES_SHIFT | PVR_CDM_SETUP |
-	    (uint32_t)(d->own != 0) << PVR_CDM_SHARED_SHIFT;
+	    pvr_cdm_shared_units(d, instances) << PVR_CDM_SHARED_SHIFT;
 	out[n++] = (d->local[0] - 1) << 20 | (d->local[1] - 1) << 10 | (d->local[2] - 1);
 	return n;
 }

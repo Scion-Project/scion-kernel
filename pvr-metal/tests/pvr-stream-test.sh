@@ -132,6 +132,7 @@ mistake("grid", "pvr_tiny_group(w, pvr_kernel_shared(program, PVR_SHARED_GROUP_M
 mistake("grid", "kernel->shared_code = pvr_grid_program(rooms, code, pvr_shared_code(code, kernel->loads));", "", "the code for one load fewer")
 mistake("grid", "program->atomics ? PVR_USER_GRID_ATOMICS : 0", "0", "atomics the kernel does not hear of")
 mistake("grid", "program->meets && several", "program->meets", "a small group said to wait")
+mistake("grid", ".temps = program->temps, .arguments", ".arguments", "groups that wait for each other for ever")
 mistake("grid", "grid->flags |= pvr_grid_flags(s);", "grid->flags = pvr_grid_flags(s);", "the last shader's flags for all")
 mistake("draw", "list->fragment_atomics |= pipeline->fragment->program->atomics;", "list->fragment_atomics = pipeline->fragment->program->atomics;", "the last fragment shader's atomics for all")
 mistake("draw", "list->fragment_atomics |= pipeline->fragment->program->atomics;", "list->fragment_atomics |= pipeline->vertex->program->atomics;", "a vertex shader's atomics")

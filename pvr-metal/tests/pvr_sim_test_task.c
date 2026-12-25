@@ -22,7 +22,22 @@ test_group(void)
 	put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_SYNC0, 0, 0);
 	put(pvr_make_flow(PVR_FLOW_GROUP));
 	end(0);
-	stops("the group meets");
+	stops("the group meets, with a store nobody waited for");
+	/* a store that is through is not where the other tasks look before a fence */
+	for (unsigned i = 0; i < 2; i++) {
+		start(1, (const uint32_t[1]){ 7 });
+		put_with(pvr_make_store(1, temp(0), shared(0), PVR_NOWHERE), PVR_ISSUE_FINE2, 4, 0);
+		if (i == 1) {
+			put_with(pvr_make_fence(), PVR_ISSUE_FINE0, 1, 0);
+		}
+		put(pvr_make_flow(PVR_FLOW_GROUP));
+		end(0);
+		if (i == 0) {
+			stops("the group meets with a store that no fence was behind");
+		} else {
+			CHECK(run() && sim.held);
+		}
+	}
 	/* what the others stored is there behind a fence */
 	for (unsigned i = 0; i < 3; i++) {
 		start(0, NULL);

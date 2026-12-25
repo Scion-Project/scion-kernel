@@ -19,7 +19,12 @@
 #define PVR71_CJ_LIST           0x18u           /* 64-bit addresses: the list of blocks (hakios.pvr_cdm.h) */
 #define PVR71_CJ_STACK          0x20u           /* 2 KiB for shaders that call others */
 #define PVR71_CJ_SHARED         0x28u           /* registers all instances share */
-#define PVR71_CJ_SHARED_STOCK   0x1402083ull    /* ... the stock driver's for 64 of them */
+/* ... the stock driver's for 64 of them. The firmware reads this only when it puts a job aside for another one, which it is
+ * not allowed to (none of the switching bits is in PVR71_OD_TWO_CATALOGUES's word). Whoever allows it has to say the most
+ * shared registers any shader of the job has here, in 64s from bit 13 on, and give jobs of vertices programs that save
+ * and restore theirs: FreeSilicon's Mesa driver lost registers on this core before it did (pull requests 276 and 316 of
+ * github.com/freesilicon/mesa) */
+#define PVR71_CJ_SHARED_STOCK   0x1402083ull
 #define PVR71_CJ_STATE          0x30u           /* 1 KiB for a job that is interrupted */
 #define PVR71_CJ_FLAGS          0x40u
 #define PVR71_CJ_GROUP_WAITS    0x2u            /* ... a group of more than 128 instances waits for itself */

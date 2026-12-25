@@ -54,6 +54,7 @@ mistakes = [
     ("sim/pvr_sim_memory.c", "now = was == looked_for ? with : was;", "now = with;", "an exchange that does not compare"),
     ("sim/pvr_sim_memory.c", "* stride", "* 8u", "rows without their distance"),
     ("sim/pvr_sim_memory.c", "sim->fence > sim->through[PVR_SIM_MEMORY]", "0", "no fence where the group met"),
+    ("sim/pvr_sim_task.c", "sims[i].stored > sims[i].drained", "false", "no fence before the group meets"),
     ("sim/pvr_sim.c", "(in->field[PVR_WAIT_SYNC] >> (issue - PVR_ISSUE_SYNC0) & 1u) != 0", "0", "a counter told and waited for at once"),
     ("sim/pvr_sim.c", "sims[0].levelled > sims[0].through[PVR_SIM_ARITHMETIC]", "0", "levels nobody waited for"),
     ("sim/pvr_sim.c", "sims[i].level == 0 && !pvr_sim_step", "!pvr_sim_step", "an instance that is held up works on"),

@@ -25,7 +25,7 @@ mm_pass_draw_stats(const struct mm_pass *pass, struct mm_draw_stats *out)
 void
 mm_pass_get_stats(const struct mm_pass *pass, struct mm_pass_stats *out)
 {
-	*out = (struct mm_pass_stats){ .draws = (uint32_t)pass->drawn.draws, .jobs = pass->ended && pass->work.job.size != 0,
+	*out = (struct mm_pass_stats){ .draws = (uint32_t)pass->drawn.draws, .jobs = pass->ended && pass->work.job.size != 0 ? pass->parts.n + 1 : 0,
 		.descriptor_bytes = (uint32_t)pvr_blocks_written(&pass->own), .tile_size = PVR_VDM_TILE,
 		.frame_shaders_compiled = pass->device->starts.made };
 }

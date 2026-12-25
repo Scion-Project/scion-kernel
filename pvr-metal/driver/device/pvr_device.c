@@ -42,6 +42,7 @@ mm_device_destroy(struct mm_device *dev)
 		dev->passes = pass->next;
 		free(pass->uses.ranges);
 		free(pass->early.ranges);
+		free(pass->parts.job);
 		free(pass);
 	}
 	pvr_starts_end(dev);

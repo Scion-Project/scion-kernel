@@ -70,6 +70,7 @@ struct pvr_sim {
 	uint32_t through[PVR_SIM_UNITS];        /* everything up to this instruction of a unit is done */
 	uint32_t given[PVR_SIM_UNITS];  /* the last instruction each unit was given */
 	uint32_t stored;                /* the last store */
+	uint32_t drained;               /* the last fence: what was stored before it is where others look */
 	uint32_t fence;                 /* the fence behind the last place where the group met; UINT32_MAX: none yet */
 	uint64_t written;               /* the image this instance stored to last, and the fences since then */
 	uint64_t placed;                /* the image PVR_TEXEL looked at last */
@@ -77,7 +78,7 @@ struct pvr_sim {
 	uint32_t fences;
 
 	/* a fragment, four of them next to each other: x, y, and what the triangle has for it, as enum pvr_plane says, all from
-	 * the caller. PVR_SPECIAL_X and _Y are counted from where the tile starts */
+	 * the caller. The simulator knows no tiles: the planes start where PVR_SPECIAL_X and _Y do */
 	const uint32_t (*coefficient)[3];
 	unsigned coefficients;
 	uint32_t *pixel;                /* its storage */

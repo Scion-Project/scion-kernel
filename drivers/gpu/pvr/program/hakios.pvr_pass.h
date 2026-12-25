@@ -270,7 +270,10 @@ pvr_pass_fragment(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
 }
 
 /* The command that draws and stores what there is when the core's lists are full. The firmware runs it as often as that
- * happens, and the one above at the end */
+ * happens, and the one above at the end.
+ * It goes to all tiles, also when the picture needs only those that something is drawn in: what comes behind it takes every
+ * target from memory, in tiles that nothing was drawn in so far too, and there nobody would have put what the picture
+ * begins with. The stock driver's command was measured for a picture that clears nothing, and does not say so */
 static inline void
 pvr_pass_fragment_spill(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p)
 {
@@ -278,6 +281,7 @@ pvr_pass_fragment_spill(uint32_t w[PVR_FRAGMENT_WORDS], const struct pvr_pass *p
 
 	spill.depth.depth.stores = p->depth.depth.here;
 	spill.depth.stencil.stores = p->depth.stencil.here;
+	spill.everywhere = true;
 	pvr_pass_fragment_for(w, &spill, &p->spill);
 }
 

@@ -82,6 +82,17 @@ random_dispatch(struct asked *a)
 	memcpy(a->s.size, sizes[random_below(8)], sizeof(a->s.size));
 }
 
+/* Whether workgroups that run at once can leave a task of each without temporary registers: 480 of them, in eights, and 128
+ * units of shared ones that say how many workgroups there are (hakios.pvr_cdm.h) */
+static bool
+can_stop(const struct seen_dispatch *seen, uint32_t instances, uint32_t registers)
+{
+	const uint32_t units = seen->block[seen->arguments != 0 ? 5 : 6] & 0x7ff, tasks = (instances + 127) / 128;
+	const uint32_t groups = units != 0 ? 128 / units : 128;
+
+	return groups > 1 && groups * (tasks - 1) >= 480 / ((registers + 7) / 8 * 8);
+}
+
 static void
 look(const struct seen_dispatch *seen, uint32_t n, void *with)
 {
@@ -98,6 +109,7 @@ look(const struct seen_dispatch *seen, uint32_t n, void *with)
 	CHECK(memcmp(seen->groups, a->s.groups, 12) == 0 && memcmp(seen->size, a->s.size, 12) == 0 && seen->arguments == a->s.arguments);
 	CHECK(seen->shader == shader[a->kernel].code && seen->temps_high == (p->temps + 1) / 2 * 2);
 	CHECK(seen->ids == p->local_ids && seen->meets == p->meets && seen->own == (p->group_bytes != 0));
+	CHECK(!p->meets || instances <= 128 || !can_stop(seen, instances, p->temps + (seen->block[0] >> 12 & 0x7f) * 2));
 	CHECK((seen->block[0] >> 20 & 1) == (instances % 128 == 0 || (p->meets && instances > 128)));
 	if (seen->own) {
 		const uint32_t words = pvr_tiny_group(setup, at + 4, at + 6);

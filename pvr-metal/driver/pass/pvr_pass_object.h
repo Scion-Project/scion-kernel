@@ -13,6 +13,7 @@
 #include "pvr_device.h"
 #include "pvr_image_object.h"
 #include "pvr_hazards.h"
+#include "pvr_pass_parts.h"
 #include "pvr_picture.h"
 #include "support/uses.h"
 
@@ -42,6 +43,7 @@ struct mm_pass {
 	/* they keep their memory from one use of the pass to the next */
 	struct mm_uses uses;                    /* what the pass reads and writes, */
 	struct mm_uses early;                   /* ... and what of that its vertices do */
+	struct pvr_parts parts;                 /* jobs of a compute pass that go before ->work.job */
 
 	/* from here on zeros when a pass begins */
 	uint64_t turn;
@@ -65,6 +67,7 @@ struct mm_pass {
 			struct pvr_grid grid;
 			struct pvr_bindings bindings;
 			struct pvr_extent group;                /* memory of the groups */
+			struct pvr_wrote wrote;                 /* by the dispatches in ->grid */
 		};
 	};
 	struct pvr_copy copy[2][MM_MAX_BUFFERS];        /* vertices and groups, fragments */
