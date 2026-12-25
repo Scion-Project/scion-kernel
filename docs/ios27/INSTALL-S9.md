@@ -20,7 +20,7 @@ from a fresh clone of the public repositories ("clean run") or is written down f
 
 | | |
 |---|---|
-| Phone | Galaxy S9 **SM-G960F** (Exynos 9810, "starlte"). Not the Snapdragon models (G960U/W/0), not the S9+ (untested on this line). OEM unlock done and **TWRP installed in recovery** the way Samsung and TWRP document it; that step is yours and is not part of this page. Charge it. |
+| Phone | Galaxy S9 **SM-G960F** (Exynos 9810, "starlte"). Not the Snapdragon models (G960U/W/0), not the S9+ ([INSTALL-S9PLUS.md](INSTALL-S9PLUS.md)). OEM unlock done and **TWRP installed in recovery** the way Samsung and TWRP document it; that step is yours and is not part of this page. Charge it. |
 | Mac | Apple silicon. The build machine ran macOS 27.0.1 with 8 cores and 16 GB. About **110 GB free**: the restore image (9 GB), its three unpacked images (20 GB), the kernel build (4 GB), the root build (wants 62 GB free when it starts). |
 | Xcode | **Xcode 16.4**, from Apple's developer downloads (`Xcode_16.4.xip`). It need not be the selected one: the commands take `DEVELOPER_DIR`. |
 | Kernel Debug Kit | **Kernel Debug Kit 26.5, build 25F71** (`Kernel_Debug_Kit_26.5_build_25F71.dmg`), from Apple's developer downloads (a free account is enough). Unpack it with `pkgutil --expand-full` and point `KDKROOT` at the `.kdk` directory. |
