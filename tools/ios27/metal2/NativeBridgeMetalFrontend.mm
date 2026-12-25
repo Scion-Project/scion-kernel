@@ -39,6 +39,7 @@
 #include "FunctionName.h"   // -[MTLLibrary functionNames]: names of any length
 #include "SurfaceSweep.h"   // SWEET_MTL2_SURFACE_SWEEP: the import cache lets go of surfaces nothing else holds
 #import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
+#import "StageReflection.h"   // what a pipeline's functions bind, by name: the reflection of render and compute pipelines
 #include <sys/sysctl.h>
 
 extern "C" void sys_dcache_flush(void *start, size_t length);
@@ -739,8 +740,8 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 - (NSUInteger)bitCodeFileSize {return 0;}
 - (NSData *)bitcodeData {return nil;}
 - (NSDictionary *)functionConstantsDictionary {return @{};}
-- (NSArray *)vertexAttributes {return @[];}
-- (NSArray *)stageInputAttributes {return @[];}
+- (NSArray *)vertexAttributes {return NBStageAttributes(self);}
+- (NSArray *)stageInputAttributes {return NBStageAttributes(self);}
 - (NSInteger)patchControlPointCount {return 0;}
 - (MTLPatchType)patchType {return MTLPatchTypeNone;}
 @end
@@ -2910,6 +2911,7 @@ static bool neverWritable(const void *pointer,size_t length) {
  journalComputePipeline(fn,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.passName=[(NBFunction *)function name];gPipelines++;if(error)*error=nil;
+ if(reflection)*reflection=NBReflectCompute(function,options);
  return (id<MTLComputePipelineState>)state;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
@@ -2937,6 +2939,7 @@ static bool neverWritable(const void *pointer,size_t length) {
  journalComputePipeline([(id)fn isKindOfClass:[NBFunction class]]?fn:nil,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.label=d.label;state.passName=d.computeFunction.name?:d.label;gPipelines++;
+ if(reflection)*reflection=NBReflectCompute(fn,options);
  if(error)*error=nil;return (id<MTLComputePipelineState>)state;
 }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)function completionHandler:(void (^)(id<MTLComputePipelineState>,NSError *))completionHandler {
@@ -3027,7 +3030,8 @@ static bool neverWritable(const void *pointer,size_t length) {
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error {
  if(reflection)*reflection=nil;
- return (id<MTLRenderPipelineState>)sweetRenderPipeline(d,options,0,error);
+ NBRenderPipeline *state=sweetRenderPipeline(d,options,0,error);if(state && reflection)*reflection=NBReflectRender(d,options);
+ return (id<MTLRenderPipelineState>)state;
 }
 - (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)d error:(NSError **)error {
  if(d.url && !d.url.isFileURL){if(error)*error=nbError(@"a file URL is required");return nil;}
