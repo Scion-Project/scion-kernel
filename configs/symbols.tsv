@@ -698,6 +698,8 @@ SBGL	arg	sbgl	CPU, memory and boot	ku	(patch),sbca.c	load nothing, CoreAnimation
 SBM_CAP_MB	arg	sbm_cap_mb	CPU, memory and boot	k	(patch)	
 SBM_CLIENT_CAP_MB	arg	sbm_client_cap_mb	CPU, memory and boot	k	(patch)	
 SBM_HOLDINGS	arg	sbm_holdings	CPU, memory and boot	k	(patch)	
+SBM_OWN	arg	sbm_own	CPU, memory and boot	k	(patch)	
+SBM_POOL_MB	arg	sbm_pool_mb	CPU, memory and boot	k	(patch)	
 SBM_PROF	arg	sbm_prof	CPU, memory and boot	k	(patch)	
 SBM_VA_QUAR_MS	arg	sbm_va_quar_ms	CPU, memory and boot	k	(patch)	
 SBMTL	arg	sbmtl	User space	k	StarbiteAccelerator.cpp	

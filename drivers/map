@@ -200,6 +200,7 @@ gpu      iokit/Kernel/hakios.gpu_client.h
 gpu/mali bsd/dev/hakios.mali.c
 gpu/mali bsd/dev/hakios.mali_va.h
 gpu/mali bsd/dev/hakios.starlte_gpu_irq.h
+gpu/mali iokit/Kernel/arm/hakios.mali_pool.h
 gpu/mali iokit/Kernel/hakios.mali.cpp
 
 camera   bsd/dev/hakios.camera.c
