@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* Dispatches: Metal's are one behind the other unless told otherwise, so there is a barrier between any two. */
+/* Dispatches: Metal's are one behind the other unless told otherwise, so there is a barrier between any two, or a job ends
+ * between them (pvr_pass_parts.h). */
 #include "pvr_pass_bind.h"
 
 #include "hakios.pvr_cdm.h"
@@ -40,6 +41,80 @@ pvr_dispatch_barrier(struct mm_pass *pass)
 	return result == PVR_OK;
 }
 
+/* -- what it reaches -- */
+
+/* thing number i of a dispatch: its textures, and then its buffers. False: the kernel does not use it */
+static bool
+pvr_dispatch_reach(const struct mm_dispatch *d, unsigned i, struct pvr_reach *reach)
+{
+	const struct pvr_wants *wants = &d->kernel->wants;
+	struct pvr_extent extent;
+
+	if (i < MM_MAX_TEXTURES) {
+		if ((wants->textures >> i & 1) == 0) {
+			return false;
+		}
+		extent = pvr_image_extent(d->textures[i]);
+		*reach = (struct pvr_reach){ extent.gpu, extent.bytes, true, (wants->written_textures & d->written) >> i & 1 };
+		return true;
+	}
+	i -= MM_MAX_TEXTURES;
+	*reach = (struct pvr_reach){ d->buffers[i].gpu, d->buffers[i].gpu != 0 ? d->buffers[i].size : 0, false, wants->written_buffers >> i & 1 };
+	return wants->buffers >> i & 1;
+}
+
+static bool
+pvr_dispatch_is_stale(const struct pvr_wrote *wrote, const struct mm_dispatch *d)
+{
+	struct pvr_reach reach;
+
+	for (unsigned i = 0; i < MM_MAX_TEXTURES + MM_MAX_BUFFERS; i++) {
+		if (pvr_dispatch_reach(d, i, &reach) && pvr_wrote_stale(wrote, &reach)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+pvr_dispatch_wrote(struct pvr_wrote *wrote, const struct mm_dispatch *d)
+{
+	struct pvr_reach reach;
+
+	for (unsigned i = 0; i < MM_MAX_TEXTURES + MM_MAX_BUFFERS; i++) {
+		if (pvr_dispatch_reach(d, i, &reach)) {
+			pvr_wrote_add(wrote, &reach);
+		}
+	}
+}
+
+/* the job ends here, and the next one begins */
+static bool
+pvr_dispatch_part(struct mm_pass *pass)
+{
+	struct pvr_user_job job;
+	struct pvr_say say = { 0 };
+	enum pvr_result result;
+
+	do {
+		result = pvr_grid_end(&pass->grid, &job, &say);
+	} while (pvr_pass_again(pass, &result, &say, "the end of a job between dispatches"));
+	if (result != PVR_OK || !pvr_parts_add(&pass->parts, &job)) {
+		return false;
+	}
+	pvr_grid_begin(&pass->grid, &pass->own.rooms, &pass->device->parts);
+	pass->wrote = (struct pvr_wrote){ 0 };
+	return true;
+}
+
+/* -- the dispatch -- */
+
+static bool
+pvr_dispatch_behind(struct mm_pass *pass, const struct mm_dispatch *d)
+{
+	return pvr_dispatch_is_stale(&pass->wrote, d) ? pvr_dispatch_part(pass) : pvr_dispatch_barrier(pass);
+}
+
 static uint32_t
 pvr_dispatch_mask(const struct mm_dispatch *d)
 {
@@ -69,12 +144,15 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
 	if (d->groups[0] == 0 || d->groups[1] == 0 || d->groups[2] == 0) {
 		return true;
 	}
-	if (!pvr_pass_bind(pass, &to, &d->kernel->wants, &given, true, &changed) || !pvr_dispatch_group(pass, d, &state) || !pvr_dispatch_barrier(pass)) {
+	if (!pvr_pass_bind(pass, &to, &d->kernel->wants, &given, true, &changed) || !pvr_dispatch_group(pass, d, &state) || !pvr_dispatch_behind(pass, d)) {
 		return false;
 	}
 	do {
 		result = pvr_grid_dispatch(&pass->grid, &state, &say);
 	} while (pvr_pass_again(pass, &result, &say, "a dispatch"));
-	pass->drawn.draws += result == PVR_OK;
+	if (result == PVR_OK) {
+		pvr_dispatch_wrote(&pass->wrote, d);
+		pass->drawn.draws++;
+	}
 	return result == PVR_OK;
 }

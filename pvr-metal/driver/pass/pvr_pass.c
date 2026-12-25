@@ -80,13 +80,14 @@ pvr_pass_new(struct mm_device *dev, bool compute)
 	if (pass == NULL && (pass = malloc(sizeof(*pass))) != NULL) {
 		memset(&pass->uses, 0, sizeof(pass->uses));
 		memset(&pass->early, 0, sizeof(pass->early));
+		memset(&pass->parts, 0, sizeof(pass->parts));
 	}
 	if (pass == NULL) {
 		mm_set_error(MM_DRIVER ": out of memory");
 		return NULL;
 	}
 	memset((uint8_t *)pass + offsetof(struct mm_pass, turn), 0, sizeof(*pass) - offsetof(struct mm_pass, turn));
-	pass->uses.nr = pass->early.nr = 0;
+	pass->uses.nr = pass->early.nr = pass->parts.n = 0;
 	pass->uses.all = pass->early.all = pass->uses.dirty = pass->early.dirty = false;
 	pass->device = dev;
 	pass->next = NULL;
@@ -188,6 +189,8 @@ pvr_pass_told(struct mm_pass *pass)
 	pass->uses.all = pass->uses.all || pass->early.all;
 	pass->work.early = pvr_pass_ranges(&pass->early);
 	pass->work.uses = pvr_pass_ranges(&pass->uses);
+	pass->work.before = pass->parts.job;
+	pass->work.n_before = pass->parts.n;
 	pass->drawn.passes = 1;
 	pass->drawn.pass_bytes = pvr_blocks_written(&pass->own);
 }

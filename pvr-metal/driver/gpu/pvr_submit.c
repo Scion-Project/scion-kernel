@@ -17,12 +17,29 @@ pvr_submit_place(uint64_t last, uint32_t low)
 	return last - (uint32_t)((uint32_t)last - low);
 }
 
+/* one job: what it waits for, and off it goes. False: the kernel did not take it */
+static bool
+pvr_submit_one(struct pvr_gpu *gpu, struct pvr_work *work, uint64_t last[PVR_USER_QUEUES])
+{
+	void *impl = gpu->gpu.impl;
+	uint64_t over[PVR_USER_QUEUES];
+	bool taken;
+
+	for (unsigned queue = 0; queue < PVR_USER_QUEUES; queue++) {
+		over[queue] = gpu->ops->over(impl, (enum pvr_user_queue)queue);
+	}
+	pvr_hazards_before(&gpu->hazards, work, over);
+	taken = gpu->ops->kick(impl, &work->job);
+	pvr_hazards_behind(&gpu->hazards, work, taken ? work->job.number : 0, last);
+	return taken;
+}
+
 bool
 pvr_submit(void *impl, uint64_t address, uint64_t none, uint64_t *number)
 {
 	struct pvr_work *work = (struct pvr_work *)(uintptr_t)address;
 	struct pvr_gpu *gpu = impl;
-	uint64_t over[PVR_USER_QUEUES], last[PVR_USER_QUEUES];
+	uint64_t last[PVR_USER_QUEUES] = { 0 };
 	bool taken = true;
 
 	(void)none;
@@ -34,13 +51,15 @@ pvr_submit(void *impl, uint64_t address, uint64_t none, uint64_t *number)
 	if (gpu->ops->surfaces_before != NULL) {
 		gpu->ops->surfaces_before(impl, &work->uses);
 	}
-	for (unsigned queue = 0; queue < PVR_USER_QUEUES; queue++) {
-		over[queue] = gpu->ops->over(impl, (enum pvr_user_queue)queue);
-	}
 	work->failures = gpu->ops->failures(impl);
-	pvr_hazards_before(&gpu->hazards, work, over);
-	taken = gpu->ops->kick(impl, &work->job);
-	pvr_hazards_behind(&gpu->hazards, work, taken ? work->job.number : 0, last);
+	for (unsigned i = 0; i < work->n_before && taken; i++) {
+		struct pvr_work part = *work;
+
+		part.job = work->before[i];
+		taken = pvr_submit_one(gpu, &part, last);
+		work->before[i] = part.job;
+	}
+	taken = taken && pvr_submit_one(gpu, work, last);
 	if (taken && gpu->ops->surfaces_behind != NULL) {
 		gpu->ops->surfaces_behind(impl, &work->uses, work->job.number);
 	}
@@ -73,14 +92,25 @@ pvr_submit_wait(void *impl, uint64_t number, uint64_t ns)
 	return 0;
 }
 
-bool
-pvr_submit_failed(struct pvr_gpu *gpu, const struct pvr_work *work)
+static bool
+pvr_submit_job_failed(struct pvr_gpu *gpu, const struct pvr_user_job *job)
 {
 	uint32_t state;
 
+	return job->number != 0 && (!gpu->ops->wait(gpu->gpu.impl, job->number, 0, &state) || state == PVR_USER_FAILED);
+}
+
+bool
+pvr_submit_failed(struct pvr_gpu *gpu, const struct pvr_work *work)
+{
 	/* none has since this one was submitted: no call into the kernel */
-	if (work->job.number == 0 || gpu->ops->failures(gpu->gpu.impl) == work->failures) {
+	if (gpu->ops->failures(gpu->gpu.impl) == work->failures) {
 		return false;
 	}
-	return !gpu->ops->wait(gpu->gpu.impl, work->job.number, 0, &state) || state == PVR_USER_FAILED;
+	for (unsigned i = 0; i < work->n_before; i++) {
+		if (pvr_submit_job_failed(gpu, &work->before[i])) {
+			return true;
+		}
+	}
+	return pvr_submit_job_failed(gpu, &work->job);
 }
