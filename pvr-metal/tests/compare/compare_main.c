@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * pvr-compare [-o FOLDER] [-c CACHE] CASE...: each case of reference.m's drawn or run by this project's driver on the software core, and
+ * pvr-compare [-o FOLDER] [-c CACHE] [-n LINES] CASE...: each case of reference.m's drawn or run by this project's driver on the software core, and
  * its pictures and buffers held against Apple's. Each in a process of its own. A line for each, and at the end the reasons.
  *
  *	same        nothing is further off than two GPUs may be (compare_look.c)
@@ -101,6 +101,7 @@ compare_one(void *with, struct sweep_result *result)
 			compare_piece_seen(job, p, compare_play_read(&play, p), result);
 		}
 	}
+	fflush(stdout);
 	result->compare_left = core.open;
 	result->end = SWEEP_MADE;
 }
@@ -116,10 +117,14 @@ main(int argc, char **argv)
 	setenv("MM_WATCHDOG_S", "600", 1);      /* a core in software takes its time: COMPARE_SECONDS ends it */
 	mm_switches_reread();
 	for (; first + 1 < argc && argv[first][0] == '-'; first += 2) {
+		if (argv[first][1] == 'n') {
+			compare_lines = (unsigned)atoi(argv[first + 1]);
+			continue;
+		}
 		*(argv[first][1] == 'c' ? &cache : &to) = argv[first + 1];
 	}
 	if (argc <= first) {
-		fprintf(stderr, "usage: pvr-compare [-o FOLDER] [-c CACHE] CASE...\n");
+		fprintf(stderr, "usage: pvr-compare [-o FOLDER] [-c CACHE] [-n LINES] CASE...\n");
 		return 2;
 	}
 	for (int i = first; i < argc; i++) {

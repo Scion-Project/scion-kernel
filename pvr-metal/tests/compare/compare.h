@@ -36,6 +36,9 @@ struct compare_seen {
 	char is[40], should[40];
 };
 
+/* how many of the wrong ones to print, of each piece */
+extern unsigned compare_lines;
+
 void compare_texels(const struct NmbTextureDescriptor *texture, const uint8_t *is, const uint8_t *should, struct compare_seen *seen);
 /* nobody knows here what a buffer has in it: a word is right when it is under one of the ways to read it */
 void compare_words(const uint8_t *is, const uint8_t *should, uint32_t bytes, struct compare_seen *seen);

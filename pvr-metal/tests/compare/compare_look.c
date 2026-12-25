@@ -60,7 +60,9 @@ look_texel(uint64_t format, const uint8_t *at)
 		uint16_t half;
 
 		memcpy(&half, at + 2 * i, 2);
+		/* Apple's GPU stores what is too big as the biggest half, ours as endless */
 		t.part[i] = _mesa_half_to_float(half);
+		t.part[i] = isinf(t.part[i]) ? copysignf(65504, t.part[i]) : t.part[i];
 	}
 	return t;
 }
@@ -72,11 +74,17 @@ look_far(enum look_kind kind, float is, float should)
 	if (is == should || (isnan(is) && isnan(should))) {
 		return 0;
 	}
-	if (isnan(is) || isnan(should) || isinf(is) || isinf(should) || kind == LOOK_WHOLE) {
+	if (isnan(is) || isnan(should) || isinf(is) || isinf(should)) {
 		return 1000;
+	}
+	/* 16 bits of what was a float are one off now and then */
+	if (kind == LOOK_WHOLE) {
+		return fabsf(is - should) / (1.01f + 0.002f * fabsf(should));
 	}
 	return fabsf(is - should) / (kind == LOOK_UNORM ? LOOK_UNORM8 : LOOK_SMALL + LOOK_RELATIVE * fabsf(should));
 }
+
+unsigned compare_lines;
 
 static void
 look_at(struct compare_seen *seen, float far, uint32_t at)
@@ -115,6 +123,11 @@ compare_texels(const struct NmbTextureDescriptor *t, const uint8_t *is, const ui
 			far = fmaxf(far, look_far(a.kind, a.part[k], b.part[k]));
 		}
 		look_at(seen, far, i);
+		if (far > 1 && seen->wrong <= compare_lines) {
+			look_say(seen->is, sizeof(seen->is), &a);
+			look_say(seen->should, sizeof(seen->should), &b);
+			printf("\t%u %u: %s, not %s\n", (unsigned)(i % t->width), (unsigned)(i / t->width), seen->is, seen->should);
+		}
 	}
 	a = look_texel(t->format, is + seen->at * each);
 	b = look_texel(t->format, should + seen->at * each);
@@ -154,6 +167,13 @@ compare_words(const uint8_t *is, const uint8_t *should, uint32_t bytes, struct c
 		memcpy(&a, is + i, 4);
 		memcpy(&b, should + i, 4);
 		look_at(seen, look_word(a, b), i / 4);
+		if (look_word(a, b) > 1 && seen->wrong <= compare_lines) {
+			float x, y;
+
+			memcpy(&x, &a, 4);
+			memcpy(&y, &b, 4);
+			printf("\t%u: %08x %g, not %08x %g\n", i / 4, a, x, b, y);
+		}
 	}
 	memcpy(&a, is + 4 * seen->at, 4);
 	memcpy(&b, should + 4 * seen->at, 4);

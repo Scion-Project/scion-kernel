@@ -35,6 +35,7 @@ struct reference_case {
 	FILE *f;
 	char name[1024];
 	uint32_t random, side;
+	bool sampled, by_texel;                 /* it has a sampler; and that is to count texels, as many kernels think it does */
 	NSMutableArray<void (^)(void)> *after;  /* what the GPU wrote gets behind the rest */
 	NSString *why;
 };
@@ -180,12 +181,15 @@ reference_bind_texture(struct reference *r, struct reference_case *c, const stru
 static void
 reference_bind_sampler(struct reference *r, struct reference_case *c, const struct reference_encoder *e, uint32_t index)
 {
-	const struct NmbSamplerDescriptor s = { .min_filter = 1, .mag_filter = 1, .mip_filter = 1, .normalized = 1, .max_anisotropy = 1, .lod_max = 1000 };
+	const struct NmbSamplerDescriptor s = { .min_filter = 1, .mag_filter = 1, .mip_filter = !c->by_texel, .normalized = !c->by_texel, .max_anisotropy = 1,
+	    .lod_max = 1000 };
 	MTLSamplerDescriptor *d = [MTLSamplerDescriptor new];
 	id<MTLSamplerState> sampler;
 
 	d.minFilter = d.magFilter = MTLSamplerMinMagFilterLinear;
-	d.mipFilter = MTLSamplerMipFilterNearest;
+	d.mipFilter = c->by_texel ? MTLSamplerMipFilterNotMipmapped : MTLSamplerMipFilterNearest;
+	d.normalizedCoordinates = !c->by_texel;
+	c->sampled = true;
 	d.lodMaxClamp = s.lod_max;
 	sampler = [r->device newSamplerStateWithDescriptor:d];
 	compare_put(c->f, COMPARE_SAMPLER, e->stage, index, &s, sizeof(s), NULL, 0);
@@ -534,12 +538,14 @@ reference_constants(id<MTLFunction> function, bool set, NSMutableArray<NSData *>
 	return values;
 }
 
-static void
-reference_dispatch(struct reference *r, NSString *name, unsigned n, bool set)
+/* way: 1 with constants of 1 and not 0, 2 with samplers that count texels. Whether it has a sampler */
+static bool
+reference_dispatch(struct reference *r, NSString *name, unsigned n, unsigned way)
 {
-	struct reference_case c = { .random = 0x9e3779b9u * (2 * n + set + 1) | 1 };
+	const bool set = (way & 1) != 0;
+	struct reference_case c = { .random = 0x9e3779b9u * (2 * n + way + 1) | 1, .by_texel = (way & 2) != 0 };
 	NSMutableArray<NSData *> *constants = [NSMutableArray array];
-	NSString *file = [NSString stringWithFormat:@"%05u-%u-%@", n, set, [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"]];
+	NSString *file = [NSString stringWithFormat:@"%05u-%u-%@", n, way, [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"]];
 	id<MTLFunction> function = [r->library newFunctionWithName:name];
 	MTLComputePipelineReflection *says = nil;
 	struct reference_encoder e = { .stage = COMPARE_COMPUTE };
@@ -552,16 +558,16 @@ reference_dispatch(struct reference *r, NSString *name, unsigned n, bool set)
 	if (function.functionConstantsDictionary.count != 0) {
 		function = [r->library newFunctionWithName:name constantValues:reference_constants(function, set, constants) error:&error];
 	} else if (set) {
-		return;
+		return false;
 	}
 	state = function == nil ? nil : [r->device newComputePipelineStateWithFunction:function
 	    options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&says error:&error];
 	if (state == nil) {
 		reference_no(r, file, error != nil ? error.localizedDescription : @"no such function");
-		return;
+		return false;
 	}
 	if (!reference_open(r, &c, file.length < 200 ? file : [file substringToIndex:200])) {
-		return;
+		return false;
 	}
 	if (state.maxTotalThreadsPerThreadgroup < 32) {
 		groups.group[0] = state.maxTotalThreadsPerThreadgroup;
@@ -593,6 +599,7 @@ reference_dispatch(struct reference *r, NSString *name, unsigned n, bool set)
 	if (c.why != nil) {
 		reference_no(r, file, c.why);
 	}
+	return c.sampled;
 }
 
 static int
@@ -604,8 +611,11 @@ reference_kernels(struct reference *r, const char *text)
 		n++;
 		@autoreleasepool {
 			if ((text == NULL || strstr(name.UTF8String, text) != NULL) && [r->library newFunctionWithName:name].functionType == MTLFunctionTypeKernel) {
-				reference_dispatch(r, name, n, false);
-				reference_dispatch(r, name, n, true);
+				for (unsigned set = 0; set < 2; set++) {
+					if (reference_dispatch(r, name, n, set)) {
+						reference_dispatch(r, name, n, set | 2);
+					}
+				}
 			}
 		}
 	}
