@@ -78,7 +78,7 @@ struct pvr_sim {
 	uint32_t fences;
 
 	/* a fragment, four of them next to each other: x, y, and what the triangle has for it, as enum pvr_plane says, all from
-	 * the caller. PVR_SPECIAL_X and _Y are counted from where the tile starts */
+	 * the caller. The simulator knows no tiles: the planes start where PVR_SPECIAL_X and _Y do */
 	const uint32_t (*coefficient)[3];
 	unsigned coefficients;
 	uint32_t *pixel;                /* its storage */

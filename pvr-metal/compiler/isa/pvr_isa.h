@@ -340,7 +340,9 @@ enum pvr_special {
 	/* a fragment's */
 	PVR_SPECIAL_FRONT = 8,          /* not 0 on the side of the triangle the state calls the front */
 	PVR_SPECIAL_SAMPLE = 16,        /* which sample, when each has an instance */
-	PVR_SPECIAL_X = 27,             /* the middle of its pixel, floats. Only PVR_COMPARE_PAIR gets these */
+	/* the middle of its pixel, floats, counted from the picture's corner: 33 and 35 say the same from the tile's, which only
+	 * shows in a picture of more than one tile. Only PVR_COMPARE_PAIR gets these */
+	PVR_SPECIAL_X = 27,
 	PVR_SPECIAL_Y = 29,
 	PVR_SPECIAL_LAYER = 37,         /* of the targets */
 	PVR_SPECIAL_SAMPLES = 49,       /* a bit for each sample it covers. 0: it is there for the derivatives of the others */
