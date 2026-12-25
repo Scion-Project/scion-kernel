@@ -64,6 +64,7 @@ mistake("pipeline", "program->scratch_bytes > PVR71_SCRATCH_MOST", "false", "too
 mistake("pipeline", "out->at - PVR_POSITION_WORDS;", "out->at;", "the position taken for what is behind it")
 mistake("pipeline", "out == NULL || out->parts < in->parts", "false", "two shaders that do not fit")
 mistake("pipeline", "vertex->vertex.output[k].slot == in->slot", "k == i", "outputs taken in their order")
+mistake("pipeline", "r.decides = fragment->fragment.gives_result;", "r.decides = fragment->fragment.kills || fragment->fragment.gives_samples;", "a shader that says how deep a fragment is, and a record that does not say so")
 mistake("pipeline", "v->gives_viewport || v->gives_layer", "v->gives_layer", "a viewport from a shader")
 mistake("pipeline", "vertex->temps, vertex->vertex.bases", "vertex->temps, false", "a vertex shader without the draw's first numbers")
 mistake("pipeline", "r.shared_registers = fragment->shared_words;", "r.shared_registers = vertex->shared_words;", "the other shader's registers")
