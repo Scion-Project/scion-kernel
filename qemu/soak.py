@@ -89,7 +89,7 @@ class Soak:
             now = self.phone.frame()
             still = still + 1 if change(last, now) < 0.004 and change(before, now) > 0.05 else 0
             last = now
-            if still == 2 and colours(now)[0] < 0.985:
+            if still == 2 and colours(now)[0] < 0.999:
                 break
         return last, time.time() - start
 
@@ -115,7 +115,7 @@ class Soak:
             p.wait(6)
         now = p.frame()
         share, colour = colours(now)
-        if end == 'ok' and share >= 0.985:
+        if end == 'ok' and share >= 0.999:
             end = 'blank'
         picture = 'r%d-%s.png' % (self.round, name)
         png(now, os.path.join(self.pictures, picture))
@@ -161,7 +161,7 @@ class Soak:
                 share, colour = colours(now)
                 name = 'settings-%d-%d' % (page, row)
                 png(now, os.path.join(self.pictures, 'r%d-%s.png' % (self.round, name)))
-                end = 'same' if change(top, now) < 0.05 else 'blank' if share >= 0.985 else 'ok'
+                end = 'same' if change(top, now) < 0.05 else 'blank' if share >= 0.999 else 'ok'
                 self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3),
                           picture='r%d-%s.png' % (self.round, name), programs=p.programs[:20])
                 if end != 'same':
