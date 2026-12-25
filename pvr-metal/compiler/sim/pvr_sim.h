@@ -50,6 +50,10 @@ struct pvr_sim_register {
 /* one instance */
 struct pvr_sim {
 	struct pvr_sim_memory memory;
+	/* NULL, or how often a shader did what Metal leaves open, and Apple's own do: looked at a value nobody gave, at memory
+	 * or a level that is not there, at an image it wrote to itself, or at no place at all. It gets 0 then, or what is nearest,
+	 * and goes on */
+	uint32_t *open;
 	struct pvr_sim_register temp[PVR_SIM_TEMPS];
 	struct pvr_sim_register local[PVR_SIM_LOCALS];          /* one set for the task: the first instance's */
 	uint32_t foreign;               /* a bit a local: what is in it is not what this instance put there */

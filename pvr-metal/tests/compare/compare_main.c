@@ -39,6 +39,7 @@ struct compare_job {
 /* what is handed over in a sweep's result: how many are wrong of how many */
 #define compare_wrong   words
 #define compare_parts   scratch
+#define compare_left    shareds /* what the shaders did that Metal leaves open: pvr_core.h */
 
 static const char *
 compare_name(const char *path)
@@ -88,6 +89,7 @@ compare_one(void *with, struct sweep_result *result)
 	}
 	result->stage = compare_find(&is, COMPARE_GROUPS, 0, 0) != NULL ? 'k' : 'd';
 	pvr_core_begin(&core, (struct pvr_fake *)mm_objects_gpu(device), &mm_objects_mm_device(device)->parts);
+	core.may = true;
 	if (!compare_play(&play, device, &is)) {
 		result->end = SWEEP_REFUSED;
 		snprintf(result->why, sizeof(result->why), "%s", mm_last_error());
@@ -99,6 +101,7 @@ compare_one(void *with, struct sweep_result *result)
 			compare_piece_seen(job, p, compare_play_read(&play, p), result);
 		}
 	}
+	result->compare_left = core.open;
 	result->end = SWEEP_MADE;
 }
 
@@ -110,6 +113,7 @@ main(int argc, char **argv)
 	int first = 1;
 
 	setenv("MM_VISIBLE", "1", 1);
+	setenv("MM_WATCHDOG_S", "600", 1);      /* a core in software takes its time: COMPARE_SECONDS ends it */
 	mm_switches_reread();
 	for (; first + 1 < argc && argv[first][0] == '-'; first += 2) {
 		*(argv[first][1] == 'c' ? &cache : &to) = argv[first + 1];
@@ -143,7 +147,7 @@ main(int argc, char **argv)
 			end = "different";
 			different++;
 		}
-		printf("%-9s %c %6u of %6u %6u ms %s%s%s\n", end, r.stage, r.end == SWEEP_MADE ? r.compare_wrong : 0, r.compare_parts, r.ms,
+		printf("%-9s %c %6u of %6u %6u ms %6u open %s%s%s\n", end, r.stage, r.end == SWEEP_MADE ? r.compare_wrong : 0, r.compare_parts, r.ms, r.compare_left,
 		    compare_name(argv[i]), r.why[0] != 0 ? ": " : "", r.why);
 	}
 	printf("compared: same=%u nearly=%u different=%u not done=%u\n", same, nearly, different, not_done);

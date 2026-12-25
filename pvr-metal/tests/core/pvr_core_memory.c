@@ -85,6 +85,7 @@ pvr_core_instance(const struct pvr_core_job *job, struct pvr_sim *sim, const str
     const struct pvr_core_shared *shared, unsigned task, unsigned i)
 {
 	sim->memory = (struct pvr_sim_memory){ job->core->fake, pvr_core_read, pvr_core_write };
+	sim->open = job->core->may ? &job->core->open : NULL;
 	sim->temps = shader->temps;
 	pvr_sim_reset(sim);
 	for (uint32_t r = 0; r < shared->n; r++) {

@@ -14,6 +14,7 @@
 #ifndef PVR_CORE_H
 #define PVR_CORE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct pvr_fake;
@@ -25,6 +26,9 @@ struct pvr_core {
 	const struct pvr_grid_parts *parts;     /* of the device: what fences in its compute lists look like */
 	/* what there was so far */
 	uint64_t pictures, draws, vertices, primitives, fragments, dispatches, groups;
+	/* what shaders did that Metal leaves open (pvr_sim.h), and whether they may: with the tests' own nobody does */
+	uint32_t open;
+	bool may;
 	/* its own */
 	struct pvr_sim *sims;
 	unsigned n_sims;

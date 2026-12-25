@@ -32,7 +32,8 @@ reference_scalars(uint8_t *to, MTLDataType type, uint32_t *state)
 
 		for (unsigned i = 0; type >= first && type < first + 4 && i <= type - first; i++) {
 			const float f = reference_part(state);
-			const uint32_t whole = reference_random(state) >> 8 & (first == MTLDataTypeBool ? 1 : 3);
+			/* never 0: they divide by it */
+			const uint32_t some = reference_random(state) >> 8, whole = first == MTLDataTypeBool ? some & 1 : 1 + some % 3;
 			const __fp16 half = f;
 
 			memcpy(to + i * rows[r].bytes, first == MTLDataTypeFloat ? (const void *)&f : first == MTLDataTypeHalf ? (const void *)&half : &whole, rows[r].bytes);
@@ -375,7 +376,7 @@ reference_describe(id<MTLTextureBinding> binding, struct NmbTextureDescriptor *t
 {
 	const bool writes = binding.access != MTLBindingAccessReadOnly;
 
-	*t = (struct NmbTextureDescriptor){ .type = binding.textureType, .width = 32, .height = 32, .depth = 1, .levels = writes ? 1 : 3, .samples = 1,
+	*t = (struct NmbTextureDescriptor){ .type = binding.textureType, .width = 32, .height = 32, .depth = 1, .levels = 3, .samples = 1,
 		.array_length = 1, .usage = MTLTextureUsageShaderRead | (writes ? MTLTextureUsageShaderWrite : 0) };
 	switch (binding.textureType) {
 	case MTLTextureType1D: t->height = t->levels = 1; break;

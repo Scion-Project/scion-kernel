@@ -93,7 +93,8 @@ pvr_sim_source(struct pvr_sim_look *l)
 	}
 	if (f[PVR_LAYER] != 0) {
 		NEXT();
-		l->layer = l->fetch ? word : (uint32_t)fmaxf(rintf(pvr_sim_as_float(word)), 0.0f);
+		/* the nearest one there is. A texel by its number has no such luck */
+		l->layer = l->fetch ? word : (uint32_t)fminf(fmaxf(rintf(pvr_sim_as_float(word)), 0.0f), (float)(l->image.layers - 1u));
 	}
 	if (l->compares) {
 		NEXT();
@@ -254,12 +255,15 @@ pvr_sim_one_texel(struct pvr_sim_look *l, uint32_t level, const int32_t at[3], u
 	return true;
 }
 
+#define PVR_SIM_FAR     1e9f    /* texels: whoever divides by 0 looks there */
+
 /* where the two texels a filter mixes along an axis start, and how much of the second */
 static int32_t
 pvr_sim_between(const struct pvr_sim_look *l, unsigned axis, uint32_t side, bool linear, float *part)
 {
 	float at = l->at[axis] * (pvr_sim_sampler(l, 56, 1) != 0 ? 1.0f : (float)side) - (linear ? 0.5f : 0.0f);
 
+	at = isnan(at) ? 0.0f : fminf(fmaxf(at, -PVR_SIM_FAR), PVR_SIM_FAR);
 	*part = linear ? at - floorf(at) : 0.0f;
 	return (int32_t)floorf(at) + l->offset[axis];
 }
@@ -399,8 +403,9 @@ pvr_sim_look_fits(const struct pvr_sim_look *l)
 		return pvr_sim_stop(l->sim, "a read with a sampler that is not for that");
 	}
 	/* what was stored gets to where textures look by two fences, and only for those that ask for it */
-	if (l->image.address == l->sim->written && (l->sim->fences < 2 || l->f[PVR_COHERENT] == 0)) {
-		return pvr_sim_stop(l->sim, "an image looked at that may not have what was stored to it");
+	if (l->image.address == l->sim->written && (l->sim->fences < 2 || l->f[PVR_COHERENT] == 0) &&
+	    !pvr_sim_open(l->sim, "an image looked at that may not have what was stored to it")) {
+		return false;
 	}
 	return !l->compares || l->as_float || pvr_sim_stop(l->sim, "whole numbers compared");
 }
@@ -434,8 +439,8 @@ pvr_sim_texture(struct pvr_sim *sim, const struct pvr_instruction *in)
 	if (f[PVR_OP] == PVR_TEXTURE_GATHER) {
 		good = pvr_sim_gather(l, to);
 	} else if (l->fetch) {
-		good = (l->level >= 0.0f && l->level < (float)l->image.levels) ? pvr_sim_single(l, (uint32_t)l->level, to) :
-		    pvr_sim_stop(sim, "a level the image does not have");
+		good = (l->level >= 0.0f && l->level < (float)l->image.levels) || pvr_sim_open(sim, "a level the image does not have");
+		good = good && pvr_sim_single(l, (uint32_t)fminf(fmaxf(l->level, 0.0f), (float)(l->image.levels - 1u)), to);
 	} else {
 		good = pvr_sim_sample(l, to);
 	}
