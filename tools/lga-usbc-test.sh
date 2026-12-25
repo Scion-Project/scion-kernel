@@ -50,8 +50,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	case $1 in $G | $B) bus="$m/hakios.lga_spmi.c" ;; *) bus= ;; esac       # the only two the bus is made of
-	build "$m" "$m/hakios.lga_usbc.c" "$bus" \
-	    "-Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable"
+	build "$m" "$m/hakios.lga_usbc.c" "$bus" -w
 	if { [ -z "$bus" ] || timeout 60 "$m/gate" >/dev/null 2>&1; } && timeout 60 "$m/phone" >/dev/null 2>&1; then
 		echo "lga-usbc-test: NOT CAUGHT: $4" >&2
 		exit 1

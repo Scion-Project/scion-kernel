@@ -10,8 +10,8 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -fsanitize=${sanitize:-address,undefined} \
+build() {       # build <include dir> <output> <more>
+	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter $3 -fsanitize=${sanitize:-address,undefined} \
 		-fno-sanitize-recover=all -I "$1" -I tools tools/lga_gpu_device_test.c -o "$2" -lpthread
 }
 mkdir "$tmp/src" && cp drivers/soc/lga/gpu/hakios.lga_gpu_*.h drivers/soc/lga/gpu/hakios.lga_gpu.h drivers/soc/lga/gpu/hakios.lga_gpu_device.c \
@@ -24,9 +24,11 @@ done
 build "$tmp/src" "$tmp/lga_gpu_device_test"
 "$tmp/lga_gpu_device_test"
 # the thread sanitizer wants its addresses where they are without randomness, and says nothing else when it is not so
-if setarch "$(uname -m)" -R true 2>/dev/null; then
+calm=none      # the thread sanitizer cannot start under the address randomisation of some Linux kernels; macOS has no such trouble
+if [ "$(uname)" = Darwin ]; then calm=; elif setarch "$(uname -m)" -R true 2>/dev/null; then calm="setarch $(uname -m) -R"; fi
+if [ "$calm" != none ]; then
 	sanitize=thread build "$tmp/src" "$tmp/lga_gpu_device_threads"
-	setarch "$(uname -m)" -R "$tmp/lga_gpu_device_threads"
+	$calm "$tmp/lga_gpu_device_threads"
 else
 	echo "lga-gpu-device-test: no thread sanitizer here"
 fi
@@ -43,7 +45,7 @@ if text.count(was) != 1:
     sys.exit("lga-gpu-device-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
+	build "$tmp/m$n" "$tmp/m$n/test" -w
 	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-gpu-device-test: NOT CAUGHT: $4" >&2
 		exit 1

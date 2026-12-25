@@ -7,6 +7,10 @@
 #ifndef LGA_USBC_WORLD_H
 #define LGA_USBC_WORLD_H
 
+#ifdef __APPLE__
+#define _XOPEN_SOURCE   600             /* macOS has the switch between the two sides only for who asks for it */
+#define _DARWIN_C_SOURCE
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

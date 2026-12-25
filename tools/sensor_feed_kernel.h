@@ -16,14 +16,18 @@
 #include <string.h>
 #include <sys/types.h>
 
+#ifndef __unused
 #define __unused        __attribute__((unused))
+#endif
 #define KERNEL          1
 
 int say(const char *fmt, ...);            /* unchecked: a kernel's uint64_t is an unsigned long long, not so here */
 
 typedef uintptr_t vm_offset_t;
 typedef int wait_result_t, vfs_context_t, kauth_cred_t;
+#ifndef __APPLE__ /* macOS's own headers have it */
 typedef long user_ssize_t;
+#endif
 typedef struct proc *proc_t;
 typedef struct vnode *vnode_t;
 #define NULLVP          NULL

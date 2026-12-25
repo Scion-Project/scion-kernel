@@ -299,6 +299,7 @@ main(void)
 		{ 88, 48, "partitions too small" },
 		{ 96, 0x10000000, "extents without end" },
 		{ 92, 0xfffffff0, "extents before the tables" },
+		{ 92, 208 + 120 + 24, "extents after the tables, good ones" },
 		{ 4, 11, "a version nobody knows" },
 	};
 	for (unsigned i = 0; i < sizeof(wild) / sizeof(wild[0]); i++) {
