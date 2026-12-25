@@ -132,6 +132,8 @@ jobs:
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
       - name: "What a run in QEMU leaves in a Pixel root is taken out before a phone gets it (warm-clean.sh): on a made-up root, and broken in nine ways"
         run: bash tools/ios27/pixel/warm-clean-test.sh
+      - name: "The report on a long run of iOS (soak-report.py): a leak, a restart loop, a slow clock and a starved process found in a made-up log"
+        run: python3 tools/ios27/soak/soak-report-test.py
       - name: "Root switches and time zone: mtl2-env.required written by step 83 and enforced by mtl2-env-check.sh; step 41 sets Europe/Dublin (synthetic root)"
         run: bash tools/ios27/fullroot/root-env-test.sh
       - name: "libsbca's build: sbca-build-of.py names the iOS build whose QuartzCore table a library carries (check-root fails another build's s.dylib)"
