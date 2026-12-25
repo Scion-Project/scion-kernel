@@ -146,7 +146,7 @@ def iphone7_identity(root, adt_path):
 
 
 def build(dram=(DRAM_BASE, DRAM_SIZE), scale2=False, big=False, ipad=None, iphone11=None, iphone7=None, canvas_override=None,
-          scale_override=None, subtype_override=None):
+          scale_override=None, subtype_override=None, board='starlte'):
     root = mkadt.build(seed=os.urandom(256), qemu=True)  # xnu-12377 wants 256
     canvas = (FB_WIDTH, FB_HEIGHT)
     identity = ('D22AP', 'iPhone10,3')
@@ -176,16 +176,18 @@ def build(dram=(DRAM_BASE, DRAM_SIZE), scale2=False, big=False, ipad=None, iphon
         set_prop(product, 'artwork-scale-factor', mkadt.u32(2))
         canvas = (828, 1792)
     # iPhone X identity, as herolte (or the iPad's, --ipad7); 'samsung,a5xelte'
-    # keeps the shared SweetPlatformExpert IONameMatch.
+    # keeps the shared SweetPlatformExpert IONameMatch. The Galaxy S9+ (--board star2lte)
+    # stays a starlte to whatever asks for that name: the same SoC and memory map.
+    star2 = mkadt.cstr('samsung,star2lte') if board == 'star2lte' else b''
     set_prop(root, 'compatible', mkadt.cstr(identity[0]) + mkadt.cstr(identity[1]) +
              mkadt.cstr('samsung,a5xelte') + mkadt.cstr('samsung,herolte') +
-             mkadt.cstr('samsung,starlte') + mkadt.cstr('samsung,exynos9810') +
+             star2 + mkadt.cstr('samsung,starlte') + mkadt.cstr('samsung,exynos9810') +
              mkadt.cstr('AppleARM'))
     chosen = child(root, 'chosen')
     set_prop(chosen, 'dram-base', mkadt.u64(dram[0]))
     set_prop(chosen, 'dram-size', mkadt.u64(dram[1]))
-    set_prop(chosen, 'firmware-version', mkadt.cstr('starlte-entry'))
-    set_prop(chosen, 'system-firmware-version', mkadt.cstr('starlte-entry'))
+    set_prop(chosen, 'firmware-version', mkadt.cstr(f'{board}-entry'))      # which board an image is for: s9/image-board.py
+    set_prop(chosen, 'system-firmware-version', mkadt.cstr(f'{board}-entry'))
     set_prop(chosen, 'embedded-panic-log-size', mkadt.u32(PANIC_LOG_SIZE))
     # Synthetic, locally administered addresses (see mkadt_herolte.py).
     for name, last in (('wifi0', 1), ('bluetooth0', 2), ('ethernet0', 3)):
@@ -273,6 +275,8 @@ def build(dram=(DRAM_BASE, DRAM_SIZE), scale2=False, big=False, ipad=None, iphon
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--board', choices=('starlte', 'star2lte'), default='starlte',
+                        help='Galaxy S9 (the default) or S9+: the tree names the board, all else is the same')
     parser.add_argument('--scale2', action='store_true',
                         help='iPhone XR canvas 828x1792 @2x, scaled by the kernel')
     parser.add_argument('--big', action='store_true',
@@ -311,6 +315,6 @@ if __name__ == '__main__':
     blob = adt.serialize(build(dram=dram, scale2=args.scale2, big=args.big, ipad=args.ipad7,
                               iphone11=args.iphone11, iphone7=args.iphone7,
                               canvas_override=canvas_override, scale_override=args.scale,
-                              subtype_override=args.artwork_subtype))
+                              subtype_override=args.artwork_subtype, board=args.board))
     args.output.write_bytes(blob)
     print(f'{args.output}: {len(blob)} bytes')

@@ -63,6 +63,10 @@ Commits that carry the author's code carry the author's name.
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
 | Auto-brightness | the light sensor's properties CoreBrightness reads (from UniXNU's QcomQshSensors), and a steady light given again | fork `SweetHIDSensors.cpp`, `hakios.ssp_light.h` |
+| Functions and pipelines | a refused function is not read again; a render pipeline says what its functions bind | #1119 |
+| Scaler | the memory-to-memory scaler's common case about ten times faster, byte for byte the same | #1116 |
+| IOSurface release in two steps; double tap to wake; the H.264 encoder; GPU buffers reused | see the pull requests | #1117; #1118; #1120; #1121 |
+| The S9+ as a board | its name in the device tree, its panel by ID, `make-boot-image.sh --board`, `flash.sh` | [ios27/INSTALL-S9PLUS.md](ios27/INSTALL-S9PLUS.md) |
 
 ### Already here, or here in another form
 
@@ -83,5 +87,8 @@ Commits that carry the author's code carry the author's name.
 | Processes stopped or renamed by name (`audiomxd`, `installd` as "apfs", quiet-audio) | a way round a cause that is not known; not a fix |
 | "USB Internet" shown as Wi-Fi, a self-made join | shows iOS a network that is not there |
 | A second bank of memory above 4 GB | needs the loader and a phone. The fact: the 6 GB S9+ has 0x880000000 to 0x97fffffff too, about 5.3 GB for XNU in all |
+| 64 MB less memory on the S9+ (0xD4000000 up) | for a scan-out pool the author's kernel has there; this one's is at 0xD8000000, outside the memory given out on both phones |
+| `/arm-io/wlan` in the S9+'s tree | the root's Wi-Fi step lets wifid start without it, as on the S9 |
+| A probe image that restarts into recovery | a bring-up tool |
 | The author's measuring tools (`pmu`, `tlbtest`, `presents`, `shot`, ...) and one phone's repairs (`star2_*_move`) | not for a shared tree |
 | Cache patch that switches content protection's check off | nothing here touches content protection |

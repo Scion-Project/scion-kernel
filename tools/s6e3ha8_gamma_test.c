@@ -214,7 +214,8 @@ check_tables(void)
 	if (ha8_panel_of(0x910444) != &ha8_panels[1] || ha8_panel_of(0x910443) != &ha8_panels[0] ||
 	    ha8_panel_of_device(0x910444, false) != &ha8_panels[1] || ha8_panel_of_device(0x910443, false) != &ha8_panels[0] ||
 	    ha8_panel_of_device(0x910453, false) != &ha8_panels[0] || ha8_panel_of_device(0, false) != &ha8_panels[0] ||
-	    ha8_panel_of_device(0, true) != &ha8_panels[2]) {
+	    ha8_panel_of_device(0, true) != &ha8_panels[2] || ha8_panel_of(0x911443) != &ha8_panels[2] ||
+	    ha8_panel_of(0x911444) != &ha8_panels[1] || ha8_panel_of(0) != &ha8_panels[0]) {
 		fail("panel of ID", 0, 0);
 	}
 }

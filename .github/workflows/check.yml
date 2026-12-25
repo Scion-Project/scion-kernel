@@ -54,6 +54,8 @@ jobs:
         run: bash tools/fetch-archive-test.sh
       - name: "The iOS 27 install tools write only BOOT and USERDATA, whatever the by-name links say: a pretend S9 with bent links, swapped names and a protected partition changing mid-write (flash.sh, fastflash-root.py, s9guard.py)"
         run: python3 tools/ios27/s9/flash-guard-test.py
+      - name: "The Galaxy S9 and S9+ told apart: the device tree of each, the board read back from an image, the S9+'s command line, make-boot-image.sh's refusals"
+        run: python3 tools/ios27/s9/board-test.py
       - name: "The iOS 27 root is grown to fill the S9's USERDATA (hfs-grow.py): fsck finds each grown volume sound, the console log's end of USERDATA is left out, and every refusal writes nothing"
         run: |
           command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
