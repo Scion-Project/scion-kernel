@@ -37,7 +37,7 @@ typedef struct vnode *vnode_t;
 
 typedef struct lck_mtx { int held; } lck_mtx_t;
 typedef int lck_grp_t;
-#define LCK_GRP_DECLARE(name, text) lck_grp_t name
+#define LCK_GRP_DECLARE(name, text) lck_grp_t name __unused
 #define LCK_MTX_DECLARE(name, grp) lck_mtx_t name = { 0 * sizeof(grp) }
 static inline void lck_mtx_lock(lck_mtx_t *l) { if (l->held++) { abort(); } }
 static inline void lck_mtx_unlock(lck_mtx_t *l) { if (--l->held) { abort(); } }
