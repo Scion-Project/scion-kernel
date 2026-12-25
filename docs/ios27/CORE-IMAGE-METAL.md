@@ -32,6 +32,22 @@ Observed on the phone with a probe of our own (a command-line tool that logs the
 The code is `tools/ios27/metal2/KernelLibraries.h`, installed onto the frontend's classes by one line of
 `NativeBridgeMetalFrontend.mm` in the processes the switch names, and `AirReflect.h` (the reader).
 
+### Reflection of pipelines
+
+`newRenderPipelineStateWithDescriptor:options:reflection:error:` and its compute siblings (the asynchronous ones go through
+them) hand back what a pipeline's functions bind, when the options ask for it. `AirStages.h` reads a function's buffers,
+textures, samplers, threadgroup memory and vertex attributes from the AIR of the library it came from, with the names, indices,
+sizes, strides and struct members; `StageReflection.h` makes `MTLRenderPipelineReflection`, `MTLComputePipelineReflection` and
+`-[MTLFunction vertexAttributes]` of that. A framework that binds by name (VFX, SceneKit, an app's own material system) gets
+nil and binds nothing without it. Read at the first question about a function, once.
+
+- The oracle is a Mac: `tests/stage-reflection-test.sh` compiles `tests/air-stages/sample.metal`, asks the Mac's own Metal
+  device and this code, and compares every binding and attribute. The reader's own test runs on any host.
+- An argument behind a function constant is listed whatever the constant's value; a device leaves out those that are off. One
+  whose index is an expression over constants is not listed.
+- A function the reader cannot read gives no reflection for its pipeline (one line `reflection: NAME: why`), never a guess.
+- It needs the library's bytes, which `KernelLibraries.h` records, so it is on where the switch below names the process.
+
 ### What comes from the system and what is ours
 
 - **From the system's Metal language front end** (the part of the OS that turns Metal source into AIR for every app and every

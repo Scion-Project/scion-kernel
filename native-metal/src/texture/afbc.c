@@ -93,7 +93,7 @@ mo_afbc_settle(const char *call, NmbTexture *t)
 {
    if (!t || !mm_image_is_afbc(t->image))
       return true;
-   if (t->afbc_used || t->of || t->refs != 1 || t->afbc_old) {
+   if (__atomic_load_n(&t->afbc_used, __ATOMIC_RELAXED) || t->of || nm_refs(&t->refs) != 1 || t->afbc_old) {
       __atomic_add_fetch(&mo_afbc_refused, 1, __ATOMIC_RELAXED);
       MO_REFUSE(call, MM_DRIVER ": not supported: a CPU blit with an AFBC private texture the GPU has used "
                 "(AFBC is on by default; MM_AFBC=0 makes such textures linear)");

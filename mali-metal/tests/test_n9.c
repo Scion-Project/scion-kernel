@@ -23,6 +23,7 @@
 #include "mm_test.h"
 #include "mmd_abi.h"
 #include "mm_tri_air.h"
+#include "texture/texture.h"
 
 /* A pipeline of the vertex/fragment pair N8's tests use, its colour 0 `format` and a blend that differs by `i`. */
 static NmbRenderPipeline *
@@ -257,10 +258,63 @@ test_loads_and_targets(void)
    mmd_device_release(dev);
 }
 
+/* One texture's references from several threads at once: each makes views of it and lets them go, as a render thread and
+ * the queue's completion thread do. Every change must count: one lost, and the texture is freed under its users, or kept
+ * for good. (backboardd on an S9+, 24 December 2026; danstronics/ios27-s9plus-exynos.) */
+#define N9_VIEW_THREADS 8
+#define N9_VIEW_ROUNDS  20000
+struct n9_view_thread {
+   NmbTexture *texture;
+   unsigned made;
+};
+
+static void *
+n9_view_thread(void *arg)
+{
+   struct n9_view_thread *t = arg;
+   for (unsigned i = 0; i < N9_VIEW_ROUNDS; i++) {
+      NmbTexture *v = mmd_texture_new_view(t->texture, 80, 2, NULL, NULL, true);
+      if (v) {
+         t->made++;
+         mmd_texture_release(v);
+      }
+   }
+   return NULL;
+}
+
+static void
+test_views_from_threads(void)
+{
+   NmbDevice *dev = mmd_device_open("fake", NULL);
+   const struct NmbTextureDescriptor td = {.type = 2, .format = 80, .width = 16, .height = 16, .depth = 1, .levels = 1,
+                                           .samples = 1, .usage = 5};
+   NmbTexture *t = dev ? mmd_texture_new(dev, &td) : NULL;
+   CHECK(t, "a texture to view: %s", mmd_last_error());
+   if (t) {
+      struct n9_view_thread arg[N9_VIEW_THREADS] = {0};
+      pthread_t th[N9_VIEW_THREADS];
+      unsigned made = 0;
+      for (unsigned i = 0; i < N9_VIEW_THREADS; i++) {
+         arg[i].texture = t;
+         pthread_create(&th[i], NULL, n9_view_thread, &arg[i]);
+      }
+      for (unsigned i = 0; i < N9_VIEW_THREADS; i++) {
+         pthread_join(th[i], NULL);
+         made += arg[i].made;
+      }
+      CHECK(made == N9_VIEW_THREADS * N9_VIEW_ROUNDS && nm_refs(&t->refs) == 1,
+            "%u threads' views of one texture: %u of %u made, %u references at the end (1: no change was lost)",
+            N9_VIEW_THREADS, made, N9_VIEW_THREADS * N9_VIEW_ROUNDS, nm_refs(&t->refs));
+      mmd_texture_release(t);
+   }
+   mmd_device_release(dev);
+}
+
 void
 mm_test_n9(void)
 {
    test_pools_grow_and_code_is_shared();
    test_pools_from_threads();
+   test_views_from_threads();
    test_loads_and_targets();
 }

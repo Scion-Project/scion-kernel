@@ -139,7 +139,7 @@ mo_conv_pass(NmbCommandBuffer *cb, NmbTexture *held, const struct mm_conv_key *k
       mmd_encoder_discard(e);
       return false;
    }
-   held->refs++;
+   nm_ref(&held->refs);
    *u = (struct mmd_xr_use){.t = held};
    e->xr = u;
    e->nr_xr = 1;
@@ -292,7 +292,7 @@ mo_conv_commit(NmbCommandBuffer *cb)
          MMD_REFUSE(MM_DRIVER ": out of memory");
          return false;
       }
-      t->refs++;
+      nm_ref(&t->refs);
       n[last->nr_xr++] = (struct mmd_xr_use){.t = t, .store = true};
       last->xr = n;
    }

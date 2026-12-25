@@ -265,6 +265,10 @@ In the repository:
   touch_coalesce argument in drivers/input/hakios.input.c is that behaviour; tools/mesa/panfrost-mapping-cache.patch is its
   baseline-support/panfrost-cache-mapping.patch (a patch to Mesa 25.0.7: Mesa's licence applies to the lines it adds). Each file's
   header names the source. docs/star2lte-absorb.md says what else of it was read and left. Nothing Apple's or the vendor's.
+- the same author's iOS 27 port for the Galaxy S9+ (danstronics/ios27-s9plus-exynos, 25 December 2026, a Scion-based port; its
+  LICENSE: drivers/ and the kernel's parts APSL-2.0, its Mesa patches under Mesa's terms, the rest MIT, "the HakiOS authors"):
+  the files whose header names it, and the commits whose author is danstronics. docs/star2lte-absorb.md, "iOS 27, 25 December
+  2026", says part by part what was taken, what was here already and what was left. Nothing Apple's or the vendor's.
 - Mesa: tools/mesa/*.patch are patches to Mesa (MIT, per-file licences), applied by tools/mk-mesa.sh to the Mesa a build fetches;
   only the patches are here, and each is under the licence of the file it changes.
 - Android boot image header (xnuloader/chooser.h, CHOOSER=1): the format is AOSP's bootimg.h (Apache-2.0); the parser is written

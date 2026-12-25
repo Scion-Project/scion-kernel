@@ -287,15 +287,19 @@ m2m_nearest(const struct m2m_plane *p, unsigned bits, unsigned comp, unsigned co
 	return m2m_read(p, bits, (uint32_t)xi, (uint32_t)yi, comp, comps) << 16;
 }
 
-/* The source position, as this plane's sample index (32.32), of the destination sample (i, k) of the plane. */
+/* The source position, as this plane's sample index (32.32), of the destination sample (i, k) of the plane, moved by (ox, oy)
+ * luma pixels of the source (32.32: a tap of the box). */
 static inline void
-m2m_index_of(const struct m2m_job *j, const struct m2m_geom *g, int chroma, uint32_t i, uint32_t k, int64_t *x, int64_t *y)
+m2m_index_at(const struct m2m_job *j, const struct m2m_geom *g, int chroma, uint32_t i, uint32_t k, int64_t ox, int64_t oy,
+    int64_t *x, int64_t *y)
 {
 	int64_t a2 = chroma ? 4 * (int64_t)i + 1 - 2 * (int64_t)j->dx : 2 * ((int64_t)i - j->dx) + 1;
 	int64_t b2 = chroma ? 4 * (int64_t)k + 2 - 2 * (int64_t)j->dy : 2 * ((int64_t)k - j->dy) + 1;
 	int64_t px, py;
 
 	m2m_map(g, j->dw, j->dh, a2, b2, &px, &py);
+	px += ox;
+	py += oy;
 	if (chroma) {
 		*x = (px - ((int64_t)1 << 31)) / 2;
 		*y = (py - ((int64_t)1 << 32)) / 2;
@@ -304,6 +308,14 @@ m2m_index_of(const struct m2m_job *j, const struct m2m_geom *g, int chroma, uint
 		*y = py - ((int64_t)1 << 31);
 	}
 }
+
+static inline void
+m2m_index_of(const struct m2m_job *j, const struct m2m_geom *g, int chroma, uint32_t i, uint32_t k, int64_t *x, int64_t *y)
+{
+	m2m_index_at(j, g, chroma, i, k, 0, 0, x, y);
+}
+
+#include "hakios.m2m_fast.h"
 
 #define M2M_TILE        32u     /* destination samples a side: a turned tile's source stays in the data cache */
 
@@ -459,6 +471,12 @@ m2m_run_plane(const struct m2m_job *j, int chroma, const struct m2m_range *sr, c
 	if (i1 > dp->width) { i1 = dp->width; }
 	if (k1 > dp->height) { k1 = dp->height; }
 
+#ifdef M2M_HAS_FAST
+	if (identity && sr->bits == 8 && comps <= 2 && !(j->options & M2M_OPT_NEAREST) &&
+	    m2m_run_plane_fast(j, chroma, &g, i0, i1, k0, k1)) {
+		return;
+	}
+#endif
 	if (g.nx * g.ny == 1 && !(j->options & M2M_OPT_NEAREST)) {
 		m2m_run_plane_bilinear(j, chroma, &g, sr, dr, identity, i0, i1, k0, k1);
 		return;
@@ -495,8 +513,17 @@ m2m_fill_outside(const struct m2m_plane *p, const struct m2m_range *r, unsigned 
 {
 	int32_t v = chroma ? (int32_t)(r->c_mid2 / 2) : (int32_t)(r->y_black2 / 2);
 
+	i0 = i0 < p->width ? i0 : p->width;
+	i1 = i1 < p->width ? i1 : p->width;
 	for (uint32_t k = 0; k < p->height; k++) {
 		int inside_row = k >= k0 && k < k1;
+		if (r->bits == 8) {             /* a row of one byte's value */
+			uint8_t *row = p->base + (size_t)k * p->bytes_per_row;
+			uint32_t a = inside_row ? i0 : p->width, b = inside_row ? i1 : p->width;
+			memset(row, v, (size_t)a * comps);
+			memset(row + (size_t)b * comps, v, (size_t)(p->width - b) * comps);
+			continue;
+		}
 		for (uint32_t i = 0; i < p->width; i++) {
 			if (inside_row && i >= i0 && i < i1) {
 				i = i1 - 1;

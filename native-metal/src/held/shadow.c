@@ -292,7 +292,7 @@ mo_xr_note(NmbEncoder *e, NmbTexture *t, bool load, bool store, bool discard)
       return false;
    }
    e->xr = n;
-   root->refs++;
+   nm_ref(&root->refs);
    e->xr[e->nr_xr++] = (struct mmd_xr_use){root, load, store, discard};
    return true;
 }
