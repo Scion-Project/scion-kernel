@@ -133,7 +133,7 @@ pvr_nir_simplify(nir_shader *nir)
 	} while (progress);
 }
 
-void
+const char *
 pvr_nir_lower(nir_shader *nir)
 {
 	const nir_lower_mem_access_bit_sizes_options access = {
@@ -155,10 +155,13 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_system_values);
 	NIR_PASS(_, nir, nir_lower_compute_system_values, NULL);
 	NIR_PASS(_, nir, nir_lower_mem_access_bit_sizes, &access);
+	const char *wrong;
 	pvr_nir_lower_scratch(nir);
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_flrp, 16 | 32, false);
 	NIR_PASS(_, nir, nir_lower_int64);
+	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
+	wrong = pvr_nir_lower_meetings(nir);
 	NIR_PASS(_, nir, nir_lower_bit_size, pvr_nir_width, NULL);
 	NIR_PASS(_, nir, nir_lower_idiv, &divisions);
 	pvr_nir_simplify(nir);
@@ -167,6 +170,7 @@ pvr_nir_lower(nir_shader *nir)
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_pack);
 	NIR_PASS(_, nir, nir_lower_alu_to_scalar, NULL, NULL);
+	NIR_PASS(_, nir, pvr_nir_lower_align);
 	NIR_PASS(_, nir, pvr_nir_lower_convert);        /* last: what simplifies makes one of two again */
 	NIR_PASS(_, nir, nir_lower_bool_to_int32);
 	NIR_PASS(_, nir, nir_opt_copy_prop);
@@ -179,3 +183,4 @@ pvr_nir_lower(nir_shader *nir)
 		nir_index_blocks(impl);
 	}
 }
+	return wrong;

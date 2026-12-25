@@ -125,6 +125,14 @@ mistakes = [
     ("ir/pvr_scratch.c", "PVR_SPECIAL_SCRATCH_SLOT)", "PVR_SPECIAL_INSTANCE)", "another task's scratch"),
     ("nir/pvr_nir_scratch.c", "PVR_SCRATCH_APART / 4u", "1", "another instance's scratch"),
     ("nir/pvr_nir_scratch.c", "nir_iand_imm(b, offset->ssa, 3) :", "nir_imm_int(b, 0) :", "the first byte of a word for all four"),
+    ("nir/pvr_nir_lower.c", "wrong = pvr_nir_lower_meetings(nir);", "wrong = NULL;", "tasks that do not come to a meeting"),
+    ("nir/pvr_nir_meet.c", "	nir_cf_reinsert(&other, nir_before_cf_list(then ? &second->else_list : &second->then_list));\n", "", "the other side of an if with a meeting"),
+    ("nir/pvr_nir_meet.c", "nir_before_cf_list(then ? &second->then_list : &second->else_list)", "nir_before_cf_list(&second->then_list)", "a meeting behind else"),
+    ("nir/pvr_nir_meet.c", "nir_src_is_divergent(&nir_cf_node_as_if(n)->condition)", "false", "a loop with a meeting that not all go into"),
+    ("nir/pvr_nir_meet.c", "nir_loop_is_divergent(nir_cf_node_as_loop(n))", "false", "a meeting some of them come to more often"),
+    ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, pvr_nir_lower_align);\n", "", "halves taken for words"),
+    ("nir/pvr_nir_align.c", "*offset += (uint32_t)nir_scalar_as_uint(s);", ";", "what is constant in an address"),
+    ("nir/pvr_nir_align.c", "return MIN2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "return MAX2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "a sum as even as its evener part"),
     ("nir/pvr_nir_subgroup.c", "nir_iadd_imm(b, number, g * PVR_SIMD_WIDTH)", "number", "all groups read the first one"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g);", "nir_imm_true(b);", "the first of the task for all its groups"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g), one, mine", "nir_ine_imm(b, s->group, g), one, mine", "what another group read"),
@@ -262,7 +270,7 @@ def one(n):
         r = 1
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
-mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0]]
+mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0] + m[3]]
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]
 if missed:
     sys.exit("\n".join("pvr-nir-test: " + m for m in missed))
