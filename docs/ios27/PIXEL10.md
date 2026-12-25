@@ -261,7 +261,7 @@ the Home Screen draws once. [`tools/ios27/pixel/warm-root.sh`](../../tools/ios27
 starts a clone of `build-root.sh`'s image with the disk writable, swipes up until Home is there, looks at a copy of the disk every five
 minutes until the names under the icons and the posters are there and hardly grow, ends the run, and cleans and checks what came out.
 
-`warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the temporary files (`99-var-temp`),
+`warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the test root's switch that writes private data into the log ([LOGS.md](LOGS.md)), the temporary files (`99-var-temp`),
 MobileGestalt's answers about the hardware, the list of network interfaces, the random numbers' seed, and **the keychain**: its items are wrapped with a key made from
 the storage chip's serial number ([KEYSTORE.md](KEYSTORE.md)), QEMU's disk has another one, so the phone could open none of them; securityd
 makes a new one. It removes files only, so every owner stays as iOS set it.
