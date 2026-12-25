@@ -308,7 +308,7 @@ main(void)
 			uint8_t *h = disk + META(0, copy);
 
 			/* what lies after the tables looks like more pieces, good ones: only their count says they are not */
-			for (unsigned x = 0; x < 4; x++) {
+			for (unsigned x = 0; x < 6; x++) {
 				le64(h + 256 + 208 + 120 + 24 * x, 1);
 				le64(h + 256 + 208 + 120 + 24 * x + 12, 3000);
 			}

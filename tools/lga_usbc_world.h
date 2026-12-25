@@ -17,6 +17,9 @@
 #include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   /* it calls that switch old */
+#endif
 #include "lga_usbc_kernel.h"
 #include "hakios.gic.h"
 #include "hakios.lga_cpm.h"
