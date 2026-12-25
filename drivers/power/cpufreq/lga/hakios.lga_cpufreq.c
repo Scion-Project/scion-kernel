@@ -51,16 +51,11 @@
 #include "hakios.lga_speed_ceiling.h"
 #include "hakios.lga_speed_table.h"
 #include "hakios.lga_thermal_cores.h"  /* lga_thermal_core_of() */
+#include "hakios.poll_thread.h"
 #include "hakios.scion_gov.h"
 #include "hakios.thermal_provider.h"
+#include "hakios.xnu_cores.h"
 
-/* xnu-12377 has these in headers a driver sees; the iOS 16.5 base in none of them */
-extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
-extern processor_t cpu_to_processor(int cpu);
-extern processor_t thread_bind(processor_t processor);
-extern wait_result_t thread_block(thread_continue_t continuation);
-extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
-    thread_t *new_thread);
 #include "hakios.core_mhz.h"          /* after the declarations it uses */
 
 #define SPEED_PA                0x200c0000ULL

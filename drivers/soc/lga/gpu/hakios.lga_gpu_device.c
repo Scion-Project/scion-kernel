@@ -38,7 +38,6 @@
 #include "hakios.pvr_device.h"
 #include "hakios.pvr_shown.h"
 
-extern uint64_t kvtophys(vm_offset_t va);       /* pmap_paddr_t */
 void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);      /* osfmk/arm64/caches_asm.s */
 
 #define CONNECTIONS_MOST        64u

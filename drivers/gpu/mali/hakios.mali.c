@@ -44,8 +44,7 @@
  * follow HakiOS's Mali driver for the MT6768 (Mali-G52): kernel/bsd/dev/redwood_mali.c of
  * github.com/oosexgang/hakios-mt6768 at commit 93ea250, Apple Public Source License 2.0. Register names and meanings
  * are from Linux panfrost (drivers/gpu/drm/panfrost/panfrost_regs.h). The power, clock and rail sequence follows the
- * S9+ mainline port (github.com/SheroAbi/galaxy-s9plus-mainline-linux, GPL-2.0) and Samsung's GPL-2.0 Exynos 9810
- * kernel. Those were read for facts and not copied.
+ * S9+ mainline port (github.com/SheroAbi/galaxy-s9plus-mainline-linux, GPL-2.0) and Samsung's GPL-2.0 Exynos 9810 kernel: read for facts, not copied.
  */
 #include <kern/clock.h>
 #include <kern/locks.h>
@@ -64,6 +63,7 @@
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
 #include <sys/hakios.exynos_soc.h>
+#include "hakios.mali_seq.h"
 #include "hakios.mali_va.h"
 #include "hakios.gic.h"
 #include "hakios.dark.h"
