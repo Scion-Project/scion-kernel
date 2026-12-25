@@ -570,6 +570,11 @@ struct air_to_nir_options {
     */
    bool fold_through_scratch;
 
+   /* Texture writes and reads may name any mip level, also one computed at run time: the level is the lod source of
+    * image_store and image_load, and the backend looks at it (Metal's blurs write the levels of one texture with one
+    * kernel). Off, a level other than a constant 0 for a write, or a constant for a read, is refused here. */
+   bool image_levels;
+
    /* Translate an air.visible library function by generating an entry point
     * that calls it: argument i read from device buffer 0 at byte 16*i, the
     * return value written to device buffer 1 at offset 0, one thread. Metal's

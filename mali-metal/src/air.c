@@ -530,6 +530,9 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
                      return "a write to a texture that is not a texture2d (MM_VISIBLE: texture2d)";
                   if (!nir_src_is_const(intr->src[0]) || nir_src_as_uint(intr->src[0]) >= MM_MAX_TEXTURES)
                      return "a written texture chosen at run time";
+                  const nir_src level = intr->src[intr->intrinsic == nir_intrinsic_image_store ? 4 : 3];
+                  if (!nir_src_is_const(level) || nir_src_as_uint(level) != 0)
+                     return "a written texture's mip level other than the first (the attribute image is of one level)";
                }
                if (intr->intrinsic == nir_intrinsic_load_constant)
                   return "constant data left after its lowering to a uniform buffer";

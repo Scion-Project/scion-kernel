@@ -309,6 +309,13 @@ slot_at_const(struct air_ctx *c, const struct air_val *v, unsigned *index,
  * the reason agg_slot gives: an aggregate whose every field is NONE *is* the
  * undef of that type, so building one changes no value.
  */
+/* the type an alloca gives is made by the reader and not the module's own `ptr` */
+static bool
+same_cell_type(const struct air_type *a, const struct air_type *b)
+{
+   return a == b || (a && b && a->kind == AIR_TYPE_POINTER && b->kind == AIR_TYPE_POINTER && a->addrspace == b->addrspace);
+}
+
 static struct air_val **
 slot_cell(struct air_ctx *c, unsigned s, uint64_t off, const struct air_type *want)
 {
@@ -319,7 +326,7 @@ slot_cell(struct air_ctx *c, unsigned s, uint64_t off, const struct air_type *wa
     * is here so that a cyclic or malformed type cannot spin.
     */
    for (unsigned depth = 0; depth < 32; depth++) {
-      if (t && t == want && off == 0)
+      if (t && same_cell_type(t, want) && off == 0)
          return cell;
       if (!t)
          return NULL;
@@ -3568,6 +3575,10 @@ narrow_int_gate(struct air_ctx *c, const struct air_inst *in)
    return true;
 }
 
+/* A callee gets a copy of its caller's slot (rebind_slot_contents), so what it stored there would be lost. */
+static const char stores_into_a_copy[] =
+   "instruction: a store into a local that holds a pointer and belongs to the function that called this one";
+
 /* A store of SV, a value of type STYPE, through P, the pointer PTR_OP names:
  * the body of AIR_OP_STORE, shared with the intrinsics that write through an
  * out-pointer (air.*sincos). SRC is the stored operand when there is one. */
@@ -3583,6 +3594,8 @@ store_value(struct air_ctx *c, const struct air_value *ptr_op, struct air_val *p
       if (c->slots[sslot].init)
          return air_error(c, "instruction: a store into a read-only global, which is "
                              "where its own initialiser lives");
+      if (c->slots[sslot].is_copy)
+         return air_error(c, "%s", stores_into_a_copy);
       c->slots[sslot].val = sv;
       return true;
    }
@@ -3596,6 +3609,8 @@ store_value(struct air_ctx *c, const struct air_value *ptr_op, struct air_val *p
       if (c->slots[sslot].init)
          return air_error(c, "instruction: a store into a read-only global, which is "
                              "where its own initialiser lives");
+      if (c->slots[sslot].is_copy)
+         return air_error(c, "%s", stores_into_a_copy);
       struct air_val **cell = slot_cell(c, sslot, soff,
                                         stype);
       if (cell) {
@@ -4445,25 +4460,6 @@ val_from_leaves(struct air_ctx *c, const struct air_type *t, nir_def **in, unsig
    return air_val_ssa(c, in[(*n)++]);
 }
 
-/* Whether a resolution inside this value carries an offset computed at run
- * time. Checked before anything is built, so the refusal names the argument
- * rather than arriving from the middle of the callee's body.
- */
-static bool
-val_offset_is_computed(const struct air_val *v)
-{
-   if (!v)
-      return false;
-   if (v->kind == AIR_VAL_AGG) {
-      for (unsigned i = 0; i < v->num_elems; i++)
-         if (val_offset_is_computed(v->elems[i]))
-            return true;
-      return false;
-   }
-   return v->kind == AIR_VAL_PTR && v->ptr.offset &&
-          !nir_src_is_const(nir_src_for_ssa(v->ptr.offset));
-}
-
 /* The caller's resolution, with every byte offset in it rebuilt in whichever
  * builder is current now.
  *
@@ -4507,10 +4503,8 @@ val_offset_is_computed(const struct air_val *v)
  * load_param. That is the same thing nir_call does for every other number and
  * it is why this is exact rather than a workaround.
  *
- * Only a pointer that IS the argument, not one inside a struct: a resolution
- * nested in an aggregate with a run-time offset has no case in either corpus,
- * and rebind_here still refuses it by name rather than guessing a layout for
- * the parameters it would take.
+ * Only a pointer that IS the argument: one inside a struct or a slot is one of
+ * the leaves slot_leaves walks.
  */
 static nir_def *
 ptr_offset_to_pass(struct air_val *v)
@@ -4520,7 +4514,7 @@ ptr_offset_to_pass(struct air_val *v)
    return nir_src_is_const(nir_src_for_ssa(v->ptr.offset)) ? NULL : v->ptr.offset;
 }
 
-/* A SLOT PASSED TO A CALL, and the parameters it costs.
+/* A SLOT PASSED TO A CALL, OR A STRUCT WITH A POINTER IN IT, and the parameters it costs.
  *
  * A slot NUMBER means the same thing in a callee as in a caller -- air_ctx.slots
  * is the SHADER's table, not the function's, the same way scratch_size is -- so
@@ -4548,20 +4542,36 @@ ptr_offset_to_pass(struct air_val *v)
  * dereferences while adding uses: a segfault, not a message. That is the same
  * rule, for the same reason, as the type_leaves/val_leaves pair below.
  */
-#define AIR_MAX_SLOT_LEAVES 16
+#define AIR_MAX_SLOT_LEAVES 32
+/* A slot whose tree points at a slot (a sampler object held by reference in another) is walked into. No real
+ * module nests them deeper than two; the bound is for one that points at itself. */
+#define AIR_MAX_SLOT_DEPTH 8
+
+/* a pointer to the whole of a slot, at offset 0: the only one of its pointers a call can carry */
+static bool
+whole_slot(const struct air_ctx *c, const struct air_val *v)
+{
+   return v->ptr.binding < c->num_slots &&
+          (!v->ptr.offset || (nir_src_is_const(nir_src_for_ssa(v->ptr.offset)) &&
+                              nir_src_as_uint(nir_src_for_ssa(v->ptr.offset)) == 0));
+}
 
 static bool
-slot_leaves(struct air_ctx *c, struct air_val *v, nir_def **out, unsigned *n)
+slot_leaves(struct air_ctx *c, struct air_val *v, nir_def **out, unsigned *n, unsigned depth)
 {
-   if (!v)
+   if (!v || v->kind == AIR_VAL_NONE)
       return true;
+   if (depth > AIR_MAX_SLOT_DEPTH)
+      return false;
    switch (v->kind) {
    case AIR_VAL_AGG:
       for (unsigned i = 0; i < v->num_elems; i++)
-         if (!slot_leaves(c, v->elems[i], out, n))
+         if (!slot_leaves(c, v->elems[i], out, n, depth))
             return false;
       return true;
    case AIR_VAL_PTR:
+      if (v->ptr.class == AIR_PTR_SLOT)
+         return whole_slot(c, v) && slot_leaves(c, c->slots[v->ptr.binding].val, out, n, depth + 1);
       if (!v->ptr.offset || nir_src_is_const(nir_src_for_ssa(v->ptr.offset)))
          return true;
       break;
@@ -4570,9 +4580,7 @@ slot_leaves(struct air_ctx *c, struct air_val *v, nir_def **out, unsigned *n)
          return false;
       break;
    default:
-      /* a pointer chosen at run time, or a cell nothing wrote: neither has a
-       * form here, and both are named by the caller
-       */
+      /* a pointer chosen at run time has no form here, and is named by the caller */
       return false;
    }
    if (*n >= AIR_MAX_SLOT_LEAVES)
@@ -4590,7 +4598,7 @@ static struct air_val *
 rebind_slot_contents(struct air_ctx *c, struct air_val *v, nir_def **got,
                      unsigned ngot, unsigned *k)
 {
-   if (!v)
+   if (!v || v->kind == AIR_VAL_NONE)
       return v;
    switch (v->kind) {
    case AIR_VAL_AGG: {
@@ -4605,6 +4613,20 @@ rebind_slot_contents(struct air_ctx *c, struct air_val *v, nir_def **got,
    }
    case AIR_VAL_PTR: {
       struct air_ptr p = v->ptr;
+      if (p.class == AIR_PTR_SLOT) {
+         /* a slot of its own for the callee, of the same type, filled with the rebuilt tree */
+         const unsigned from = p.binding;
+         struct air_val *inner = rebind_slot_contents(c, c->slots[from].val, got, ngot, k);
+         if (!inner && c->slots[from].val)
+            return NULL;
+         p.binding = new_slot(c, c->slots[from].type, c->slots[from].init);
+         p.offset = NULL;
+         if (!p.pointee)
+            p.pointee = c->slots[from].type;
+         c->slots[p.binding].val = inner;
+         c->slots[p.binding].is_copy = true;
+         return air_val_ptr(c, p);
+      }
       if (!p.offset)
          return v;
       nir_src src = nir_src_for_ssa(p.offset);
@@ -4627,24 +4649,29 @@ rebind_slot_contents(struct air_ctx *c, struct air_val *v, nir_def **got,
    }
 }
 
-/* The defs a slot argument must pass, or n = 0 for an argument that is not one.
+/* Is this argument one that slot_leaves carries: a slot, or a struct with a pointer somewhere in it? The other
+ * pointers are bound as they stand, with their offset as a constant or as the one parameter of ptr_offset_to_pass.
+ */
+static bool
+carries_leaves(const struct air_val *v)
+{
+   return v && (v->kind == AIR_VAL_AGG || (v->kind == AIR_VAL_PTR && v->ptr.class == AIR_PTR_SLOT));
+}
+
+/* The defs a slot or a struct argument must pass, or n = 0 for an argument that is neither.
  * One function so that the three places that have to agree -- the parameter
  * count, the parameter declarations and the call's sources -- ask the same
  * question of the same value.
+ *
+ * A struct with a pointer in it is not only pointers: Core Image's `sparserendering_*` hand a callee
+ * `{ texture, sampler, <2 x float> }` by value, and until the numbers in it were passed as parameters the callee
+ * used the caller's defs. NIR has no message for that: nir_lower_goto_ifs asserts, or a wrong register is read.
  */
 static bool
 slot_arg_leaves(struct air_ctx *c, struct air_val *v, nir_def **out, unsigned *n)
 {
    *n = 0;
-   if (!v || v->kind != AIR_VAL_PTR || v->ptr.class != AIR_PTR_SLOT)
-      return true;
-   if (v->ptr.binding >= c->num_slots)
-      return false;
-   if (v->ptr.offset &&
-       (!nir_src_is_const(nir_src_for_ssa(v->ptr.offset)) ||
-        nir_src_as_uint(nir_src_for_ssa(v->ptr.offset)) != 0))
-      return false;      /* a member of a slot, not the whole of it */
-   return slot_leaves(c, c->slots[v->ptr.binding].val, out, n);
+   return !carries_leaves(v) || slot_leaves(c, v, out, n, 0);
 }
 
 static struct air_val *
@@ -4763,18 +4790,7 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
       if (f->args[i].type && f->args[i].type->kind == AIR_TYPE_POINTER &&
           (!argv || !argv[i] || argv[i]->kind == AIR_VAL_NONE))
          ptr = true;
-      /* A constant byte offset is rebuilt in the callee's own builder
-       * (rebind_here) and a run-time one on the pointer ITSELF is passed as a
-       * parameter (ptr_offset_to_pass). What is left -- a run-time offset on a
-       * pointer buried inside a struct -- is refused.
-       */
-      if (ptr && !ptr_offset_to_pass(argv[i]) && val_offset_is_computed(argv[i])) {
-         air_error(c, "intrinsic: a call passing a pointer at an offset computed at run "
-                      "time as argument %u, whose value belongs to the caller's own "
-                      "function", i);
-         return NULL;
-      }
-      /* The same reason, for the two pointers that are values: a chosen
+      /* Not for the two pointers that are values: a chosen
        * pointer's condition is a def of the CALLER's impl, and a slot's
        * soundness rests on every use being in one block of one function.
        */
@@ -4787,10 +4803,8 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
        * def/use nothing asked for. Something does ask for it now -- the four
        * `disparity_refinement_*` of CIPortraitBlurStitchableV3 pass a
        * `coreimage::Sampler` they rebuilt in a local, and 126 modules of the
-       * image do the same thing -- so it goes through rebind_here, which makes
-       * the callee a slot of its own and copies the resolutions into it. What
-       * is still refused, and by rebind_slot_contents rather than here, is a
-       * slot holding a plain VALUE: that is a def of the caller's impl.
+       * image do the same thing -- so it goes through rebind_slot_contents, which makes
+       * the callee a slot of its own and copies the resolutions into it.
        */
       is_param[i] = !ptr;
       specialised |= ptr;
@@ -5000,39 +5014,28 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
             air_set(c, &f->args[i], air_val_ptr(c, pp));
             continue;
          }
-         /* A SLOT: a new slot of the same type for this function, filled with
-          * the caller's resolutions rebuilt here and its values read out of the
-          * parameters declared above, in the order slot_leaves walked them.
+         /* A slot, or a struct with a pointer in it: the caller's tree rebuilt
+          * here, its numbers read out of the parameters declared above, in the
+          * order slot_leaves walked them.
           */
-         if (argv[i] && argv[i]->kind == AIR_VAL_PTR &&
-             argv[i]->ptr.class == AIR_PTR_SLOT) {
+         if (carries_leaves(argv[i])) {
             nir_def *sv[AIR_MAX_SLOT_LEAVES];
-            unsigned ns = 0;
+            unsigned ns = 0, used = 0;
             if (!slot_arg_leaves(c, argv[i], sv, &ns)) {
                ok = false;
                break;
             }
             for (unsigned k = 0; k < ns; k++)
                sv[k] = nir_load_param(&c->b, pidx++);
-            unsigned used = 0;
-            const struct air_type *st = c->slots[argv[i]->ptr.binding].type;
-            struct air_val *inner =
-               rebind_slot_contents(c, c->slots[argv[i]->ptr.binding].val,
-                                    sv, ns, &used);
-            if (used != ns || (!inner && c->slots[argv[i]->ptr.binding].val)) {
+            struct air_val *mine = rebind_slot_contents(c, argv[i], sv, ns, &used);
+            if (used != ns || !mine) {
                air_error(c, "intrinsic: a call passing a local that holds a pointer as "
                             "argument %u, rebuilt with %u of its %u parameters",
                          i, used, ns);
                ok = false;
                break;
             }
-            struct air_ptr sp = {
-               .class = AIR_PTR_SLOT,
-               .binding = new_slot(c, st, NULL),
-               .pointee = argv[i]->ptr.pointee ? argv[i]->ptr.pointee : st,
-            };
-            c->slots[sp.binding].val = inner;
-            air_set(c, &f->args[i], air_val_ptr(c, sp));
+            air_set(c, &f->args[i], mine);
             continue;
          }
          /* the caller's own resolution, with its offsets rebuilt here */

@@ -138,7 +138,7 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    }
 
    nir_atomic_op aop;
-   if (!strcmp(op, "add")) aop = nir_atomic_op_iadd;
+   if (!strcmp(op, "add") || !strcmp(op, "sub")) aop = nir_atomic_op_iadd;
    else if (!strcmp(op, "min")) aop = is_signed ? nir_atomic_op_imin : nir_atomic_op_umin;
    else if (!strcmp(op, "max")) aop = is_signed ? nir_atomic_op_imax : nir_atomic_op_umax;
    else if (!strcmp(op, "and")) aop = nir_atomic_op_iand;
@@ -150,6 +150,8 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    nir_def *v = air_get_ssa(c, in->operands[2]);
    if (!v)
       return false;
+   if (!strcmp(op, "sub"))
+      v = nir_ineg(&c->b, v);
    nir_def *r;
    if (shared) {
       r = nir_shared_atomic(&c->b, v->bit_size, off, v, .atomic_op = aop);

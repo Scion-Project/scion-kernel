@@ -426,6 +426,21 @@ new_constant(struct reader *r, const struct air_type *t, enum air_const_kind k)
    return c;
 }
 
+/* LLVM 21 and on write a vector whose elements are all the same as one INTEGER or FLOAT of the vector's type.
+ * No vector of a shader is longer than MAX_SPLAT; a file can say anything. */
+#define MAX_SPLAT 64
+
+static void
+splat_constant(struct reader *r, const struct air_type *t, uint64_t element)
+{
+   struct air_constant *c = new_constant(r, t, AIR_CONST_DATA);
+
+   c->num_elems = (unsigned)t->count;
+   c->data = rzalloc_array(r->m, uint64_t, MAX2(c->num_elems, 1));
+   for (unsigned i = 0; i < c->num_elems; i++)
+      c->data[i] = element;
+}
+
 static void
 expr_operands(struct reader *r, struct air_constant *c, unsigned n)
 {
@@ -473,6 +488,10 @@ read_constants_block(struct reader *r)
       case CST_CODE_INTEGER:
          if (e.num_ops < 1)
             return fail(r, "INTEGER constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR && cur->count <= MAX_SPLAT) {
+            splat_constant(r, cur, truncate_to(cur->elem, (uint64_t)decode_signed(e.ops[0])));
+            break;
+         }
          c = new_constant(r, cur, AIR_CONST_INT);
          c->u = truncate_to(cur, (uint64_t)decode_signed(e.ops[0]));
          break;
@@ -481,6 +500,10 @@ read_constants_block(struct reader *r)
       case CST_CODE_FLOAT:
          if (e.num_ops < 1)
             return fail(r, "FLOAT constant without a value");
+         if (cur->kind == AIR_TYPE_VECTOR && cur->count <= MAX_SPLAT && air_type_is_float(cur->elem)) {
+            splat_constant(r, cur, e.ops[0]);
+            break;
+         }
          if (!air_type_is_float(cur))
             return fail(r, "FLOAT constant of a non-float type");
          c = new_constant(r, cur, AIR_CONST_FLOAT);

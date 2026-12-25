@@ -641,7 +641,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
       }
       r = nir_u2uN(&c->b, n32, bits);
    } else if (!strcmp(op, "reverse_bits")) {
-      r = nir_bitfield_reverse(&c->b, a[0]);
+      r = air_reverse_bits(&c->b, a[0]);
    } else if (!strcmp(op, "rotate")) {
       r = nir_urol(&c->b, a[0], nir_u2u32(&c->b, a[1]));
    } else if (!strcmp(op, "extract_bits")) {
@@ -684,105 +684,6 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        */
       r = nir_b2iN(&c->b, nir_ine_imm(&c->b, a[0], 0),
                    air_nir_bit_size(c, in->base.type));
-   } else if (!strcmp(op, "unpack") && n->num >= 2 &&
-              !strcmp(n->part[1], "unorm4x8")) {
-      /* four unsigned bytes of a word, each divided by 255. Component 0 is the
-       * LOW byte, which is both GLSL's unpackUnorm4x8 and Metal's
-       * unpack_unorm4x8_to_float, so NIR's opcode is the operation and not an
-       * approximation of it. ir3 has no instruction for it and does not need
-       * one: it sets lower_unpack_unorm_4x8, and nir_opt_algebraic turns it
-       * into four extract_u8 and a divide.
-       */
-      r = nir_unpack_unorm_4x8(&c->b, a[0]);
-      if (air_nir_bit_size(c, in->base.type) == 16)
-         r = nir_f2f16(&c->b, r);
-   } else if (!strcmp(op, "pack") && n->num >= 3 &&
-              !strcmp(n->part[1], "unorm") && !strcmp(n->part[2], "rgb565")) {
-      /* COMPONENT 0 IS AT BIT 0, and that is Apple's own answer rather than a
-       * reading of the name. The module and its metadata fix the widths and
-       * that the 6-bit field is in the middle; which end component 0 is at is
-       * in neither, and the two readings exchange red and blue. A draw through
-       * air_run cannot separate them either: the pack and the number read back
-       * would both be ours. (docs/air.md 5e has what a draw on the DEVICE
-       * could and could not say, which is not what the refusal here used to
-       * claim.) What settles it is the lowering in AGXCompilerCore -- this
-       * device's own, ios165/20F66__iPhone10,3_6 -- read as instructions:
-       *
-       *   AGCLLVMAirBuiltins::initializePackUnpackMap  0x1bbe5c0cc
-       *     maps the name suffix "unorm.rgb565.v3f" to kind 2
-       *   AGCLLVMAirBuiltins::buildPack                0x1bbe5be08
-       *     kind 2 -> buildPackFormat(PackedType 0, normalized, unsigned)
-       *   AGCLLVMTargetLowerer::buildPackFormat        0x1bbed0934
-       *     PackedType 0..3 -> buildPackFloatFormat, which keeps the type
-       *   AGCLLVMTargetLowerer::buildPackFloatFormat   0x1bbed3204
-       *     indexes a 9-byte row of `formats` (0x1bbf1977f) by PackedType:
-       *     one count byte, then four WIDTHS, then four SHIFTS. Row 0 is
-       *     count 3, widths {5, 6, 5}, shifts {0, 5, 11}, and the loop is
-       *     `acc |= packFromFloat(extractelement(v, i), width[i], shift[i])`
-       *     from a constant 0, then truncateToSmall to the declared i16.
-       *   AGCLLVMTargetLowerer::buildPackFromFloat     0x1bbed2e38
-       *     fpext to f32; buildFClamp(0.0, 1.0), which for exactly those two
-       *     bounds dispatches to buildSaturate (0x1bbe0e428); fmul by
-       *     (1 << width) - 1; llvm.agx{1,2}.pack.rne.s32, whose prefix is the
-       *     GPU generation's (Gen2's constructor stores agx1 and Gen3's agx2,
-       *     both round to nearest even); shl by `shift`.
-       *
-       * THE SHIFTS ARE THE RUNNING SUM OF THE WIDTHS in all seven rows of that
-       * table -- 565 {0,5,11}, 4444 {0,4,8,12}, 1555 {0,1,6,11},
-       * 5551 {0,5,10,15}, rgb10 {0,10,20}, rgb10a2 {0,10,20,30} and a second
-       * copy of that last layout, rows 5 and 6 being the float and the uint
-       * variants of 1010102 -- so the fields are laid out from bit 0
-       * upward in component order and the 565 row cannot be read the other way
-       * round without breaking the six beside it. Each row's widths also sum
-       * to its word: 16 for the four 16-bit ones, 30 and 32 for the others.
-       *
-       * The inverse lowering is the second witness, and it reads the same row
-       * through the opposite argument order: buildUnpackFloatFormat
-       * (0x1bbe001ec) hands buildUnpackToFloat (0x1bbed2c10) the SHIFT first
-       * and the width second, where the pack side passes them the other way
-       * round, and that callee begins with `lshr` by its first argument and
-       * masks with (1 << width) - 1. A misreading of which byte-run of the row
-       * is widths and which is shifts would have to survive both call sites.
-       *
-       * So, for i in 0..2 with width {5,6,5} and shift {0,5,11}:
-       *    acc |= rne(saturate(f32(v[i])) * ((1 << width[i]) - 1)) << shift[i]
-       *
-       * In f32 and not in f16, because Apple extends first, and that is
-       * measured and not asserted: 61 half values round differently if the
-       * product is computed at f16, two of them are in intrincheck.py's pool
-       * for this operation, and removing the extension here duly makes 2 of
-       * its 24 cases differ. nir_fsat IS saturate and nir_fround_even IS
-       * Apple's rne, so neither step here is an approximation of the one it
-       * stands for.
-       *
-       * ROUND-TO-NEAREST-EVEN IS NOT OBSERVABLE at this width, which is worth
-       * knowing rather than relying on: over all 65 536 half bit patterns the
-       * only exactly half-way products are 0.5*31 = 15.5 and 0.5*63 = 31.5,
-       * and nearest-even and half-away-from-zero both answer 16 and 32 there.
-       * So no input this operation can be given separates Apple's rounding
-       * mode from the other one, and it is spelled rne because that is what
-       * Apple's code names. Truncation does differ, on 7 551 of them, and that
-       * is the mistake the check can catch (tools/air/intrincheck.py, and
-       * tools/air/pack565.ll for four colours readable by eye).
-       */
-      static const unsigned pack565_width[3] = { 5, 6, 5 };
-      static const unsigned pack565_shift[3] = { 0, 5, 11 };
-      /* exact: a pack is a bit pattern, not a shader's arithmetic, and the
-       * fast-math this function turns on for everything else has no business
-       * reassociating the one multiply it contains
-       */
-      c->b.fp_math_ctrl = nir_fp_exact;
-      nir_def *acc = nir_imm_int(&c->b, 0);
-      for (unsigned k = 0; k < 3; k++) {
-         nir_def *x = nir_channel(&c->b, a[0], k);
-         if (x->bit_size != 32)
-            x = nir_f2f32(&c->b, x);
-         x = nir_fmul_imm(&c->b, nir_fsat(&c->b, x),
-                          (double)((1u << pack565_width[k]) - 1));
-         nir_def *f = nir_f2u32(&c->b, nir_fround_even(&c->b, x));
-         acc = nir_ior(&c->b, acc, nir_ishl_imm(&c->b, f, pack565_shift[k]));
-      }
-      r = nir_u2uN(&c->b, acc, air_nir_bit_size(c, in->base.type));
    } else if (!strcmp(op, "convert")) {
       /* air.convert.<dst sign>.<dst type>.<src sign>.<src type> */
       if (n->num < 5) {
@@ -1215,7 +1116,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
    }
    if (!strcmp(name, "llvm.trap"))
       return air_error(c, "intrinsic: llvm.trap");
-   return air_error(c, "intrinsic: %s", name);
+   return air_more_llvm_op(c, in, name);
 }
 
 /* -- textures ------------------------------------------------------------
@@ -1447,9 +1348,32 @@ tex_handle(struct air_ctx *c, const struct air_inst *in, unsigned operand,
 static bool
 tex_flag(struct air_ctx *c, const struct air_inst *in, unsigned operand, uint64_t *out)
 {
+   if (operand >= in->num_operands)
+      return air_error(c, "intrinsic: a call without its argument %u", operand - 1);
    if (!air_const_uint(in->operands[operand], out))
       return air_error(c, "intrinsic: argument %u is not a constant", operand - 1);
    return true;
+}
+
+/* The mip level of an image access: a number the backend is given as it is, where it takes any
+ * (air_to_nir_options.image_levels). */
+static nir_def *
+image_level(struct air_ctx *c, const struct air_inst *in, unsigned operand)
+{
+   if (!c->options || !c->options->image_levels) {
+      uint64_t level;
+      return tex_flag(c, in, operand, &level) ? nir_imm_int(&c->b, (int)level) : NULL;
+   }
+   if (operand >= in->num_operands) {
+      air_error(c, "intrinsic: a call without its argument %u", operand - 1);
+      return NULL;
+   }
+   nir_def *level = air_get_ssa(c, in->operands[operand]);
+   if (level && level->num_components != 1) {
+      air_error(c, "intrinsic: argument %u, a mip level, is a vector", operand - 1);
+      return NULL;
+   }
+   return level ? nir_u2u32(&c->b, level) : NULL;
 }
 
 /* the { value, residency } struct these return */
@@ -1735,11 +1659,22 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       arg++;
    }
 
+   /* The read sampler of the iOS 26+ read form (see air.get_read_sampler): a constant-space pointer in front of the
+    * aspect of a depth texture and of the coordinate, which the older form does not have. */
+   bool read_with_sampler = false;
+   if (!strcmp(t.op, "read") && in->num_operands > arg && in->operands[arg]->type &&
+       in->operands[arg]->type->kind == AIR_TYPE_POINTER && in->operands[arg]->type->addrspace == 2) {
+      read_with_sampler = true;
+      arg++;
+   }
+
    /* A depth texture takes a plane or aspect selector before the coordinate,
     * and every call in the corpus passes 1. What else it can be is not known
     * from the data, so anything else is refused rather than assumed.
+    * A question has none: air.get_width_depth_2d is (texture, level), as a colour texture's is
+    * (iOS 27.3's AvatarKit and SceneKit: 104 functions that ask with level 0).
     */
-   if (t.depth) {
+   if (t.depth && strcmp(t.op, "get")) {
       uint64_t plane;
       if (!tex_flag(c, in, arg, &plane))
          return false;
@@ -1805,31 +1740,24 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       if (!value)
          return false;
       nir_alu_type src_type = tex_dest_type(c, in->operands[value_arg]->type, n);
-      uint64_t lod;
-      if (!tex_flag(c, in, arg, &lod))
+      nir_def *lod = image_level(c, in, arg);
+      if (!lod)
          return false;
-      if (lod != 0)
-         return air_error(c, "intrinsic: air.%s to mip level %u (only 0 is handled)",
-                          n->part[0], (unsigned)lod);
+      if (!c->options || !c->options->image_levels) {
+         const uint64_t level = nir_src_as_uint(nir_src_for_ssa(lod));
+         if (level != 0)
+            return air_error(c, "intrinsic: air.%s to mip level %u (only 0 is handled)",
+                             n->part[0], (unsigned)level);
+      }
       if (!tex.is_image)
          return air_error(c, "intrinsic: air.%s to a texture the interface says is not "
                              "written", n->part[0]);
       nir_image_store(&c->b, nir_imm_int(&c->b, tex.binding),
                       nir_pad_vector(&c->b, nir_u2u32(&c->b, coord), 4),
-                      nir_imm_int(&c->b, 0), nir_pad_vector(&c->b, value, 4),
-                      nir_imm_int(&c->b, 0),
+                      nir_imm_int(&c->b, 0), nir_pad_vector(&c->b, value, 4), lod,
                       .image_dim = t.dim, .image_array = t.is_array,
                       .src_type = src_type);
       return true;
-   }
-
-   /* The read sampler of the iOS 26+ read form (see air.get_read_sampler): a constant-space pointer where the
-    * coordinate would be, which the older form does not have. */
-   bool read_with_sampler = false;
-   if (!strcmp(t.op, "read") && in->num_operands > arg && in->operands[arg]->type &&
-       in->operands[arg]->type->kind == AIR_TYPE_POINTER && in->operands[arg]->type->addrspace == 2) {
-      read_with_sampler = true;
-      arg++;
    }
 
    /* sample, gather, read: a texture instruction, or an image load */
@@ -1837,8 +1765,9 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
    if (!coord)
       return false;
 
-   /* ...and that form has an integer texel offset after the coordinate (then the level or sample, then the access).
-    * Every call in iOS 27.2's QuartzCore passes zero; any other offset is refused by name rather than guessed at. */
+   /* ...and the form with a sampler has an integer texel offset after the coordinate (then the level or sample, then
+    * the access). Every call in iOS 27.2's QuartzCore passes zero; any other offset is refused by name rather than
+    * guessed at. */
    if (read_with_sampler && !t.is_ms) {
       if (in->num_operands <= arg)
          return air_error(c, "intrinsic: air.%s (a read with a sampler and no offset)", n->part[0]);
@@ -1850,13 +1779,13 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
    }
 
    if (!strcmp(t.op, "read") && tex.is_image) {
-      uint64_t extra;
-      if (!tex_flag(c, in, arg, &extra))
+      nir_def *extra = image_level(c, in, arg);
+      if (!extra)
          return false;
       nir_def *res = nir_image_load(&c->b, 4, dest_bits, nir_imm_int(&c->b, tex.binding),
                                     nir_pad_vector(&c->b, nir_u2u32(&c->b, coord), 4),
-                                    nir_imm_int(&c->b, t.is_ms ? extra : 0),
-                                    nir_imm_int(&c->b, t.is_ms ? 0 : extra),
+                                    t.is_ms ? extra : nir_imm_int(&c->b, 0),
+                                    t.is_ms ? nir_imm_int(&c->b, 0) : extra,
                                     .image_dim = t.dim, .image_array = t.is_array,
                                     .dest_type = dest_type);
       set_tex_result(c, in, res);
@@ -2144,62 +2073,12 @@ air_translate_call(struct air_ctx *c, const struct air_inst *in, const char *nam
        strstr(op, "_lod_"))
       return texture_op(c, in, &n);
 
-   /* The rest of Apple's pack family, named as absent rather than as undecided.
-    *
-    * air.pack.unorm.rgb565 is translated above, off AGXCompilerCore's lowering.
-    * The same reading gave the whole of that binary's `formats` table, so the
-    * field layout of air.pack.{s,u}norm.rgb10a2, air.pack.unorm.rgb10 and the
-    * 4444/1555/5551 rows the driver's own blit shaders use is known too -- but
-    * no module of either corpus calls one. The rest take a different path in
-    * that binary and it has not been read: the {s,u}norm NxM family that
-    * initializePackUnpackMap builds out of its own component-count and width
-    * tables (air.pack.unorm4x8.v4f32 and its relatives) goes to buildPackNorm,
-    * and air.pack.unorm4x8.srgb, air.pack.unorm.rg11b10f and
-    * air.pack.unorm.rgb9e5 go to buildPackSRGB, buildPack111110 and
-    * buildPack9995. So this is "not implemented", with the places to read
-    * named, and not "cannot be decided".
-    */
-   /* air.pack.{u,s}norm{4x8,2x16}.v<N>f{16,32} and air.unpack the other way:
-    * Metal's pack_float_to_unorm4x8 and its kin, which are GLSL's packUnorm4x8
-    * and its kin -- clamp, scale, round to nearest, component 0 in the low
-    * bits -- and so NIR's pack_unorm_4x8 and the rest, over 32-bit floats (a
-    * half vector is widened first, exactly). VideoToolbox's scaler
-    * (VTMTSComputeFunction, the live wallpaper's) writes its pixels so.
-    */
-   if ((!strcmp(op, "pack") || !strcmp(op, "unpack")) && n.num >= 2) {
-      const char *f = n.part[1];
-      const bool un = !strcmp(f, "unorm4x8") || !strcmp(f, "unorm2x16");
-      const bool sn = !strcmp(f, "snorm4x8") || !strcmp(f, "snorm2x16");
-      if (un || sn) {
-         const bool x8 = strstr(f, "4x8") != NULL;
-         if (!strcmp(op, "pack")) {
-            nir_def *v = in->num_operands > 1 ? air_get_ssa(c, in->operands[1]) : NULL;
-            if (!v)
-               return false;
-            if (v->bit_size != 32)
-               v = nir_f2f32(&c->b, v);
-            nir_def *r = x8 ? (un ? nir_pack_unorm_4x8(&c->b, v) : nir_pack_snorm_4x8(&c->b, v))
-                            : (un ? nir_pack_unorm_2x16(&c->b, v) : nir_pack_snorm_2x16(&c->b, v));
-            air_set(c, &in->base, air_val_ssa(c, r));
-            return true;
-         }
-         nir_def *w = in->num_operands > 1 ? air_get_ssa(c, in->operands[1]) : NULL;
-         if (!w)
-            return false;
-         nir_def *r = x8 ? (un ? nir_unpack_unorm_4x8(&c->b, w) : nir_unpack_snorm_4x8(&c->b, w))
-                         : (un ? nir_unpack_unorm_2x16(&c->b, w) : nir_unpack_snorm_2x16(&c->b, w));
-         const unsigned want = air_nir_bit_size(c, in->base.type);
-         if (want == 16)
-            r = nir_f2f16(&c->b, r);
-         air_set(c, &in->base, air_val_ssa(c, r));
-         return true;
-      }
-   }
-
-   if (!strcmp(op, "pack"))
-      return air_error(c, "intrinsic: %s -- of Apple's pack family only "
-                          "unorm.rgb565 is translated, because only it occurs; "
-                          "the rest are unread lowerings, not undecided ones", name);
+   if (!strcmp(op, "pack") || !strcmp(op, "unpack"))
+      return air_pack_op(c, in, &n);
+   if (!air_more_op(c, in, &n, &handled))
+      return false;
+   if (handled)
+      return true;
 
    return air_error(c, "intrinsic: %s", name);
 }
