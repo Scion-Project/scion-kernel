@@ -1873,6 +1873,7 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
  gTimeWaitScheduled.add(began);
 }
 @end
+#import "CommandBufferWaits.h"
 static void scheduled(void *context) {callbackPoolRun(callbackPoolOn(),^{[(__bridge NBCommandBuffer *)context didSchedule];});}
 // The runtime's completion (its own thread, no autorelease pool: CallbackPool.h): the command buffer's reference taken at commit, given back
 static void completed(void *context) {callbackPoolRun(callbackPoolOn(),^{
