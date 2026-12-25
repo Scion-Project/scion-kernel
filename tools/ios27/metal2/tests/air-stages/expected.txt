@@ -1,0 +1,51 @@
+stage vs
+  attribute 0 p:5
+  attribute 3 uv:4
+  attribute 5 j:44
+  attribute 6 col:19
+  buffer 1 u access 0 size 304 align 16 = 1 U{mvp@0:15, n@64:11, c@112:2[3 x 6], h@160:17, lights@176:2[2 x 1 Light{dir@0:5, power@16:3, col@20:5}], flags@240:33, on@244:53, m@256:9, ch@288:47}
+  buffer 2 raw access 0 size 16 align 16 = 6
+stage fs
+  texture 4 t access 0 = 58 texture_2d<16,sample>
+  texture 5 d access 0 = 58 depth_2d<3,sample>
+  sampler 2 s access 0 = 59
+  buffer 0 l access 0 size 32 align 16 = 1 Light{dir@0:5, power@16:3, col@20:5}
+  texture 6 ta access 0 = 58 texture_2d_array<33,read>
+  texture 10+3 arr access 0 = 58 texture_2d<3,sample>
+  buffer 9 unused access 0 unused size 16 align 16 = 6
+stage buffers
+  buffer 0 o access 1 size 160 align 16 = 1 Outer{d@0:1 Deep{a@0:2[6 x 29], b@24:1 metal::array{__elems@0:2[3 x 3]}, m@36:41, g@40:29, at@44:1 metal::_atomic{__s@0:33}, bb@48:54, pi@52:31, l@64:81, ul@80:86, hm@96:24, c@120:45, us@124:2[4 x 42]}, un@144:1 Outer::(unnamed){f@0:3, u@0:33}}
+  buffer 1 c access 0 size 160 align 16 = 1 Outer{d@0:1 Deep{a@0:2[6 x 29], b@24:1 metal::array{__elems@0:2[3 x 3]}, m@36:41, g@40:29, at@44:1 metal::_atomic{__s@0:33}, bb@48:54, pi@52:31, l@64:81, ul@80:86, hm@96:24, c@120:45, us@124:2[4 x 42]}, un@144:1 Outer::(unnamed){f@0:3, u@0:33}}
+  buffer 2 v access 0 size 0 align 4 = 0
+  buffer 3 m access 0 size 2 align 4 = 41
+  buffer 4 at access 1 size 4 align 4 = 1 metal::_atomic{__s@0:33}
+  buffer 5 mm access 0 size 48 align 16 = 11
+  buffer 6 unused access 0 unused size 4 align 4 = 29
+  buffer 7 pf access 0 size 12 align 4 = 5
+  buffer 8 b access 0 size 1 align 4 = 53
+  buffer 9 fa access 0 size 16 align 4 = 1 metal::array{__elems@0:2[4 x 3]}
+  threadgroup 1 tg access 1 size 4 align 4 = 3
+stage textures
+  texture 0 t0 access 0 = 58 texture_1d<3,sample>
+  texture 1 t1 access 0 unused = 58 texture_1d_array<3,sample>
+  texture 2 t2 access 0 unused = 58 texture_3d<16,sample>
+  texture 3 t3 access 0 unused = 58 texture_cube<3,sample>
+  texture 4 t4 access 0 unused = 58 texture_cube_array<3,sample>
+  texture 5 t5 access 0 unused = 58 texture_2d_ms<3,read>
+  texture 6 t6 access 0 unused = 58 depth_2d_array<3,sample>
+  texture 7 t7 access 0 unused = 58 depth_cube<3,sample>
+  texture 8 t8 access 0 unused = 58 depth_2d_ms<3,read>
+  texture 9 t9 access 0 unused = 58 texture_buffer<29,read>
+  texture 10 t10 access 1 = 58 texture_2d<3,read_write>
+  texture 11 t11 access 2 unused = 58 texture_2d<37,write>
+  texture 12 t12 access 0 unused = 58 texture_2d_array<41,sample>
+  sampler 0 s access 0 = 59
+  sampler 3+2 ss access 0 unused = 59
+  buffer 0 o access 1 size 4 align 4 = 3
+stage set
+  buffer 0 g access 0 size 24 align 8 = 1 Arg{t@0:58 texture_2d<3,sample>, p@8:60*3, s@16:59}
+  buffer 1 o access 1 size 4 align 4 = 3
+stage fv
+  attribute 0 p:6
+  attribute 1 q:4 conditional
+  buffer 2 k access 0 conditional size 16 align 16 = 6

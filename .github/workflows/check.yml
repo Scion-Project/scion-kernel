@@ -154,6 +154,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/mtl2-clients-test.sh
       - name: "Metal frontend: what a library says about its visible functions (return type, arguments, struct members), read from the AIR for Core Image's kernel check (host test of AirReflect.h: two bitcode dialects, containers, refusals, damaged input under the sanitizers)"
         run: sh tools/ios27/metal2/tests/air-reflect-test.sh
+      - name: "Metal frontend: the arguments and inputs of a library's vertex, fragment and kernel functions, read from the AIR for the reflection of pipelines (AirStages.h: a compiler's module, refusals, damaged input under the sanitizers, 12 broken variants)"
+        run: sh tools/ios27/metal2/tests/air-stages-test.sh
       - name: "Metal frontend: libraries from Metal source and stitched libraries as our own objects, their functions' reflection (KernelLibraries.h, only in the processes SWEET_MTL2_KERNEL_LIBS lists; unset by default): off by default checked everywhere (one install site behind the list; no root step, boot line or S9 build sets it); compared with a real Metal device where there is one (macOS)"
         run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
       - name: "Metal frontend: every selector Metal's _MTLDevice base methods send to the device (device-selectors.txt; 24C69's newIndirectArgumentBufferLayoutWithStructType: aborted the Poster extensions) has a method in NBDeviceMethods"
