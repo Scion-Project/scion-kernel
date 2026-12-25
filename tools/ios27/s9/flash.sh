@@ -1,12 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
-# flash.sh : write what you built to a Galaxy S9 (SM-G960F) that is in TWRP, over adb. The phone's serial is REQUIRED and is given
+# flash.sh : write what you built to a Galaxy S9 (SM-G960F) or S9+ (SM-G965F) that is in TWRP, over adb. The phone's serial is REQUIRED and is given
 # to every adb call, so another phone on the same Mac is never touched. Only two partitions are ever written: BOOT (the image
 # make-boot-image.sh made) and USERDATA (the root image; THIS ERASES EVERYTHING ANDROID KEPT IN /data). RECOVERY (TWRP), EFS and the
 # boot loader are never written: TWRP stays your way back. Each write goes to the device fullroot/s9guard.py resolves from the
 # phone's whole partition table (refused when the by-name link is bent: another name on the same device, EFS/RADIO/RECOVERY
 # missing, a size that is not the partition's), never to the link as it points; the protected partitions (EFS, RADIO,
 # RECOVERY, PARAM, ...) are hashed before and after, and a change is the failure it is. tools/ios27/s9/flash-guard-test.py.
+# A BOOT image that make-boot-image.sh made names its board (--board), and is refused on the other phone (image-board.py).
 #   flash.sh SERIAL pull-template OUT.img     copy the phone's RECOVERY partition (TWRP) to OUT.img: the --template of make-boot-image.sh
 #   flash.sh SERIAL backup-boot OUT.img       copy the phone's BOOT partition to OUT.img (keep it: it is how Android boots)
 #   flash.sh SERIAL boot IMG [reboot]         write IMG to BOOT, read it back, compare SHA-256; `reboot` then starts it
@@ -32,7 +33,11 @@ pin=$(mktemp "${TMPDIR:-/tmp}/adbpin.XXXXXX"); trap 'rm -f "$pin"' EXIT
 printf '#!/bin/sh\ncase "$1" in kill-server|start-server) exit 0;; esac\nexec "%s" -s "%s" "$@"\n' "$(command -v "$ADB")" "$SERIAL" > "$pin"; chmod +x "$pin"
 [ "$("${A[@]}" get-state 2>/dev/null)" = recovery ] || die "$SERIAL is not in recovery (TWRP): boot it with Volume Up + Bixby + Power"
 model=$("${A[@]}" shell getprop ro.product.device | tr -d '\r')
-case "$model" in starlte*) ;; *) die "this is '$model', not a Galaxy S9 (starlte): refusing" ;; esac
+case "$model" in
+starlte*) board=starlte ;;
+star2lte*) board=star2lte ;;
+*) die "this is '$model', not a Galaxy S9 (starlte) or S9+ (star2lte): refusing" ;;
+esac
 part() { "${A[@]}" shell "readlink -f /dev/block/by-name/$1" | tr -d '\r'; }
 size() { "${A[@]}" shell "blockdev --getsize64 /dev/block/by-name/$1" | tr -d '\r'; }
 pull() { # pull PARTITION OUT : copy a partition to the Mac and compare SHA-256
@@ -51,6 +56,7 @@ pull-template) pull RECOVERY "${1:?OUT.img}" ;;
 backup-boot) pull BOOT "${1:?OUT.img}" ;;
 boot)
 	IMG=${1:?IMG}; [ -f "$IMG" ] || die "no $IMG"
+	python3 "$HERE/image-board.py" --want "$board" "$IMG" || die "BOOT: refused (above); nothing was written"
 	DEV=$(python3 "$GUARD" "$pin" resolve BOOT) || die "BOOT: refused (above); nothing was written"
 	n=$(fsize "$IMG"); [ "$n" -le "$("${A[@]}" shell "blockdev --getsize64 $DEV" | tr -d '\r')" ] || die "$IMG ($n bytes) is larger than BOOT"
 	sum=$(shasum -a 256 "$IMG" | cut -c1-64)
