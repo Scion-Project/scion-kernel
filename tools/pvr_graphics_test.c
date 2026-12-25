@@ -307,9 +307,10 @@ test_spills(void)
 	p.atomics = false;
 	pvr_pass_fragment_spill(spill, &p);
 	CHECK(spill[0x18] == 0x3001 && spill[0x88] == 0x80180 && spill[0x15] == 0x1d800);
+	CHECK(end[0x13] == 0x47500 && spill[0x13] == 0x47540 && spill[0x14] == 0x47540);        /* empty tiles, which `end` leaves out */
 	CHECK(spill[0x3e] == 0xe75a2100 && spill[0x40] == 0x5f && spill[0x41] == 0x7f);
 	for (uint32_t i = 0; i < PVR_FRAGMENT_WORDS; i++) {
-		CHECK(end[i] == spill[i] || i == 0x15 || i == 0x18 || (i >= 0x3e && i < 0x3e + PVR_IMAGE_JOB_WORDS));
+		CHECK(end[i] == spill[i] || i == 0x13 || i == 0x14 || i == 0x15 || i == 0x18 || (i >= 0x3e && i < 0x3e + PVR_IMAGE_JOB_WORDS));
 	}
 }
 

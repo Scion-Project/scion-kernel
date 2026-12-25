@@ -127,6 +127,8 @@ mistake pass 'words <= 2 ? 0 :' 'words <= 1 ? 0 :' 'more room for a pixel than i
 mistake pass '{ 4, 4, 3 }, { 4, 3, 1 }' '{ 4, 4, 3 }, { 4, 4, 3 }' 'as many tiles at once with samples as without'
 mistake pass 'p->spill.images > p->end.images ? 0x80000u : 0' '0' 'a second command not said to be needed'
 mistake pass 'pvr_pass_fragment_for(w, &spill, &p->spill);' 'pvr_pass_fragment_for(w, &spill, &p->end);' 'nothing stored when the lists are full'
+mistake pass '	spill.everywhere = true;
+' '' 'tiles without a triangle left as they were when the lists are full'
 mistake pass 'spill.depth.depth.stores = p->depth.depth.here;' '' 'the depth forgotten when the lists are full'
 mistake pass '(p->everywhere ? 0x40u : 0)' '0' 'tiles without a triangle never stored'
 mistake pass '(p->atomics ? 8u : 0)' '0' 'atomics of a fragment shader not told'
