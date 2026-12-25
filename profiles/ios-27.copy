@@ -388,6 +388,8 @@ drivers/input/sensors/chips/hakios.icm45631.h bsd/dev/hakios.icm45631.h
 drivers/input/sensors/chips/hakios.mmc5616.h bsd/dev/hakios.mmc5616.h
 drivers/input/sensors/chips/hakios.spl07.h bsd/dev/hakios.spl07.h
 drivers/input/sensors/chips/hakios.tmd3743.h bsd/dev/hakios.tmd3743.h
+# double tap to wake: which fingers on a dark screen are two taps (bsd/dev/starlte_touch.c, dt2w=)
+drivers/input/touch/hakios.double_tap.h bsd/dev/hakios.double_tap.h
 # the Pixel 10's touch screen (lga_touch=): the FT3683U on SPI bus 20, polled (docs/pixel10-touch.md)
 drivers/input/touch/hakios.lga_touch.c bsd/dev/hakios.lga_touch.c optional scion_frankel
 drivers/input/touch/hakios.lga_touch_bus.c bsd/dev/hakios.lga_touch_bus.c optional scion_frankel

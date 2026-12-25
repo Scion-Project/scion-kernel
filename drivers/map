@@ -21,6 +21,7 @@ input/touch bsd/dev/hakios.s6sy761.c
 input/touch bsd/dev/hakios.lga_touch.c
 input/touch bsd/dev/hakios.lga_touch_bus.c
 input/touch bsd/dev/hakios.lga_touch_bus.h
+input/touch bsd/dev/hakios.double_tap.h
 input/touch bsd/dev/hakios.tbn_msg.h
 input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
