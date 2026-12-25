@@ -75,6 +75,7 @@ mistake("draw", "(double)v->x + v->width : v->x, x1", "v->x : v->x, x1", "a view
 mistake("draw", "r.x1 > list->width ? (uint16_t)list->width : r.x1", "r.x1", "a scissor wider than the picture")
 mistake("draw", "r.x0 >= r.x1 || r.y0 >= r.y1", "r.x0 >= r.x1", "a scissor with no height")
 mistake("draw", "f->gives_depth || (f->stores && !f->early)", "f->gives_depth", "what stores to memory left out early")
+mistake("draw", "e->keeps_depth || e->stencil)", "e->keeps_depth)", "a stencil changed by a fragment that gave itself up")
 mistake("draw", "return keeps ? PVR_SEEN_HOLES : PVR_SEEN_THROUGH;", "return PVR_SEEN_THROUGH;", "depth kept where there is a hole")
 mistake("draw", "f->through || f->reads_pixel", "f->through", "what is behind one that reads it left out")
 mistake("draw", "pipeline->nothing || scissor.x1 == 0", "pipeline->nothing", "an empty scissor drawn")

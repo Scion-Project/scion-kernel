@@ -207,7 +207,7 @@ look_state(const struct seen *s, const struct asked *a)
 	const uint32_t sides = s->state[0] >> 3 & 1, stencil = s->state[0] >> 4 & 1, *tail = &s->state[4 + sides + stencil];
 	const uint32_t shape = a->d.primitive == PVR_POINTS ? 4 : a->d.primitive <= PVR_LINE_STRIP ? 1 : 0;
 	/* measured for each kind of fragment shader (tools/pvr_graphics_words.h) */
-	const uint32_t seen = f->gives_depth || (f->stores && !f->early) ? 5 : f->kills ? (e->keeps_depth ? 2 : 1) :
+	const uint32_t seen = f->gives_depth || (f->stores && !f->early) ? 5 : f->kills ? (e->keeps_depth || e->stencil ? 2 : 1) :
 	    f->reads_pixel || f->through || f->stores ? 1 : 0;
 	const bool none = a->pipe == 10 || a->scissor[2] == 0;
 
