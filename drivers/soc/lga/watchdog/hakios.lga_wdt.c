@@ -3,8 +3,10 @@
  * The Pixel 10's hardware watchdog: a kernel that hangs restarts the phone by itself, where today someone has to hold
  * Power. For an image run from RAM (fastboot boot) that restart is into Android. The Tensor G5 has two of these blocks for
  * its cores; this is the second ("watchdog_cl1", 0x200C5000), whose end has the SoC restarted by its debug controller (the
- * GDMC). The first one's end is an interrupt to EL3, and is left alone. The boot shim (scion-soc-lga) has stopped both
- * before the kernel starts, so a hang before this file runs is still not caught. The block itself is plain C beside
+ * GDMC). The first one's end is an interrupt to EL3, and is left alone. The boot shim (scion-soc-lga) stops both before
+ * the kernel starts, and with scion.wdt=N on its own command line starts this one again with N seconds: a hang before
+ * this file runs is caught by that, and this file then takes it over with its own time. Without lga_wdt= nothing feeds
+ * it, and the run ends after the N seconds. The block itself is plain C beside
  * this file (hakios.google_wdt.h), run on a computer (tools/google-wdt-test.sh).
  *
  *   lga_wdt=N        armed for N seconds (10 to 100) before the drivers that start in EARLY_BOOT, and fed every N/4

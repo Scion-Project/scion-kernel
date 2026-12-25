@@ -28,6 +28,7 @@ uint64_t test_now;
 
 static const char *scenario;
 static uint32_t arg_touch = 3;
+static uint32_t core_power = 3;         /* the CPM's word for the core's part of the chip: on, or 2 */
 static uint64_t end_ms;
 static void (*at)(uint64_t ms);                 /* what happens on the phone, asked every millisecond */
 static char lines[65536];
@@ -132,7 +133,7 @@ hakios_touch_post(uint32_t type, __unused uint32_t id, __unused uint16_t x, __un
 
 /* ---- the CPM, the pads, the bus and the chip ---- */
 
-const char *hakios_lga_cpm_power_get(__unused uint8_t ss, uint32_t *state) { *state = 1; return NULL; }
+const char *hakios_lga_cpm_power_get(__unused uint8_t ss, uint32_t *state) { *state = core_power; return NULL; }
 const char *hakios_lga_cpm_rail_is_on(__unused uint16_t rail, bool *on) { *on = true; return NULL; }
 const char *
 hakios_lga_cpm_pmic_pad(__unused uint16_t pad, struct cpm_pmic_pad *state)
@@ -552,6 +553,9 @@ at_deaf(uint64_t ms)
 }
 static void by_the_pads(void) { CHECK(core.asked == 0 && back == 0 && reads_last_second > 200 && said("though no room") == 1); }
 
+/* the event line is one of the core's pads: with the core off nothing is read there, nor on the bus */
+static void core_is_off(void) { CHECK(reads == 0 && core.client == NULL && downs == 0 && said("its pads not touched") == 1); }
+
 /* lga_touch=1 only looks */
 static void only_a_look(void) { CHECK(reads == 7 && core.client == NULL && downs == 0); }
 
@@ -578,6 +582,7 @@ static const struct {
 	{ "it goes away while asked", at_goes_away, asked_twice, 3, false },
 	{ "it takes no message", at_deaf, by_the_pads, 3, false },
 	{ "a look", NULL, only_a_look, 1, false },
+	{ "the core has no power", NULL, core_is_off, 3, false },
 };
 
 int
@@ -598,6 +603,7 @@ main(int argc, char **argv)
 			at = all[i].at;
 			verdict = all[i].verdict;
 			arg_touch = all[i].touch;
+			core_power = all[i].verdict == core_is_off ? 1 : 3;
 			core.absent = all[i].absent;
 			end_ms = 10000;
 			alarm(20);

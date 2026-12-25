@@ -160,6 +160,11 @@ powered(void)
 		return why;             /* no CPM, no bus either */
 	}
 	say("lga_touch: the always-on core's subsystem is in state %u\n", aoc);
+	/* the event line is a pad of that core: reading a register of a part without power restarts the phone. Two of
+	 * Google's files name two values for "on", 2 and 3 (hakios.cpm_ops.h) */
+	if (aoc != 2 && aoc != 3) {
+		return "the always-on core's part of the chip has no power: its pads not touched";
+	}
 	bool analog = supply_ok("LDO26S (3.3 V)", SUPPLY_ANALOG), io = supply_ok("LDO27S (1.8 V)", SUPPLY_IO);
 	if (!analog || !io) {
 		return "the chip has no power, and switching a supply on is a PMIC write this kernel does not make";

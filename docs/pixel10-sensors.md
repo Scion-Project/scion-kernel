@@ -153,6 +153,7 @@ All need `lga_cpm=3 lga_gpio=2`. Without `lga_sensors=` nothing is touched.
 ## The first run
 
 1. `lga_cpm=3 lga_gpio=2 lga_sensors=1 lga_sensors_chips=3`: the supplies are read, nothing is turned on. If they are off the log says so and it ends there.
+   It also ends there, before any pad is read, if the CPM does not call the always-on core's part of the chip on (state 2 or 3): the log has the number.
 2. The same with `lga_sensors_power=1`. Expected: `both supplies turned on`, then `ICM-45631 … ID 0xe8, there` and `MMC5616WA … ID 0x11, there`.
 3. Without `lga_sensors_chips=`: the barometer, the light sensor and the rear one too (pad 34 is on the stock tree's list of pads the main CPU's
    kernel leaves alone; the Pixel 10 Pro's port moves it with no harm seen, but let the other two pairs show first that the way works).
