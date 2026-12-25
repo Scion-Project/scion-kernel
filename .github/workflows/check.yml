@@ -372,6 +372,8 @@ jobs:
         run: sh tools/exynos-camera-math-test.sh
       - name: The M2M scaler iOS 27's IOSurfaceAccelerator opens (hakios.m2m_core.h) matches its reference pictures, turns and flips exactly, converts ranges and depths, and refuses past its published limits (sanitizers)
         run: sh tools/m2m-scaler-test.sh
+      - name: "The M2M scaler's fast way (hakios.m2m_fast.h: filtered rows kept, a turn transposed) gives the plain way's bytes over 4000 random transfers, and twenty-one broken copies of it fail (sanitizers; Advanced SIMD by hand where the machine has none)"
+        run: sh tools/m2m-fast-test.sh
       - name: The S9's software ISP (userland/src/camera_isp.c) makes sRGB's levels and BT.601's colours as 420f, 420v and BGRA from RAW10, the same picture in eight pieces as in one, and its quicker paths the reference path's picture (sanitizers)
         run: sh tools/camera-isp-test.sh
       - name: The Pixel 10's cameras' colours (userland/src/camera_sensor.c) - the published matrices of each camera, from raw samples to the picture and back, held to a second program's - and seventeen mistakes each caught (sanitizers)
