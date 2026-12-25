@@ -724,6 +724,8 @@ sbgl	ku
 sbm_cap_mb	k
 sbm_client_cap_mb	k
 sbm_holdings	k
+sbm_own	k
+sbm_pool_mb	k
 sbm_prof	k
 sbm_va_quar_ms	k
 sbmtl	k

@@ -87,6 +87,7 @@ drivers/display/sweetsurf/hakios.sweetsurf_ref.h iokit/Kernel/arm/hakios.sweetsu
 drivers/display/sweetsurf/hakios.sweetsurf_use.h iokit/Kernel/arm/hakios.sweetsurf_use.h
 drivers/display/sweetsurf/hakios.sweetsurf_extend.h iokit/Kernel/arm/hakios.sweetsurf_extend.h
 drivers/gpu/mali/hakios.starlte_gpu_irq.h bsd/dev/hakios.starlte_gpu_irq.h
+drivers/gpu/mali/hakios.mali_pool.h iokit/Kernel/arm/hakios.mali_pool.h
 drivers/usb/exynos/hakios.exynos_usb.c bsd/dev/hakios.exynos_usb.c
 drivers/usb/function/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
 drivers/usb/hakios.usb_glue.h bsd/dev/hakios.usb_glue.h

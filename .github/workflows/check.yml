@@ -426,6 +426,8 @@ jobs:
         run: sh tools/bringup-arg-test.sh
       - name: The Galaxy S9 Mali's GPU addresses for panfrost's buffers (hakios.mali_va.h) hold together (sanitizers)
         run: sh tools/mali-va-test.sh
+      - name: The closed GPU buffers the Galaxy S9 keeps for the next of their size (hakios.mali_pool.h) - each given once, at its size, never over the cap, the oldest gone first, over a million random steps; twelve broken variants fail (sanitizers)
+        run: sh tools/mali-pool-test.sh
       - name: The Galaxy S9 GPU queue IRQ wait and recovery rules (hakios.starlte_gpu_irq.h) avoid false polling fallback on timeout-vs-IRQ races, recover from polling with exponential backoff, and four broken variants fail (sanitizers)
         run: sh tools/starlte-gpu-irq-test.sh
       - name: The framebuffer's sweetfb_nowait present state machine (hakios.sweetfb_present.h) shows only finished frames, releases each swap once and never strands one, over random schedules (sanitizers)
