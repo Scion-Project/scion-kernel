@@ -96,6 +96,29 @@ shifted_op(struct air_ctx *c, const struct air_inst *in, const char *op, nir_def
    return true;
 }
 
+/* air.quad_prefix_{in,ex}clusive_{sum,product}: over the lanes of the quad that are going, in front of this one (and with it).
+ * NIR's scans have no clusters: the three (four) values are fetched and those that count are put together. */
+static bool
+quad_scan_op(struct air_ctx *c, const struct air_inst *in, const char *op, nir_def *data)
+{
+   nir_builder *b = &c->b;
+   const bool is_float = air_type_is_float(air_type_scalar(in->base.type)), product = strstr(op, "_product") != NULL;
+   const bool inclusive = strstr(op, "_inclusive_") != NULL;
+   const nir_op how = product ? (is_float ? nir_op_fmul : nir_op_imul) : is_float ? nir_op_fadd : nir_op_iadd;
+   nir_def *lane = nir_iand_imm(b, nir_load_subgroup_invocation(b), 3);
+   nir_def *going = nir_reduce(b, nir_ishl(b, nir_imm_int(b, 1), lane), .cluster_size = 4, .reduction_op = nir_op_ior);
+   nir_def *r = nir_replicate(b, is_float ? nir_imm_floatN_t(b, product, data->bit_size) : nir_imm_intN_t(b, product, data->bit_size),
+                              data->num_components);
+
+   for (unsigned k = 0; k < 4; k++) {
+      nir_def *before = inclusive ? nir_uge_imm(b, lane, k) : nir_ugt_imm(b, lane, k);
+      nir_def *counts = nir_iand(b, before, nir_test_mask(b, going, 1u << k));
+      r = nir_bcsel(b, counts, nir_build_alu2(b, how, r, nir_quad_broadcast(b, data, nir_imm_int(b, k))), r);
+   }
+   air_set(c, &in->base, air_val_ssa(c, r));
+   return true;
+}
+
 /* air.simd_* and air.quad_*: Metal's cross-lane operations.
  *
  * THE SIMD-GROUP HERE IS THE IMPLEMENTATION'S, NOT A 32-LANE ONE, and that is
@@ -163,7 +186,7 @@ air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name
    }
    *handled = true;
 
-   if (!strcmp(op, "simd_is_helper_thread")) {
+   if (!strcmp(op, "simd_is_helper_thread") || !strcmp(op, "quad_is_helper_thread")) {
       /* Exact, and width-independent: a helper thread is one whose results
        * are discarded, which is a property of the thread and not of a group.
        * ir3 runs nir_lower_is_helper_invocation itself, and this is the other
@@ -404,18 +427,18 @@ air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name
        * 1 swaps the two columns, 2 the two rows, 3 the diagonal. A mask of 0
        * is the identity.
        *
-       * A mask that is not a constant, or is 4 or more, is refused rather
-       * than translated: the first would need a selection over the three
-       * swaps, and the second leaves the quad, where Metal's own definition
-       * stops. Every call in Resident Evil 4's three modules passes a
-       * constant.
+       * A mask that is 4 or more leaves the quad, where Metal's own definition
+       * stops: a constant one is refused. One that is only known at run time is
+       * a shuffle whose lane stays in the quad whatever the mask is.
        */
       nir_def *mask = air_get_ssa(c, in->operands[2]);
       if (!mask)
          return false;
-      if (!nir_src_is_const(nir_src_for_ssa(mask)))
-         return air_error(c, "intrinsic: air.%s with a mask that is not a constant",
-                          n->part[0]);
+      if (!nir_src_is_const(nir_src_for_ssa(mask))) {
+         mask = nir_iand_imm(&c->b, nir_u2u32(&c->b, mask), 3);
+         air_set(c, &in->base, air_val_ssa(c, nir_shuffle(&c->b, a0, nir_ixor(&c->b, nir_load_subgroup_invocation(&c->b), mask))));
+         return true;
+      }
       uint64_t m = nir_src_as_uint(nir_src_for_ssa(mask));
       switch (m) {
       case 0: air_set(c, &in->base, air_val_ssa(c, a0)); return true;
@@ -440,6 +463,18 @@ air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name
                                         .reduction_op = !strcmp(op, "quad_all") ? nir_op_iand : nir_op_ior)));
       return true;
    }
+
+   if (!strcmp(op, "quad_active_threads_mask") || !strcmp(op, "quad_ballot")) {
+      nir_def *own = nir_ishl(&c->b, nir_imm_int(&c->b, 1), nir_iand_imm(&c->b, nir_load_subgroup_invocation(&c->b), 3));
+      if (a0)
+         own = nir_bcsel(&c->b, a0, own, nir_imm_int(&c->b, 0));
+      own = nir_reduce(&c->b, own, .cluster_size = 4, .reduction_op = nir_op_ior);
+      air_set(c, &in->base, air_val_ssa(c, nir_u2uN(&c->b, own, air_nir_bit_size(c, in->base.type))));
+      return true;
+   }
+
+   if (!strncmp(op, "quad_prefix_", 12) && a0)
+      return quad_scan_op(c, in, op, a0);
 
    if (!strcmp(op, "quad_is_first") || !strcmp(op, "quad_broadcast_first")) {
       /* the first active lane of the quad is the least of their numbers */

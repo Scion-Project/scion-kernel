@@ -339,6 +339,29 @@ pvr_image_srgb(nir_builder *b, nir_intrinsic_instr *in, nir_def *color)
 	return nir_if_phi(b, curved, color);
 }
 
+/*
+ * A level that is not known now is a handle that is not (pvr_nir_store_texel), and an instruction takes one handle for all
+ * instances of a task: each level any of them has gets a turn. FreeSilicon's Mesa driver does the same with images that are
+ * chosen instance by instance, and saw it right on a DXT-48-1536 (github.com/freesilicon/mesa, pull request 199).
+ */
+static void
+pvr_image_store_turns(nir_builder *b, nir_intrinsic_instr *in)
+{
+	nir_def *level = in->src[4].ssa, *there = nir_ult(b, level, nir_channel(b, pvr_texture_size_words(b, in->src[0].ssa), 3)), *turn;
+
+	nir_push_if(b, there);
+	nir_push_loop(b);
+	turn = nir_read_invocation_cond_ir3(b, 32, level, nir_imm_true(b));
+	nir_push_if(b, nir_ieq(b, turn, level));
+	nir_instr_remove(&in->instr);
+	nir_builder_instr_insert(b, &in->instr);
+	nir_src_rewrite(&in->src[4], turn);
+	nir_jump(b, nir_jump_break);
+	nir_pop_if(b, NULL);
+	nir_pop_loop(b, NULL);
+	nir_pop_if(b, NULL);
+}
+
 static bool
 pvr_image_store(nir_builder *b, nir_intrinsic_instr *in, bool shared)
 {
@@ -352,6 +375,9 @@ pvr_image_store(nir_builder *b, nir_intrinsic_instr *in, bool shared)
 	nir_src_rewrite(&in->src[3], value);
 	nir_intrinsic_set_src_type(in, type | 32);
 	nir_intrinsic_set_access(in, nir_intrinsic_access(in) | (shared ? ACCESS_COHERENT : 0));
+	if (!nir_src_is_const(in->src[4]) || nir_src_as_uint(in->src[4]) != 0) {
+		pvr_image_store_turns(b, in);
+	}
 	return true;
 }
 

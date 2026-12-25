@@ -42,12 +42,14 @@ static void
 test_slots_reused(struct test_gpu *t)
 {
 	static struct pvr_slot have[TEST_SLOTS];
-	static uint64_t known[TEST_PASSES][TEST_SLOTS];         /* by a pass that is there: the slots it saw go */
-	unsigned n_known[TEST_PASSES] = { 0 }, n = 0, passes = 0, reused = 0;
+	static struct { uint64_t gpu, end; } known[TEST_PASSES][TEST_SLOTS];    /* by a pass that is there: the slots it saw go */
+	static uint32_t says[TEST_SLOTS];
+	unsigned n_known[TEST_PASSES] = { 0 }, n = 0, passes = 0, reused = 0, used = 0;
 	uint64_t turn[TEST_PASSES] = { 0 };
 
 	for (unsigned step = 0; step < 60000; step++) {
 		struct pvr_slot slot;
+		unsigned count;
 
 		if (step % 200 == 0) {
 			const unsigned p = passes++ % TEST_PASSES;
@@ -63,29 +65,40 @@ test_slots_reused(struct test_gpu *t)
 
 			for (unsigned p = 0; p < TEST_PASSES; p++) {
 				if (n_known[p] < TEST_SLOTS) {
-					known[p][n_known[p]++] = have[i].gpu;
+					known[p][n_known[p]].gpu = have[i].gpu;
+					known[p][n_known[p]++].end = have[i].gpu + have[i].count * PVR_SLOT_BYTES;
 				}
 			}
+			for (unsigned k = 0; k < have[i].count * PVR_SLOT_BYTES / 4u; k++) {
+				test_check(have[i].words[k] == says[i], "a slot somebody else wrote to", i);
+			}
+			used -= have[i].count;
 			pvr_slot_give(&t->device->states, &have[i]);
 			test_check(have[i].words == NULL, "a slot that is given back is still held", i);
 			have[i] = have[--n];
+			says[i] = says[n];
 			continue;
 		}
-		if (!pvr_slot_take(&t->device->states, &slot)) {
+		count = step % 4 != 0 ? 1u : 1u + test_random() % PVR_SLOTS_IN_A_ROW;
+		if (!pvr_slot_take(&t->device->states, count, &slot)) {
 			test_check(false, "no slot", step);
 			break;
 		}
+		used += count;
 		for (unsigned p = 0; p < TEST_PASSES; p++) {
 			for (unsigned i = 0; i < n_known[p]; i++) {
-				reused += known[p][i] == slot.gpu;
+				reused += known[p][i].gpu < slot.gpu + count * PVR_SLOT_BYTES && slot.gpu < known[p][i].end;
 			}
 		}
-		slot.words[0] = step;
+		for (unsigned k = 0; k < count * PVR_SLOT_BYTES / 4u; k++) {
+			slot.words[k] = step;
+		}
+		says[n] = step;
 		have[n++] = slot;
 	}
 	test_check(reused == 0, "slots used again while a pass knew them", reused);
-	test_check(t->device->states.used >= n, "slots in use", t->device->states.used);
-	test_check(t->device->states.n_blocks <= 6, "slots that never came back: blocks", t->device->states.n_blocks);
+	test_check(t->device->states.used >= used, "slots in use", t->device->states.used);
+	test_check(t->device->states.n_blocks <= 14, "slots that never came back: blocks", t->device->states.n_blocks);
 	for (unsigned i = 0; i < n; i++) {
 		for (unsigned k = 0; i % 64 == 0 && k < n; k++) {
 			test_check(k == i || have[k].gpu != have[i].gpu, "a slot that two have", i);
@@ -105,15 +118,15 @@ test_slots_refused(struct test_gpu *t)
 	unsigned n = 0;
 
 	pvr_slots_begin(&slots, &t->fake->gpu, &t->device->turns);
-	while (n < PVR_BLOCK_SLOTS && pvr_slot_take(&slots, &all[n])) {
+	while (n < PVR_BLOCK_SLOTS && pvr_slot_take(&slots, 1, &all[n])) {
 		n++;
 	}
 	test_check(n == PVR_BLOCK_SLOTS && slots.n_blocks == 1, "a block full of slots", n);
 	t->fake->memory_most = 1;
-	test_check(!pvr_slot_take(&slots, &slot) && slot.words == NULL, "a slot without memory", 0);
+	test_check(!pvr_slot_take(&slots, 1, &slot) && slot.words == NULL, "a slot without memory", 0);
 	t->fake->memory_most = 0;
 	pvr_slot_give(&slots, &all[77]);
-	test_check(pvr_slot_take(&slots, &slot) && slots.n_blocks == 1, "the only free slot of a block", slots.n_blocks);
+	test_check(pvr_slot_take(&slots, 1, &slot) && slots.n_blocks == 1, "the only free slot of a block", slots.n_blocks);
 	pvr_slots_end(&slots);
 }
 

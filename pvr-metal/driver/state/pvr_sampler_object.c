@@ -24,7 +24,7 @@ mm_sampler_new_packed(struct mm_device *device, const uint32_t words[8])
 	}
 	sampler->device = device;
 	memcpy(sampler->words, words, sizeof(sampler->words));
-	if (!pvr_slot_take(&device->states, &sampler->state)) {
+	if (!pvr_slot_take(&device->states, 1, &sampler->state)) {
 		free(sampler);
 		return NULL;
 	}

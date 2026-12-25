@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* Views of images, and the state shaders see an image by. */
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,28 +50,46 @@ pvr_image_words(const struct pvr_image *i, uint64_t state)
 		.pack = { info->pack, info->srgb != 0 } };
 }
 
+/* the states of all its levels, the image as a view that starts at each (PVR_IMAGE_HANDLES) */
+static bool
+pvr_image_states(const struct pvr_image *seen, uint32_t word[][PVR_IMAGE_WORDS])
+{
+	for (uint32_t level = 0; level < seen->level_count; level++) {
+		struct pvr_image from = *seen;
+
+		from.first_level += level;
+		from.level_count -= level;
+		if (!pvr_image_state(&from, word[level])) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool
 pvr_image_tell(struct mm_image *image)
 {
 	struct pvr_image_state_slot *state;
-	uint32_t word[PVR_IMAGE_WORDS];
+	uint32_t word[PVR_SLOTS_IN_A_ROW][PVR_IMAGE_WORDS];
+	const uint32_t levels = image->seen.level_count;
 
 	if (image->base == 0) {
 		return true;
 	}
 	image->seen.address = image->base + image->first_layer * image->layout.layer;
 	pvr_image_components(image, image->seen.swizzle);
-	if (!pvr_image_state(&image->seen, word)) {
+	static_assert(PVR_SLOT_BYTES == PVR_IMAGE_WORDS * 4u && PVR_SLOT_BYTES == PVR_IMAGE_HANDLES * 16u, "a state is a slot");
+	if (levels == 0 || levels > PVR_SLOTS_IN_A_ROW || !pvr_image_states(&image->seen, word)) {
 		mm_set_error(MM_DRIVER ": not supported: an image of %ux%ux%u, %u layers, %u levels, rows of %u pixels at 0x%llx", image->seen.width,
 		    image->seen.height, image->seen.depth, image->seen.layers, image->seen.levels, image->seen.stride,
 		    (unsigned long long)image->seen.address);
 		return false;
 	}
-	if ((state = calloc(1, sizeof(*state))) == NULL || !pvr_slot_take(&image->device->states, &state->slot)) {
+	if ((state = calloc(1, sizeof(*state))) == NULL || !pvr_slot_take(&image->device->states, levels, &state->slot)) {
 		free(state);
 		return false;
 	}
-	memcpy(state->slot.words, word, sizeof(word));
+	memcpy(state->slot.words, word, levels * sizeof(word[0]));
 	state->before = image->state;
 	image->state = state;
 	image->words = pvr_image_words(&image->seen, state->slot.gpu);

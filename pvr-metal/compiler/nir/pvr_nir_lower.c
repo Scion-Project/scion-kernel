@@ -167,6 +167,7 @@ pvr_nir_lower(nir_shader *nir)
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_pack);
 	NIR_PASS(_, nir, nir_lower_alu_to_scalar, NULL, NULL);
+	NIR_PASS(_, nir, pvr_nir_lower_convert);        /* last: what simplifies makes one of two again */
 	NIR_PASS(_, nir, nir_lower_bool_to_int32);
 	NIR_PASS(_, nir, nir_opt_copy_prop);
 	NIR_PASS(_, nir, nir_opt_dce);

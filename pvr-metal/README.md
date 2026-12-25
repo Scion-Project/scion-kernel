@@ -36,6 +36,12 @@ makes the bundle and the driver in it so, signed in pages of 16 KiB. Without the
 `sh pvr-metal/tests/pvr-driver-test.sh` looks at the driver, `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
 what they stored. These two need the build of Mesa that `tools/mali-metal-test.sh` makes.
 
+`python3 pvr-metal/tests/sweep/build.py MESA_OUT TO` makes `TO/pvr-sweep`, which is given Metal libraries and says of each
+function in them whether it became a program, how large, how long that took, and why not if not, each in a process of its own;
+at the end the reasons are counted. That is how iOS's own libraries are gone through on a Mac. A function is compiled alone, with a
+state made up from its own interface, so one that calls functions a pipeline links (Core Image's, SwiftUI's) or is one of them is
+judged worse than the pipeline would be. Apple's shaders stay where they are: only counts and names of functions are written down.
+
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.
 

@@ -275,6 +275,7 @@ struct air_ctx {
       struct air_val *val;
       const struct air_type *type;      /* what a whole load of it yields */
       const struct air_value *init;     /* a read-only global's initialiser, or NULL */
+      bool is_copy;                     /* made for a callee from its caller's slot: read, never written */
    } *slots;
    unsigned num_slots;
 
@@ -388,6 +389,11 @@ struct air_name {
 bool air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
 
 /* air_groups.c: air.simd_* and air.quad_*. handled: the name is one of them */
+/* the rarer ones (air_more.c) and pixels in one word (air_pack.c) */
+bool air_more_llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name);
+bool air_more_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, bool *handled);
+nir_def *air_reverse_bits(nir_builder *b, nir_def *x);
+bool air_pack_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
 bool air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, bool *handled);
 
 #endif /* AIR_PRIVATE_H */

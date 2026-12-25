@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MIT-0 */
 /* Texture instructions, texels stored and atomics on them. pvr_nir_lower_texture.c has made the rest out of these. */
 #include "pvr_nir_lower.h"
+#include "pvr_image.h"
 #include "pvr_nir_select.h"
+
+#include <assert.h>
 
 /* the row of registers a texture instruction reads (pvr_make_texture): put together word by word */
 struct pvr_nir_row {
@@ -202,22 +205,32 @@ pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 
 /* -- stored to -- */
 
-/* where a texel is, and the condition set when it is not in the image */
+/* where a texel is, and the condition set when it is not in the image. `level`: the same for all of a task, or NULL: 0 */
 static struct pvr_nir_place
-pvr_nir_texel(struct pvr_nir *c, nir_intrinsic_instr *in)
+pvr_nir_texel(struct pvr_nir *c, nir_intrinsic_instr *in, const nir_def *level)
 {
 	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
 	bool array = nir_intrinsic_image_array(in), deep = dim == GLSL_SAMPLER_DIM_3D, flat = dim == GLSL_SAMPLER_DIM_2D;
 	struct pvr_nir_place place = { pvr_ir_value(&c->ir, 2), PVR_NOWHERE, true };
 	struct pvr_nir_row row = { 0 };
+	struct pvr_register image;
 
 	if (!nir_src_is_const(in->src[0]) || (!flat && !deep && dim != GLSL_SAMPLER_DIM_1D)) {
 		pvr_ir_stop(&c->ir, "a kind of image that is not known");
 		return place;
 	}
+	image = pvr_ir_shared(&c->ir, PVR_SHARED_TEXTURE, (uint32_t)nir_src_as_uint(in->src[0]), 1);
+	if (level != NULL) {
+		struct pvr_register half = pvr_ir_value(&c->ir, 1), of = pvr_ir_value(&c->ir, 1), number = pvr_nir_word(c, level, 0);
+
+		static_assert(PVR_IMAGE_HANDLES == 2, "a level is added that many times");
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, half, number, image, PVR_ZERO));
+		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, of, number, half, PVR_ZERO));
+		image = of;
+	}
 	pvr_nir_row_add(c, &row, in->src[1].ssa, 0, (deep ? 3u : flat ? 2u : 1u) + array);
 	pvr_ir_put(&c->ir, pvr_make_texel(1u | (uint32_t)(flat || deep) << 1 | (uint32_t)(deep || array) << 2, place.address,
-	    pvr_nir_row_put(c, &row), pvr_ir_shared(&c->ir, PVR_SHARED_TEXTURE, (uint32_t)nir_src_as_uint(in->src[0]), 1)));
+	    pvr_nir_row_put(c, &row), image));
 	return place;
 }
 
@@ -229,13 +242,10 @@ pvr_nir_store_texel(struct pvr_nir *c, nir_intrinsic_instr *in)
 	struct pvr_nir_place at;
 	struct pvr_instruction store;
 
-	if (!nir_src_is_const(in->src[4]) || nir_src_as_uint(in->src[4]) != 0) {
-		return pvr_ir_stop(&c->ir, "a store to another level than the first");
-	}
 	if (nir_src_bit_size(in->src[3]) != 32 || nir_src_num_components(in->src[3]) != 4) {
 		return pvr_ir_stop(&c->ir, "a texel that is not four numbers of 32 bits");
 	}
-	at = pvr_nir_texel(c, in);
+	at = pvr_nir_texel(c, in, nir_src_is_const(in->src[4]) && nir_src_as_uint(in->src[4]) == 0 ? NULL : in->src[4].ssa);
 	if (c->ir.wrong != NULL) {
 		return false;
 	}
@@ -275,7 +285,7 @@ pvr_nir_image(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_image_store: return pvr_nir_store_texel(c, in);
 	case nir_intrinsic_image_atomic:
 	case nir_intrinsic_image_atomic_swap:
-		at = pvr_nir_texel(c, in);
+		at = pvr_nir_texel(c, in, NULL);
 		return c->ir.wrong == NULL && pvr_nir_atomic(c, in, at, 3, in->intrinsic == nir_intrinsic_image_atomic_swap);
 	case nir_intrinsic_image_size: return pvr_nir_image_word(c, in, PVR_SHARED_TEXTURE_SIZE, 0, 4);
 	case nir_intrinsic_image_format: return pvr_nir_image_word(c, in, PVR_SHARED_TEXTURE_PACK, 1, 2);

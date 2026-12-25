@@ -68,6 +68,8 @@ SOURCES = [
     ("tools/mesa/air/air_intrinsics.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_atomics.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_groups.c", "air_error", 1, "frontend"),
+    ("tools/mesa/air/air_more.c", "air_error", 1, "frontend"),
+    ("tools/mesa/air/air_pack.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_to_nir.c", "*error = ralloc_strdup", 1, "frontend"),
     ("tools/mesa/air/air_to_nir.c", "*error = ralloc_asprintf", 1, "frontend"),
 ]

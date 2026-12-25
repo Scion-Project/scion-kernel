@@ -1617,12 +1617,13 @@ branch is a branch on poison by LLVM's own rule for `fptoui float to i1`. So it 
 rule, which MSL inherits — the lowering had it right and this check's own reference had it wrong
 (section 4, item 4).
 
-Still unimplemented, and now known by name rather than by surprise: the inverse and hyperbolic
-trigonometry (`acos`, `asin`, `atan`, `acosh`, `asinh`, `atanh`, `cosh`, `sinh`, `tanh`),
-`sincos` (two results from one call), `hadd`, `rhadd`, `mad_hi`, `mad_sat`, `any_msb`/`all_msb`,
-the `gamma_*` conversions, the `pack` family, and `assert`. Of `unpack` only `unorm4x8` is
-implemented, because only that one occurs. The `air.simd_*` and `air.quad_*` functions are in
-`tools/mesa/air/air_groups.c`: all of Metal's but the prefix sums and the ballot of a quad.
+Still unimplemented, and now known by name rather than by surprise: `mad_hi`, `mad_sat`,
+`any_msb`/`all_msb`, the `gamma_*` conversions, and `assert`. The functions no shader of the corpus
+called but the libraries of iOS 27.3 do (`pvr-metal/tests/sweep` counts them) are in
+`tools/mesa/air/air_more.c`: the inverse hyperbolic trigonometry, `hadd`, `rhadd`, `mul24`, `mad24`,
+`min3`, `max3`, and LLVM's own `fshl`, `fshr`, `bitreverse`, `bswap`, `ctpop`, `fma` and saturated
+sums. `tools/mesa/air/air_pack.c` has the `pack` and `unpack` family, all but the sRGB ones. The
+`air.simd_*` and `air.quad_*` functions are in `tools/mesa/air/air_groups.c`: all of Metal's.
 
 ### 3.3 The sampler state word, decoded, applied and checked
 

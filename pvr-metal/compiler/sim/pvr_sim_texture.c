@@ -43,6 +43,7 @@ pvr_sim_sampler_get(struct pvr_sim_look *l)
 	if (!pvr_sim_get(l->sim, l->f[PVR_SAMPLER_BANK], l->f[PVR_SAMPLER], &handle)) {
 		return false;
 	}
+	l->sim->handle[1] = handle;
 	return l->sim->memory.read(l->sim->memory.owner, PVR_SIM_STATES + ((uint64_t)handle << 4), l->sampler, sizeof(l->sampler)) ||
 	    pvr_sim_stop(l->sim, "a sampler that is not there");
 }

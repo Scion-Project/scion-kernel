@@ -5,6 +5,7 @@
 #include "NativeMetalObjects.h"
 #include "mm_image.h"
 #include "mm_state.h"
+#include "pvr_image_object.h"
 #include "pvr_sampler.h"
 #include "pvr_sampler_object.h"
 
@@ -55,6 +56,30 @@ test_samplers(struct test_gpu *t)
 	words = made != NULL ? pvr_fake_at(t->fake, PVR_HEAP_STATES_BASE + ((uint64_t)made->handle << 4), 16) : NULL;
 	test_check(words != NULL && memcmp(words, mm_sampler_words(made), 16) == 0, "a sampler where its handle says", 0);
 	mm_sampler_destroy(made);
+}
+
+/* what a shader finds that stores to a level: PVR_IMAGE_HANDLES on, the state of a view that starts there */
+static void
+test_level_states(struct test_gpu *t)
+{
+	struct mm_image *all = mm_image_new_levels(t->device, 70, 200, 60, 8, 0x5000000000ull, 0), *view;
+	const uint32_t *first, *words;
+
+	if (all == NULL || (view = mm_image_new_view(all, 0, 2, 6)) == NULL) {
+		test_check(false, "an image with levels", 0);
+		return;
+	}
+	first = pvr_fake_at(t->fake, PVR_HEAP_STATES_BASE + ((uint64_t)view->words.handle << 4), 5 * PVR_IMAGE_WORDS * 4u);
+	for (unsigned level = 0; level < 5 && first != NULL; level++) {
+		struct mm_image *from = mm_image_new_view(view, 0, level, 4);
+
+		words = from != NULL ? pvr_fake_at(t->fake, PVR_HEAP_STATES_BASE + ((uint64_t)from->words.handle << 4), PVR_IMAGE_WORDS * 4u) : NULL;
+		test_check(words != NULL && memcmp(first + level * 4u * PVR_IMAGE_HANDLES, words, PVR_IMAGE_WORDS * 4u) == 0, "the state of a level", level);
+		mm_image_destroy(from);
+	}
+	test_check(first != NULL, "states of levels", 0);
+	mm_image_destroy(view);
+	mm_image_destroy(all);
 }
 
 static void
@@ -115,6 +140,7 @@ test_states(void)
 	struct test_gpu t = test_open();
 
 	test_samplers(&t);
+	test_level_states(&t);
 	test_blending();
 	test_depth();
 	test_formats(&t);
