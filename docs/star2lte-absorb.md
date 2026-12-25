@@ -63,6 +63,7 @@ Commits that carry the author's code carry the author's name.
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
 | Storage in turns | a long read lets a waiting thread have the disk every 64 KiB; writes stay whole here (a warm restart may take the disk between two turns) | fork `bsd/dev/herolte_ufs.c` |
+| The outcome of a Wi-Fi join | iOS 27 reads it from the event itself: without it every join counted as failed, and the network was not kept | `drivers/wifi/hakios.apple80211_lqm.h` |
 | Functions and pipelines | a refused function is not read again; a render pipeline says what its functions bind | #1119 |
 | Scaler | the memory-to-memory scaler's common case about ten times faster, byte for byte the same | #1116 |
 | IOSurface release in two steps; double tap to wake; the H.264 encoder; GPU buffers reused | see the pull requests | #1117; #1118; #1120; #1121 |
