@@ -15,6 +15,7 @@ What it proves, for the boot write and the root write:
     device's own GPT name, /sys/class/block/DEV/uevent PARTNAME); RADIO's and RECOVERY's swapped; a link to a link that
     ends at EFS; EFS (or RADIO, RECOVERY, the target) missing from the table; a target whose own name is EFS or unknown;
     a BOOT or USERDATA whose size is not that partition's; a link that leaves /dev/block;
+  - the phone is an S9 (starlte) or an S9+ (star2lte), nothing else, and a BOOT image made for one is refused on the other;
   - a protected partition that changes during the write is reported as a failure (exit status not 0, "PROTECTED").
 Needs bash, python3, sha256sum and shasum (perl's, on Linux).
 """
@@ -88,7 +89,7 @@ def sha(path):
 
 
 class Phone:
-    def __init__(self, root):
+    def __init__(self, root, device='starlte'):
         self.r = root
         self.blk = os.path.join(root, 'dev', 'block')
         self.byname = os.path.join(self.blk, 'by-name')
@@ -106,7 +107,7 @@ class Phone:
             self.dev[name] = d
             self.link(name, d)
             self.partname(d, name)
-        self.script(os.path.join(b, 'getprop'), '#!/bin/sh\necho starlte\n')
+        self.script(os.path.join(b, 'getprop'), '#!/bin/sh\necho %s\n' % device)
         self.script(os.path.join(b, 'blockdev'), '#!/bin/sh\n[ "$1" = --getsize64 ] && exec python3 -c '
                     '"import os,sys; print(os.path.getsize(os.path.realpath(sys.argv[1])))" "$2"\nexit 1\n')
         self.adb = os.path.join(root, 'adb')
@@ -160,12 +161,12 @@ def image(tmp, name, size, data):
     return path
 
 
-def case(tmp, what, kind, bend=None, env=None, expect='refused'):
+def case(tmp, what, kind, bend=None, env=None, expect='refused', device='starlte', data=b'NEW BOOT '):
     root = tempfile.mkdtemp(dir=tmp)
-    ph = Phone(root)
+    ph = Phone(root, device)
     if bend:
         bend(ph)
-    img = image(tmp, 'boot.img', 3 * MIB, b'NEW BOOT ' * 1000) if kind == 'boot' else \
+    img = image(tmp, 'boot.img', 3 * MIB, data * 1000) if kind == 'boot' else \
         image(tmp, 'root.img', 128 * MIB, b'H+ NEW ROOT ' * 100000)
     before = ph.hashes()
     p = ph.flash(kind, img, env=env)
@@ -213,6 +214,20 @@ def main():
                  lambda ph: (ph.link('RADIO', ph.dev['RECOVERY']), ph.link('RECOVERY', ph.dev['RADIO'])))
             case(tmp, 'when a protected partition changes during the write', kind, env={'FAKE_TAMPER': 'sda3'},
                  expect='tamper')
+        # the board: an S9 or an S9+, and a BOOT image that names the other one is refused; one that names none (Android's) is not
+        s9, plus = b'APPLE TREE starlte-entry\0', b'APPLE TREE star2lte-entry\0'
+        for kind, target in (('boot', 'BOOT'), ('root', 'USERDATA')):
+            for device in ('star2lte', 'star2ltexx', 'starltexx'):
+                case(tmp, 'on a %s' % device, kind, expect=target, device=device)
+            for device in ('star2qlte', 'starqlte', 'crownlte', 'xstarlte', ''):
+                case(tmp, 'on a phone that says %r' % device, kind, device=device)
+            case(tmp, 'on a star2lte with its link to EFS\'s device', kind, lambda ph: ph.link(target, ph.dev['EFS']),
+                 device='star2lte')
+        case(tmp, 'of the S9 on an S9', 'boot', expect='BOOT', data=s9)
+        case(tmp, 'of the S9+ on an S9+', 'boot', expect='BOOT', device='star2lte', data=plus)
+        case(tmp, 'of the S9+ on an S9', 'boot', data=plus)
+        case(tmp, 'of the S9 on an S9+', 'boot', device='star2lte', data=s9)
+        case(tmp, 'that names both boards', 'boot', data=s9 + plus)
         case(tmp, 'with BOOT a 1 MiB partition', 'boot', lambda ph: ph.link('BOOT', ph.dev['SEC_EFS']))
         case(tmp, 'with USERDATA the 64 MiB SYSTEM', 'root', lambda ph: (ph.link('USERDATA', ph.dev['SYSTEM']),
                                                                         ph.link('SYSTEM', None)))
