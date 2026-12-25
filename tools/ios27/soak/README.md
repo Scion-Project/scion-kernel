@@ -21,6 +21,14 @@ tools/ios27/soak/soak-report.py RUNDIR/log RUNDIR/marks.jsonl --from 20
 
 `--from 20` leaves the first 20 minutes out of the growth: a start fills caches, and that is not a leak.
 
+### With a slow clock
+
+A Mac emulates eight cores at a fraction of a phone's speed, so whatever iOS gives a number of seconds for comes too late: extensions are killed
+at the check-in, services at their first answer. `QEMU_SLOW=N` of the loader's `shim/qemu-test.sh` (scion-soc-lga) lets the system's clock run N
+times slower than the wall's; each time limit then has N times the work done in it. `soak.py --slow N` waits accordingly. What still fails
+with N at 4 to 8 is worth a look, what no longer does was the emulator. When the Mac has other work, `cpus=3` in the boot arguments does more
+than eight: cores that wait for each other's locks burn what the others need.
+
 ## The lines of the log
 
 Memory is in MB in `SOAK T`, in KB elsewhere; a round is one reading.
