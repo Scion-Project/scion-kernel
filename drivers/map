@@ -150,6 +150,8 @@ media/mfc bsd/dev/hakios.mfc_stream.h
 media/mfc bsd/dev/hakios.mfc_fw.h
 media/mfc bsd/dev/hakios.mfc_session.h
 media/mfc bsd/dev/hakios.mfc_dev.h
+media/mfc bsd/dev/hakios.mfc_encode.h
+media/mfc bsd/dev/hakios.mfc_enc_dev.h
 media/mfc bsd/dev/hakios.mfc_nal.h
 media/codec bsd/dev/hakios.vcodec.h
 media/codec bsd/dev/hakios.vcodec_stream.h

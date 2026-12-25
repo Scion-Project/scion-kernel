@@ -4,7 +4,7 @@ Status (20 Dec 2026): **H.264 and HEVC (8 bits, Main) decode ran right on phone 
 the device and through VideoToolbox, up to 1920x1080 with B-frames and open GOPs, every frame's CRC ffmpeg's, with the
 driver as it is now: one switch, the block started when a client first opens it (the record is below, with the fault
 that run found and its fix). HEVC at 1080p costs `videocodecd` a quarter of the software decoder's processor time;
-H.264 a seventh (13 Dec). Encode: not written; the design and what is missing are in "Encode" below.
+H.264 a seventh (13 Dec). Encode: H.264 for the camera's films, from a contributor who runs it on his S9+; not run on a phone of ours ("Encode" below).
 
 Off by default: no root has the decoder library unless it was built with `ENABLE_VIDEO_MFC=1`, and without it the
 kernel maps, reads and writes nothing of the block. iOS 27 then decodes and encodes all video in software, as before.
@@ -32,7 +32,7 @@ The Pixel 10's codec is another block: [VIDEO-LGA.md](VIDEO-LGA.md). Both are wr
 | MPEG-4 part 2, H.263, MPEG-2, VC-1, VP8 | decodes (Samsung's public driver lists them; none of their firmware numbers is in this tree) | hardly: old `.mp4`/`.3gp` files at most | not done |
 | AV1 | **no**: the hardware does not have it | — | impossible on this block; software |
 | Protected (DRM) playback | — | — | not attempted, and not planned |
-| Encode: H.264, HEVC (also VP8, VP9, MPEG-4 by Samsung's driver) | encodes | yes: the camera, screen recording, AirPlay, HEIC | **not written**: "Encode", below |
+| Encode: H.264, HEVC (also VP8, VP9, MPEG-4 by Samsung's driver) | encodes | yes: the camera, screen recording, AirPlay, HEIC | H.264, in the camera's process, up to 1080p: "Encode", below. HEVC: not written |
 
 So on iOS 27 "all codecs" comes to H.264 and HEVC, which is every stream iOS itself plays through VideoToolbox, less
 10-bit. This change does 8-bit HEVC and leaves 10-bit as the one gap that matters (an iPhone's HDR film is Main 10).
@@ -93,8 +93,8 @@ is `mfc=5 mfc_irq=1`, and nothing of it could be run here.
 `drivers/media/mfc/hakios.exynos_mfc.c` with the user-space half `userland/src/mfc_decoder.c`:
 
 - Decode only: H.264 (`avc1`) and HEVC (`hvc1`), 8 bits a sample, 4:2:0, up to 4096 a side, into NV12 (video or full
-  range). No encoder is in this repository: a contributor's Note9 branch has one, and its interface is on the 16.5
-  fork ("Encode", below).
+  range). The 16.5 line has no encoder here: a contributor's Note9 branch has one, and its interface is on the 16.5
+  fork.
 - Steps: `mfc=1` a look, `2` the block on, `3` the firmware started, `4` a stream decoded at boot and each frame's CRC
   checked against ffmpeg's, `5` `/dev/hakios-mfc` for user space, one client at a time. `mfc_zc=1` decodes straight
   into the client's surfaces; `mfc_irq=1` waits for the interrupt instead of polling; `mfc_int_khz=`/`mfc_mif_khz=` ask
@@ -337,49 +337,32 @@ is now minutes or hours after boot instead of three seconds. On 13 Dec, four min
 still to be had, so 45 KB should be; if it is not, that open fails with "no memory for the test's frames", nothing is
 concluded about the block, and the next open tries again. Not seen on a phone yet.
 
-## Encode: the design, and what is missing
+## Encode
 
-Not written, on either line of this repository. What exists:
+H.264, for films recorded with the camera. The code is danstronics' (https://github.com/danstronics/ios27-s9plus-exynos, 25
+December 2026), with the session taken apart into a plain-C core and tested here. **Tested by its author on one S9+
+(1280x720, 30 pictures a second), not by us.** HEVC is still encoded in software (`HEVC-ENCODE.md`).
 
-- the hardware: the block encodes H.264 and HEVC (Samsung's public driver);
-- an interface, on the 16.5 fork only (`bsd/sys/hakios.mfc.h`, xnu #177, a contributor's Note9 work): a second device
-  `/dev/hakios-mfcenc`; `HAKIOS_MFC_ENC_OPEN` with size, rate, bitrate, GOP, profile and level gives back the parameter
-  sets; `HAKIOS_MFC_ENC_FRAME` with one picture's NV12 planes gives back its access unit; no B frames, one in, one out.
-  The driver behind it is in that contributor's own tree and has not been proposed here; nothing of it has run on
-  an S9 in this project's record;
-- iOS 27's side: a software HEVC encoder is already registered for HEIC (`HEVC-ENCODE.md`), and VideoToolbox has its
-  own software H.264 encoder. So nothing is broken for want of the block; what it would buy is processor time and
-  heat while recording (the camera's films, screen recording, AirPlay), as decode did (a seventh).
+| Part | File | What it does |
+|---|---|---|
+| The session | `drivers/media/mfc/hakios.mfc_encode.h` | one encode session with the firmware over the decoder's four callbacks: open, parameters, header, buffers, a picture in and its access unit out, close; every size and answer checked; when the block is dead |
+| Its test | `tools/mfc-encode-test.sh` (CI) | the session against a model of the firmware; 31 variants broken on purpose, each caught. Every register at every command was also compared with the author's own driver, over 15 cases (5 sizes, 3 profiles): the same values |
+| The device | `drivers/media/mfc/hakios.mfc_enc_dev.h`, the fork's `bsd/dev/hakios.mfc_enc.h` | `/dev/hakios-enc`, for `cameracaptured` only, one client: open, frame, close |
+| The encoder | `tools/ios27/camera/camera_encode.c` in `cam.dylib` | an H.264 encoder registered with VideoToolbox in `cameracaptured`; start codes to lengths and the `avcC` record in `h264_avcc.h` (`h264-avcc-test.sh`, CI) |
+| Films | `tools/ios27/camera/camera_film.c` | a film is made as H.264 at 1280x720 (or upright), 10 Mbit a second, in place of HEVC at 1504x1128, which the software encoder makes at a few pictures a second |
 
-Why it is not in this change: the decoder is trusted because its session logic runs on a computer against a model of
-the firmware's protocol, with 61 variants broken on purpose, before a phone sees it. For the encoder this tree has
-**none of the facts** such a model is written from: the encoder's commands and registers (its sequence header, its
-frame start and the stream-size answer, rate control's fields, the reference buffers it wants and how they are
-sized), and no decode-side fact carries over. Writing them from memory, with a test written from the same memory,
-would test nothing. So, in order:
+How it shares the block with the decoder: under the decoder's lock, a command at a time. Its memory (18 MB at 1080p, 11 MB at
+720p) is the end of the 31 MB the decoder's sessions have, and is only taken when what is left is free: with a large film open
+the encoder answers EBUSY, and VideoToolbox encodes in software; with the encoder open a film too large for the rest is
+decoded in software. The pictures are copied in and the stream copied out by the processor.
 
-1. **The facts.** Read from Samsung's public driver and the contributor's 16.5 code, as was done for decode before its first line of driver:
-   registers, commands, answers, buffer sizes. Written down in a header (`hakios.mfc_enc.h`) as facts, nothing copied.
-2. **The session, on a computer.** `mfc_enc_session` beside `hakios.mfc_session.h`, over the same four callbacks: open
-   an instance, set the parameters, read the header out, one picture in and one access unit out, close. A model of the
-   firmware and a test of its own (as `tools/mfc-session-test.sh` is for decode) with the decoder's rules: every answer checked, a stream that
-   overruns its buffer refused, a dead block stopped, each rule broken on purpose once. What comes out is then decoded
-   by ffmpeg in the test on a phone, since a model does not make pictures.
-3. **The kernel.** One block, two users: the decoder's lock becomes the block's, and an encode and a decode take turns
-   by instance (the firmware has instances for this; that they can interleave on this firmware is a thing to find out,
-   not to assume). Input is the client's IOSurface, checked as the decoder checks its output: one piece below 4 GB,
-   rows of the firmware's alignment, planes large enough. The camera's and the screen's surfaces are not such memory
-   today, so the first version copies each picture into a frame of the pool, and says what that costs. Output is a
-   kernel buffer copied out.
-4. **User space.** Encoders registered beside the decoders in the same library, with their own IDs
-   (`org.scion.videoencoder.avc.exynos-mfc`, `.hevc.`), marked hardware; everything they cannot do refused at the
-   session's start, so VideoToolbox goes on to the software encoder. The camera encodes in `cameracaptured`, not
-   `videocodecd`: the library would be inserted there as well.
-5. **Its own self-test and phone test**, as decode has: a test pattern encoded at the first open, decoded by the block
-   itself, compared within a PSNR bound; then the probe of `HEVC-ENCODE.md` with timings against the software encoders.
+`mfc_enc=0` on the boot line leaves the device out: nothing is then registered and films are made as before. A Pixel 10's
+`cam.dylib` finds no such device either.
 
-It would ride the same one switch. The risks to settle first: an encode must not stall a film's decode; and the pool's
-frames are already too few ("A film in a player").
+What is not known: whether it runs at all on a phone other than its author's; 1080p, which has the memory but has never been
+asked for; whether an encode and a decode at once hold. What would come next: the interface both phones' codecs are asked
+through (`hakios.vcodec.h`) in front of it, so that screen recording and AirPlay could use it; and a self-test at the first
+open, as decode has.
 
 ## Phone test
 

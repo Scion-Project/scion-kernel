@@ -14,9 +14,9 @@ ARCH=${SCION_ARCH:-arm64}
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 xcrun --sdk iphoneos clang -arch "$ARCH" -isysroot "$SDK" -miphoneos-version-min=16.0 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
 	-dynamiclib -install_name /usr/lib/cam.dylib \
-	-DHAKIOS_CAMERA_N104 -DHAKIOS_CAMERA_CONSOLE '-DHAKIOS_CAMERA_FW="/private/var/hakios/camera"' -I"$SRC" -I"$HERE" \
+	-DHAKIOS_CAMERA_N104 -DHAKIOS_CAMERA_CONSOLE '-DHAKIOS_CAMERA_FW="/private/var/hakios/camera"' -I"$SRC" -I"$HERE" -I"$HERE/../../../drivers/media/mfc" \
 	-framework CoreFoundation -framework CoreMedia -framework CoreVideo -framework IOSurface -lobjc \
-	-o "$OUT" "$HERE/camera27.c" "$HERE/camera_trace.c" "$HERE/camera_oslog.c" "$HERE/camera_formats.c" "$HERE/camera_apptrace.c" "$HERE/camera_statetrace.c" "$HERE/camera_layout.c" "$HERE/camera_refuse.c" "$HERE/camera_flowtrace.c" "$HERE/camera_colour.c" "$HERE/camera_sbtrace.c" "$HERE/camera_tenbit.c" "$HERE/camera_outputs.c" "$HERE/camera_flownext.c" "$HERE/camera_previewtrace.c" "$HERE/camera_stills.c" "$HERE/camera_connecttrace.c" "$HERE/camera_metal.c" "$HERE/camera_pixeltrace.c" "$HERE/camera_stitchtrace.c" \
+	-o "$OUT" "$HERE/camera27.c" "$HERE/camera_trace.c" "$HERE/camera_oslog.c" "$HERE/camera_formats.c" "$HERE/camera_apptrace.c" "$HERE/camera_statetrace.c" "$HERE/camera_layout.c" "$HERE/camera_refuse.c" "$HERE/camera_flowtrace.c" "$HERE/camera_colour.c" "$HERE/camera_sbtrace.c" "$HERE/camera_tenbit.c" "$HERE/camera_outputs.c" "$HERE/camera_flownext.c" "$HERE/camera_previewtrace.c" "$HERE/camera_stills.c" "$HERE/camera_encode.c" "$HERE/camera_film.c" "$HERE/camera_connecttrace.c" "$HERE/camera_metal.c" "$HERE/camera_pixeltrace.c" "$HERE/camera_stitchtrace.c" \
 	"$SRC/camera_device.c" "$SRC/camera_tuning.c" "$SRC/camera_sensor.c" "$SRC/camera_factory.c" "$SRC/camera_say.c" "$SRC/camera_isp.c" "$SRC/camera_loops.c" "$SRC/camera_fast.c" "$SRC/camera_clean.c"
 codesign -f -s - ${SCION_PAGE_SIZE:+--pagesize "$SCION_PAGE_SIZE"} "$OUT" 2>/dev/null
 [ "$(lipo -archs "$OUT")" = "$ARCH" ] || { echo "build.sh: $(basename "$OUT") is not plain $ARCH" >&2; exit 1; }
