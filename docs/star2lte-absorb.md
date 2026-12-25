@@ -47,3 +47,40 @@ which ours turns on with `fb_zc`), slow-frame filtering, `fb_dpp`, `isa_floor`, 
 
 No phone was attached and nothing was booted. Items marked left need hardware to judge, a kernel counterpart, or a decision
 on a UIKit injection shim.
+
+## iOS 27, 25 December 2026
+
+Source: [danstronics/ios27-s9plus-exynos](https://github.com/danstronics/ios27-s9plus-exynos), the same author's port of this
+tree's iOS 27 to the same Galaxy S9+, as it stood on 25 December 2026 (on this repository's 5a71d086). Read as data only;
+nothing of it was run. **What was taken is tested by its author on one S9+, not by us**; the host tests are ours. The licence
+position is the one above: `drivers/` and the kernel's parts APSL-2.0, the rest MIT, Mesa patches under Mesa's terms.
+Commits that carry the author's code carry the author's name.
+
+### Taken
+
+| Topic | What it is | Where |
+|---|---|---|
+| Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
+| Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+
+### Already here, or here in another form
+
+| Topic | Here |
+|---|---|
+| SweetSurface's use counts, attachments and extended pixels | fork e7fe8103, `drivers/display/sweetsurf/` |
+| Metal functions reused by content; samplers 16 and up; heap reference counts; a pipeline without a fragment function | #971; #969; #956, whose lock covers the heap's lists too; #962 and #963 |
+| Submission thread's quality of service | #781 |
+| Bluetooth pump that backs off | #961 |
+| AIR front end, `tools/mesa/`, `mali-metal/tests/` | theirs is older; ours goes on from it |
+
+### Left, and why
+
+| Topic | Why |
+|---|---|
+| CPU and GPU undervolting (`uv=`, `gpu_mv`) | writes supply rails, with limits measured on one phone. The facts: that phone's big cores miscompute at -12 %, the little ones hang at -14 % at 1794 MHz, its GPU ran 572 MHz down to 625 mV and failed at 600 |
+| Everything that writes the charger, the fuel gauge or the USB-C port chip | stock limits only here |
+| Processes stopped or renamed by name (`audiomxd`, `installd` as "apfs", quiet-audio) | a way round a cause that is not known; not a fix |
+| "USB Internet" shown as Wi-Fi, a self-made join | shows iOS a network that is not there |
+| A second bank of memory above 4 GB | needs the loader and a phone. The fact: the 6 GB S9+ has 0x880000000 to 0x97fffffff too, about 5.3 GB for XNU in all |
+| The author's measuring tools (`pmu`, `tlbtest`, `presents`, `shot`, ...) and one phone's repairs (`star2_*_move`) | not for a shared tree |
+| Cache patch that switches content protection's check off | nothing here touches content protection |
