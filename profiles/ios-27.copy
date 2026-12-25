@@ -580,6 +580,8 @@ drivers/media/mfc/hakios.mfc_fw.h bsd/dev/hakios.mfc_fw.h
 drivers/media/mfc/hakios.mfc_check.h bsd/dev/hakios.mfc_check.h
 drivers/media/mfc/hakios.mfc_session.h bsd/dev/hakios.mfc_session.h
 drivers/media/mfc/hakios.mfc_dev.h bsd/dev/hakios.mfc_dev.h
+drivers/media/mfc/hakios.mfc_encode.h bsd/dev/hakios.mfc_encode.h
+drivers/media/mfc/hakios.mfc_enc_dev.h bsd/dev/hakios.mfc_enc_dev.h
 drivers/media/mfc/hakios.exynos_mfc_test.h bsd/dev/hakios.exynos_mfc_test.h
 drivers/media/mfc/hakios.mfc_hevc_test.h bsd/dev/hakios.mfc_hevc_test.h
 drivers/media/mfc/hakios.mfc_selftest.h bsd/dev/hakios.mfc_selftest.h
