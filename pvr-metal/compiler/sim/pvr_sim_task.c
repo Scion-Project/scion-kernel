@@ -104,6 +104,9 @@ pvr_sim_flow(struct pvr_sim *sims, unsigned n, const uint32_t *f, unsigned lengt
 			return true;
 		}
 		for (unsigned i = 0; i < n; i++) {
+			if (sims[i].stored > sims[i].drained) {
+				return pvr_sim_all_stop(sims, "the group meets with a store that no fence was behind");
+			}
 			sims[i].fence = UINT32_MAX;
 		}
 		sims[0].held = true;

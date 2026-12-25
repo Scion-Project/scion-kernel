@@ -78,8 +78,11 @@ pvr_nir_barrier(struct pvr_nir *c, const nir_intrinsic_instr *in)
 	unsigned instances = c->nir->info.workgroup_size[0] * c->nir->info.workgroup_size[1] * c->nir->info.workgroup_size[2];
 
 	if (instances > PVR_GROUP_TOGETHER || c->nir->info.workgroup_size_variable) {
-		/* a SIMD-group is in one task */
+		/* A SIMD-group is in one task. A store that is through may still be on its way to where the other tasks look, so a
+		 * fence sees all of them off before the group meets (FreeSilicon's Mesa driver does the same on this core), and
+		 * one behind it is for what is loaded then, which is where the vendor's compiler has it */
 		if (nir_intrinsic_execution_scope(in) > SCOPE_SUBGROUP) {
+			pvr_nir_fence(c);
 			pvr_ir_put(&c->ir, pvr_make_flow(PVR_FLOW_GROUP));
 			c->program->meets = true;
 		}
