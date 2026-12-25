@@ -124,6 +124,25 @@ link_event(void)
 	    i32_at(&l, 4) == 0);
 }
 
+/* a join's outcome where iOS 27 reads it, and nothing else in the event */
+static void
+assoc_done(void)
+{
+	static const int32_t results[] = { 1, 2, 9, 21 };
+	struct apple80211_assoc_done d;
+
+	for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); i++) {
+		memset(&d, 0xaa, sizeof(d));
+		hakios_assoc_done_event(&d, (uint32_t)results[i]);
+		CHECK("join: the status at 0x214", i32_at(&d, 0x214) == results[i]);
+		CHECK("join: the status is here, at 0x218", i32_at(&d, 0x218) == 1);
+		memset((uint8_t *)&d + 0x214, 0, 8);
+		CHECK("join: nothing else told", zero_from(&d, 0, sizeof(d)));
+	}
+	CHECK("join: 0x21c bytes, 580 as the kernel counts them: over one mbuf, within a cluster", sizeof(d) == 0x21c &&
+	    hakios_lqm_kev_size(sizeof(d)) == 580 && hakios_lqm_kev_size(sizeof(d)) <= HAKIOS_LQM_KEV_CLUSTER);
+}
+
 static void
 sizes(void)
 {
@@ -189,6 +208,7 @@ main(void)
 {
 	rssi_event();
 	link_event();
+	assoc_done();
 	sizes();
 	bars();
 	known();
@@ -197,6 +217,6 @@ main(void)
 		printf("apple80211_lqm_test: %d FAILED\n", failed);
 		return 1;
 	}
-	printf("apple80211_lqm_test: the link and RSSI events, their sizes and the bars hold\n");
+	printf("apple80211_lqm_test: the link and RSSI events, a join's outcome, their sizes and the bars hold\n");
 	return 0;
 }
