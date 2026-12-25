@@ -4,6 +4,7 @@
 #define NM_TEXTURE_H
 
 #include "memory/memory.h"
+#include "support/refs.h"
 
 struct mo_xr;
 
@@ -16,7 +17,7 @@ struct NmbTexture {
    struct mm_image *image;
    NmbTexture *of;                /* a texture view: the texture it views (held until the view goes) */
    uint64_t purgeable;            /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
-   unsigned refs;                 /* the frontend's reference and one for each view of it */
+   unsigned refs;                 /* the frontend's reference and one for each view of it and each pass that notes it (support/refs.h) */
    struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
    struct mm_image **layer_view;    /* a 2D array's (or cube's) slice of a level as a pass's target: layers x levels */
@@ -46,6 +47,13 @@ mo_texture_owner(const NmbTexture *t)
    while (t && t->of)
       t = t->of;
    return (NmbTexture *)t;
+}
+
+/* t's image goes to the GPU (afbc_used): said by any thread that encodes with it, or makes a view of it */
+static inline void
+mo_texture_to_gpu(NmbTexture *t)
+{
+   __atomic_store_n(&mo_texture_owner(t)->afbc_used, true, __ATOMIC_RELAXED);
 }
 
 /* -- format.c -- */

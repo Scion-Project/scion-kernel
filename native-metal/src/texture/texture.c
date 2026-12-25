@@ -239,7 +239,7 @@ mmd_texture_new(NmbDevice *d, const struct NmbTextureDescriptor *desc)
 void
 mmd_texture_release(NmbTexture *t)
 {
-   if (!t || --t->refs)
+   if (!t || !nm_unref(&t->refs))
       return;
    for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
       mm_image_destroy(t->level_view[l]);
