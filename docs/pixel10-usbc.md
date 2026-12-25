@@ -88,7 +88,7 @@ Each step includes the ones before it.
 | Step | Adds | Writes | Also needs | To undo |
 |---|---|---|---|---|
 | 0 | nothing runs | – | – | – |
-| 1 | reads the port, says every change and the way of the data | none | `lga_spmi=2`; `lga_cpm=3` and `lga_i2c=3` to see the repeater | – |
+| 1 | reads the port, says every change and the way of the data | none | `lga_spmi=2`; `lga_cpm=3`, `lga_gpio=2` and `lga_i2c=3` to see the repeater | – |
 | **2** (default) | tells the USB link when the cable goes and comes, and the battery's driver what is on it | none | the same | – |
 | 3 | with a cable in: LDO 19 and then LDO 11 turned on if off, and only if each that is off already stands at its stock voltage (3.3 V, 1.2 V) | "on" for those two supplies, to the CPM | `lga_cpm=3` | power off; a restart alone may leave them on, as `fastboot` does |
 | 4 | with a cable in and the charger detection done: the switch closed if open | 0x93 = 9 | `lga_spmi=3` | pull the cable, or power off |
@@ -109,7 +109,8 @@ A bus that cannot be read is never taken for a pulled cable.
 
 Always with `fastboot boot`, the cable straight to a computer. `B` stands for the line that works already.
 
-1. **`B lga_cpm=3 lga_usb=5 lga_spmi=2 lga_i2c=3 lga_usbc=1`**. Expect `the port controller: vendor b6a product …79` (the vendor's number as
+1. **`B lga_cpm=3 lga_usb=5 lga_spmi=2 lga_gpio=2 lga_i2c=3 lga_usbc=1`** (without `lga_gpio=2` the repeater's bus is left out: its two pads
+   cannot be turned over to it, and the repeater is not read). Expect `the port controller: vendor b6a product …79` (the vendor's number as
    the chip gives it), `a cable in: a source, side CC1` or `CC2`, and `data: open all the way`. Write down the three lines `plugged in`, `port:` and
    `chip:` as they are: 0x93, 0x12 and the repeater's registers at the start are what no file could tell.
 2. **The same with the plug turned round.** The side changes, nothing else does.

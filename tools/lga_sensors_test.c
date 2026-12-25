@@ -36,6 +36,7 @@ static struct wire pair[3];
 static const uint32_t pads[3][2] = { { 35, 36 }, { 67, 68 }, { 33, 34 } };
 static struct pad { uint32_t function; uint8_t pull; bool input, low; } pad[3][2];
 static bool rail_1v8, rail_3v3, cpm_silent, rails_refused;
+static uint32_t aoc_state = 3;          /* on, or 2 */
 static unsigned rail_writes, unpowered, stray, writes_after_loss, pad_writes;
 static uint64_t now_ns = 1000000000ull, lost_at_ns = UINT64_MAX;
 static uint64_t start_deadline, awake_ns;
@@ -157,7 +158,7 @@ const char *
 hakios_lga_cpm_power_get(uint8_t subsystem, uint32_t *state)
 {
 	CHECK(subsystem == CPM_SS_AOC);
-	*state = 1;
+	*state = aoc_state;
 	return cpm_silent ? "the CPM does not answer" : NULL;
 }
 
@@ -416,6 +417,18 @@ no_cpm(void)
 	cpm_silent = true;
 	run(1);
 	CHECK(rail_writes == 0 && pad_writes == 0 && said("the CPM does not answer") == 1);
+}
+
+/* the chips' wires are the core's pads: with the core off neither they nor the supplies are touched */
+static void
+the_core_is_off(void)
+{
+	power(true);
+	boot("lga_sensors", 3);
+	boot("lga_sensors_power", 1);
+	aoc_state = 1;
+	run(1);
+	CHECK(rail_writes == 0 && pad_writes == 0 && source == NULL && said("its pads not touched") == 1);
 }
 
 static void
@@ -748,7 +761,7 @@ main(void)
 {
 	static const struct { const char *name; void (*f)(void); } scenario[] = {
 #define S(f) { #f, f }
-		S(nothing_without_the_argument), S(supplies_off_and_no_leave), S(one_supply_refused), S(no_cpm), S(supplies_already_on), S(a_look),
+		S(nothing_without_the_argument), S(supplies_off_and_no_leave), S(one_supply_refused), S(no_cpm), S(the_core_is_off), S(supplies_already_on), S(a_look),
 		S(only_the_chips_named), S(to_the_log), S(all_to_ios), S(only_while_somebody_listens), S(a_chip_goes_and_comes_back),
 		S(rates_out_of_reach), S(the_aoc_takes_the_wires), S(wires_that_are_somebody_elses), S(other_axes), S(in_step_with_the_display), S(turns),
 #ifdef HAKIOS_SENSOR_HID_RATES

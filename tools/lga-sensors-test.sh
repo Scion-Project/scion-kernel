@@ -54,6 +54,8 @@ P=hakios.sensor_poll.h
 T=hakios.sensor_text.h
 mistake $D '!PE_parse_boot_argn("lga_sensors", &mode, sizeof(mode)) ||' 'PE_parse_boot_argn("lga_sensors", &mode, sizeof(mode)) &&' 'started without its argument'
 mistake $D '!PE_parse_boot_argn("lga_sensors_power", &may, sizeof(may)) || may != 1' 'false' 'the supplies turned on without leave'
+mistake $D 'aoc == 2 || aoc == 3 ?' 'true ?' 'the wires of a core without power'
+mistake $D 'aoc == 2 || aoc == 3 ?' 'aoc == 1 ?' 'another state taken for on'
 mistake $D '	if (on_1v8 && on_3v3) {' '	if (false) {' 'supplies that are on asked for again'
 mistake $D '		delay_for_interval(SUPPLY_SETTLE_MS, NSEC_PER_MSEC);
 ' '' 'the chips not waited for after their power'

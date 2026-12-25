@@ -123,7 +123,10 @@ powered(void)
 	const char *why = hakios_lga_cpm_power_get(CPM_SS_AOC, &aoc);
 	if (why == NULL) {
 		say("lga_sensors: the always-on core's subsystem is in state %u\n", aoc);
-		why = hakios_lga_cpm_sensor_rails(&on_1v8, &on_3v3);
+		/* the chips' wires are pads of that core: reading a register of a part without power restarts the phone.
+		 * Two of Google's files name two values for "on", 2 and 3 (hakios.cpm_ops.h) */
+		why = aoc == 2 || aoc == 3 ? hakios_lga_cpm_sensor_rails(&on_1v8, &on_3v3) :
+		    "the always-on core's part of the chip has no power: its pads not touched";
 	}
 	if (why != NULL) {
 		return why;

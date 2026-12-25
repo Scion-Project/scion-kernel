@@ -84,6 +84,7 @@ mistake $B '	if (port == NULL) {
 		return "there is no always-on core to ask for the bus";
 	}
 ' '' 'a core asked that is not there'
+mistake $T 'if (aoc != 2 && aoc != 3) {' 'if (false) {' 'the pads of a core without power'
 mistake $T 'if (why == NULL && !bus_is_ours()) {' 'if (!bus_is_ours()) {' 'the pads taken without a yes'
 mistake $T '		why = hakios_lga_spi_pads_back(TOUCH_BUS);
 ' '' 'the pads left where they were'
