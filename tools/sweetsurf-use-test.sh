@@ -40,6 +40,6 @@ a dead process's count kept|s/__atomic_fetch_sub(&page\[c\], held\[c\]/__atomic_
 given back twice|s/held\[c\] = 0;//
 the counts at another place|s/#define SSU_STATE_OFFSET        0x18u/#define SSU_STATE_OFFSET        0x14u/
 the way back lost|s/return found ? value \& SSU_BOOK_ALL :/(void)value; return found ? SSU_BOOK_ALL :/
-the board's own ignored|s/board_on ? SSU_BOOK_ALL : 0/((void)board_on, SSU_BOOK_ALL)/
+the board's own ignored|s/board_on ? SSU_BOOK_ALL : SSU_BOOK_RELEASE/((void)board_on, SSU_BOOK_ALL)/
 BROKEN
 echo "sweetsurf-use: $n broken variants, every one failed"

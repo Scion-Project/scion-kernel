@@ -211,8 +211,8 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
   asked three things of the kernel's IOSurface stand-in that it answered "done" and did not do; they stayed black. Attachments are taken away
   again (a picture's second tile was refused, `CMPhotoScaleAndRotateSession`, -16990), a surface knows whether another process still uses it
   (tiles were drawn from buffers already filled again), and a plane carries its extended pixels (a picture of one piece, 1000 x 700, was
-  refused by the decoder, which writes 1008 x 704). `sweetsurfbook=N` (1 use counts, 2 taking away, 4 extended pixels; default 7 here, 0 on
-  the S9, where nobody tried them yet) turns each off: `drivers/display/sweetsurf/`.
+  refused by the decoder, which writes 1008 x 704). `sweetsurfbook=N` (1 use counts, 2 taking away, 4 extended pixels, 8 a surface let
+  go in iOS 27's two steps; default 15 here, 8 on the S9, where nobody tried the others yet) turns each off: `drivers/display/sweetsurf/`.
 - **`93-bt-hal-plugin`**: audiomxd's Bluetooth plug-in is renamed while bluetoothd is off (it is, unless `ENABLE_BT=1`). It asks launchd for
   bluetoothd's service again and again without a pause: 903608 of the 1086659 lines the system logged in one QEMU run, up to 66000 a minute.
 - **`93-thermald`**: iOS's `thermald` with a table for this phone, fed by the kernel's temperatures (`lga_thermal=`). It is iOS's own idea of heat (a dimmer
