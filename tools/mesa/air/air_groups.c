@@ -219,6 +219,11 @@ air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name
       return true;
    }
 
+   if (!strcmp(op, "simd_active_threads_mask")) {
+      air_set(c, &in->base, air_val_ssa(c, nir_ballot(&c->b, 1, air_nir_bit_size(c, in->base.type), nir_imm_true(&c->b))));
+      return true;
+   }
+
    if (!strcmp(op, "simd_all") || !strcmp(op, "simd_any")) {
       bool all = !strcmp(op, "simd_all");
       air_note(c, "air.%s is taken over the SIMD group this implementation has, "

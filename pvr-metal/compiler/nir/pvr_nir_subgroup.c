@@ -162,7 +162,10 @@ pvr_simd_turns_end(struct pvr_simd *s, struct pvr_simd_turns *t)
 	nir_pop_loop(&s->b, t->loop);
 }
 
-/* every one asks for a number of its own */
+/*
+ * Every one asks for a number of its own. Who asks for one that is not there keeps what it has: Metal promises nothing, but
+ * Apple's GPU leaves the register as it was, and the group blur of the camera's text styles divides by that.
+ */
 static nir_def *
 pvr_simd_shuffle(struct pvr_simd *s, nir_def *value, nir_def *number)
 {
@@ -173,7 +176,7 @@ pvr_simd_shuffle(struct pvr_simd *s, nir_def *value, nir_def *number)
 	unsigned n = pvr_simd_apart(b, value, words);
 	struct pvr_simd_turns t;
 
-	nir_store_var(b, mine, nir_imm_zero(b, n, 32), nir_component_mask(n));
+	nir_store_var(b, mine, nir_vec(b, words, n), nir_component_mask(n));
 	t = pvr_simd_turns(s);
 	was = nir_load_var(b, mine);
 	for (unsigned i = 0; i < n; i++) {
