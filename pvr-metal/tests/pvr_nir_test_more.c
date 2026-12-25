@@ -283,12 +283,40 @@ more_tallies(nir_builder *b)
 	}
 }
 
+/* pvr_samplers_cs: a quarter of the way to the next texel, by turns through its nearest and its linear samplers */
+static void
+more_samplers(nir_builder *b)
+{
+	enum { LOOKS = 20 };
+	const float *out = (const float *)run.buffer[0];
+
+	run.local[0] = run.local[1] = 8;
+	test_image(&run, 0, GLSL_SAMPLER_DIM_2D, false, PVR_PIXEL_RGBA32_FLOAT, 1);
+	run.sampler[0] = test_sampler(false);
+	run.sampler[1] = test_sampler(true);
+	for (unsigned i = 0; i < sizeof(run.texels[0]) / 4u; i++) {
+		((float *)run.texels[0])[i] = (float)(test_random() % 1000u);
+	}
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < 64u * LOOKS; i++) {
+		uint32_t x = i / LOOKS % 8u, y = i / LOOKS / 8u;
+		float is, next, want;
+
+		memcpy(&is, test_texel(&run, 0, 0, x, y, 0, 0), 4);
+		memcpy(&next, test_texel(&run, 0, 0, x + 1u, y, 0, 0), 4);
+		want = i % 2u ? is * 0.75f + next * 0.25f : is;
+		test_check(fabsf(out[i] - want) < 0.01f, "a sampler of the shader's own", fui(out[i]), fui(want));
+	}
+}
+
 bool
 test_more(const char *file, nir_builder *b)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
 		{ "pvr_more_cs", more_sums }, { "pvr_slots_cs", more_slots }, { "pvr_levels_cs", more_levels }, { "pvr_depths_cs", more_depths },
-		{ "pvr_tallies_cs", more_tallies },
+		{ "pvr_tallies_cs", more_tallies }, { "pvr_samplers_cs", more_samplers },
 	};
 
 	for (unsigned i = 0; i < ARRAY_SIZE(kernels); i++) {

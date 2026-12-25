@@ -37,7 +37,7 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths tallies; do
+for k in more slots levels depths tallies samplers; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
@@ -215,6 +215,8 @@ mistakes = [
     (AIR + "air_atomics.c", "aop = nir_atomic_op_fadd", "aop = nir_atomic_op_iadd", "floats added in memory as whole numbers"),
     (AIR + "air_atomics.c", "is_float ? nir_fneg(&c->b, v) : nir_ineg", "is_float ? v : nir_ineg", "a float added instead of taken away"),
     (AIR + "air_atomics.c", "aop = nir_atomic_op_fmin", "aop = nir_atomic_op_fmax", "the greatest float for the least"),
+    (AIR + "air_to_nir.c", "there = r->inline_sampler && r->sampler_state == word;", "there = false;", "a slot for each of a shader's own samplers"),
+    (AIR + "air_to_nir.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),

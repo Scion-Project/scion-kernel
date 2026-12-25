@@ -6887,6 +6887,25 @@ write_constant(struct air_ctx *c, const struct air_type *t, const struct air_val
    }
 }
 
+/* the state word of a sampler the shader declares itself */
+static bool
+inline_sampler_word(const struct air_global *g, uint64_t *word)
+{
+   const struct air_constant *k = g->init ? air_value_as_constant(g->init) : NULL;
+   bool found = !g->init || air_const_uint(g->init, word);
+
+   /* newer AIR (macOS 26's CoreAnimation, home_affordance_base) gives the state as an aggregate: its
+    * first integer member is the 64-bit word the older form held alone (a zeroinitializer is all zero) */
+   found = found || (k != NULL && k->ckind == AIR_CONST_NULL);
+   if (!found && k != NULL && k->ckind == AIR_CONST_DATA && k->num_elems > 0) {
+      *word = k->data[0];
+      found = true;
+   }
+   for (unsigned e = 0; !found && k != NULL && k->ckind == AIR_CONST_AGGREGATE && e < k->num_elems; e++)
+      found = air_const_uint(k->elems[e], word);
+   return found;
+}
+
 /* A sampler the shader declares itself (a `__air_sampler_state` global): a resource past the API's samplers, and,
  * with PL, the global's plan. */
 static bool
@@ -6896,34 +6915,33 @@ plan_inline_sampler(struct air_ctx *c, const struct air_global *g, const char *n
     * sentinel: the Adreno's texture instruction holds the sampler in a
     * four-bit field, and ~0u there asserts in ir3's encoder. The index
     * goes after the API's samplers, and the runtime creates the sampler
-    * from the state word (docs/air.md section 7.7).
+    * from the state word (docs/air.md section 7.7). Two of the same state
+    * are one: every inlined piece of a shader has a global of its own, and
+    * RenderBox's shader for everything has 15 of only 5 kinds.
     */
    unsigned next = 0;
-   for (unsigned k = 0; k < c->info->num_resources; k++)
-      if (c->info->resources[k].kind == AIR_RESOURCE_SAMPLER)
-         next = MAX2(next, c->info->resources[k].index + 1);
+   uint64_t word = 0;
+   bool there = false;
+
+   if (!inline_sampler_word(g, &word)) {
+      air_error(c, "interface: an inline sampler whose state is not a constant");
+      return false;
+   }
+   for (unsigned k = 0; k < c->info->num_resources && !there; k++) {
+      const struct air_resource *r = &c->info->resources[k];
+
+      if (r->kind != AIR_RESOURCE_SAMPLER)
+         continue;
+      there = r->inline_sampler && r->sampler_state == word;
+      next = there ? r->index : MAX2(next, r->index + 1);
+   }
    if (pl) {
       pl->class = AIR_PTR_SAMPLER;
       pl->binding = next;
    }
+   if (there)
+      return true;
 
-   uint64_t word = 0;
-   if (g->init && !air_const_uint(g->init, &word)) {
-      /* newer AIR (macOS 26's CoreAnimation, home_affordance_base) gives the state as an aggregate: its
-       * first integer member is the 64-bit word the older form held alone (a zeroinitializer is all zero) */
-      const struct air_constant *k = air_value_as_constant(g->init);
-      bool found = k != NULL && k->ckind == AIR_CONST_NULL;
-      if (k != NULL && k->ckind == AIR_CONST_DATA && k->num_elems > 0) {
-         word = k->data[0];
-         found = true;
-      }
-      for (unsigned e = 0; !found && k != NULL && k->ckind == AIR_CONST_AGGREGATE && e < k->num_elems; e++)
-         found = air_const_uint(k->elems[e], &word);
-      if (!found) {
-         air_error(c, "interface: an inline sampler whose state is not a constant");
-         return false;
-      }
-   }
    struct air_shader_info *info = c->info;
    info->resources = reralloc(c->mem_ctx, info->resources, struct air_resource,
                               info->num_resources + 1);
