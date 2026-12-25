@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| Storage in turns | a long read lets a waiting thread have the disk every 64 KiB; writes stay whole here (a warm restart may take the disk between two turns) | fork `bsd/dev/herolte_ufs.c` |
 
 ### Already here, or here in another form
 
@@ -83,4 +84,6 @@ Commits that carry the author's code carry the author's name.
 | "USB Internet" shown as Wi-Fi, a self-made join | shows iOS a network that is not there |
 | A second bank of memory above 4 GB | needs the loader and a phone. The fact: the 6 GB S9+ has 0x880000000 to 0x97fffffff too, about 5.3 GB for XNU in all |
 | The author's measuring tools (`pmu`, `tlbtest`, `presents`, `shot`, ...) and one phone's repairs (`star2_*_move`) | not for a shared tree |
+| Fault-around (four 4 KB pages entered for one fault in a 16 KB map) | in the core of the VM, for every process, with no measurement and no phone of ours to test it on. Two things to settle first: it enters neighbours before `vm_fault_complete()` has the faulted page, and `vm_fault_enter()` can take an object's shared lock again where unmodified pages are tracked (not in our build); and it needs a boot argument that is off by default |
+| Camera and torch sharing a bus lock | needed only with the S9+'s camera driver. Our torch talks to that chip once, before the camera starts, and is two pins after |
 | Cache patch that switches content protection's check off | nothing here touches content protection |
