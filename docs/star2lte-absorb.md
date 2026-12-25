@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| The outcome of a Wi-Fi join | iOS 27 reads it from the event itself: without it every join counted as failed, and the network was not kept | `drivers/wifi/hakios.apple80211_lqm.h` |
 
 ### Already here, or here in another form
 
