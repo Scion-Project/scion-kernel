@@ -7,33 +7,6 @@
 #include <stdlib.h>
 
 unsigned checks;
-static struct pvr_fake *scene_memory;
-
-/* -- memory, as the reader of streams wants it -- */
-
-void
-scene_reads(struct pvr_fake *fake)
-{
-	scene_memory = fake;
-}
-
-const uint32_t *
-memory_at(uint64_t gpu, uint32_t words)
-{
-	const uint32_t *at = pvr_fake_at(scene_memory, gpu, (uint64_t)words * 4);
-
-	CHECK((gpu & 3) == 0 && at != NULL);
-	return at;
-}
-
-const uint32_t *
-memory_in(enum pvr_room_kind kind, uint32_t offset, uint32_t words)
-{
-	static const uint64_t base[PVR_ROOMS] = { PVR_HEAP_GENERAL_BASE, PVR_HEAP_PDS_BASE, PVR_HEAP_USC_BASE, PVR_HEAP_LISTS_BASE,
-		PVR_HEAP_RECORDS_BASE, PVR_HEAP_STATES_BASE };
-
-	return memory_at(base[kind] + offset, words);
-}
 
 void
 scene_samples(bool on)
@@ -60,7 +33,7 @@ scene_begin(struct scene *s)
 	struct mm_pipeline_desc desc;
 
 	*s = (struct scene){ .gpu = test_open(), .offset = { 0.5f, 0.25f }, .tint = { 1, 2, 3, 4 } };
-	scene_memory = s->gpu.fake;
+	pvr_fake_memory(s->gpu.fake);
 	for (unsigned i = 0; i < SCENE_FUNCTIONS; i++) {
 		s->function[i] = test_function(names[i], &s->library[i]);
 	}
@@ -99,7 +72,7 @@ scene_end(struct scene *s)
 		mm_air_library_destroy(s->library[i]);
 	}
 	test_close(&s->gpu);
-	scene_memory = NULL;
+	pvr_fake_memory(NULL);
 }
 
 struct mm_pass_desc
