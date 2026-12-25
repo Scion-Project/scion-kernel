@@ -481,15 +481,16 @@ wd_slow_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
 
 /* A pass in slices of the process's own running, which suspends the process in the middle of the first one, as iOS does with
  * an app behind another one: the parent lets it go on later. A single long sleep would be over at the resume, and the queue
- * would make progress before the waiting thread looks. */
+ * would make progress before the waiting thread looks. The suspension comes 0.65 s in, after that thread's first look
+ * (0.5 s): the queue's last step before the pass may be younger than its wait, and the first look takes it for progress. */
 static int
 wd_suspended_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
 {
    static bool suspended;
    (void)impl;
-   for (unsigned i = 0; i < 10; i++) {
+   for (unsigned i = 0; i < 30; i++) {
       qt_sleep_ms(50);
-      if (i == 4 && !suspended) {
+      if (i == 12 && !suspended) {
          suspended = true;
          kill(getpid(), SIGSTOP);
       }
