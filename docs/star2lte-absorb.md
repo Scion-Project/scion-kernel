@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| Bluetooth switched off | bluetoothd jumped to address 0 (our serial transport has no close function) and then ended itself because the transport did not power off. Their two places are of 27.2.1; 27.3's were found by the code around them | `tools/ios27/fullroot/steps.d/93-bt-off.sh` |
 
 ### Already here, or here in another form
 
