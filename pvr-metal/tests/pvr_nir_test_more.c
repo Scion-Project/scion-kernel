@@ -255,11 +255,40 @@ more_depths(nir_builder *b)
 	}
 }
 
+/* pvr_tallies_cs: quarters, so that a sum is the same in whatever order it is made */
+static void
+more_tallies(nir_builder *b)
+{
+	const float *out = (const float *)run.buffer[0];
+	float *in = (float *)run.buffer[1], want[16] = { 0 };
+
+	run.groups[0] = 2;
+	run.local[0] = MORE_THREADS / 2u;
+	for (unsigned i = 0; i < MORE_THREADS; i++) {
+		in[i] = (float)((int)(test_random() % 2001u) - 1000) / 4.0f;
+		want[i % 4] += in[i];
+		want[4 + i % 4] -= in[i];
+		want[8 + i % 4] = MAX2(want[8 + i % 4], in[i]);
+		want[12 + i % 4] = MIN2(want[12 + i % 4], in[i]);
+	}
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 16; i++) {
+		test_check(out[i] == want[i], "a tally of floats", fui(out[i]), fui(want[i]));
+	}
+	for (unsigned i = 0; i < MORE_THREADS; i++) {
+		test_check(out[64 + i] == 2.0f * in[i], "a float added twice", fui(out[64 + i]), fui(2.0f * in[i]));
+		test_check(out[128 + i] == in[i], "what an addition found", fui(out[128 + i]), fui(in[i]));
+	}
+}
+
 bool
 test_more(const char *file, nir_builder *b)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
 		{ "pvr_more_cs", more_sums }, { "pvr_slots_cs", more_slots }, { "pvr_levels_cs", more_levels }, { "pvr_depths_cs", more_depths },
+		{ "pvr_tallies_cs", more_tallies },
 	};
 
 	for (unsigned i = 0; i < ARRAY_SIZE(kernels); i++) {

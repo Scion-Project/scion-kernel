@@ -387,6 +387,7 @@ struct air_name {
 
 /* air_atomics.c: air.atomic.{global,local}.* */
 bool air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
+void air_lower_float_atomics(nir_shader *nir);
 
 /* air_groups.c: air.simd_* and air.quad_*. handled: the name is one of them */
 /* the rarer ones (air_more.c) and pixels in one word (air_pack.c) */

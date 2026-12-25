@@ -7550,6 +7550,7 @@ interface_read:
    }
 
    nir_lower_goto_ifs(c.nir);
+   air_lower_float_atomics(c.nir);
 
    /* Fold in any function of the module the shader called, and then drop the
     * callees. This has to come after nir_lower_goto_ifs and not before: this

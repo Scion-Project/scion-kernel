@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """Kernels in AIR for pvr-nir-test.sh, one call after the other: what iOS 27.3's shaders ask the front end for and no kernel of
 mali-metal/shaders does. Written here, with nothing of Apple's in it but the names of its functions and the shape of its metadata.
-usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll)"""
+usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll, pvr_tallies_cs.ll)"""
 import sys
 
 HEAD = '''source_filename = "%s"
@@ -202,9 +202,27 @@ def depths():
     return k.text()
 
 
+def tallies():
+    """all threads add their float to four sums, take it from four more, and leave the greatest and the least of eight; then
+    one of their own twice, with what the second one found"""
+    k = Kernel("pvr_tallies_cs", BUFFERS, BUFFER_TEXTS)
+    x = k.load("%in", k.do("zext i32 %gid to i64"), "float")
+    mine = k.do("zext i32 %s to i64" % k.do("and i32 %gid, 3"))
+
+    def tally(op, at):
+        return k.call("float", "air.atomic.global.%s.f32" % op, "ptr addrspace(1) " + k.do("getelementptr inbounds i32, ptr addrspace(1) %%out, i64 %s" % at),
+                      "float " + x, "i32 0", "i32 2", "i1 true")
+    for i, op in enumerate(("add", "sub", "max", "min")):
+        tally(op, k.do("add i64 %s, %d" % (mine, 4 * i)))
+    own = k.do("add i64 %s, 64" % k.do("zext i32 %gid to i64"))
+    tally("add", own)
+    k.store("%out", k.do("add i64 %s, 64" % own), tally("add", own), "float")
+    return k.text()
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths)):
+    for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths), ("tallies", tallies)):
         with open("%s/pvr_%s_cs.ll" % (sys.argv[1], name), "w") as f:
             f.write(make())
