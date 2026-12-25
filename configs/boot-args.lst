@@ -294,6 +294,7 @@ disp_scanout	k
 display_probe	k
 dl_max	u
 dpu_probe	k
+dt2w	k
 early_log	k
 emmcprobe	k
 emmcroot	k

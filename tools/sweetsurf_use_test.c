@@ -68,9 +68,9 @@ main(void)
 		CHECK(state[i] == 0, "nothing else in the page moved");
 	}
 
-	CHECK(ssu_book(0, 0, 1) == 7 && ssu_book(0, 7, 0) == 0, "no sweetsurfbook=: the board's own");
+	CHECK(ssu_book(0, 0, 1) == 15 && ssu_book(0, 15, 0) == SSU_BOOK_RELEASE, "no sweetsurfbook=: the board's own");
 	CHECK(ssu_book(1, 0, 1) == 0 && ssu_book(1, 3, 0) == 3, "given, it decides");
-	CHECK(ssu_book(1, 1, 1) == SSU_BOOK_USE && ssu_book(1, 0xfa, 0) == SSU_BOOK_REMOVE, "each alone, unknown bits dropped");
+	CHECK(ssu_book(1, 1, 1) == SSU_BOOK_USE && ssu_book(1, 0xf2, 0) == SSU_BOOK_REMOVE, "each alone, unknown bits dropped");
 
 	if (failures) {
 		printf("sweetsurf_use_test: %d FAILED\n", failures);

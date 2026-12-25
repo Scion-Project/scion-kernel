@@ -479,8 +479,27 @@ wd_slow_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
    return wd_real->wait(wd_real_impl, seqno, timeout_ns);
 }
 
+/* A pass in slices of the process's own running, which suspends the process in the middle of the first one, as iOS does with
+ * an app behind another one: the parent lets it go on later. A single long sleep would be over at the resume, and the queue
+ * would make progress before the waiting thread looks. The suspension comes 0.65 s in, after that thread's first look
+ * (0.5 s): the queue's last step before the pass may be younger than its wait, and the first look takes it for progress. */
 static int
-case_watchdog_progress(void)
+wd_suspended_wait(void *impl, uint64_t seqno, uint64_t timeout_ns)
+{
+   static bool suspended;
+   (void)impl;
+   for (unsigned i = 0; i < 30; i++) {
+      qt_sleep_ms(50);
+      if (i == 12 && !suspended) {
+         suspended = true;
+         kill(getpid(), SIGSTOP);
+      }
+   }
+   return wd_real->wait(wd_real_impl, seqno, timeout_ns);
+}
+
+static int
+wd_run(int (*wait)(void *impl, uint64_t seqno, uint64_t timeout_ns), int count)
 {
    struct qctx c;
    if (!qt_open(&c))
@@ -490,23 +509,35 @@ case_watchdog_progress(void)
    ops = *gpu->ops;
    wd_real = gpu->ops;
    wd_real_impl = gpu->impl;
-   ops.wait = wd_slow_wait;
+   ops.wait = wait;
    gpu->ops = &ops;
    NmbCommandBuffer *cbs[16];
-   for (int i = 0; i < 16; i++) {
+   for (int i = 0; i < count; i++) {
       cbs[i] = qt_cb(&c, c.q, 1, false);
       if (!mmd_command_buffer_commit(cbs[i]))
          return 1;
    }
-   const int scheduled = mmd_command_buffer_wait_scheduled(cbs[15]);
-   const int waited = mmd_command_buffer_wait(cbs[15], 0);
-   for (int i = 0; i < 16; i++)
+   const int scheduled = mmd_command_buffer_wait_scheduled(cbs[count - 1]);
+   const int waited = mmd_command_buffer_wait(cbs[count - 1], 0);
+   for (int i = 0; i < count; i++)
       mmd_command_buffer_release(cbs[i]);
    qt_close_objects(&c);
    mmd_queue_release(c.q);
    gpu->ops = wd_real;
    mmd_device_release(c.dev);
    return scheduled && waited == 0 && qt_queues_gone() ? 0 : 1;
+}
+
+static int
+case_watchdog_progress(void)
+{
+   return wd_run(wd_slow_wait, 16);
+}
+
+static int
+case_watchdog_suspended(void)
+{
+   return wd_run(wd_suspended_wait, 1);
 }
 
 /* MTL2_NATIVE_FAILED_EXIT=0: the watchdog says what it saw and the wait goes on (a scheduled handler of 1.2 s, a 0.3 s
@@ -561,6 +592,7 @@ mm_test_queue_child(int argc, char **argv)
       {"handler-commits", case_handler_commits},     {"handler-waits", case_handler_waits},
       {"two-producers", case_two_producers},         {"queue-release", case_queue_release},
       {"watchdog-progress", case_watchdog_progress}, {"watchdog-stays", case_watchdog_stays},
+      {"watchdog-suspended", case_watchdog_suspended},
    };
    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
       if (!strcmp(cases[i].name, name))
@@ -579,8 +611,10 @@ struct qrun {
    char out[8192];  /* the child's standard error (and output) */
 };
 
+/* resume_ms: the case suspends itself once, and goes on that much later. */
 static void
-qt_run(const char *name, unsigned mutation, const char *watchdog, unsigned alarm_s, bool stay, struct qrun *r)
+qt_run_stopped(const char *name, unsigned mutation, const char *watchdog, unsigned alarm_s, bool stay, unsigned resume_ms,
+               struct qrun *r)
 {
    memset(r, 0, sizeof(*r));
    char path[] = "/tmp/mm-queue-case.XXXXXX";
@@ -605,6 +639,10 @@ qt_run(const char *name, unsigned mutation, const char *watchdog, unsigned alarm
       _exit(127);
    }
    int st = 0;
+   if (pid > 0 && resume_ms && waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st)) {
+      qt_sleep_ms(resume_ms);
+      kill(pid, SIGCONT);
+   }
    while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR)
       ;
    clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -614,6 +652,12 @@ qt_run(const char *name, unsigned mutation, const char *watchdog, unsigned alarm
    const ssize_t n = read(fd, r->out, sizeof(r->out) - 1);
    r->out[n > 0 ? n : 0] = 0;
    close(fd);
+}
+
+static void
+qt_run(const char *name, unsigned mutation, const char *watchdog, unsigned alarm_s, bool stay, struct qrun *r)
+{
+   qt_run_stopped(name, mutation, watchdog, alarm_s, stay, 0, r);
 }
 
 void
@@ -663,6 +707,13 @@ mm_test_queue(void)
    qt_run("watchdog-progress", 0, "0.1", 60, false, &r);
    CHECK(r.status == 70 && strstr(r.out, "waiting for the GPU"),
          "a 0.1 s bound under 120 ms GPU waits fires: exit %d:\n%s", r.status, r.out);
+   /* the process suspended for longer than the bound under one pass: no hang; its twin, which counts that time, fires */
+   qt_run_stopped("watchdog-suspended", 0, "2.5", 60, false, 3000, &r);
+   CHECK(r.status == 0 && r.seconds > 3 && !strstr(r.out, "waiting for the GPU"),
+         "suspended for 3 s under a 2.5 s bound: no watchdog: exit %d in %.1f s:\n%s", r.status, r.seconds, r.out);
+   qt_run_stopped("watchdog-suspended", MM_QM_SUSPENDED_COUNTS, "2.5", 60, false, 3000, &r);
+   CHECK(r.status == 70 && strstr(r.out, "waiting for the GPU"),
+         "its mutation twin takes the suspension for a hang: exit %d in %.1f s:\n%s", r.status, r.seconds, r.out);
    /* MTL2_NATIVE_FAILED_EXIT=0: said once, and the wait goes on */
    qt_run("watchdog-stays", 0, "0.3", 60, true, &r);
    CHECK(r.status == 0 && strstr(r.out, "scheduled handlers") && strstr(r.out, "stays and waits on"),

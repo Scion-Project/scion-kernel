@@ -17,8 +17,9 @@
  *
  * sweetsurfbook=N (boot argument; read once): the bookkeeping iOS 27 expects of the stand-in and did not get, a sum of
  * SSU_BOOK_*: 1 use counts, 2 attachments taken away again (hakios.sweetsurf_attach.h), 4 a plane's extended pixels passed on
- * (hakios.sweetsurf_extend.h). 0: none, the behaviour before. Without the argument all are on for the Pixel 10 and off
- * elsewhere, until they were tried on the phone.
+ * (hakios.sweetsurf_extend.h), 8 a surface let go in the two steps iOS 27 does it in (hakios.sweetsurf_ref.h). 0: none, the
+ * behaviour before. Without the argument all are on for the Pixel 10. Elsewhere only the last is: its author runs it on an
+ * S9+, and nobody has tried the others there yet.
  */
 #ifndef HAKIOS_SWEETSURF_USE_H
 #define HAKIOS_SWEETSURF_USE_H
@@ -31,13 +32,14 @@
 #define SSU_BOOK_USE            1u
 #define SSU_BOOK_REMOVE         2u
 #define SSU_BOOK_EXTEND         4u
-#define SSU_BOOK_ALL            (SSU_BOOK_USE | SSU_BOOK_REMOVE | SSU_BOOK_EXTEND)
+#define SSU_BOOK_RELEASE        8u
+#define SSU_BOOK_ALL            (SSU_BOOK_USE | SSU_BOOK_REMOVE | SSU_BOOK_EXTEND | SSU_BOOK_RELEASE)
 
-/* sweetsurfbook= as given (`found`, `value`), or the board's own: on when `board_on` */
+/* sweetsurfbook= as given (`found`, `value`), or the board's own: all of it when `board_on` */
 static inline uint32_t
 ssu_book(int found, uint32_t value, int board_on)
 {
-	return found ? value & SSU_BOOK_ALL : board_on ? SSU_BOOK_ALL : 0;
+	return found ? value & SSU_BOOK_ALL : board_on ? SSU_BOOK_ALL : SSU_BOOK_RELEASE;
 }
 
 /*

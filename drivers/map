@@ -21,6 +21,7 @@ input/touch bsd/dev/hakios.s6sy761.c
 input/touch bsd/dev/hakios.lga_touch.c
 input/touch bsd/dev/hakios.lga_touch_bus.c
 input/touch bsd/dev/hakios.lga_touch_bus.h
+input/touch bsd/dev/hakios.double_tap.h
 input/touch bsd/dev/hakios.tbn_msg.h
 input/touch bsd/dev/hakios.poll_thread.h
 input/touch bsd/dev/hakios.touch_post.h
@@ -167,6 +168,7 @@ media/lga bsd/dev/hakios.lga_vpu_fw.h
 media/lga bsd/dev/hakios.lga_vpu_ta.h
 media/lga bsd/dev/hakios.lga_vpu_tree.h
 media/m2m iokit/Kernel/hakios.m2m_core.h
+media/m2m iokit/Kernel/hakios.m2m_fast.h
 media/m2m iokit/Kernel/hakios.m2m_rgb.h
 media/m2m iokit/Kernel/hakios.m2m_scaler.cpp
 display/panel/s6e3ha8 bsd/dev/hakios.s6e3ha8.c
@@ -186,6 +188,7 @@ display/sweetfb iokit/Kernel/arm/hakios.sweetfb_swapbright.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetbl_policy.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_format.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_attach.h
+display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_ref.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_use.h
 display/sweetsurf iokit/Kernel/arm/hakios.sweetsurf_extend.h
 display/sweetfb iokit/Kernel/arm/hakios.sweetfb_raster.h

@@ -184,6 +184,7 @@ It is a proxy: it ranks runs, it does not give mA.
 | 1g parking (xnu#127) | `m3off=2 processor_exit=1 gov_off_park=1` (+ 1b's) | 10 s after off `gov_off_park: cpus 7 and 6 asked offline`; at on `all four M3s asked back` and four online; take 637-691 us, give 249-257 us per core as before; 20 cycles | `m3off: ... STOPPED`; a core not back; a watchdog reset |
 | 1h sensor hub (#641, xnu#128) | `shub_lcd=1 shub_say=10` | `shub: the screen off: SLEEP taken` 2 s after off, `WAKEUP taken` within 100 ms of on; the tally before/after says whether the hub slows by itself; a quick off/on sends nothing; `shub_lcd=2` slows all but proximity | `NOT taken` three times; sensors frozen after WAKEUP |
 | 1i diagnostics (#642, xnu#129) | `herolog_off_s=60 gov_off_log=30` | about 10 groups of governor lines in 5 dark minutes (not 300); `a write every 10 s again (N writes left out so far)` at on; the ring read back has no gap | a gap in the ring; `write failed` |
+| double tap to wake | `dt2w=1` (the default) | with the screen off two taps turn it on (`a double tap: Home pressed for the screen`), one tap or a swipe does not, and nothing under the fingers is pressed; a tap right after lands | taps wake nothing; the first touch after a wake is lost: `dt2w=0`. No proximity look: a pocket can wake it |
 
 The results go to the blackboard (topic `phone-tests`) and here.
 

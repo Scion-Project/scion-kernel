@@ -37,6 +37,9 @@
 #endif
 
 #if defined(SWEET)
+#include <arm_neon.h>                           /* these three are for the core's fast way (hakios.m2m_fast.h) */
+#define M2M_ALLOC(n)    IOMallocData(n)
+#define M2M_FREE(p, n)  IOFreeData((p), (n))
 #include "hakios.m2m_core.h"
 #include "arm/hakios.sweetsurf_attach.h"
 
