@@ -162,6 +162,7 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_returns);
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
 	wrong = pvr_nir_lower_meetings(nir);
+	NIR_PASS(_, nir, pvr_nir_lower_numbers);
 	pvr_nir_lower_textures(nir);
 	if (nir->info.stage == MESA_SHADER_COMPUTE) {
 		NIR_PASS(_, nir, pvr_nir_lower_simd);

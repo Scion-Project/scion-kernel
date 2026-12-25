@@ -37,7 +37,7 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths; do
+for k in more slots levels depths tallies; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
@@ -130,9 +130,17 @@ mistakes = [
     ("nir/pvr_nir_meet.c", "nir_before_cf_list(then ? &second->then_list : &second->else_list)", "nir_before_cf_list(&second->then_list)", "a meeting behind else"),
     ("nir/pvr_nir_meet.c", "nir_src_is_divergent(&nir_cf_node_as_if(n)->condition)", "false", "a loop with a meeting that not all go into"),
     ("nir/pvr_nir_meet.c", "nir_loop_is_divergent(nir_cf_node_as_loop(n))", "false", "a meeting some of them come to more often"),
+    ("nir/pvr_nir_numbers.c", "nir_umin(b, whole, pvr_numbers_all(b, whole, u_uintN_max(bits)))", "whole", "a colour over 1 that starts again at 0"),
+    ("nir/pvr_nir_numbers.c", "whole = nir_imin(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_max(bits)));", "", "a number too big for its half"),
+    ("nir/pvr_nir_numbers.c", "nir_imax(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_min(bits)))", "whole", "a number too small for its half"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "x", "no powers of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "nir_fabs(b, x)", "a root of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "odd", "every odd power below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "nir_flt_imm(b, x, 0)", "even powers below 0 too"),
     ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, pvr_nir_lower_align);\n", "", "halves taken for words"),
     ("nir/pvr_nir_align.c", "*offset += (uint32_t)nir_scalar_as_uint(s);", ";", "what is constant in an address"),
     ("nir/pvr_nir_align.c", "return MIN2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "return MAX2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "a sum as even as its evener part"),
+    ("nir/pvr_nir_subgroup.c", "nir_store_var(b, mine, nir_vec(b, words, n), nir_component_mask(n));", "nir_store_var(b, mine, nir_imm_zero(b, n, 32), nir_component_mask(n));", "nothing for those that are moved in"),
     ("nir/pvr_nir_subgroup.c", "nir_iadd_imm(b, number, g * PVR_SIMD_WIDTH)", "number", "all groups read the first one"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g);", "nir_imm_true(b);", "the first of the task for all its groups"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g), one, mine", "nir_ine_imm(b, s->group, g), one, mine", "what another group read"),
@@ -204,6 +212,9 @@ mistakes = [
     (AIR + "air_more.c", "nir_u2u32(b, x)), 32 - bits), bits)", "nir_u2u32(b, x)), 0), bits)", "sixteen bits turned round in a word"),
     (AIR + "air_more.c", "op[0] == 'r'", "false", "a mean that is rounded the other way"),
     (AIR + "air_more.c", "nir_flt_imm(b, x, 0.0), nir_fneg(b, r), r)", "nir_imm_false(b), r, r)", "asinh without its sign"),
+    (AIR + "air_atomics.c", "aop = nir_atomic_op_fadd", "aop = nir_atomic_op_iadd", "floats added in memory as whole numbers"),
+    (AIR + "air_atomics.c", "is_float ? nir_fneg(&c->b, v) : nir_ineg", "is_float ? v : nir_ineg", "a float added instead of taken away"),
+    (AIR + "air_atomics.c", "aop = nir_atomic_op_fmin", "aop = nir_atomic_op_fmax", "the greatest float for the least"),
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),

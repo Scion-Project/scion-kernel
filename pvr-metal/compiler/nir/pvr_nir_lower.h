@@ -14,6 +14,9 @@ bool pvr_nir_lower_simd(nir_shader *nir);
 /* loads and stores that promise an evener address than they have (pvr_nir_align.c) */
 bool pvr_nir_lower_align(nir_shader *nir);
 
+/* numbers that do not fit, and powers of what is below 0 (pvr_nir_numbers.c). Before anything makes these simpler */
+bool pvr_nir_lower_numbers(nir_shader *nir);
+
 /* where a group meets, all of it come (pvr_nir_meet.c). What is wrong, or NULL */
 const char *pvr_nir_lower_meetings(nir_shader *nir);
 
