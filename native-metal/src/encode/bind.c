@@ -282,7 +282,7 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
       return false;
    if (t) {
       mo_texture_fresh_all(t);
-      mo_texture_owner(t)->afbc_used = true;
+      mo_texture_to_gpu(t);
    }
    e->textures[s][index] = t ? t->image : NULL;
    if (t)

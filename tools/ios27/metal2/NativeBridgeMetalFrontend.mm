@@ -37,8 +37,10 @@
 #include "PassLog.h"
 #include "CompileQueue.h"
 #include "FunctionName.h"   // -[MTLLibrary functionNames]: names of any length
+#include "RefusedFunctions.h"   // newFunctionWithName: does not read a module again for a function it has refused
 #include "SurfaceSweep.h"   // SWEET_MTL2_SURFACE_SWEEP: the import cache lets go of surfaces nothing else holds
 #import "KernelLibraries.h"   // source and stitched libraries, function reflection: installed only in the processes SWEET_MTL2_KERNEL_LIBS lists
+#import "StageReflection.h"   // what a pipeline's functions bind, by name: the reflection of render and compute pipelines
 #include <sys/sysctl.h>
 
 extern "C" void sys_dcache_flush(void *start, size_t length);
@@ -691,6 +693,7 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 @interface NBLibrary : NBObject {
  @public
  uint8_t _libraryHash[CC_SHA256_DIGEST_LENGTH];
+ bool _hashOfBytes;     // of the library's bytes; else of this object alone
 }
 @property(nonatomic) NmbLibrary *handle;
 - (void)computeLibraryHash:(const void *)bytes length:(size_t)length;
@@ -739,8 +742,8 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 - (NSUInteger)bitCodeFileSize {return 0;}
 - (NSData *)bitcodeData {return nil;}
 - (NSDictionary *)functionConstantsDictionary {return @{};}
-- (NSArray *)vertexAttributes {return @[];}
-- (NSArray *)stageInputAttributes {return @[];}
+- (NSArray *)vertexAttributes {return NBStageAttributes(self);}
+- (NSArray *)stageInputAttributes {return NBStageAttributes(self);}
 - (NSInteger)patchControlPointCount {return 0;}
 - (MTLPatchType)patchType {return MTLPatchTypeNone;}
 @end
@@ -788,6 +791,7 @@ static std::string quartzCoreCallers();
 - (void)computeLibraryHash:(const void *)bytes length:(size_t)length {
  if(bytes && length) {
   CC_SHA256(bytes,(CC_LONG)(length>0x40000000u?0x40000000u:length),_libraryHash);
+  _hashOfBytes=length<=0x40000000u;
  } else {
   const uintptr_t tag=(uintptr_t)self;
   CC_SHA256(&tag,(CC_LONG)sizeof tag,_libraryHash);
@@ -907,9 +911,11 @@ static std::string quartzCoreCallers();
  return names;
 }
 - (id<MTLFunction>)newFunctionWithName:(NSString *)name {
+ static SweetRefusedFunctions &gRefused=*new SweetRefusedFunctions;std::string key;
+ if(name && _hashOfBytes){key=SweetRefusedFunctions::key(_libraryHash,sizeof _libraryHash,name.UTF8String);if(gRefused.has(key))return nil;}
  const uint64_t functionBegan=nowUs();
  NmbFunction *handle=name?nmb_function_new(_handle,name.UTF8String):nullptr;gTimeFunction.add(functionBegan);
- if(!handle)return nil;
+ if(!handle){if(!key.empty())gRefused.add(key);return nil;}
  NBFunction *function=[NBFunction new];function.handle=handle;function.name=name;function.functionType=(MTLFunctionType)nmb_function_type(handle);
  [function computeBitCodeHashWithLibrary:_libraryHash originalName:name.UTF8String specializedName:nullptr constants:nullptr count:0];
  return (id<MTLFunction>)function;
@@ -1614,69 +1620,7 @@ static void waitForResource(id resource) {
 
 static void completed(void *context);
 static void scheduled(void *context);
-// Turned textures. CoreAnimation draws a display that shows the interface on its side into the display's own surfaces through
-// a texture whose descriptor carries a rotation (a private property of Metal's descriptor; 3 on a phone held in landscape) and
-// the turned size (1792 x 828 over a surface of 828 x 1792 with 3328 bytes a row): the GPU is to store the picture turned, so
-// that the surface still holds what the panel scans out. No Vulkan image can lie over the surface that way, so the texture the
-// caller gets is one of the asked shape in device memory (everything drawn into it and sampled from it is as the caller means
-// it), and every command buffer that drew into it ends with one more pass: a triangle over the surface's own texture that
-// reads the picture through the turn (TurnShaders.metal). The surface is written before the buffer completes, which is when
-// the window server hands it to the display. Cost: one pass over the screen per frame while the interface is turned.
-#include "TurnShaders.inc"          // sweet_turn_metallib[]: TurnShaders.metal, built by the bundle's script
-static std::mutex gTurnLock;
-static id<MTLLibrary> gTurnLibrary;
-static id<MTLSamplerState> gTurnSampler;
-static NSMutableDictionary<NSNumber *,id<MTLRenderPipelineState>> *gTurnPipelines;
-static std::atomic<uint64_t> gTurnPasses;
-// The pipeline that writes a surface of this pixel format through this turn (1, 2 or 3 quarter turns), or nil with the reason logged.
-static id<MTLRenderPipelineState> sweetTurnPipeline(MTLPixelFormat format,NSUInteger turn) {
- if(turn<1 || turn>3 || !gDeviceObject)return nil;
- std::lock_guard<std::mutex> lock(gTurnLock);
- id<MTLDevice> device=(id<MTLDevice>)gDeviceObject;NSError *error=nil;
- if(!gTurnPipelines)gTurnPipelines=[NSMutableDictionary dictionary];
- NSNumber *key=@(((uint64_t)format<<2)|turn);
- if(id<MTLRenderPipelineState> made=gTurnPipelines[key])return made;
- if(!gTurnLibrary) {
-  dispatch_data_t data=dispatch_data_create(sweet_turn_metallib,sizeof sweet_turn_metallib,nullptr,DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-  gTurnLibrary=[device newLibraryWithData:data error:&error];
-  if(!gTurnLibrary){NBLOG(@"native-metal: turned textures: the library was refused: %@",error.localizedDescription);return nil;}
- }
- if(!gTurnSampler) {
-  MTLSamplerDescriptor *sd=[MTLSamplerDescriptor new];
-  sd.minFilter=MTLSamplerMinMagFilterNearest;sd.magFilter=MTLSamplerMinMagFilterNearest;sd.mipFilter=MTLSamplerMipFilterNotMipmapped;
-  sd.sAddressMode=MTLSamplerAddressModeClampToEdge;sd.tAddressMode=MTLSamplerAddressModeClampToEdge;
-  gTurnSampler=[device newSamplerStateWithDescriptor:sd];
-  if(!gTurnSampler)return nil;
- }
- MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
- pd.vertexFunction=[gTurnLibrary newFunctionWithName:@"sweet_turn_vert"];
- pd.fragmentFunction=[gTurnLibrary newFunctionWithName:[NSString stringWithFormat:@"sweet_turn_frag_%lu",(unsigned long)turn]];
- pd.colorAttachments[0].pixelFormat=format;
- id<MTLRenderPipelineState> state=(pd.vertexFunction && pd.fragmentFunction)?[device newRenderPipelineStateWithDescriptor:pd error:&error]:nil;
- if(!state){NBLOG(@"native-metal: turned textures: no pipeline for format %lu turn %lu: %@",(unsigned long)format,(unsigned long)turn,error.localizedDescription);return nil;}
- gTurnPipelines[key]=state;
- return state;
-}
-// Before the commit: each turned texture this buffer may have written goes into its surface.
-static void sweetEncodeTurns(NBCommandBuffer *commandBuffer) {
- NSSet *turned=[commandBuffer.turned copy];[commandBuffer.turned removeAllObjects];
- for(NBTexture *picture in turned) {
-  NBTexture *target=picture.turnedTarget;
-  id<MTLRenderPipelineState> state=sweetTurnPipeline(target.pixelFormat,picture.turn);
-  if(!state){[commandBuffer refuse:@"turned texture: no pipeline"];return;}
-  MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
-  pass.colorAttachments[0].texture=(id<MTLTexture>)target;
-  pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;pass.colorAttachments[0].storeAction=MTLStoreActionStore;
-  id<MTLRenderCommandEncoder> encoder=[(id<MTLCommandBuffer>)commandBuffer renderCommandEncoderWithDescriptor:pass];
-  [encoder setRenderPipelineState:state];
-  [encoder setFragmentTexture:(id<MTLTexture>)picture atIndex:0];
-  [encoder setFragmentSamplerState:gTurnSampler atIndex:0];
-  [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-  [encoder endEncoding];
-  gTurnPasses++;
- }
- [commandBuffer.turned removeAllObjects];      // (the pass above reads the picture: it is not a new write of it)
-}
+#import "TurnedTextures.h"   // a display shown on its side: the pass that writes the picture into the surface through the turn
 // The command buffer whose handlers this thread is running (didSchedule's and finish's blocks). A handler that waits on
 // that command buffer does not wait for its handlers to end: they are its callers (P1, mali-metal's queue threads).
 static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
@@ -1929,6 +1873,7 @@ static thread_local __unsafe_unretained NBCommandBuffer *tRunningHandlersOf;
  gTimeWaitScheduled.add(began);
 }
 @end
+#import "CommandBufferWaits.h"
 static void scheduled(void *context) {callbackPoolRun(callbackPoolOn(),^{[(__bridge NBCommandBuffer *)context didSchedule];});}
 // The runtime's completion (its own thread, no autorelease pool: CallbackPool.h): the command buffer's reference taken at commit, given back
 static void completed(void *context) {callbackPoolRun(callbackPoolOn(),^{
@@ -2972,6 +2917,7 @@ static bool neverWritable(const void *pointer,size_t length) {
  journalComputePipeline(fn,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.passName=[(NBFunction *)function name];gPipelines++;if(error)*error=nil;
+ if(reflection)*reflection=NBReflectCompute(function,options);
  return (id<MTLComputePipelineState>)state;
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
@@ -2999,6 +2945,7 @@ static bool neverWritable(const void *pointer,size_t length) {
  journalComputePipeline([(id)fn isKindOfClass:[NBFunction class]]?fn:nil,pipelineBegan,handle?nullptr:why.c_str());
  if(!handle){NBLOG_PIPELINE(@"native-metal: compute pipeline (%@) refused: %s",[fn name],why.c_str());return nbFailed(error,@"compute pipeline",why);}
  NBComputePipeline *state=[NBComputePipeline new];state.handle=handle;state.label=d.label;state.passName=d.computeFunction.name?:d.label;gPipelines++;
+ if(reflection)*reflection=NBReflectCompute(fn,options);
  if(error)*error=nil;return (id<MTLComputePipelineState>)state;
 }
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)function completionHandler:(void (^)(id<MTLComputePipelineState>,NSError *))completionHandler {
@@ -3089,7 +3036,8 @@ static bool neverWritable(const void *pointer,size_t length) {
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error {
  if(reflection)*reflection=nil;
- return (id<MTLRenderPipelineState>)sweetRenderPipeline(d,options,0,error);
+ NBRenderPipeline *state=sweetRenderPipeline(d,options,0,error);if(state && reflection)*reflection=NBReflectRender(d,options);
+ return (id<MTLRenderPipelineState>)state;
 }
 - (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)d error:(NSError **)error {
  if(d.url && !d.url.isFileURL){if(error)*error=nbError(@"a file URL is required");return nil;}

@@ -168,6 +168,7 @@ media/lga bsd/dev/hakios.lga_vpu_fw.h
 media/lga bsd/dev/hakios.lga_vpu_ta.h
 media/lga bsd/dev/hakios.lga_vpu_tree.h
 media/m2m iokit/Kernel/hakios.m2m_core.h
+media/m2m iokit/Kernel/hakios.m2m_fast.h
 media/m2m iokit/Kernel/hakios.m2m_rgb.h
 media/m2m iokit/Kernel/hakios.m2m_scaler.cpp
 display/panel/s6e3ha8 bsd/dev/hakios.s6e3ha8.c

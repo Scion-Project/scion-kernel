@@ -157,6 +157,11 @@ same service and the same capability dictionary the hardware path will keep. Sta
   taps over each destination sample's footprint; `NearestFilter` honoured. The common case (one tap) steps the source
   position along each destination row and walks the destination in 32-sample tiles, so that a turned picture is read a
   cache-sized window at a time.
+- **The fast way** (`hakios.m2m_fast.h`, from the community S9+ port): 8-bit 4:2:0 that keeps its range, bilinear or box. A
+  transform turns by quarters and never slants, so each source row is filtered once across, 8 samples at a time with
+  Advanced SIMD, the last 8 filtered rows are kept, and a line of the destination is two of them mixed; a turned picture is
+  lines written aside and transposed. The same bytes as the plain loops, which still do everything else, and this too when
+  the kernel has no memory to give. `tools/m2m/m2m_bench.c` times both.
 - **Chroma**: sited as 4:2:0 video is ("left": with the even luma column, half way between two luma rows), in both pictures;
   a turned or flipped destination's chroma is filtered at its own positions.
 - **`ZeroFill`**: black (Y' black, Cb Cr at the centre) outside the destination rectangle; without it, untouched.
@@ -188,7 +193,8 @@ Made in `hakios.m2m_scaler.cpp` from `m2m_caps_get()`, whose numbers are the con
 
 ### Where it lives
 
-- `drivers/media/m2m/hakios.m2m_core.h`: the pixels (plain C, no kernel).
+- `drivers/media/m2m/hakios.m2m_core.h`: the pixels (plain C, no kernel); `hakios.m2m_fast.h` and `hakios.m2m_rgb.h` are parts
+  of it.
 - `drivers/media/m2m/hakios.m2m_scaler.cpp`: the IOService `AppleM2ScalerCSCDriver` and its user client
   `HakiosM2MScalerUserClient`; taken into the ios-27 tree as `iokit/Kernel/` by `profiles/ios-27.copy`. The fork of XNU
   lists the file and its personality (on IOResources) in `iokit/conf/files.arm64` and `iokit/KernelConfigTables.cpp`.
@@ -201,6 +207,9 @@ Made in `hakios.m2m_scaler.cpp` from `m2m_caps_get()`, whose numbers are the con
   one code apart, positions within 2^-20 pixel), whole-picture turns and flips as exact permutations, four quarter turns as
   the picture again (luma; chroma is filtered by its siting), flat colours through every range and depth, and each published
   limit as the edge of what `m2m_check` accepts.
+- `tools/m2m-fast-test.sh` (CI): the fast way against the plain one, byte for byte over whole buffers: the eight transforms at
+  several sizes and 4000 random transfers, and 21 broken copies that must fail. On a machine without Advanced SIMD the
+  intrinsics are plain C (`tools/m2m/neon_by_hand.h`).
 
 ## Why BGRA: a refusal is not always a way out
 
@@ -242,8 +251,8 @@ cache), and the big cores reach 69 to 82 C in a camera window (M2 passed 78 C an
 - **The viewfinder on the screen**: the display side of the preview (backboardd's 4:2:0 texture over the image queue's
   surfaces), above. Not the scaler's.
 - **The Exynos 9810's MSCL** as the transfer engine (stage two): its power domain, clocks, System MMU mapping of each
-  surface, registers and interrupt; behind the same service and dictionary. Until then the CPU costs about 15 ms of the
-  calling thread a preview frame (cameracaptured).
+  surface, registers and interrupt; behind the same service and dictionary. Until then the CPU does it in the calling
+  thread: about 15 ms a preview frame (cameracaptured) before the fast way, not measured on a phone since.
 - **Asynchronous transfers** (a completion callback, delivered through the notification port), shared events, histograms,
   border fill, the caller's own filter coefficients (selector 4), captures (selector 0): refused today, so their callers
   take their other way.
