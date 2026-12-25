@@ -27,6 +27,7 @@ struct pvr_nir {
 /* a float operand, and what is done to it on the way */
 struct pvr_nir_float {
 	struct pvr_register reg;
+	enum pvr_float_format format;
 	bool abs, neg;
 };
 
@@ -60,10 +61,17 @@ void pvr_nir_move(struct pvr_nir *c, struct pvr_register to, struct pvr_register
 
 bool pvr_nir_alu(struct pvr_nir *c, nir_alu_instr *alu);
 /* each: false when the operation is not one of its own */
-bool pvr_nir_alu_float(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_register to);
+bool pvr_nir_alu_float(struct pvr_nir *c, nir_alu_instr *alu);
+struct pvr_nir_float pvr_nir_float_src(struct pvr_nir *c, const nir_alu_instr *alu, unsigned n);
+/* a float instruction with what is done to its operands */
+struct pvr_instruction pvr_nir_float_with(struct pvr_instruction in, struct pvr_nir_float s0, struct pvr_nir_float s1, struct pvr_nir_float s2);
 bool pvr_nir_alu_integer(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_register to);
 bool pvr_nir_alu_bits(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_register to);
 bool pvr_nir_alu_convert(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_register to);
+
+/* halves on the way into an instruction and out of it, or NULL (pvr_nir_half.c) */
+const nir_alu_instr *pvr_nir_from_half(const nir_def *def);
+nir_alu_instr *pvr_nir_for_half(const nir_alu_instr *alu);
 
 /* -- comparisons (pvr_nir_compare.c) -- */
 

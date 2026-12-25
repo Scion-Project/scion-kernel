@@ -27,6 +27,8 @@ const char *pvr_nir_lower_meetings(nir_shader *nir);
 #define PVR_TEXTURE_SHARED      1u
 void pvr_nir_lower_textures(nir_shader *nir);
 
+/* no simplification takes a half for the float it was made from (pvr_nir_half.c) */
+bool pvr_nir_keep_halves(nir_shader *nir);
 /* conversions between halves or bytes and the other kind of number, through words (pvr_nir_lower_convert.c) */
 bool pvr_nir_lower_convert(nir_shader *nir);
 

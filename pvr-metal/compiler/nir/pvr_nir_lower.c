@@ -161,6 +161,7 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_halt_to_return);
 	NIR_PASS(_, nir, nir_lower_returns);
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
+	NIR_PASS(_, nir, pvr_nir_keep_halves);
 	wrong = pvr_nir_lower_meetings(nir);
 	NIR_PASS(_, nir, pvr_nir_lower_numbers);
 	pvr_nir_lower_textures(nir);
@@ -179,6 +180,7 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_flrp, 16 | 32, false);
 	NIR_PASS(_, nir, nir_lower_int64);
 	NIR_PASS(_, nir, nir_lower_bit_size, pvr_nir_width, NULL);
+	NIR_PASS(_, nir, pvr_nir_keep_halves);
 	NIR_PASS(_, nir, nir_lower_idiv, &divisions);
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_int64);
