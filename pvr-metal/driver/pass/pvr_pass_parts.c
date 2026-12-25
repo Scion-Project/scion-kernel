@@ -18,7 +18,7 @@ pvr_wrote_stale(const struct pvr_wrote *wrote, const struct pvr_reach *reach)
 			return true;
 		}
 	}
-	return wrote->more && reach->image;
+	return wrote->more_images || (wrote->more && reach->image);
 }
 
 void
@@ -35,6 +35,7 @@ pvr_wrote_add(struct pvr_wrote *wrote, const struct pvr_reach *reach)
 	}
 	if (wrote->n == PVR_WROTE_MOST) {
 		wrote->more = true;
+		wrote->more_images = wrote->more_images || reach->image;
 		return;
 	}
 	wrote->at[wrote->n].from = reach->gpu;
