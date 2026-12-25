@@ -24,7 +24,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
       }
       if (format == 260 && kind == t->desc.type && (whole || (first == 0 && count == t->desc.levels &&
                                                              slices[0] == 0 && slices[1] == 1))) {
-         t->refs++;
+         nm_ref(&t->refs);
          return t;
       }
       MMD_REFUSE(MM_DRIVER ": not supported: a view as format %llu, levels %llu+%llu of a Depth32Float_Stencil8 texture "
@@ -64,7 +64,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
          return NULL;
       }
       v->keep = t;
-      t->refs++;
+      nm_ref(&t->refs);
       return v;
    }
    uint32_t vbw, vbh, tbw, tbh;
@@ -83,7 +83,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
                  (unsigned long long)t->desc.format);
       return NULL;
    }
-   mo_texture_owner(t)->afbc_used = true;
+   mo_texture_to_gpu(t);
    NmbTexture *v = calloc(1, sizeof(*v));
    if (!v || !(v->image = mm_image_new_view(t->image, held, (unsigned)first, (unsigned)(first + count - 1)))) {
       if (v)
@@ -99,7 +99,7 @@ mmd_texture_new_view(NmbTexture *t, uint64_t format, uint64_t kind, const uint64
    v->of = t;
    v->first_level = t->first_level + (unsigned)first;
    v->refs = 1;
-   t->refs++;
+   nm_ref(&t->refs);
    v->desc = t->desc;
    v->desc.format = format;
    v->desc.levels = count;
@@ -129,7 +129,7 @@ mm_texture_swizzle(NmbTexture *t, uint64_t swizzle)
    const uint32_t word = swizzle == 0x05040302u ? 0 : (uint32_t)swizzle;
    if (word == t->swizzle)
       return true;
-   if ((swizzle >> 32) || t->stencil || t->refs > 1) {
+   if ((swizzle >> 32) || t->stencil || nm_refs(&t->refs) > 1) {
       mm_set_call("texture_swizzle");
       mm_set_error(MM_DRIVER ": not supported: swizzle %016llx of a texture %s", (unsigned long long)swizzle,
                    (swizzle >> 32) ? "(not four bytes)" : t->stencil ? "of format Depth32Float_Stencil8" :
@@ -150,7 +150,7 @@ mo_texture_level_image(NmbTexture *t, uint64_t level)
 {
    if (level >= t->desc.levels || level >= sizeof(t->level_view) / sizeof(t->level_view[0]))
       return NULL;
-   mo_texture_owner(t)->afbc_used = true;
+   mo_texture_to_gpu(t);
    if (t->desc.levels == 1)
       return t->image;
    if (!t->level_view[level])
