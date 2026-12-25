@@ -39,6 +39,7 @@ pvr_core_fragment_start(const struct pvr_core_task *task, struct pvr_sim *sim, s
 	const struct pvr_core_picture *p = task->picture;
 	const struct pvr_core_draw *d = task->t->draw;
 	const struct pvr_core_job job = { p->job.core, p->pass->fragment_scratch };
+	const bool inside = f->at < p->width * p->height;
 
 	pvr_core_instance(&job, sim, &d->fragment, &d->fragment_shared, 0, i);
 	pvr_sim_give(&sim->special[PVR_SPECIAL_X], pvr_core_bits((float)(f->at % p->width) + 0.5f));
@@ -48,10 +49,12 @@ pvr_core_fragment_start(const struct pvr_core_task *task, struct pvr_sim *sim, s
 	pvr_sim_give(&sim->special[PVR_SPECIAL_SAMPLES], f->here);
 	sim->coefficient = (const uint32_t (*)[3])task->t->coefficient;
 	sim->coefficients = d->coefficients;
+	sim->loose = true;
 	/* nothing behind a fragment that covers it may have been coloured: whoever looks at it, or leaves words of it as they
-	 * are, finds nothing it knows */
+	 * are, finds nothing it knows. A neighbour that is not there itself does see what is in its place in the tile: Core
+	 * Animation asks how that changes from one to the next (its masks). Whether the chip has it so is not known */
 	for (uint32_t k = 0; k < PVR_CORE_PIXEL_WORDS; k++) {
-		f->pixel[k] = f->here && k < p->pixel_words && d->state.side[task->t->back].seen != PVR_CORE_SEEN_OPAQUE ?
+		f->pixel[k] = inside && k < p->pixel_words && d->state.side[task->t->back].seen != PVR_CORE_SEEN_OPAQUE ?
 		    p->pixel[(size_t)f->at * p->pixel_words + k] : PVR_CORE_UNWRITTEN;
 	}
 	sim->pixel = f->pixel;

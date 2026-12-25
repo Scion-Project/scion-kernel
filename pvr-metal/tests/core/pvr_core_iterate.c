@@ -5,6 +5,7 @@
 
 #include "pvr_isa.h"
 
+#include <math.h>
 #include <stddef.h>
 
 #define PVR_CORE_LAST           (1u << 31)      /* second word: no step behind this one */
@@ -65,8 +66,9 @@ pvr_core_step(struct pvr_core_triangle *t, const uint32_t *corner[3], const doub
 	for (uint32_t i = 0; i < parts; i++) {
 		const uint32_t word = 4 + slot + i - before;
 
-		if (kind == PVR_CORE_IN_POINT && place != NULL && slot == 0 && i < 2) {
-			pvr_core_give(t, to + i, place[i]);
+		if (kind == PVR_CORE_IN_POINT && slot == 0 && i < 2) {
+			/* a shader for points and for others looks at it for points only: nobody may take this for a place */
+			pvr_core_give(t, to + i, place != NULL ? place[i] : (struct pvr_core_plane){ .at = NAN });
 		} else if (kind == PVR_CORE_PLANE && slot + i < before) {
 			pvr_core_give(t, to + i, slot + i == 0 ? t->over_w : t->depth);
 		} else if (slot < before || word >= 4 + s->smooth + s->flat + s->linear) {

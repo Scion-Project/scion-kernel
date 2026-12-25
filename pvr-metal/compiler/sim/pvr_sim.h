@@ -84,6 +84,8 @@ struct pvr_sim {
 	uint32_t *pixel;                /* its storage */
 	unsigned pixel_words;
 	float slope[3][2];              /* of what the instruction at work looks at, to the right and down */
+	bool loose;                     /* Metal's functions ask for slopes where not all four go on, and may get anything: then of
+	                                 * what the others last had there. Else that is a mistake */
 	float beside[3][2];             /* how far the places of enum pvr_place are from the pixel's middle; the first is 0 */
 	uint32_t ordered;               /* a bit an enum pvr_order: it was its turn */
 	bool told, kept;                /* it said whether it is there; it is */

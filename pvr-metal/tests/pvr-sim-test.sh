@@ -83,6 +83,8 @@ mistakes = [
     ("sim/pvr_sim_texture.c", "pvr_sim_set_predicate(sim, outside, false)", "pvr_sim_set_predicate(sim, false, false)", "a texel stored beside the image"),
     ("sim/pvr_sim_graphics.c", "is / w)", "is)", "nothing over w"),
     ("sim/pvr_sim_graphics.c", "is[i | 1u] - is[i & 2u]", "is[1] - is[0]", "one slope for a quad"),
+    ("sim/pvr_sim_graphics.c", "if (!on && !quad[0].loose) {", "if (false) {", "slopes of pixels that have gone another way, unasked"),
+    ("sim/pvr_sim_graphics.c", "(on ? pvr_sim_get : pvr_sim_old)", "(pvr_sim_get)", "a pixel that has gone another way has to have something"),
     ("sim/pvr_sim_graphics.c", "is[i | 2u] - is[i & 1u]", "is[i | 2u] - is[0]", "a slope down that goes across"),
     ("sim/pvr_sim_graphics.c", "sim->kept = set != (f[PVR_ASKS_NOT] != 0);", "sim->kept = set;", "a fragment there when it is not"),
     ("sim/pvr_sim_graphics.c", "if (pvr_sim_seen(sim)) {", "{", "colours of one that is not there"),
