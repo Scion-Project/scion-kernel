@@ -292,6 +292,8 @@ jobs:
         run: sh tools/mfc-stream-test.sh
       - name: "A decode session with the Exynos video codec block's firmware (hakios.mfc_session.h): the session against a model of the firmware over made-up streams, errors of every kind, frames held and given up, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-session-test.sh
+      - name: "An encode session with the same firmware (hakios.mfc_encode.h): H.264 pictures in and access units out against a model of the firmware, its memory, sizes and refusals, and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/mfc-encode-test.sh
       - name: "What both phones' video codecs are asked through (hakios.vcodec.h): what a block can do, where a picture lies in a surface, an encoder's settings, every number at its limit; and each rule broken in turn, each caught (sanitizers)"
         run: sh tools/vcodec-test.sh
       - name: "What an H.264, HEVC, VP9 or AV1 stream says of itself (hakios.vcodec_stream.h), read from real encoders' streams, cut short at every byte and with bytes changed; and each rule broken in turn, each caught (sanitizers)"
@@ -364,6 +366,8 @@ jobs:
         run: sh tools/ios27/camera/build-test.sh
       - name: The S9's iOS 27 camera runs without capture audio that cannot start ('nope', -10868 the format not supported) and still passes on any other audio failure (tools/ios27/camera/camera_audio.h, sanitizers)
         run: sh tools/ios27/camera/camera-audio-test.sh
+      - name: "What the S9's camera makes of the video block's stream and of a film (tools/ios27/camera/h264_avcc.h, camera_film.h): known streams, 200000 random ones against a plain reading, pictures left out; and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/ios27/camera/h264-avcc-test.sh
       - name: The camera frame worker's arithmetic (userland/src/camera_pace.h) - ticks as microseconds on the 26 MHz counter, cam_pace's steps, cam_idle_stop's count - holds (sanitizers)
         run: sh tools/camera-pace-test.sh
       - name: The Galaxy S9's camera switch (front and rear in one boot) keeps its rules over hostile timings (sanitizers)

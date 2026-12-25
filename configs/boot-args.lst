@@ -594,6 +594,7 @@ metal_trace	u
 metal_trace_release	u
 metal_watch	u
 mfc	klu
+mfc_enc	k
 mfc_fw_part	k
 mfc_int_khz	k
 mfc_irq	k

@@ -576,6 +576,7 @@ METAL_TRACE	arg	metal_trace	User space	u	HakiosMetalCA.m
 METAL_TRACE_RELEASE	arg	metal_trace_release	User space	u	HakiosMetalCA.m	
 METAL_WATCH	arg	metal_watch	User space	u	inject.c	
 MFC	arg	mfc	CPU, memory and boot	klu	(patch),hakios.exynos_mfc.c,inject_media.c,loader.c,starlte_mfc.c	look: the domain's and the clocks' state, read only
+MFC_ENC	arg	mfc_enc	User space	k	hakios.mfc_enc.h	
 MFC_FW_PART	arg	mfc_fw_part	User space	k	hakios.exynos_mfc.c	the partition holding mfc_fw.bin (default VENDOR)
 MFC_INT_KHZ	arg	mfc_int_khz	User space	k	hakios.exynos_mfc.c	
 MFC_IRQ	arg	mfc_irq	User space	k	hakios.exynos_mfc.c	with 4 or more: wait for the block's interrupt instead of polling
