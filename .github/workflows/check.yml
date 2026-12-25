@@ -440,6 +440,8 @@ jobs:
         run: sh tools/sweetsurf-use-test.sh
       - name: "The IOSurface stand-in lets a surface go in iOS 27.2's two steps (hakios.sweetsurf_ref.h, traps 4 and 5): three threads taking and leaving one surface in every order, no client loses its mapping and none is left behind; seven broken variants fail (sanitizers)"
         run: sh tools/sweetsurf-ref-test.sh
+      - name: "Double tap to wake (hakios.double_tap.h, the Galaxy S9's touch thread): each limit from both sides, 2000000 random finger events in which iOS gets whole strokes only; fifteen broken variants fail (sanitizers)"
+        run: sh tools/double-tap-test.sh
       - name: The extended pixels of a surface's plane (hakios.sweetsurf_extend.h, a decoder's room round the picture) are passed on only when they lie inside the surface's memory; broken variants must fail
         run: sh tools/sweetsurf-extend-test.sh
       - name: renamex_np(RENAME_SWAP) on the HFS+ root (hakios.sweet_hfs_swap.h) swaps the two names or leaves the catalog as it was, with every catalog move and every undo made to fail in turn, and refuses directory loops (sanitizers)
