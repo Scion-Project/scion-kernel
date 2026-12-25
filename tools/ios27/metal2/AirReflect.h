@@ -541,37 +541,14 @@ static inline bool reflectModule(const void *data, size_t size, std::vector<Func
 	return true;
 }
 
-// The same for a whole library: an MTLB container (.metallib; also the universal wrapper around several, where the slice of AIR
-// is taken) or one bare module. Each function of the container has its own module; a visible function is reported once, from the
-// module of the entry that carries its name.
-static inline bool reflectLibrary(const void *data, size_t size, std::vector<Function> &out, std::string &error,
-                                  const char *only = nullptr)   // only: just the function of this name (its module alone is read)
+// Where the modules of a library lie: an MTLB container (.metallib) has one for each function, under the function's name; one bare
+// module has none. The universal wrapper around several libraries gives one list for each slice of AIR, to be tried in turn.
+struct ModuleAt { std::string name; const uint8_t *data; size_t size; };   // name: empty for a bare module
+typedef std::vector<ModuleAt> Slice;
+
+static inline bool containerModules(const uint8_t *b, size_t size, const char *only, Slice &out, std::string &error)
 {
 	using namespace detail;
-	const uint8_t *b = (const uint8_t *)data;
-	if (!b || size < 4) { error = "no data"; return false; }
-	if (size >= 8 && rd32be(b) == 0xcafebabeu) {
-		uint32_t n = rd32be(b + 4);
-		if (n == 0 || n > 16 || 8 + (uint64_t)n * 20 > size) { error = "universal library header runs past the data"; return false; }
-		std::string last = "universal library without a slice of AIR";
-		for (uint32_t i = 0; i < n; i++) {
-			uint64_t off = rd32be(b + 8 + i * 20 + 8), len = rd32be(b + 8 + i * 20 + 12);
-			std::vector<Function> found;
-			if (off <= size && len <= size - off && len >= 4 && !memcmp(b + off, "MTLB", 4) && reflectLibrary(b + off, (size_t)len, found, last, only)) {
-				out.insert(out.end(), found.begin(), found.end());
-				return true;
-			}
-		}
-		error = last;
-		return false;
-	}
-	if (memcmp(b, "MTLB", 4) != 0) {
-		std::vector<Function> all;
-		if (!reflectModule(data, size, all, error)) return false;
-		for (auto &f : all)
-			if (!only || f.name == only) out.push_back(f);
-		return true;
-	}
 	if (size < 0x58) { error = "library header is cut short"; return false; }
 	uint64_t funcs = rd64(b + 0x18), bcOff = rd64(b + 0x48), bcLen = rd64(b + 0x50);
 	if (funcs > size || size - funcs < 4 || bcOff > size || bcLen > size - bcOff) { error = "library header points past the data"; return false; }
@@ -607,7 +584,6 @@ static inline bool reflectLibrary(const void *data, size_t size, std::vector<Fun
 		if (modOff >= bcLen || (haveSize && modSize > bcLen - modOff)) { error = "function module outside the bitcode section"; return false; }
 		entries.push_back({name, modOff, modSize, haveSize});
 	}
-	std::vector<Function> found;
 	for (auto &en : entries) {
 		if (!en.sized) {
 			uint64_t next = bcLen;
@@ -616,15 +592,58 @@ static inline bool reflectLibrary(const void *data, size_t size, std::vector<Fun
 			en.size = next - en.off;
 		}
 		const uint8_t *mod = b + bcOff + en.off;
-		if ((!only || en.name == only) && en.size >= 4 && ((mod[0] == 0xde && mod[1] == 0xc0) || (mod[0] == 'B' && mod[1] == 'C'))) {
-			std::vector<Function> here;
-			if (!reflectModule(mod, (size_t)en.size, here, error)) { error = en.name + ": " + error; return false; }
-			for (auto &f : here)
-				if (f.name == en.name) found.push_back(f);
-		}
+		if ((!only || en.name == only) && en.size >= 4 && ((mod[0] == 0xde && mod[1] == 0xc0) || (mod[0] == 'B' && mod[1] == 'C')))
+			out.push_back({en.name, mod, (size_t)en.size});
 	}
-	out.insert(out.end(), found.begin(), found.end());
 	return true;
+}
+
+static inline bool librarySlices(const void *data, size_t size, const char *only, std::vector<Slice> &out, std::string &error)
+{
+	using namespace detail;
+	const uint8_t *b = (const uint8_t *)data;
+	if (!b || size < 4) { error = "no data"; return false; }
+	if (size >= 8 && rd32be(b) == 0xcafebabeu) {
+		uint32_t n = rd32be(b + 4);
+		if (n == 0 || n > 16 || 8 + (uint64_t)n * 20 > size) { error = "universal library header runs past the data"; return false; }
+		error = "universal library without a slice of AIR";
+		for (uint32_t i = 0; i < n; i++) {
+			uint64_t off = rd32be(b + 8 + i * 20 + 8), len = rd32be(b + 8 + i * 20 + 12);
+			Slice one;
+			if (off <= size && len <= size - off && len >= 4 && !memcmp(b + off, "MTLB", 4) && containerModules(b + off, (size_t)len, only, one, error))
+				out.push_back(one);
+		}
+		return !out.empty();
+	}
+	Slice one;
+	if (memcmp(b, "MTLB", 4) != 0) one.push_back({"", b, size});
+	else if (!containerModules(b, size, only, one, error)) return false;
+	out.push_back(one);
+	return true;
+}
+
+// The visible functions of a whole library, each from the module of the entry that carries its name.
+static inline bool reflectLibrary(const void *data, size_t size, std::vector<Function> &out, std::string &error,
+                                  const char *only = nullptr)   // only: just the function of this name (its module alone is read)
+{
+	std::vector<Slice> slices;
+	if (!librarySlices(data, size, only, slices, error)) return false;
+	for (const Slice &slice : slices) {
+		std::vector<Function> found;
+		bool ok = true;
+		for (size_t i = 0; ok && i < slice.size(); i++) {
+			const std::string &wanted = slice[i].name;
+			std::vector<Function> here;
+			ok = reflectModule(slice[i].data, slice[i].size, here, error);
+			if (!ok && !wanted.empty()) error = wanted + ": " + error;
+			for (auto &f : here)
+				if (wanted.empty() ? !only || f.name == only : f.name == wanted) found.push_back(f);
+		}
+		if (!ok) continue;
+		out.insert(out.end(), found.begin(), found.end());
+		return true;
+	}
+	return false;
 }
 
 // A line per fact, for tests and logs:  "fn k2 -> 6 (coreimage::sampler src:29{...}, ...)".
