@@ -366,13 +366,37 @@ more_bicubic(nir_builder *b)
 	}
 }
 
+/* pvr_returned_cs: a function of the shader gives back a matrix, a struct in the struct and bytes nobody wrote */
+static void
+more_returned(nir_builder *b)
+{
+	enum { NUMBERS = 11 };
+	const uint32_t *out = (const uint32_t *)run.buffer[0];
+	float *in = (float *)run.buffer[1];
+
+	run.groups[0] = 2;
+	run.local[0] = MORE_THREADS / 2u;
+	for (unsigned i = 0; i < MORE_THREADS; i++) {
+		in[i] = (float)(test_random() % 2001u) - 1000.0f;
+	}
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < MORE_THREADS * NUMBERS; i++) {
+		uint32_t thread = i / NUMBERS, n = i % NUMBERS;
+		uint32_t want = n < 9u ? fui(in[thread] * (float)(n + 1u)) : n == 9u ? thread : fui(-in[thread]);
+
+		test_check(out[i] == want, n < 9u ? "a matrix given back" : "a struct in a struct given back", out[i], want);
+	}
+}
+
 bool
 test_more(const char *file, nir_builder *b)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
 		{ "pvr_more_cs", more_sums }, { "pvr_slots_cs", more_slots }, { "pvr_levels_cs", more_levels }, { "pvr_depths_cs", more_depths },
 		{ "pvr_tallies_cs", more_tallies }, { "pvr_samplers_cs", more_samplers },
-		{ "pvr_bicubic_cs", more_bicubic },
+		{ "pvr_bicubic_cs", more_bicubic }, { "pvr_returned_cs", more_returned },
 	};
 
 	for (unsigned i = 0; i < ARRAY_SIZE(kernels); i++) {

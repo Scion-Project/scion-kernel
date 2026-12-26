@@ -177,31 +177,20 @@ struct air_ctx {
     * nir_inline_functions folds it in afterwards. These two carry the state
     * that needs: the functions already translated, so a callee shared by two
     * call sites is translated once, and -- while a callee is being
-    * translated -- the deref its `ret` has to store through, since a NIR call
-    * returns nothing and the convention is an out-parameter at index 0.
-    * ret_deref is NULL while the entry point is being translated, which is how
-    * emit_return tells the two apart.
+    * translated -- where its `ret` stores, since a NIR call returns nothing and
+    * the convention is out-parameters before the others: one for each number in
+    * the type it returns, a struct's member after member, a matrix's column
+    * after column. ret_type is NULL while the entry point is being translated,
+    * which is how emit_return tells the two apart.
     */
    struct hash_table *fns;
-   nir_deref_instr *ret_deref;
+   const struct air_type *ret_type;
+   nir_deref_instr **ret_fields;
 
    /* fcp_global()'s index of the module's stores (air_to_nir.c), made at the first question; NULL until then */
    struct hash_table *fcp_stores;
 
-   /* ... and, for a callee whose return type is a STRUCT, one out-parameter per
-    * member instead of one for the whole value: a NIR function parameter
-    * carries a number, and a struct is a tree of values in this translator and
-    * never a NIR value at all. ret_fields is indexed by the AIR member number
-    * and is NULL for a member that is not a number -- the `[8 x i8]` tail
-    * padding that Metal's own vertex-output structs carry, which takes no
-    * parameter because nothing may read or write it. num_ret_fields is
-    * non-zero only while such a callee is being translated, and that is how
-    * emit_return tells this case from the scalar one.
-    */
-   nir_deref_instr **ret_fields;
-   unsigned num_ret_fields;
-
-   /* ... and the members of that struct that are POINTERS (or hold one): a
+   /* ... and the members of a returned struct that are POINTERS (or hold one): a
     * texture, a sampler, a buffer at an offset. Those are resolutions made at
     * translation time and not NIR values, so they take no parameter either; the
     * callee's `ret` leaves what it returned here, by member number, and the

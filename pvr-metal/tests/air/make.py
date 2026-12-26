@@ -3,7 +3,9 @@
 """Kernels in AIR for pvr-nir-test.sh, one call after the other: what iOS 27.3's shaders ask the front end for and no kernel of
 mali-metal/shaders does. Written here, with nothing of Apple's in it but the names of its functions and the shape of its metadata.
 usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll, pvr_tallies_cs.ll,
-       pvr_samplers_cs.ll)"""
+       pvr_samplers_cs.ll, pvr_bicubic_cs.ll, pvr_returned_cs.ll, pvr_module_mm_tint_fs.ll)"""
+import os
+import re
 import sys
 
 HEAD = '''source_filename = "%s"
@@ -268,6 +270,34 @@ def bicubic():
     return k.text(before)
 
 
+def returned():
+    """a function of the module that gives back a matrix, as metal::matrix is one, a struct in the struct and the bytes that fill
+    it up: nine floats, an integer and a float for each thread"""
+    k = Kernel("pvr_returned_cs", BUFFERS, BUFFER_TEXTS)
+    kind = "{ %\"struct.metal::matrix\", { i32, float }, [8 x i8] }"
+    lines, last = [], "undef"
+    for column in range(3):
+        for row in range(3):
+            v = "%%c%d%d" % (column, row)
+            lines.append("  %s.x = fmul float %%x, %d.0" % (v, column * 3 + row + 1))
+            lines.append("  %s = insertelement <3 x float> %s, float %s.x, i64 %d" % (v, "undef" if row == 0 else "%%c%d%d" % (column, row - 1), v, row))
+        lines.append("  %%m%d = insertvalue %s %s, <3 x float> %%c%d2, 0, 0, %d" % (column, kind, last, column, column))
+        last = "%%m%d" % column
+    lines += ["  %%n = insertvalue %s %s, i32 %%i, 1, 0" % (kind, last), "  %nx = fneg float %x",
+              "  %%all = insertvalue %s %%n, float %%nx, 1, 1" % kind, "  ret %s %%all" % kind]
+    gid = k.do("zext i32 %gid to i64")
+    got = k.do("tail call fastcc %s @pvr_turn(float %s, i32 %%gid)" % (kind, k.load("%in", gid, "float")))
+    first = k.do("mul i64 %s, 11" % gid)
+    for i in range(11):
+        if i < 9:
+            part, type = k.do("extractelement <3 x float> %s, i64 %d" % (k.do("extractvalue %s %s, 0, 0, %d" % (kind, got, i // 3)), i % 3)), "float"
+        else:
+            part, type = k.do("extractvalue %s %s, 1, %d" % (kind, got, i - 9)), ("i32", "float")[i - 9]
+        k.store("%out", k.do("add i64 %s, %d" % (first, i)), part, type)
+    return k.text('%%"struct.metal::matrix" = type { [3 x <3 x float>] }\ndefine internal fastcc %s @pvr_turn(float %%x, i32 %%i) noinline {\n%s\n}\n'
+                  % (kind, "\n".join(lines)))
+
+
 def module_bindings():
     """mm_tint_fs of mali-metal/shaders with its texture, its sampler and its buffer outside the function, as Metal's posters have theirs"""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../mali-metal/shaders/mm_tint_fs.ll")) as f:
@@ -292,6 +322,8 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths), ("tallies", tallies),
-                       ("samplers", samplers)):
+                       ("samplers", samplers), ("bicubic", bicubic), ("returned", returned)):
         with open("%s/pvr_%s_cs.ll" % (sys.argv[1], name), "w") as f:
             f.write(make())
+    with open("%s/pvr_module_mm_tint_fs.ll" % sys.argv[1], "w") as f:
+        f.write(module_bindings())

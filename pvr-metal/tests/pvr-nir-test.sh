@@ -40,7 +40,7 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths tallies samplers bicubic; do
+for k in more slots levels depths tallies samplers bicubic returned; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 "$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
@@ -227,6 +227,8 @@ mistakes = [
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = false;", "a slot for each of a shader's own samplers"),
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
     (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
+    (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
+    (AIR + "air_to_nir.c", "return !type_holds_ptr(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !type_holds_ptr(t);", "a returned matrix nobody hears of"),
     (AIR + "air_bicubic.c", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.5)", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.75)", "a bicubic filter of another curve"),
     (AIR + "air_bicubic.c", "nir_fdiv(b, w2, middle)", "w2", "two texels in one look, not in their shares"),
     (AIR + "air_bicubic.c", ".lod = nir_imm_float(b, 0)", ".lod = nir_imm_float(b, 1)", "a bicubic look at a smaller level"),
