@@ -41,6 +41,19 @@ look_texel(uint64_t format, const uint8_t *at)
 			t.part[i] = i < 3 ? (float)(word >> 10 * i & 1023) / 1023 : (float)(word >> 30) / 3;
 		}
 		return t;
+	/* Display P3's wide ones: three of ten bits, or four with six empty bits below each */
+	case 554: case 555:
+		memcpy(&word, at, 4);
+		t.parts = 3;
+		for (unsigned i = 0; i < 3; i++) {
+			t.part[i] = (float)(word >> 10 * i & 1023) / 1023;
+		}
+		return t;
+	case 552: case 553:
+		for (unsigned i = 0; i < 4; i++) {
+			t.part[i] = (float)((at[2 * i] | at[2 * i + 1] << 8) >> 6) / 1023;
+		}
+		return t;
 	case 113: case 114:
 		t.kind = LOOK_WHOLE;
 		for (unsigned i = 0; i < 4; i++) {
