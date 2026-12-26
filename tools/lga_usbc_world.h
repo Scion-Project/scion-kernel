@@ -7,12 +7,19 @@
 #ifndef LGA_USBC_WORLD_H
 #define LGA_USBC_WORLD_H
 
+#ifdef __APPLE__
+#define _XOPEN_SOURCE   600             /* macOS has the switch between the two sides only for who asks for it */
+#define _DARWIN_C_SOURCE
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   /* it calls that switch old */
+#endif
 #include "lga_usbc_kernel.h"
 #include "hakios.gic.h"
 #include "hakios.lga_cpm.h"

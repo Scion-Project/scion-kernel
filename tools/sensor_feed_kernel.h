@@ -16,14 +16,18 @@
 #include <string.h>
 #include <sys/types.h>
 
+#ifndef __unused
 #define __unused        __attribute__((unused))
+#endif
 #define KERNEL          1
 
 int say(const char *fmt, ...);            /* unchecked: a kernel's uint64_t is an unsigned long long, not so here */
 
 typedef uintptr_t vm_offset_t;
 typedef int wait_result_t, vfs_context_t, kauth_cred_t;
+#ifndef __APPLE__ /* macOS's own headers have it */
 typedef long user_ssize_t;
+#endif
 typedef struct proc *proc_t;
 typedef struct vnode *vnode_t;
 #define NULLVP          NULL
@@ -33,7 +37,7 @@ typedef struct vnode *vnode_t;
 
 typedef struct lck_mtx { int held; } lck_mtx_t;
 typedef int lck_grp_t;
-#define LCK_GRP_DECLARE(name, text) lck_grp_t name
+#define LCK_GRP_DECLARE(name, text) lck_grp_t name __unused
 #define LCK_MTX_DECLARE(name, grp) lck_mtx_t name = { 0 * sizeof(grp) }
 static inline void lck_mtx_lock(lck_mtx_t *l) { if (l->held++) { abort(); } }
 static inline void lck_mtx_unlock(lck_mtx_t *l) { if (--l->held) { abort(); } }

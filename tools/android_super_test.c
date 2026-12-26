@@ -299,6 +299,7 @@ main(void)
 		{ 88, 48, "partitions too small" },
 		{ 96, 0x10000000, "extents without end" },
 		{ 92, 0xfffffff0, "extents before the tables" },
+		{ 92, 208 + 120 + 24, "extents after the tables, good ones" },
 		{ 4, 11, "a version nobody knows" },
 	};
 	for (unsigned i = 0; i < sizeof(wild) / sizeof(wild[0]); i++) {
@@ -307,7 +308,7 @@ main(void)
 			uint8_t *h = disk + META(0, copy);
 
 			/* what lies after the tables looks like more pieces, good ones: only their count says they are not */
-			for (unsigned x = 0; x < 4; x++) {
+			for (unsigned x = 0; x < 6; x++) {
 				le64(h + 256 + 208 + 120 + 24 * x, 1);
 				le64(h + 256 + 208 + 120 + 24 * x + 12, 3000);
 			}
