@@ -232,6 +232,9 @@ class Soak:
     def start(self):
         """Until the system has drawn something for the first time (many minutes): nothing is touched, a touch would only slow it down."""
         self.phone.follow()
+        with open(self.marks.name) as f:
+            if '"name": "start"' in f.read():                       # a second driver in one run: what is up now may be a black program
+                return
         while not self.over() and not (self.phone.power and drawn(self.phone.frame())):
             if self.phone.power is False:                           # it was on and went to sleep before this began
                 self.phone.button('lock')
