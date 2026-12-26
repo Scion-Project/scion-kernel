@@ -476,6 +476,29 @@ frames_from(uintptr_t fp, char *text, size_t size)
 }
 
 /*
+ * The same for another thread, which runs on meanwhile: it may end, and its stack go, between two reads. So the
+ * kernel does the reading, and says so when there is nothing.
+ */
+static void
+frames_of_other(uintptr_t fp, char *text, size_t size)
+{
+	size_t used = 0;
+
+	text[0] = 0;
+	for (unsigned i = 0; i < 10 && frame_ok(fp, 0) && used + 20 < size; i++) {
+		uintptr_t pair[2];
+		vm_size_t got = 0;
+
+		if (vm_read_overwrite(mach_task_self(), fp, sizeof(pair), (vm_address_t)pair, &got) != KERN_SUCCESS ||
+		    got != sizeof(pair) || pair[1] == 0) {
+			break;
+		}
+		used += (size_t)snprintf(text + used, size - used, " %#lx", pair[1] - slide);
+		fp = frame_ok(pair[0], fp) ? pair[0] : 0;
+	}
+}
+
+/*
  * Which loaded image a RUNTIME (slid) address is in, and its offset there. frames_from subtracts the
  * CACHE slide from everything, which is right for cache frames and gibberish for our own injected libs
  * (they land at 0xe1.../0xe2...). This names the image and the base-relative offset instead, so a crash
@@ -2274,7 +2297,7 @@ dump_threads(void)
 			say("hakios: store: thread %u: no state (run %d)\n", i, run_state);
 			continue;
 		}
-		frames_from((uintptr_t)arm_thread_state64_get_fp(state), text, sizeof(text));
+		frames_of_other((uintptr_t)arm_thread_state64_get_fp(state), text, sizeof(text));
 		say("hakios: store: thread %u: run %d suspend %d pc %#lx lr %#lx from%s\n", i, run_state, suspend,
 		    (uintptr_t)arm_thread_state64_get_pc(state) - slide,
 		    (uintptr_t)arm_thread_state64_get_lr(state) - slide, text);
@@ -4254,14 +4277,20 @@ one_report(unsigned seconds)
 		    entered[i] == 0 ? "   <-- NEVER ENTERED: suspect the hook, not the code" : "");
 	}
 	hushed = !all;
-	dump_promises();
-	dump_tasks();
-	dump_bagkeys();
-	dump_errors();
-	dump_threads();
-	dump_tracked_promises();
-	dump_tracked_conts();
-	dump_prereq_types();
+	/*
+	 * Not even made when nobody reads them: they walk the stacks of threads that go on running, and
+	 * amsengagementd died in that after six minutes (26 Dec), for a list that was thrown away.
+	 */
+	if (all) {
+		dump_promises();
+		dump_tasks();
+		dump_bagkeys();
+		dump_errors();
+		dump_threads();
+		dump_tracked_promises();
+		dump_tracked_conts();
+	}
+	dump_prereq_types();            /* has a knob of its own */
 	hushed = false;                 /* what this one does is said: it changes things */
 	force_resolve_prereqs();
 	hushed = !all;
