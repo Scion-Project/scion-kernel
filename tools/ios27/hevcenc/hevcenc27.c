@@ -1,10 +1,14 @@
 /*
  * SPDX-License-Identifier: MIT-0
  *
- * tools/ios27/hevcenc/hevcenc27.c: a software HEVC ('hvc1') encoder for iOS 27's VideoToolbox on the Galaxy S9, so that
- * HEIC pictures can be written (CMPhoto, under ImageIO, encodes every HEIC picture with VideoToolbox: PosterBoard's
- * snapshots, chronod's icons). Inserted by the kernel's sweetinject=... (the root's record, steps.d/97-hevc-enc.sh) and
- * active only with the boot-arg hevcenc=1 (hevcenc=2: iOS's own software encoder instead, for comparison: register_vcp).
+ * tools/ios27/hevcenc/hevcenc27.c: a software HEVC ('hvc1') encoder for iOS 27's VideoToolbox on the Galaxy S9 and the
+ * Pixel 10, so that HEIC pictures can be written (CMPhoto, under ImageIO, encodes every HEIC picture with VideoToolbox:
+ * PosterBoard's snapshots, chronod's icons). Inserted by the kernel's sweetinject=... (the root's record,
+ * steps.d/97-hevc-enc.sh). The boot-arg hevcenc chooses:
+ *   2 (or no hevcenc at all)  iOS's own software encoder is registered (register_vcp). This is the one that writes HEIC.
+ *   1  the kvazaar encoder below: only for compression sessions made directly. CMPhoto asks for a TILE session (the encoder
+ *      class's start, encode and complete for tiles), which this encoder does not have: HEIC writes fail with -12782.
+ *   0  nothing.
  *
  * Why there is none: iOS 27's VideoToolbox finds its HEVC encoder in the AVE driver (hardware the S9 does not have); the
  * software HEVC encoder's registration in its media framework does nothing on iOS (it is for other platforms). So no
@@ -678,11 +682,11 @@ hevcenc27_register(void)
 }
 
 /*
- * hevcenc=2, the other way, for the phone test to compare: iOS 27's own software HEVC encoder (VCPHEVC.videocodec), whose
- * instance-making function is still exported though its registration does nothing on iOS, registered by that function
- * under its own ID ("com.apple.videotoolbox.videoencoder.hevc.vcp", the ID it has where it is registered: macOS) and as
- * software. Nothing of it is copied or changed; whether it works on iOS is what the test finds out. tools/ios27/camera/
- * camera27.c registers it the same way in cameracaptured.
+ * The default: iOS 27's own software HEVC encoder (VCPHEVC.videocodec), whose instance-making function is still exported
+ * though its registration does nothing on iOS, registered by that function under its own ID
+ * ("com.apple.videotoolbox.videoencoder.hevc.vcp", the ID it has where it is registered: macOS) and as software. Nothing
+ * of it is copied or changed. It has the tile functions CMPhoto needs. Under QEMU it wrote chronod's 48 icons (26 Dec).
+ * tools/ios27/camera/camera27.c registers it the same way in cameracaptured.
  */
 static int
 register_vcp(void)
@@ -693,7 +697,7 @@ register_vcp(void)
 
 	VTRegisterVideoEncoderWithInfo_ = vt != NULL ? dlsym(vt, "VTRegisterVideoEncoderWithInfo") : NULL;
 	if (create_vcp == NULL || VTRegisterVideoEncoderWithInfo_ == NULL) {
-		say("hevcenc=2: %s: nothing registered", codec == NULL ? "no VCPHEVC.videocodec" : create_vcp == NULL ?
+		say("%s: nothing registered, HEIC writes fail", codec == NULL ? "no VCPHEVC.videocodec" : create_vcp == NULL ?
 		    "VCPHEVC.videocodec has no HEVCVideoEncoder_CreateInstance" : "no VTRegisterVideoEncoderWithInfo");
 		return -1;
 	}
@@ -703,7 +707,7 @@ register_vcp(void)
 	OSStatus status = VTRegisterVideoEncoderWithInfo_('hvc1', info, create_vcp);
 
 	CFRelease(info);
-	say("in %s: hevcenc=2: iOS's own software HEVC encoder (VCPHEVC) registered for 'hvc1' (%d)", getprogname(), (int)status);
+	say("in %s: iOS's own software HEVC encoder (VCPHEVC) registered for 'hvc1' (%d)", getprogname(), (int)status);
 	return status == noErr ? 0 : -1;
 }
 
@@ -714,7 +718,7 @@ hevcenc27_init(void)
 	if (getenv("HEVCENC27_TEST") != NULL) {
 		return;                 /* the host test registers by itself */
 	}
-	switch (scion_boot_arg_number("hevcenc", 0)) {   /* the boot line: userland/src/scion_bootline.h */
+	switch (scion_boot_arg_number("hevcenc", 2)) {   /* the boot line: userland/src/scion_bootline.h */
 	case 1:
 		(void)hevcenc27_register();
 		break;
@@ -722,7 +726,7 @@ hevcenc27_init(void)
 		(void)register_vcp();
 		break;
 	default:
-		say("in %s: no boot-arg hevcenc=1 (or 2): nothing registered", getprogname());
+		say("in %s: hevcenc=0: nothing registered", getprogname());
 		break;
 	}
 }

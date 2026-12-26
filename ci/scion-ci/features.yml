@@ -191,10 +191,10 @@
   on_if: '(^|\s)shub_lcd=1(\s|$)'
   arg: shub_lcd
 - key: hevcenc
-  switch: hevcenc=1
-  what: a software HEVC encoder for HEIC writes (#692)
-  file: tools/ios27/cmdline/starlte-rc.txt
-  on_if: '(^|\s)hevcenc=1(\s|$)'
+  switch: hevcenc=2 (the default in the library)
+  what: iOS's software HEVC encoder registered, for HEIC writes (#692)
+  file: tools/ios27/hevcenc/hevcenc27.c
+  on_if: 'scion_boot_arg_number\("hevcenc", 2\)'
   arg: hevcenc
 - key: sweetsleep
   switch: sweetsleep=47

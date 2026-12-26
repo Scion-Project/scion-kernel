@@ -145,7 +145,7 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | root step 96 (`ENABLE_MACHO_LSE`) | LSE atomics outside the dyld cache rewritten (#545) | on in source; needs a full root build | `ENABLE_MACHO_LSE=0` |
 | `TEXTDATA_RULE_E` | rule E: nine LSE leaf functions in the cache translated (#545) | on in source; needs a full root build | `TEXTDATA_RULE_E=0` |
 | `PANVK_CACHE_ID=content` | PanVK's pipeline-cache UUID follows the build (#545; bridge only) | on in source; next bundle build | `PANVK_CACHE_ID=` |
-| root step 97 (`ENABLE_HEVC_ENC`) + `hevcenc=1` | software HEVC encoder for HEIC (#692) | off: the step is on in source but `hevcenc=1` does not fit the line; default moves into hevcenc27.c | — |
+| root step 97 (`ENABLE_HEVC_ENC`), `hevcenc=0` turns it off | iOS's software HEVC encoder registered, for HEIC (#692) | on: needs no boot argument; HEIC written under QEMU, no phone test | — |
 | `sbwarm` | CoreAnimation's shader warm-up skipped, so backboardd shows its displays before chronod gives up (#545, #682) | on in source (sbca_warmup.h; the root's sbca build) | `sbwarm=0` |
 | root step 95 (`ENABLE_VIDEO_MFC=1`; the kernel's side follows it, `mfc=0` overrules) | MFC hardware decode: H.264 (#671, #721), HEVC | off: shown frames stay held until backboardd restarts (open, VIDEO.md); HEVC and the one switch not yet run on a phone | — |
 | `cam_metal=1` | Camera viewfinder on Metal | off: failed 10 Dec (CPU runaway, >80 C) | — |
