@@ -158,7 +158,7 @@ struct ifnet_attach_proto_param {
 	errno_t (*pre_output)(ifnet_t, protocol_family_t, mbuf_t *, const struct sockaddr *, void *, char *, char *);
 };
 struct sysctl_oid;
-struct sysctl_req { user_addr_t newptr; char out[256]; size_t outlen; };
+struct sysctl_req { user_addr_t newptr; size_t newlen; char out[256]; size_t outlen; };
 #define SYSCTL_HANDLER_ARGS (__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
 #define SYSCTL_DECL(n) extern int hk_sysctl_decl_##n
 #define SYSCTL_NODE(...) extern int hk_sysctl_node

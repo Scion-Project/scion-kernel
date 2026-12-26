@@ -399,10 +399,11 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, call_mute, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
 SYSCTL_PROC(_kern_hakios, OID_AUTO, call_speaker, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 1,
     cell_call_switch, "I", "1: the call on the loudspeaker; 0: the earpiece");
 
-/* The CP's SMS group (0x04): its last message as "index type seen length:hex...", "" when none came yet. Root
- * only and read by nothing yet -- it is where userland will look, because telephonyd.m has no SMS path at all. The
- * bytes of a message are a person's number and text, so they are kept here and not on the console log. Read without
- * a lock, as the others of these are: the worst of it is a message's bytes from two messages. */
+/* The CP's SMS group (0x04): its last message as "index type seen length:hex...", "" when none came yet: for the
+ * console's smsctl, to learn the group (telephonyd reads the texts from cellular_sms_inbox). The bytes of a message
+ * are a person's number and text, so they are kept here and not on the console log, and the handler itself lets no
+ * one but root read them -- the flags alone do not: without CTLFLAG_ANYBODY the kernel asks proc_suser only of
+ * writes. Read without a lock, as the others of these are: the worst of it is a message's bytes from two messages. */
 static int
 cell_sms_sysctl SYSCTL_HANDLER_ARGS
 {
@@ -411,6 +412,9 @@ cell_sms_sysctl SYSCTL_HANDLER_ARGS
 	size_t off = 0;
 	uint32_t j;
 
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
 	s[0] = 0;
 	if (cp.sms_seen != 0) {
 		off += (size_t) snprintf(s + off, sizeof(s) - off, "%u %u %u %u:", cp.sms_index, cp.sms_type, cp.sms_seen,
@@ -426,7 +430,8 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_sms, CTLTYPE_STRING | CTLFLAG_RD | 
 
 /* The texts that came (cp.sms_box, hakios.shannon_internal.h), one at a time, for telephonyd: write the number of the
  * last one it has, read the oldest one after it as "number cut length:hex" (cut 1: not whole), "" when there is none.
- * Root only (no CTLFLAG_ANYBODY): a text is a person's number and words. A slot rewritten while it is copied is seen
+ * Root only, by the handler's own check -- the flags alone do not make it so: without CTLFLAG_ANYBODY the kernel asks
+ * proc_suser only of writes, and a text is a person's number and words. A slot rewritten while it is copied is seen
  * by its number changing, and then nothing is given: the reader asks again. */
 static int
 cell_sms_inbox_sysctl SYSCTL_HANDLER_ARGS
@@ -439,6 +444,9 @@ cell_sms_inbox_sysctl SYSCTL_HANDLER_ARGS
 	size_t off = 0;
 	int error;
 
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
 	if (req->newptr != USER_ADDR_NULL) {
 		error = SYSCTL_IN(req, &after, sizeof(after));
 		if (error != 0) {
@@ -474,8 +482,9 @@ cell_sms_inbox_sysctl SYSCTL_HANDLER_ARGS
 }
 /* A text to send (cp.sms_out, hakios.shannon_internal.h), for telephonyd: write the whole body of 04 01 EXEC (raw
  * bytes, at most 200; EBUSY while the last one still waits for the drain), read "sent noted:hex" (texts handed to the
- * CP, its 04 01 notifications, the last one's first bytes). Root only. The body is a person's number and words: it
- * is not logged, only its length. */
+ * CP, its 04 01 notifications, the last one's first bytes). Root only, by the handler's own check -- its read holds
+ * no one's data, yet it stays root-only as the two above are. The body is a person's number and words: it is not
+ * logged, only its length. */
 static int
 cell_sms_send_sysctl SYSCTL_HANDLER_ARGS
 {
@@ -486,6 +495,9 @@ cell_sms_send_sysctl SYSCTL_HANDLER_ARGS
 	uint32_t j;
 	int error;
 
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
 	if (req->newptr != USER_ADDR_NULL) {
 		n = req->newlen;
 		if (n < 5 || n > sizeof(b)) {
