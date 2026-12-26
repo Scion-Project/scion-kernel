@@ -47,6 +47,7 @@
 #include <sys/systm.h>
 
 #include "MiniIOSurface.h"
+#include "hakios.mali_seq.h"
 #include <pexpert/pexpert.h>
 
 extern "C" void hakios_keep(const char * format, ...) __printflike(1, 2);
@@ -68,7 +69,6 @@ void hakios_mali_room(void);
 bool hakios_mali_refused(uint32_t owner);
 void hakios_mali_forget(uint32_t owner);
 bool hakios_mali_wait(uint64_t seq, uint64_t timeout_ns);
-extern uint64_t mali_queued_seq;                        /* the newest job's number; a client's jobs are numbered with gMaliLock held */
 void hakios_mali_paired(void);                          /* a kHakiosMaliSubmit2 request taken (its minute line says them) */
 void hakios_mali_status_page(volatile uint64_t * done); /* the page's word it writes as each job is done (NULL: none) */
 int proc_selfpid(void);                                 /* bsd/kern/kern_proc.c */

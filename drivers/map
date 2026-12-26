@@ -198,8 +198,11 @@ display/panel/s6e3ha8 bsd/dev/hakios.s6e3ha8_star2.h
 display/panel iokit/Kernel/hakios.backlight.cpp
 gpu      iokit/Kernel/hakios.gpu.cpp
 gpu      iokit/Kernel/hakios.gpu_client.h
+gpu      iokit/Kernel/hakios.gpu_client_limits.h
 gpu/mali bsd/dev/hakios.mali.c
 gpu/mali bsd/dev/hakios.mali_va.h
+gpu/mali bsd/dev/hakios.mali_seq.h
+gpu/mali iokit/Kernel/hakios.mali_seq.h
 gpu/mali bsd/dev/hakios.starlte_gpu_irq.h
 gpu/mali iokit/Kernel/arm/hakios.mali_pool.h
 gpu/mali iokit/Kernel/hakios.mali.cpp
@@ -399,6 +402,7 @@ core     bsd/dev/hakios.stubs.c
 core     bsd/dev/hakios.dark.h
 core     bsd/dev/hakios.gic.h
 core     bsd/dev/hakios.kern.h
+core     bsd/dev/hakios.xnu_cores.h
 core     bsd/dev/hakios.systrace.c
 core     bsd/dev/hakios.exec.c
 soc/exynos bsd/dev/hakios.exynos_hsi2c.c
