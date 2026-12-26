@@ -14,5 +14,7 @@
 /System/Library/LaunchDaemons/com.apple.appledepthd.plist                     # no depth camera
 /System/Library/LaunchDaemons/com.apple.watchdogd.plist                       # no Apple hardware watchdog
 /System/Library/LaunchDaemons/com.apple.wifip2pd.plist                        # no AWDL
+/System/Library/LaunchDaemons/com.apple.prngseedd.plist                       # entropy from the SEP
+/System/Library/LaunchDaemons/com.apple.lskdd.plist                           # DRM keys in the SEP
 /System/Library/LaunchDaemons/com.apple.replicatord.plist                     # AWDL replication
 /System/Library/LaunchDaemons/com.apple.bluetoothd.plist                      # replaced by hakios-inject's bluetoothd (92-audio-bt)
