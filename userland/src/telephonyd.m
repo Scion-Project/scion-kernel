@@ -1377,6 +1377,7 @@ sms_send_tick(void)
 			return;
 		}
 		[sms_jobs removeObjectAtIndex:0];
+		sms_given_smsc = job[@"smsc"];          /* (nil: the SIM's) */
 		sms_out.busy = true;
 		sms_out.write = true;
 		sms_out.id = [job[@"id"] unsignedIntValue];
@@ -1430,8 +1431,20 @@ sms_send_tick(void)
 		return;
 	}
 	if (noted != sms_out.noted) {
-		/* the CP's 04 01 notification: its first bytes are the result, not the text */
+		/* the CP's 04 01 notification, {format, u16 cause, message reference, ...} as the delivery report's
+		 * {format, u16 cause, tpid, 0}: cause 0 is "sent" (26.12: 02 0000 0d 00 and 02 0000 10 00, both arrived).
+		 * (A word on a text given up after 45 s that comes after the next one was handed over is taken as the
+		 * next one's: rare, and the count is all the kernel keeps.) */
+		unsigned cause = 0;
+
 		say("SMS OUT: text %u part %u: the modem's word %s", sms_out.id, sms_out.part, note);
+		if (strlen(note) >= 6 && sscanf(note + 2, "%4x", &cause) == 1 && cause != 0) {
+			char why[48];
+
+			snprintf(why, sizeof(why), "the modem refused it (cause %#x)", cause);
+			sms_sent(false, why);
+			return;
+		}
 		if (sms_out.part >= sms_out.parts) {
 			sms_sent(true, "the modem told");
 		} else {
@@ -1459,7 +1472,7 @@ sms_seq_save(void)
 static void
 sms_deliver(const char *from, NSString *text, int64_t when)
 {
-	uint32_t which = sms_next_id++;
+	uint32_t which = __atomic_fetch_add(&sms_next_id, 1, __ATOMIC_RELAXED);
 	NSMutableData *body = [NSMutableData data];
 	id context = sms_context();
 	NSArray<NSXPCConnection *> *all = all_clients();
@@ -1490,7 +1503,8 @@ sms_take(const uint8_t *pdu, uint32_t n)
 	sms_read(pdu, n, in);
 	if (in->kind != SMS_A_TEXT) {
 		say("SMS IN: not a text to show (kind %d): left", in->kind);
-	} else if (in->parts <= 1) {
+	} else if (in->parts <= 1 || in->part < 1 || in->part > in->parts) {
+		/* whole, or a part whose number makes no sense: given as it is */
 		sms_deliver(in->from, @(in->text) ?: @"", in->time);
 	} else {
 		NSString *key = [NSString stringWithFormat:@"%s/%u/%u", in->from, in->together, in->parts];
@@ -1512,7 +1526,14 @@ sms_take(const uint8_t *pdu, uint32_t n)
 			[sms_partial removeObjectForKey:key];
 		}
 	}
-	/* parts that never got their others: given as they are after 10 minutes */
+	memset(in, 0, sizeof(*in));
+	free(in);
+}
+
+/* parts that never got their others: given as they are after 10 minutes (looked at every inbox tick) */
+static void
+sms_partial_flush(void)
+{
 	for (NSString *key in sms_partial.allKeys) {
 		NSMutableDictionary *p = sms_partial[key];
 
@@ -1528,13 +1549,12 @@ sms_take(const uint8_t *pdu, uint32_t n)
 			[sms_partial removeObjectForKey:key];
 		}
 	}
-	memset(in, 0, sizeof(*in));
-	free(in);
 }
 
 static void
 sms_inbox_tick(void)
 {
+	sms_partial_flush();
 	for (int i = 0; i < 8; i++) {
 		char s[2 * 184 + 40];
 		size_t n = sizeof(s) - 1;
@@ -1680,16 +1700,17 @@ serve_sms(const char *request, xpc_object_t message, xpc_object_t reply)
 		sms_number(s[0], number);
 		ok = number[0] != 0 && s[1][0] != 0 && sms_parts(s[1]) != 0;
 		if (id == 0) {
-			id = sms_next_id++;
+			id = __atomic_fetch_add(&sms_next_id, 1, __ATOMIC_RELAXED);
 		}
 		say("SMS OUT: text %u asked (type %lld, %zu bytes, %u parts): %s", id, type, n, ok ? sms_parts(s[1]) : 0,
 		    ok ? "queued" : "refused: no number or no text");
 		if (ok) {
-			NSDictionary *job = @{ @"id": @(id), @"number": @(number), @"text": @(s[1]) ?: @"" };
-			NSString *smsc = s[2][0] != 0 ? @(s[2]) : nil;
+			NSMutableDictionary *job = [@{ @"id": @(id), @"number": @(number), @"text": @(s[1]) ?: @"" } mutableCopy];
 
+			if (s[2][0] != 0) {
+				job[@"smsc"] = @(s[2]);         /* the sender's own choice of service centre, for this text only */
+			}
 			dispatch_async(sms_queue, ^{
-				sms_given_smsc = smsc;
 				[sms_jobs addObject:job];
 			});
 		}
