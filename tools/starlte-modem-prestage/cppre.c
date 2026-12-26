@@ -250,7 +250,8 @@ static char run(void)
     /* read into the stage area after the RADIO image first (so a failure leaves the CP's memory alone) */
     uintptr_t nvbuf = (CPP_STAGE + blocks * 4096 + 4095) & ~4095UL;
     uint64_t got = 0;
-    if (nvbuf + nv->size > CPP_STAGE_END || ext4ro_read_file(&fs, "/nv_data.bin", (uint8_t *)nvbuf, nv->size, &got) != 0 ||
+    /* the rounded length: the copy is erased in whole 8-byte words below, so that is what must fit */
+    if (nvbuf + ((nv->size + 7) & ~7UL) > CPP_STAGE_END || ext4ro_read_file(&fs, "/nv_data.bin", (uint8_t *)nvbuf, nv->size, &got) != 0 ||
         got != nv->size) {
         say("CPPRE: EFS's /nv_data.bin not read\n");
         return '6';

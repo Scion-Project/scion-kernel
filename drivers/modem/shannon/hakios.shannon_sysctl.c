@@ -174,6 +174,9 @@ cell_data_on SYSCTL_HANDLER_ARGS
 	if (error != 0 || req->newptr == USER_ADDR_NULL) {
 		return error;
 	}
+	if (v != 0 && v != 1) {
+		return EINVAL;          /* the switch is 1 or 0: anything else is a caller's mistake, not "on" */
+	}
 	if ((v != 0) == !pdp.user_off) {
 		return 0;
 	}

@@ -191,17 +191,22 @@ fmt_received(const uint8_t *m, uint32_t n)
 		    "digits: %u\n", m[7], m[8], got, got >= 4 && n >= 7 + 3 + 4 ? m[13] & 0xfu : 0);
 	} else if (group == 0x08 && index == 0x05 && n >= 7 + 3) {
 		/*
-		 * the registration state: technology, domain, state: 1 none, 2 home, 3 searching, 4 denied, 5 unknown, 6 roaming; then
-		 * the network's reject cause. The phone's own RIL takes 7 for "unknown" (limited service). On Play (260-06, LTE)
-		 * the circuit domain stays at 7 while the packet service's domain 1 reaches 2 and data works, so 7 and 8 are
-		 * counted as 2 and 6 here: stage 6 has to run for domain 1 to get there. The cell's numbers after them are not logged.
+		 * the registration state: technology, domain, state, then the network's reject cause. The state is 3GPP 27.007's
+		 * +CREG stat plus one: 1 none, 2 home, 3 searching, 4 denied, 5 unknown, 6 roaming, 7 registered for SMS only
+		 * (home), 8 registered for SMS only (roaming), 9 emergency calls only, 10 and 11 registered with "CSFB not
+		 * preferred" (home, roaming). 7 and 8 are registrations, not limited service: the network has the phone and
+		 * delivers its texts (on Play, 260-06, LTE, the circuit domain stays at 7 and texts went both ways on 26.12), so
+		 * they are counted as home and roaming here. Mobile data does not follow from them: that is the packet service's
+		 * own state (domain 1, cp.ps_reg, kept as it came), which stage 6 waits for. The cell's numbers are not logged.
 		 */
 		uint8_t raw = m[9], st = raw == 7 ? 2 : raw == 8 ? 6 : raw;
 
 		say("cp:   REGISTRATION: technology %u, domain %u, state %u (%s), reject cause %u (%u bytes)\n", m[7], m[8], raw,
 		    raw == 1 ? "none" : raw == 2 ? "HOME" : raw == 3 ? "SEARCHING" : raw == 4 ? "DENIED" : raw == 5 ? "unknown" :
-		    raw == 6 ? "ROAMING" : raw == 7 ? "UNKNOWN to the RIL: limited service (counted as HOME here)" :
-		    raw == 8 ? "none" : raw == 9 ? "DENIED" : raw == 10 ? "unknown" : "?", n > 10 ? m[10] : 0, n - 7);
+		    raw == 6 ? "ROAMING" : raw == 7 ? "HOME, SMS only (counted as HOME)" :
+		    raw == 8 ? "ROAMING, SMS only (counted as ROAMING)" : raw == 9 ? "emergency calls only" :
+		    raw == 10 ? "HOME, CSFB not preferred" : raw == 11 ? "ROAMING, CSFB not preferred" : "?",
+		    n > 10 ? m[10] : 0, n - 7);
 		if (st != (uint8_t)cp.reg_state) {
 			cp.reg_changes++;
 		}
@@ -210,7 +215,7 @@ fmt_received(const uint8_t *m, uint32_t n)
 		}
 		cp.reg_state = st;
 		if (m[8] == 1) {
-			/* as it came: domain 1 says 7 (limited service) first and 2 once attached, and stage 6 waits for that 2 */
+			/* as it came: domain 1 says 7 (SMS only) first and 2 once attached for packets, and stage 6 waits for that 2 */
 			cp.ps_reg = raw;
 		}
 		cp.tech = m[7];
