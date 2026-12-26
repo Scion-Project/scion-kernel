@@ -274,6 +274,8 @@ them at every start.
 Measured on 24 December in QEMU (eight cores on the mini), from the start to Home with its wallpaper and all its icons: about 16 minutes
 for the image `build-root.sh` had just made, about 6 for the same one after `warm-root.sh`. Making it took 48 minutes: the last 800 poster files came
 after the first half hour, long after Home looked finished, so do not lower `WARM_LABELS` to end the run sooner.
+`/private/var` tells when iOS is done: per 300 seconds of iOS's own clock it grew by 213, 82, 62, 198 (audiomxd compiles its models for this
+processor, `warm-clean.sh` drops them again) and 47 MB. From 1056 MB on it only does its daily work.
 
 ## First test (for the owner)
 

@@ -8,7 +8,7 @@
 #   WARM_EVERY=300 WARM_MAX=5400   the disk is looked at every so many seconds; a run longer than MAX has failed
 #   WARM_LABELS=20   names under the Home Screen's icons that SpringBoard must have drawn into its cache: it draws them last
 #   WARM_CPUS=8      processors iOS gets. On a Mac that has other work, 3 are faster: they wait for one another less
-#   WARM_GROW=20     MB more in /private/var since the look before: above that iOS is still at work it does once
+#   WARM_GROW=50     MB more in /private/var since the look before: above that iOS is still at work it does once. Untouched it writes about 45
 # It is over when a copy of the disk has those and the posters (the wallpapers of the Lock and Home Screens, 1100 to 1400 files), and hardly
 # more posters and data than at the look before.
 # The kernel needs ufs_native=4 (writing) and the tablet. A run that did not get there leaves OUT.img.run (log, pictures) and no OUT.img.
@@ -16,7 +16,7 @@ set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); TOP=$(cd "$H/../../.." && pwd); FR=$TOP/tools/ios27/fullroot
 COLD=${1:?usage: warm-root.sh COLD.img OUT.img KERNEL [boot-args...]}; OUT=${2:?no OUT.img}; KERNEL=${3:?no KERNEL}; shift 3
 SCION=${SCION:-$TOP}; ROOT_IMG=${ROOT_IMG:-$SCION/userland/root.apfs}; INJECT=${INJECT:-$COLD.inject}
-EVERY=${WARM_EVERY:-300} MAX=${WARM_MAX:-5400} LABELS=${WARM_LABELS:-20} GROW=${WARM_GROW:-20}
+EVERY=${WARM_EVERY:-300} MAX=${WARM_MAX:-5400} LABELS=${WARM_LABELS:-20} GROW=${WARM_GROW:-50}
 [[ $(uname) == Darwin ]] || { echo "warm-root: a Mac only" >&2; exit 2; }
 [[ ! -e $OUT ]] || { echo "warm-root: $OUT is there already" >&2; exit 1; }
 for f in "$COLD" "$KERNEL" "$ROOT_IMG" "$SCION/socs/lga/shim/qemu-test.sh"; do [[ -f $f ]] || { echo "warm-root: no $f" >&2; exit 1; }; done
