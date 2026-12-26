@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_groups.c and air_fc.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_groups.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -33,7 +33,7 @@ enum air_ptr_class {
    /* An ARGUMENT BUFFER (`air.indirect_buffer`): .binding is the set's number
     * in air_ctx.argbufs and .offset the byte offset into it. Nothing is ever
     * loaded from such a pointer as a value -- a load through it RESOLVES to
-    * the member that byte offset names (argbuf_load), which is the whole of
+    * the member that byte offset names (air_argbuf_load), which is the whole of
     * why argument buffers need no addresses here.
     */
    AIR_PTR_ARGBUF,
@@ -115,7 +115,7 @@ struct air_argbuf_member {
     * one of the 82 048 members of Resident Evil 4's 7 857 argument buffers
     * carries `air.address_space` -- so this comes from the module's own struct
     * type, and every load through the member checks the pointer it loads
-    * against it (argbuf_load). 0 for a texture or a sampler.
+    * against it (air_argbuf_load). 0 for a texture or a sampler.
     */
    unsigned addrspace;
    bool read, write;
@@ -279,6 +279,13 @@ struct air_ctx {
    } *slots;
    unsigned num_slots;
 
+   /* the module's variables that are bindings (translate_global_bindings), and the slot each one's pointer is in */
+   struct air_global_binding {
+      const struct air_global *global;
+      unsigned slot;
+   } *global_bindings;
+   unsigned num_global_bindings;
+
    /* The reserved texture slot the null texture lives in, or -1 before anything
     * has asked for one. Allocated once per shader and shared by every
     * air.get_null_texture_* call in it, because a module with fifteen of them
@@ -392,6 +399,18 @@ void air_lower_float_atomics(nir_shader *nir);
 /* air_samplers.c: a sampler the shader declares itself (a `__air_sampler_state` global): a resource past the API's samplers,
  * and, with PL, the global's plan */
 bool air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name, struct air_global_plan *pl);
+
+/* air_bicubic.c: what a sampler with filter::bicubic sees */
+void air_lower_bicubic(struct air_ctx *c);
+
+/* air_argbuf.c: an argument that is an argument buffer; a binding for each of its members, once every direct argument has
+ * one; and what a load through it means */
+bool air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned param);
+void air_allocate_argbufs(struct air_ctx *c);
+struct air_val *air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type);
+/* a binding of the shader's, or NULL when NODE says something that is refused */
+struct air_resource *air_add_resource(struct air_ctx *c, enum air_resource_kind kind, unsigned index, unsigned size,
+                                      bool read, bool write, unsigned param, const struct air_md *node);
 
 /* air_groups.c: air.simd_* and air.quad_*. handled: the name is one of them */
 /* the rarer ones (air_more.c) and pixels in one word (air_pack.c) */

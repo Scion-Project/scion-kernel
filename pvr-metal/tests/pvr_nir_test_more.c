@@ -311,12 +311,68 @@ more_samplers(nir_builder *b)
 	}
 }
 
+/* the texel a clamped sampler finds there, and how much of it a bicubic one takes `f` behind the second of four */
+static float
+more_edge(unsigned n, int x, int y, uint32_t layer)
+{
+	float is;
+
+	memcpy(&is, test_texel(&run, n, 0, (uint32_t)CLAMP(x, 0, 31), (uint32_t)CLAMP(y, 0, 15), 0, layer), 4);
+	return is;
+}
+
+static float
+more_catmull_rom(int k, float f)
+{
+	float d = fabsf((float)(k - 1) - f);
+
+	return d <= 1.0f ? ((1.5f * d - 2.5f) * d) * d + 1.0f : ((-0.5f * d + 2.5f) * d - 4.0f) * d + 2.0f;
+}
+
+/* pvr_bicubic_cs: sixteen texels by Catmull and Rom's weights, whatever way the shader takes them */
+static void
+more_bicubic(nir_builder *b)
+{
+	const float *out = (const float *)run.buffer[0];
+
+	run.groups[0] = run.groups[1] = 1;
+	run.local[0] = 32;
+	run.local[1] = 32;
+	test_image(&run, 0, GLSL_SAMPLER_DIM_2D, false, PVR_PIXEL_RGBA32_FLOAT, 2);
+	test_image(&run, 1, GLSL_SAMPLER_DIM_2D, true, PVR_PIXEL_RGBA32_FLOAT, 2);
+	for (unsigned i = 0; i < sizeof(run.sampler) / sizeof(run.sampler[0]); i++) {
+		run.sampler[i] = test_sampler(true);
+	}
+	run.sampler[1].texels = true;
+	for (unsigned n = 0; n < 2; n++) {
+		for (unsigned i = 0; i < sizeof(run.texels[n]) / 4u; i++) {
+			((float *)run.texels[n])[i] = (float)(test_random() % 100u);
+		}
+	}
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < 2u * 32u * 32u; i++) {
+		unsigned layered = i % 2u;
+		float x = (float)(i / 2u % 32u) * 1.125f - 1.0f + (layered ? 3.0f : 0.0f) - 0.5f;
+		float y = (float)(i / 64u) * 0.5625f - 1.0f - (layered ? 2.0f : 0.0f) - 0.5f;
+		float want = 0.0f;
+
+		for (int k = 0; k < 16; k++) {
+			want += more_edge(layered, (int)floorf(x) - 1 + k % 4, (int)floorf(y) - 1 + k / 4, layered ? 2 : 0) *
+				more_catmull_rom(k % 4, x - floorf(x)) * more_catmull_rom(k / 4, y - floorf(y));
+		}
+		test_check(fabsf(out[i] - want) < 0.02f, layered ? "a layer through a bicubic sampler" : "a bicubic sampler", fui(out[i]), fui(want));
+	}
+}
+
 bool
 test_more(const char *file, nir_builder *b)
 {
 	static const struct { const char *name; void (*test)(nir_builder *b); } kernels[] = {
 		{ "pvr_more_cs", more_sums }, { "pvr_slots_cs", more_slots }, { "pvr_levels_cs", more_levels }, { "pvr_depths_cs", more_depths },
 		{ "pvr_tallies_cs", more_tallies }, { "pvr_samplers_cs", more_samplers },
+		{ "pvr_bicubic_cs", more_bicubic },
 	};
 
 	for (unsigned i = 0; i < ARRAY_SIZE(kernels); i++) {

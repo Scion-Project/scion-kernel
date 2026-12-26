@@ -36,7 +36,7 @@ class Kernel:
         return "%%v%d" % self.n
 
     def call(self, to, name, *arguments):
-        self.declared[name] = "declare %s @%s(%s)" % (to, name, ", ".join(a.rsplit(" ", 1)[0] for a in arguments))
+        self.declared[name] = "declare %s @%s(%s)" % (to, name, ", ".join(re.sub(r" (<i32[^<>]*>|\S+)$", "", a) for a in arguments))
         text = "tail call %s @%s(%s)" % (to, name, ", ".join(arguments))
         if to == "void":
             self.lines.append("  " + text)
@@ -239,6 +239,53 @@ def samplers():
         part = k.do("extractelement <4 x float> %s, i64 0" % k.do("extractvalue { <4 x float>, i8 } %s, 0" % texel))
         k.store("%out", k.do("add i64 %s, %d" % (row, i)), part, "float")
     return k.text(before)
+
+
+def bicubic():
+    """a texture through bicubic samplers of the shader's own: by its sides, and by pixels of a layer with an offset"""
+    k = Kernel("pvr_bicubic_cs", "ptr addrspace(1) %out, ptr addrspace(1) %from, ptr addrspace(1) %layers, <2 x i32> %gid",
+               [OUT % (0, 0, 0), TEXTURE % (1, 0, "sample", "texture2d<float, sample>", 0),
+                TEXTURE % (2, 1, "sample", "texture2d_array<float, sample>", 0), WHERE % (3, "uint2")])
+    clamped = 34901797601036873 - (1 << 9) - (1 << 11) - (2 << 13)
+    curved = clamped + (2 << 9) + (2 << 11)
+    names = ("@__air_sampler_state", "@__air_sampler_state.1")
+    before = "%s = internal addrspace(2) constant i64 %d, align 8\n%s = internal addrspace(2) constant i64 %d, align 8\n" % (
+        names[0], curved, names[1], curved + (1 << 15))
+    gx, gy = (k.do("extractelement <2 x i32> %%gid, i64 %d" % i) for i in range(2))
+    # places all over 32 x 16 texels and a little beyond, in eighths of a texel
+    at = k.do("fmul <2 x float> %s, <float 1.125, float 5.625e-01>" % k.do("uitofp <2 x i32> %gid to <2 x float>"))
+    at = k.do("fsub <2 x float> %s, <float 1.0, float 1.0>" % at)
+    row = k.do("shl i64 %s, 1" % k.do("zext i32 %s to i64" % k.do("add i32 %s, %s" % (gx, k.do("shl i32 %s, 5" % gy)))))
+    looks = (("air.sample_texture_2d.v4f32", "%from", names[0], "<2 x float> " + k.do("fmul <2 x float> %s, <float 3.125e-02, float 6.25e-02>" % at),
+              "<2 x i32> zeroinitializer"),
+             ("air.sample_texture_2d_array.v4f32", "%layers", names[1], "<2 x float> %s, i32 2" % at, "<2 x i32> <i32 3, i32 -2>"))
+    for i, (op, texture, sampler, where, offset) in enumerate(looks):
+        # the level asked for is another than 0: such a sampler takes 0 all the same
+        texel = k.call("{ <4 x float>, i8 }", op, "ptr addrspace(1) " + texture, "ptr addrspace(2) " + sampler, where, "i1 true", offset,
+                       "i1 true", "float 1.0", "float 0.0", "i32 0")
+        part = k.do("extractelement <4 x float> %s, i64 0" % k.do("extractvalue { <4 x float>, i8 } %s, 0" % texel))
+        k.store("%out", k.do("add i64 %s, %d" % (row, i)), part, "float")
+    return k.text(before)
+
+
+def module_bindings():
+    """mm_tint_fs of mali-metal/shaders with its texture, its sampler and its buffer outside the function, as Metal's posters have theirs"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../mali-metal/shaders/mm_tint_fs.ll")) as f:
+        text = f.read()
+    kinds = {"t": ("ptr addrspace(1)", 7), "s": ("ptr addrspace(2)", 8), "tint": ("ptr addrspace(2)", 9)}
+    head, body = text.split(") local_unnamed_addr {\n")
+    head = head[:head.index(", ptr addrspace(1) %t, ")]
+    before, loads, named, notes = "", "", [], ""
+    for i, (name, (kind, note)) in enumerate(kinds.items()):
+        before += '%%"struct.%s" = type { %s }\n@%s = internal unnamed_addr addrspace(2) externally_initialized constant %%"struct.%s" undef, align 8\n' % (
+            name, kind, name, name)
+        loads += "  %%%s = load %s, ptr addrspace(2) @%s, align 8\n" % (name, kind, name)
+        named.append("!%d" % (20 + i))
+        notes += '!%d = !{!"air.global_binding", ptr addrspace(2) @%s, !%d}\n' % (20 + i, name, note)
+        body = re.sub(r"^!%d = !{i32 \d+," % note, "!%d = !{i32 -1," % note, body, flags=re.M)
+    body = body.replace("!5 = !{!6, !7, !8, !9}", "!5 = !{!6}")
+    at = head.index("\ndeclare ")
+    return head[:at] + "\n" + before + head[at:] + ") local_unnamed_addr {\n" + loads + body + "!air.global_bindings = !{%s}\n" % ", ".join(named) + notes
 
 
 if __name__ == "__main__":

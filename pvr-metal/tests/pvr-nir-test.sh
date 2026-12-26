@@ -40,9 +40,10 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths tallies samplers; do
+for k in more slots levels depths tallies samplers bicubic; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
+"$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
 	tri_fs tint_fs ptint_fs ctex_fs tex3d_fs txs_fs sm_fs np_fs mrt_fs fetch_fs devbuf_fs; do
 	"$LLVM_AS" ../mali-metal/shaders/mm_$k.ll -o "$tmp/mm_$k.bc"
@@ -225,6 +226,13 @@ mistakes = [
     (AIR + "air_atomics.c", "aop = nir_atomic_op_fmin", "aop = nir_atomic_op_fmax", "the greatest float for the least"),
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = false;", "a slot for each of a shader's own samplers"),
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
+    (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
+    (AIR + "air_bicubic.c", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.5)", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.75)", "a bicubic filter of another curve"),
+    (AIR + "air_bicubic.c", "nir_fdiv(b, w2, middle)", "w2", "two texels in one look, not in their shares"),
+    (AIR + "air_bicubic.c", ".lod = nir_imm_float(b, 0)", ".lod = nir_imm_float(b, 1)", "a bicubic look at a smaller level"),
+    (AIR + "air_bicubic.c", "nir_channel(b, given, 2)", "nir_imm_float(b, 0)", "a bicubic look at the first layer"),
+    (AIR + "air_bicubic.c", "if (offset >= 0)", "if (false)", "a bicubic look without its offset"),
+    (AIR + "air_samplers.c", ".sampler = state, .bicubic = bicubic,", ".sampler = state,", "a bicubic sampler taken for a linear one"),
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),

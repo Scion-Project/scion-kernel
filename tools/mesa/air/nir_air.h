@@ -207,6 +207,7 @@ struct air_resource {
    bool inline_sampler;
    uint64_t sampler_state;         /* the word itself, for a runtime that wants it raw */
    struct air_sampler_state sampler;  /* ... and decoded */
+   bool bicubic;                      /* it asked for filter::bicubic: linear above, and the shader does it */
 
    /* Metal's `[[raster_order_group(n)]]` on this resource: accesses to it from
     * overlapping fragments happen in rasterization order. -1 when the shader
