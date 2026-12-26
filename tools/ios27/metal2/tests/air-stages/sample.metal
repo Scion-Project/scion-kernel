@@ -48,3 +48,14 @@ kernel void set(constant Arg &g [[buffer(0)]], device float *o [[buffer(1)]])
 {
 	o[0] = g.p[0] + g.t.sample(g.s, float2(0)).x;
 }
+
+// an argument buffer with everything one may hold: numbers, structs and arrays of them, arrays of textures, another set behind a pointer
+struct Near { float a; float4 b; };
+struct Cell { texture2d<float> t; float weight; };
+struct Set { device float *p [[id(3)]]; texture2d<float> t [[id(5)]]; array<texture2d<float>, 2> u [[id(6)]]; float k [[id(10)]]; Near near;
+	sampler s [[id(13)]]; constant float4 *q [[id(14)]]; Near many[2]; Cell cells[2]; float w[3]; constant Arg *deeper; half2 h; device float *rows[2]; array<sampler, 2> ss; };
+kernel void sets(constant Set &g [[buffer(2)]], device float4 *o [[buffer(0)]])
+{
+	o[0] = g.p[0] + g.t.sample(g.s, .5) + g.u[1].sample(g.s, .5) + g.k + g.near.b + g.q[0] + g.many[1].b + g.cells[1].t.sample(g.s, .5) +
+	       g.cells[1].weight + g.w[2] + g.deeper->p[0] + g.h.x + g.rows[1][0] + g.t.sample(g.ss[1], .5);
+}

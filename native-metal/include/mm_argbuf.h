@@ -7,6 +7,7 @@
 #ifndef MM_ARGBUF_H
 #define MM_ARGBUF_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "mm_driver.h"
@@ -42,6 +43,9 @@ struct mm_argbuf {
 /* What a translation says the function takes. False, with the error set: a slot past the last there is -- of a member or
  * of an argument of its own, whichever: a table is not written past its end */
 bool mm_argbuf_take(struct mm_argbuf *, const char *function, const struct air_shader_info *);
+
+/* Whether functions get what they take out of a set at all. Where not, no program is given a name to put into one */
+bool mm_argument_buffers(void);
 
 /* A compiled function's, from the back end; NULL: it takes nothing out of a set */
 const struct mm_argbuf *mm_pipeline_argbuf(const struct mm_pipeline *, unsigned stage /* 0 vertex, 1 fragment */);

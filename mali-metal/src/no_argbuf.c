@@ -6,6 +6,12 @@
  */
 #include "mm_argbuf.h"
 
+bool
+mm_argument_buffers(void)
+{
+   return false;
+}
+
 const struct mm_argbuf *
 mm_pipeline_argbuf(const struct mm_pipeline *p, unsigned stage)
 {
