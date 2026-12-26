@@ -103,7 +103,7 @@ struct pvr_fragment_program {
 	bool stores;                    /* to memory. `early`: only what is seen does */
 	bool early;
 	bool reads_pixel;               /* what earlier fragments left there: where a pixel has several samples, once for each */
-	bool each_sample;               /* it asks which sample it is, or for something at that place: once for each as well */
+	bool each_sample;               /* it asks which sample it is or for something at that place, or the core blends: once for each as well */
 	bool through;                   /* something of what is behind it stays: blended, or a target it does not write all of */
 	uint8_t targets;                /* a bit for each one it writes */
 };
