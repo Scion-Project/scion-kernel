@@ -75,7 +75,8 @@ pvr_core_one(struct pvr_core_picture *p, const struct pvr_core_draw *d, uint32_t
 	struct pvr_core_triangle t = { .draw = d, .number = number, .coefficient = coefficient };
 
 	p->job.core->primitives++;
-	if (d->primitive == PVR_CORE_POINTS ? pvr_core_point(&t, p, corner[0]) : pvr_core_triangle(&t, p, corner)) {
+	if (d->primitive == PVR_CORE_POINTS ? pvr_core_point(&t, p, corner[0]) :
+	    d->primitive <= PVR_CORE_LINE_STRIP ? pvr_core_line(&t, p, corner) : pvr_core_triangle(&t, p, corner)) {
 		pvr_core_fragments(p, &t);
 	}
 }
@@ -84,8 +85,8 @@ pvr_core_one(struct pvr_core_picture *p, const struct pvr_core_draw *d, uint32_t
 static uint32_t
 pvr_core_run_of(struct pvr_core_picture *p, const struct pvr_core_draw *d, const uint32_t *result, uint32_t n, uint32_t number)
 {
-	const uint32_t corners = d->primitive == PVR_CORE_POINTS ? 1 : 3;
-	const uint32_t step = d->primitive == PVR_CORE_TRIANGLE_STRIP ? 1 : corners;
+	const uint32_t corners = d->primitive == PVR_CORE_POINTS ? 1 : d->primitive <= PVR_CORE_LINE_STRIP ? 2 : 3;
+	const uint32_t step = d->primitive == PVR_CORE_TRIANGLE_STRIP || d->primitive == PVR_CORE_LINE_STRIP ? 1 : corners;
 
 	for (uint32_t i = 0; i + corners <= n; i += step) {
 		const uint32_t *corner[3];
@@ -104,10 +105,11 @@ pvr_core_run_of(struct pvr_core_picture *p, const struct pvr_core_draw *d, const
 void
 pvr_core_draw(struct pvr_core_picture *p, const struct pvr_core_draw *d)
 {
+	const uint32_t shape = d->primitive == PVR_CORE_POINTS ? 4 : d->primitive <= PVR_CORE_LINE_STRIP ? 1 : 0;
 	uint32_t *result;
 
-	if (d->primitive == PVR_CORE_LINES || d->primitive == PVR_CORE_LINE_STRIP) {
-		pvr_core_stop("not here: lines", d->primitive);
+	if (d->state.side[0].shape != shape || d->state.side[1].shape != shape) {
+		pvr_core_stop("a state for another shape than the draw's", d->primitive);
 	}
 	if (d->state.outputs > PVR_SIM_RESULTS || d->count > PVR_CORE_VERTICES_MOST) {
 		pvr_core_stop("more than a draw can have", d->count);

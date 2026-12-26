@@ -186,6 +186,8 @@ struct pvr_core_triangle {
 	uint32_t number;
 	bool square;                            /* a point: no edges, but sides */
 	double side[4];                         /* ... where they are: left, top, right, bottom */
+	bool line;                              /* no edges either, but ends */
+	double end[2][2];
 	struct pvr_core_plane edge[3];          /* what a corner counts, over w */
 	struct pvr_core_plane over_w, depth, clip[PVR_CORE_CLIPS];
 	uint32_t clips;
@@ -196,10 +198,21 @@ struct pvr_core_triangle {
 /* corners: draw->state.outputs words each. false: nothing of it is seen */
 bool pvr_core_triangle(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, const uint32_t *corner[3]);
 bool pvr_core_point(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, const uint32_t *corner);
+/* pvr_core_line.c. pvr_core_leaves: whether it has the pixel whose middle is there */
+bool pvr_core_line(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, const uint32_t *corner[2]);
+bool pvr_core_leaves(const struct pvr_core_triangle *t, const double place[2]);
 /* whether a place is in it, and how deep it is there */
 bool pvr_core_inside(const struct pvr_core_triangle *t, const double place[2], float *depth);
 /* where in a pixel one of `n` samples is, a power of two of them */
 void pvr_core_sample_place(uint32_t n, uint32_t sample, double place[2]);
+
+/* what a triangle and a line share: a plane from its values at the corners, each over its w already; the rectangles nothing is
+ * drawn outside of; the box around corners in front of the eye; the bias of a depth; the clip distances */
+struct pvr_core_plane pvr_core_blend(const struct pvr_core_plane edge[3], double a, double b, double c);
+void pvr_core_rectangles(struct pvr_core_triangle *t, const struct pvr_core_picture *picture);
+void pvr_core_around(struct pvr_core_triangle *t, const double corner[3][3]);
+void pvr_core_bias(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, double most);
+void pvr_core_clips(struct pvr_core_triangle *t, const uint32_t *corner[3]);
 
 /* pvr_core_iterate.c: the coefficients, from the words of its corners, whose w is `w`; of a point also from where in it
  * something is, across and down */

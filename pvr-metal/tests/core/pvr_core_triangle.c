@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * Which pixels a triangle or a point has. The corners are taken as they are, before the division by w (Olano and Greer,
+ * Which pixels a triangle or a point has (a line: pvr_core_line.c). The corners are taken as they are, before the division by w (Olano and Greer,
  * "Triangle scan conversion using 2D homogeneous coordinates"): so nothing has to be cut off at the eye, and what a corner
  * counts at a pixel, over w there, is a plane.
  */
@@ -35,7 +35,7 @@ pvr_core_edges(struct pvr_core_plane edge[3], const double c[3][3])
 }
 
 /* a plane from its values at the corners, each over its w already */
-static struct pvr_core_plane
+struct pvr_core_plane
 pvr_core_blend(const struct pvr_core_plane edge[3], double a, double b, double c)
 {
 	return (struct pvr_core_plane){ a * edge[0].x + b * edge[1].x + c * edge[2].x, a * edge[0].y + b * edge[1].y + c * edge[2].y,
@@ -61,7 +61,7 @@ pvr_core_least(uint32_t a, uint32_t b)
 }
 
 /* the rectangles nothing is drawn outside of. The tiles are the state's, the last one with */
-static void
+void
 pvr_core_rectangles(struct pvr_core_triangle *t, const struct pvr_core_picture *p)
 {
 	const struct pvr_core_draw *d = t->draw;
@@ -84,7 +84,7 @@ pvr_core_from(double at, uint32_t low, uint32_t high)
 }
 
 /* a box around corners that are all in front of the eye; else any pixel could be in it */
-static void
+void
 pvr_core_around(struct pvr_core_triangle *t, const double c[3][3])
 {
 	double low[2] = { INFINITY, INFINITY }, high[2] = { -INFINITY, -INFINITY };
@@ -108,7 +108,7 @@ pvr_core_around(struct pvr_core_triangle *t, const double c[3][3])
 	}
 }
 
-static void
+void
 pvr_core_bias(struct pvr_core_triangle *t, const struct pvr_core_picture *p, double most)
 {
 	const float *b = t->draw->bias;
@@ -123,7 +123,7 @@ pvr_core_bias(struct pvr_core_triangle *t, const struct pvr_core_picture *p, dou
 }
 
 /* the words of the clip distances are a vertex's last */
-static void
+void
 pvr_core_clips(struct pvr_core_triangle *t, const uint32_t *corner[3])
 {
 	const struct pvr_core_state *s = &t->draw->state;
@@ -225,7 +225,7 @@ pvr_core_inside(const struct pvr_core_triangle *t, const double place[2], float 
 {
 	const double z = pvr_core_at(&t->depth, place);
 
-	for (unsigned i = 0; i < 3 && !t->square; i++) {
+	for (unsigned i = 0; i < 3 && !t->square && !t->line; i++) {
 		if (!pvr_core_side_of(&t->edge[i], place)) {
 			return false;
 		}
@@ -234,6 +234,9 @@ pvr_core_inside(const struct pvr_core_triangle *t, const double place[2], float 
 		if (place[i] < t->side[i] || place[i] >= t->side[2 + i]) {
 			return false;
 		}
+	}
+	if (t->line && !pvr_core_leaves(t, place)) {
+		return false;
 	}
 	for (unsigned i = 0; i < t->clips; i++) {
 		if (pvr_core_at(&t->clip[i], place) < 0) {
