@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- the build Messages' store last migrated to, which the data migrator writes and this port has none of.
+	     Without it IMDPersistence takes every boot for one in the middle of a system migration ("Needs
+	     migration ... lastBuild: (null)"), and posts no notification of a text ("We don't post notifications
+	     during system migration") and indexes no message for Spotlight (26 December 2026) -->
+	<key>kIMDPersistenceLastBuild</key>
+	<string>20F66</string>
+</dict>
+</plist>
