@@ -137,6 +137,13 @@ KEEP_MODELS = tuple(f'System/Library/PrivateFrameworks/SpotlightServices.framewo
 # userland/mkjobs.py runs them on demand like the rest (their jobs carry no DENY word).
 KEEP_DAEMONS = ('System/Library/PrivateFrameworks/PassKitCore.framework/passd',
                 'System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/identityservicesd')
+# ... and the data detectors' regional scanner caches (4.5-5.5 MB each, 19.9 MB together; only the 3.9 MB default
+# one was under SMALL): DataDetectorsCore picks the cache by the region, and without Europe's suggestd aborted on
+# every incoming SMS (26 December 2026: "DDScannerCreationError ... Code=22", SIGABRT, then the crash limit), and
+# with it went the phone numbers, dates and addresses Messages underlines.
+KEEP_DD = tuple(f'System/Library/PrivateFrameworks/DataDetectorsCore.framework/'
+                f'com.apple.datadetectorscore.cache.full.{region}.system'
+                for region in ('asia', 'easterneurope', 'europe', 'middleeast'))
 # ... and the executables of the app extensions that frameworks carry in their PlugIns, whatever their size: an
 # extension is a program of its own (its code is not in the dyld shared cache), and one whose bundle is in the image
 # without its executable is registered with LaunchServices and found by PlugInKit, then cannot be started. Five were
@@ -262,7 +269,7 @@ def wanted_file(path, size):
     if path.startswith(FRAMEWORKS):
         if path in KEEP_METALLIB or (path.endswith('.metallib') and size <= MAX_METALLIB):
             return True
-        if path.startswith(KEEP_MODELS) or path in KEEP_DAEMONS:
+        if path.startswith(KEEP_MODELS) or path in KEEP_DAEMONS or path in KEEP_DD:
             return True
         if PLUGIN_EXECUTABLE.search(path):
             return size <= MAX_PLUGIN
