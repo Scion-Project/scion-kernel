@@ -2,7 +2,8 @@
 /*
  * Which pixels a line has that is one pixel wide. Around the middle of a pixel lies a diamond that reaches to its sides; the
  * line has the pixels whose diamond it leaves (the rule of OpenGL and of Vulkan's Bresenham lines). So the pixel it ends in is
- * the next line's. A line that runs between two rows of pixels is a hair up and to the left, as OpenGL has it. Mesa's driver offers this rule for this core, and the core has a bit, not set here, for the last pixel too:
+ * the next line's. A line that runs between two rows of pixels is a hair up and to the left, as OpenGL has it. Mesa's driver
+ * offers this rule for this core, and the core has a bit, not set here, for the last pixel too:
  * https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/imagination, csbgen/rogue/ppp.xml, linefilllastpixel.
  */
 #include "pvr_core_parts.h"
