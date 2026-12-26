@@ -512,5 +512,22 @@ cell_sms_send_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_sms_send, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     cell_sms_send_sysctl, "S", "write a 04 01 body to send a text; read \"sent noted:hex\" (the CP's last word)");
+/* The SIM's service centre (cp.smsc, hakios.shannon_internal.h), hex as a text's body takes it (its length first);
+ * "" until the CP has given it. The operator's address, not a person's. */
+static int
+cell_smsc_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	char s[2 * sizeof(cp.smsc) + 1];
+	uint32_t j, n = __atomic_load_n(&cp.smsc_n, __ATOMIC_ACQUIRE);
+
+	s[0] = 0;
+	for (j = 0; j < n && j < sizeof(cp.smsc); j++) {
+		snprintf(s + 2 * j, sizeof(s) - 2 * j, "%02x", cp.smsc[j]);
+	}
+	return SYSCTL_OUT(req, s, strlen(s) + 1);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_smsc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    cell_smsc_sysctl, "A", "the SIM's SMS service centre, hex, its length first (\"\": not known yet)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_sms_inbox, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     cell_sms_inbox_sysctl, "A", "write the last text's number had, read the next: \"number cut length:hex\" (\"\": none)");

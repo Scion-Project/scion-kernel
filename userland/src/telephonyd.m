@@ -1170,7 +1170,6 @@ static struct answer answer_for(NSString *name, TelephonyMethod *method, const s
  */
 #include "phone/sms_pdu.h"
 
-#define SMS_SMSC_FILE   "/private/var/db/hakios-dev/smsc"        /* the service centre, hex as GET 04 0a gives it */
 #define SMS_SEQ_FILE    "/private/var/db/com.hakios.telephonyd.sms-seq"  /* "boot seq": the last text taken from the kernel */
 
 static dispatch_queue_t sms_queue;
@@ -1239,7 +1238,6 @@ static size_t
 sms_smsc(const char *given, uint8_t out[12])
 {
 	char hex[32] = "";
-	FILE *f;
 	size_t n = 0;
 
 	if (given != NULL && given[0] != 0) {
@@ -1260,14 +1258,10 @@ sms_smsc(const char *given, uint8_t out[12])
 			return (size_t)out[0] + 1;
 		}
 	}
-	f = fopen(SMS_SMSC_FILE, "r");
-	if (f == NULL) {
+	/* the SIM's, as the kernel asked the modem for it (GET 04 0a) */
+	if (sysctl_read_string("kern.hakios.cellular_smsc", hex, sizeof(hex)) != 0) {
 		return 0;
 	}
-	if (fgets(hex, sizeof(hex), f) == NULL) {
-		hex[0] = 0;
-	}
-	fclose(f);
 	for (const char *p = hex; n < 12 && p[0] != 0 && p[1] != 0; p += 2) {
 		unsigned v;
 
@@ -1354,7 +1348,7 @@ sms_send_tick(void)
 		uint32_t nt = sms_write(sms_out.number, sms_out.text, sms_out.part, sms_out.together, false, tpdu);
 
 		if (ns == 0) {
-			sms_sent(false, "no service centre known (" SMS_SMSC_FILE ")");
+			sms_sent(false, "no service centre known (kern.hakios.cellular_smsc is empty)");
 			return;
 		}
 		if (nt == 0) {

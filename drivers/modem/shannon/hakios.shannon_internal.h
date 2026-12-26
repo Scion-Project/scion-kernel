@@ -125,6 +125,16 @@ struct shannon_state {
 	uint32_t sms_out_noted;             /* 04 01 notifications (the CP's word on a text sent) */
 	uint8_t sms_out_note[8];            /* the last one's first bytes */
 	uint32_t sms_out_note_n;
+	/* The SIM's service centre, which every text sent names (with none, 00, the CP answered 0x8001): GET 04 0a of
+	 * nothing (libsec-ril IpcTxGetSmscAddress), its answer's bytes from m[7] are SmsCenter's (IpcRxSmsc): the
+	 * address's length, its type, the BCD digits, padded to 12. Asked by the drain once the SMS entity is ready,
+	 * every 10 s until it answers (5 times at most); kern.hakios.cellular_smsc gives it to telephonyd. It is the
+	 * operator's, not a person's: its length is logged. */
+	bool smsc_want;
+	uint32_t smsc_tries;
+	uint64_t smsc_ms;
+	uint8_t smsc[12];
+	volatile uint32_t smsc_n;           /* 0: not known yet */
 	struct ring ul[NRINGS], dl[NRINGS];
 	uint8_t mseq;
 	uint32_t frames[NRINGS], rfs_requests, fmt_messages, phone_starts;

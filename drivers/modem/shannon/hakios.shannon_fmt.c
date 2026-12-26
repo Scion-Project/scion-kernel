@@ -427,6 +427,24 @@ fmt_received(const uint8_t *m, uint32_t n)
 			/* asked of the drain, not sent here: q_put() has one slot, and the console's "cp" may hold it */
 			cp.sms_ready_want = true;
 		}
+		if (index == 0x07 && type == 3 && !cp.smsc_want && cp.smsc_n == 0) {
+			cp.smsc_want = true;            /* the SIM's service centre: asked by the drain */
+			cp.smsc_tries = 0;
+			cp.smsc_ms = 0;
+		}
+		if (index == 0x0a && type == 2) {
+			/* the answer to GET 04 0a: the service centre's address, its own length first */
+			uint8_t l = k >= 1 ? m[7] : 0;
+
+			if (l >= 1 && l <= 11 && k >= (uint32_t) l + 1) {
+				memcpy(cp.smsc, m + 7, (size_t) l + 1);
+				__atomic_store_n(&cp.smsc_n, (uint32_t) l + 1, __ATOMIC_RELEASE);
+				cp.smsc_want = false;
+				say("cp:   SMS: the SIM's service centre is known (%u bytes)\n", l + 1u);
+			} else {
+				say("cp:   SMS: the answer to the service centre's GET is not an address (%u bytes, first %#x)\n", k, l);
+			}
+		}
 		if (index == 0x01 && type == 3) {
 			/* the CP's word on a text sent (IpcRxSendMsg): kept for telephonyd, no number in it */
 			cp.sms_out_note_n = k < sizeof(cp.sms_out_note) ? k : (uint32_t) sizeof(cp.sms_out_note);
@@ -513,6 +531,17 @@ fmt_queue_drain(void)
 		cp.sms_ready_answered = q_put(0x04, 0x07, 0x03, NULL, 0);
 		say("cp:   the CP's SMS entity is ready: the one answer of nothing to its notification 07 %s\n",
 		    cp.sms_ready_answered ? "is queued" : "is NOT queued: the slot is taken, so it will not be asked again");
+	}
+	/* the SIM's service centre (GET 04 0a), once the ready answer has gone; again every 10 s, 5 times at most */
+	if (cp.smsc_want && cp.link && cp.sms_ready_answered && n == 0 && (cp.smsc_tries == 0 || now - cp.smsc_ms > 10000)) {
+		if (cp.smsc_tries >= 5) {
+			cp.smsc_want = false;
+			say("cp:   SMS: the CP did not give the service centre in 5 asks: texts cannot be sent\n");
+		} else {
+			cp.smsc_tries++;
+			cp.smsc_ms = now;
+			(void)fmt_send(0x04, 0x0a, 0x02, NULL, 0);
+		}
 	}
 	/* the delivery reports of the texts that came: sent from here, the loop's own thread, so not through q_put()'s
 	 * single slot (IpcTxDeliveryReport: EXEC {msg_type 2 = 3GPP, u16 cause 0 = received, tpid, 0}; for msg_type 2 the
