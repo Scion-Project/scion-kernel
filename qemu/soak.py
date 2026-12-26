@@ -113,6 +113,14 @@ class Soak:
             if isinstance(opened, bytes):                           # what it went through on the way is not the program either
                 before = opened
             now, seconds = self.settle(before, limit)
+            for _ in range(3):                                      # another program's question over this one is not this one drawing
+                question = alert(now)
+                if not question:
+                    break
+                p.tap(*question)
+                self.mark(at=round(time.time(), 1), line=p.lines, name='alert', end='closed', over=name)
+                now, more = self.settle(now, limit / 3)
+                seconds += more
             end = 'same' if change(before, now) < 0.05 or is_home(now) else 'ok'
             if end == 'ok' or not attempts or not self.home():
                 break
