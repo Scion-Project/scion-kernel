@@ -369,12 +369,17 @@ pvr_sim_filtered(struct pvr_sim_look *l, uint32_t level, bool linear, float weig
 	return true;
 }
 
-/* a sample by its number: what is beside the image nobody has looked at */
+/* a sample by its number: what is beside the image nobody has looked at. A pixel that is not there may ask, and gets nothing: tiles at the
+ * edge of a picture have such pixels */
 static bool
 pvr_sim_one_sample(struct pvr_sim_look *l, uint32_t to[4])
 {
 	const uint32_t x = (uint32_t)l->whole[0], y = (uint32_t)l->whole[1];
 
+	if (l->sim->special[PVR_SPECIAL_SAMPLES].there && l->sim->special[PVR_SPECIAL_SAMPLES].value == 0) {
+		memset(to, 0, 4 * sizeof(to[0]));
+		return true;
+	}
 	if (x >= l->image.size.width || y >= l->image.size.height || l->sample >> l->image.samples_log2 != 0) {
 		return pvr_sim_stop(l->sim, "a sample that the image does not have");
 	}

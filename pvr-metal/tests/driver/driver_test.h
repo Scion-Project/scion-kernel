@@ -43,6 +43,7 @@ void test_metal(void);
 void test_argument_buffers(void);
 void test_grids_of_threads(void);
 void test_many_links(void);
+void test_four_pictures(void);
 void test_kernel_service(void);
 
 #endif /* DRIVER_TEST_H */

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 #include "pvr_sim_image.h"
+#include "pvr_sim_samples.h"
 
 #include <math.h>
 
@@ -89,19 +90,6 @@ pvr_sim_image_fields(const uint32_t word[PVR_IMAGE_WORDS], struct pvr_sim_image 
 	image->samples_log2 = pvr_sim_field(word, 134, 2);
 }
 
-/* the texels there are if each sample is one */
-static struct pvr_size
-pvr_sim_image_samples(const struct pvr_sim_image *image)
-{
-	struct pvr_size size = image->size;
-
-	if (image->samples_log2 != 0) {
-		size.width <<= 1;
-		size.height <<= image->samples_log2 - 1u;
-	}
-	return size;
-}
-
 bool
 pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr_sim_image *image)
 {
@@ -120,7 +108,7 @@ pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr
 	largest = image->size.depth > largest ? image->size.depth : largest;
 	levels = pvr_sim_field(word, 125, 1) != 0 ? 32u - (uint32_t)__builtin_clz(largest) : 1u;
 	if (image->type > PVR_IMAGE_LINEAR || image->first_level + image->levels > levels ||
-	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), pvr_sim_image_samples(image), image->type == PVR_IMAGE_3D, levels)) {
+	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), image->size, image->type == PVR_IMAGE_3D, levels)) {
 		return pvr_sim_stop(sim, "the state of an image that is not known");
 	}
 	return true;
@@ -146,7 +134,7 @@ pvr_sim_image_texel(const struct pvr_sim_image *image, uint32_t level, uint32_t 
 uint64_t
 pvr_sim_image_sample(const struct pvr_sim_image *image, uint32_t x, uint32_t y, uint32_t sample)
 {
-	return image->address + pvr_layout_texel(&image->layout, 0, x * 2u + sample % 2u, (y << (image->samples_log2 - 1u)) + sample / 2u, 0);
+	return image->address + pvr_sim_sample_index(image->size.width, image->samples_log2, x, y, sample) * image->layout.bytes;
 }
 
 static uint32_t

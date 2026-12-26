@@ -6,10 +6,12 @@
 #include "pvr_core.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #define PVR_CORE_TILE           32u     /* pixels: a tile's side */
 #define PVR_CORE_TASK           128u    /* instances */
 #define PVR_CORE_PIXEL_WORDS    8u
+#define PVR_CORE_SAMPLES        8u      /* the most a pixel can have */
 #define PVR_CORE_UNWRITTEN      0xa5b7c3d1u     /* what nobody wrote yet */
 
 /* the end: one sentence, and which number it is about */
@@ -112,18 +114,27 @@ struct pvr_core_dispatch {
 
 struct pvr_user_pass;
 struct pvr_user_grid;
+struct pvr_user_stores;
+struct pvr_user_background;
 
-/* what the core keeps of a picture while it is drawn, a pixel after the other */
+/* what the core keeps of a picture while it is drawn, a pixel after the other, and of each its samples: pvr_core_storage() */
 struct pvr_core_picture {
 	struct pvr_core_job job;
 	const struct pvr_user_pass *pass;
-	uint32_t width, height, pixel_words;
-	uint32_t *pixel;                        /* `pixel_words` of each */
+	uint32_t width, height, samples, pixel_words;
+	uint32_t *pixel;                        /* `pixel_words` of each sample */
 	uint32_t *depth;                        /* as the image has it: a float's bits, or 16 or 24 bits */
 	uint8_t *stencil;
-	bool *drawn;                            /* tiles that something is in */
+	bool *drawn;                            /* tiles that something is in, since the picture began or was last put aside */
+	uint64_t draws;
 	uint32_t tiles_x, tiles_y;
 };
+
+static inline size_t
+pvr_core_storage(const struct pvr_core_picture *p, uint32_t x, uint32_t y, uint32_t sample)
+{
+	return ((size_t)y * p->width + x) * p->samples + sample;
+}
 
 typedef void pvr_core_draws(struct pvr_core_picture *picture, const struct pvr_core_draw *draw);
 void pvr_core_list(struct pvr_core_picture *picture, uint64_t root, pvr_core_draws *each);
@@ -134,15 +145,27 @@ void pvr_core_grid_list(struct pvr_core_job *job, uint64_t list, const struct pv
 struct pvr_core_shader pvr_core_launch(struct pvr_core *core, uint32_t offset);
 void pvr_core_loads(struct pvr_core_shared *shared, uint32_t registers, uint32_t code, uint32_t data, uint32_t data_words);
 
-/* pvr_core_target.c: the pixels before anything is drawn, and into memory at the end */
-void pvr_core_tiles_begin(struct pvr_core_picture *picture);
-void pvr_core_tiles_end(struct pvr_core_picture *picture);
+/* pvr_core_target.c: the pixels before anything is drawn. start: the program that makes them */
+void pvr_core_tiles_start(struct pvr_core_picture *picture, const struct pvr_user_background *start);
+/* pvr_core_store.c: into memory. all: also of tiles nothing is in */
+void pvr_core_tiles_store(struct pvr_core_picture *picture, const struct pvr_user_stores *stores, bool all);
+/* ... and one image of them */
+struct pvr_core_store {
+	uint64_t va;
+	uint32_t pack, word, srgb, swizzle[4], stride;
+	bool normalised, halves, rows, averages;
+	uint32_t x, y;                          /* log2 of its sides, if it is not in rows */
+};
+/* pvr_core_pack.c: a pixel as the image has it; how many bytes that are */
+uint32_t pvr_core_pack(uint8_t to[16], const struct pvr_core_store *s, const uint32_t *pixel);
+/* one pixel out of `n` samples, `apart` words from one to the next */
+void pvr_core_average(uint32_t to[PVR_CORE_PIXEL_WORDS], const struct pvr_core_store *s, const uint32_t *sample, uint32_t apart, uint32_t n);
 
-/* pvr_core_depth.c */
-void pvr_core_depth_begin(struct pvr_core_picture *picture);
-void pvr_core_depth_end(struct pvr_core_picture *picture);
-/* whether a fragment this deep is seen; `acts`: what comes of it is kept */
-bool pvr_core_seen(struct pvr_core_picture *picture, const struct pvr_core_state *state, bool back, uint32_t at, float depth, bool acts);
+/* pvr_core_depth.c. store: into memory, else from there */
+void pvr_core_depth_clear(struct pvr_core_picture *picture);
+void pvr_core_depth_move(struct pvr_core_picture *picture, bool depth, bool stencil, bool store, bool all);
+/* whether a fragment this deep is seen, by the storage of its sample; `acts`: what comes of it is kept */
+bool pvr_core_seen(struct pvr_core_picture *picture, const struct pvr_core_state *state, bool back, size_t at, float depth, bool acts);
 /* the least step of a depth so large, for a bias */
 double pvr_core_depth_step(const struct pvr_core_picture *picture, double most);
 
@@ -154,14 +177,15 @@ void pvr_core_draw(struct pvr_core_picture *picture, const struct pvr_core_draw 
 #define PVR_CORE_CLIPS  8u
 
 struct pvr_core_plane {
-	double x, y, at;                        /* its value at a pixel's middle: x * X + y * Y + at */
+	double x, y, at;                        /* its value at a place, in pixels: x * X + y * Y + at */
 };
 
 struct pvr_core_triangle {
 	const struct pvr_core_draw *draw;
 	bool back;
 	uint32_t number;
-	bool whole;                             /* a point: everything in `box` is in it */
+	bool square;                            /* a point: no edges, but sides */
+	double side[4];                         /* ... where they are: left, top, right, bottom */
 	struct pvr_core_plane edge[3];          /* what a corner counts, over w */
 	struct pvr_core_plane over_w, depth, clip[PVR_CORE_CLIPS];
 	uint32_t clips;
@@ -172,8 +196,10 @@ struct pvr_core_triangle {
 /* corners: draw->state.outputs words each. false: nothing of it is seen */
 bool pvr_core_triangle(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, const uint32_t *corner[3]);
 bool pvr_core_point(struct pvr_core_triangle *t, const struct pvr_core_picture *picture, const uint32_t *corner);
-/* whether the middle of a pixel is in it, and how deep it is there */
-bool pvr_core_inside(const struct pvr_core_triangle *t, uint32_t x, uint32_t y, float *depth);
+/* whether a place is in it, and how deep it is there */
+bool pvr_core_inside(const struct pvr_core_triangle *t, const double place[2], float *depth);
+/* where in a pixel one of `n` samples is, a power of two of them */
+void pvr_core_sample_place(uint32_t n, uint32_t sample, double place[2]);
 
 /* pvr_core_iterate.c: the coefficients, from the words of its corners, whose w is `w`; of a point also from where in it
  * something is, across and down */

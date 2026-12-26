@@ -212,6 +212,9 @@ pvr_fragment_colors(nir_shader *nir, const struct pvr_fragment_state *state, str
 		}
 		program->through |= state->target[i].blend.format != PIPE_FORMAT_NONE &&
 		    (all.color[i] == NULL || all.target[i].how != PVR_STORES_OVER);
+		/* each sample has a colour of its own to be blended with. Whether the core does that for all of them when the shader ran
+		 * once has not been looked at */
+		program->each_sample |= state->samples_log2 != 0 && all.color[i] != NULL && all.target[i].how == PVR_STORES_BLENDED;
 	}
 	program->through |= all.targets > 1 || program->reads_pixel;    /* several: as the stock driver has it */
 	nir_progress(true, b.impl, nir_metadata_control_flow);
