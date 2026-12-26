@@ -87,6 +87,11 @@ as if the program had bound it. So hazards, residency and the null objects work 
 from it: a set the GPU writes, or the program after the draw is encoded, is not seen as it is then, and an array of textures
 without a length, or one longer than there are slots, is refused.
 
+A grid of threads that is not whole threadgroups (`dispatchThreads:threadsPerThreadgroup:`) is up to eight dispatches with groups
+of one size each (`native-metal/src/encode/pieces.h`), without a barrier between them. The kernel function is told where its part
+begins and how big the whole grid is (`PVR_SHARED_GRID`, `..._FIRST_GROUP`, `..._FIRST_INSTANCE`). What `[[threads_per_threadgroup]]`
+and the others say in a smaller group was measured on Apple's GPU. The S9's driver refuses such a grid by name.
+
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and
 samplers (`pvr_slots.h`) and the blocks pipelines are written into (`pvr_shelf.h`) wait for that.

@@ -61,6 +61,15 @@ pvr_shared_grid(uint32_t *word, const struct pvr_shared *s, const struct pvr_gri
 	case PVR_SHARED_GROUPS:
 		memcpy(word, grid->groups, sizeof(grid->groups));
 		break;
+	case PVR_SHARED_GRID:
+		memcpy(word, grid->instances, sizeof(grid->instances));
+		break;
+	case PVR_SHARED_FIRST_GROUP:
+		memcpy(word, grid->first_group, sizeof(grid->first_group));
+		break;
+	case PVR_SHARED_FIRST_INSTANCE:
+		memcpy(word, grid->first_instance, sizeof(grid->first_instance));
+		break;
 	case PVR_SHARED_GROUP_SIZE:
 		memcpy(word, grid->size, sizeof(grid->size));
 		break;
