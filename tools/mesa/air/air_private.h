@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_choice.c, air_groups.c and air_fc.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_choice.c, air_slots.c, air_locals.c, air_groups.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -52,7 +52,7 @@ enum air_ptr_class {
     * a struct is offset 0 of its first member, transitively, which is the only
     * byte arithmetic a tree of values can answer. Anything else is refused by
     * name rather than resolved to whichever member the offset happened to land
-    * on (air_to_nir.c, slot_at_zero).
+    * on (air_slots.c, air_slot_at_zero).
     */
    AIR_PTR_SLOT,
 };
@@ -148,6 +148,17 @@ struct air_fc_resolved {
    bool required;
    bool supplied;
    uint8_t bytes[32];
+};
+
+/* Locals that hold pointers, over the attempts at one shader (air_locals.c) */
+struct air_locals {
+   void *mem_ctx;
+   bool in_memory;       /* this attempt keeps them in memory, and not in slots */
+   bool met;             /* there is one */
+   bool crossed;         /* a slot was written over by another block than wrote it */
+   bool again;           /* an address was met whose pointer is to be asked at run time ... */
+   uint32_t *run_time;   /* ... and all of these */
+   unsigned num_run_time;
 };
 
 struct air_ctx {
@@ -274,8 +285,15 @@ struct air_ctx {
       const struct air_type *type;      /* what a whole load of it yields */
       const struct air_value *init;     /* a read-only global's initialiser, or NULL */
       bool is_copy;                     /* made for a callee from its caller's slot: read, never written */
+      bool written;
+      nir_block *block;                 /* the only one that wrote it, or NULL: several did (air_slot_written) */
    } *slots;
    unsigned num_slots;
+
+   /* air_locals.c: how such locals are kept in this attempt, and, in memory, what is known of the pointers in them */
+   struct air_locals *locals;
+   struct air_local_pointer *local_pointers;
+   unsigned num_local_pointers;
 
    /* the module's variables that are bindings (translate_global_bindings), and the slot each one's pointer is in */
    struct air_global_binding {
@@ -343,6 +361,29 @@ struct air_val *air_choose(struct air_ctx *c, nir_def *cond, struct air_val *a, 
 struct air_val *air_retype_pointer(struct air_ctx *c, const struct air_val *v, const struct air_type *pointee);
 struct air_val *air_load_choice(struct air_ctx *c, const struct air_val *v, const struct air_type *t, unsigned align);
 void air_set(struct air_ctx *c, const struct air_value *v, struct air_val *val);
+struct air_val *air_val_agg(struct air_ctx *c, unsigned n);
+
+/* air_slots.c: a local that holds pointers, as a slot: a new one; what a load of WANT at its start gives; is V a pointer to its start,
+ * or to a place in it that is known; the cell such a place and the type WANT name; the one of several an offset chooses while the
+ * shader runs; and the note a write leaves, OVER a value that was there */
+#define SLOT_CHOICES_MOST 64
+unsigned air_slot_new(struct air_ctx *c, const struct air_type *type, const struct air_value *init);
+struct air_val *air_slot_at_zero(struct air_val *v, const struct air_type *want);
+bool air_slot_base(struct air_ctx *c, const struct air_val *v, unsigned *index);
+bool air_slot_at_const(struct air_ctx *c, const struct air_val *v, unsigned *index, uint64_t *off);
+struct air_val **air_slot_cell(struct air_ctx *c, unsigned s, uint64_t off, const struct air_type *want);
+struct air_val *air_slot_at_choice(struct air_ctx *c, const struct air_val *p, const struct air_type *want);
+void air_slot_written(struct air_ctx *c, struct air_slot *slot, bool over);
+
+/* air_locals.c: a local that holds pointers, in memory: a value of TYPE out of it, into it, and what is known of the pointers in
+ * BYTES that were copied */
+struct air_val *air_local_load(struct air_ctx *c, struct air_ptr from, const struct air_type *type, unsigned align);
+bool air_local_store(struct air_ctx *c, struct air_ptr to, const struct air_val *v, const struct air_type *type, unsigned align);
+bool air_local_copy(struct air_ctx *c, struct air_ptr to, struct air_ptr from, uint64_t bytes);
+/* one attempt at a module, for air_to_nir() (air_locals.c) */
+nir_shader *air_translate_module(void *mem_ctx, const void *bitcode, size_t size, const char *entry_point,
+                                 const struct air_to_nir_options *options, const nir_shader_compiler_options *nir_options,
+                                 struct air_shader_info *info, const char **error, struct air_locals *locals);
 
 /* an SSA value, with aggregates and pointers refused */
 nir_def *air_get_ssa(struct air_ctx *c, const struct air_value *v);
