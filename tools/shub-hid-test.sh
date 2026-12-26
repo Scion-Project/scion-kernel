@@ -43,6 +43,10 @@ hakios.ssp_baro.h|barometer hundredths truncated|s/return (int32_t)(((int64_t)ra
 hakios.ssp_light.h|a negative lux taken|s/if (v0 < 0 || (uint32_t)v0 > SHUB_HID_LUX_MAX) {/if ((uint32_t)v0 > 0xffffffffu) {/
 hakios.ssp_light.h|colour temperature never reported|s/return (v1 >= SHUB_HID_CCT_MIN \&\& v1 <= SHUB_HID_CCT_MAX) ? (uint32_t)v1 : 0;/return (uint32_t)v1 \& 0u;/
 hakios.ssp_light.h|light sent on any change|s/return (uint64_t)diff \* 20 > a->lux || diff > 2 || now_us - a->at_us >= SHUB_HID_ALS_EVERY_US;/return diff > 0 || now_us - a->at_us >= SHUB_HID_ALS_EVERY_US;/
+hakios.ssp_light.h|an old light given again for ever|s/now_us - q->read_us > SHUB_HID_ALS_AGAIN_US/false/
+hakios.ssp_light.h|an invalid light given again|s/if (!q->have || /if (/
+hakios.ssp_light.h|a light given again on every sample|s/^\tq->given_us = now_us;$/\t(void)now_us;/
+hakios.ssp_light.h|a light given again too soon|s/now_us < q->given_us || //
 hakios.ssp_prox.h|proximity byte 2 taken as near|s/if (v0 != 0 \&\& v0 != 1) {/if (v0 < 0) {/
 hakios.ssp_prox.h|proximity sent on every sample|s/return !p->have || p->mask != mask;/return p != NULL || mask != 0;/
 hakios.ssp_mag.h|magnetometer at the chip's 0.15 uT|s/return (int32_t)((int64_t)count \* 98304 \/ 100);/return (int32_t)((int64_t)count * 98304 \/ 10);/

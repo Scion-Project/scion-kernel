@@ -213,6 +213,45 @@ als_policy(void)
 	CHECK(shub_hid_als_due(&a, 370, 5) == ((uint64_t)5 - (UINT64_MAX - 10) >= SHUB_HID_ALS_EVERY_US));
 }
 
+/* a hub that is quiet while the light is steady: the last reading again once a second, a minute long, never an invalid one */
+static void
+als_quiet(void)
+{
+	struct shub_hid_als_quiet q = { 0 };
+	struct shub_hid_als a = { 0 };
+	unsigned given = 0, sent = 0;
+	uint64_t last = 0;
+
+	CHECK(!shub_hid_als_again(&q, 5000000));        /* nothing read yet: nothing to give */
+	shub_hid_als_read(&q, true, 1000000);
+	shub_hid_als_sent(&a, 370, 1000000);
+	CHECK(!shub_hid_als_again(&q, 999999));         /* a sample stamped before the light's */
+	CHECK(!shub_hid_als_again(&q, 1999999));
+	for (uint64_t t = 1000000; t <= 300000000; t += 20000) {
+		if (shub_hid_als_again(&q, t)) {
+			given++;
+			last = t;
+			if (shub_hid_als_due(&a, 370, t)) {     /* and the event's own rule lets each through */
+				shub_hid_als_sent(&a, 370, t);
+				sent++;
+			}
+		}
+	}
+	CHECK(given == 60 && sent == 60 && last == 61000000);
+	shub_hid_als_read(&q, true, 400000000);         /* a new reading: again from there */
+	CHECK(!shub_hid_als_again(&q, 400900000));
+	CHECK(shub_hid_als_again(&q, 401000000));
+	CHECK(!shub_hid_als_again(&q, 401500000));
+	CHECK(!shub_hid_als_again(&q, 400999000));       /* another sensor's sample, stamped a little before */
+	shub_hid_als_read(&q, false, 402000000);        /* an invalid one: nothing is given again */
+	CHECK(!shub_hid_als_again(&q, 404000000));
+	/* a hub that reads five times a second is never helped */
+	for (uint64_t t = 500000000; t < 510000000; t += 200000) {
+		shub_hid_als_read(&q, true, t);
+		CHECK(!shub_hid_als_again(&q, t + 199999));
+	}
+}
+
 static void
 prox_policy(void)
 {
@@ -296,6 +335,7 @@ main(int argc, char **argv)
 	invalid_is_not_sent();
 	ranges();
 	als_policy();
+	als_quiet();
 	prox_policy();
 	decoders();
 	if (failures) {

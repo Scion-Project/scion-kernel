@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| Auto-brightness | the light sensor's properties CoreBrightness reads (from UniXNU's QcomQshSensors), and a steady light given again | fork `SweetHIDSensors.cpp`, `hakios.ssp_light.h` |
 | looksmgr | the author's small app for Liquid Glass, transparency and motion; optional, `ENABLE_LOOKSMGR=1`. Its choice of the screen's size shows only on a kernel that reads that size from the disk, as his does | `tools/ios27/looksmgr/` |
 | Bluetooth switched off | bluetoothd jumped to address 0 (our serial transport has no close function) and then ended itself because the transport did not power off. Their two places are of 27.2.1; 27.3's were found by the code around them | `tools/ios27/fullroot/steps.d/93-bt-off.sh` |
 | The decoder's pictures | the hardware decoder's frames stay in its process, a copy is given out; 20 pictures held, not 6 | `tools/ios27/video/mfc27_frames.h` |
