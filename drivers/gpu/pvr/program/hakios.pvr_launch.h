@@ -311,7 +311,9 @@ struct pvr_record {
 	uint32_t iterate, iterate_data_words;                   /* pvr_iterate_piece()'s; 0 words without */
 	uint32_t coefficients;
 	bool vertex_shares;             /* the vertex shader of the draw has shared registers */
-	bool decides;                   /* the shader says which samples it covers, or that there is no fragment */
+	/* the shader says which samples it covers, how deep it is, or that there is no fragment. Measured for the first and the
+	 * last; for its depth from what freepvr's driver does, which runs on the chip: it calls the bit "do not merge triangles" */
+	bool decides;
 	bool many;                      /* more than one sample a pixel */
 };
 

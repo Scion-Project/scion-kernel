@@ -32,14 +32,26 @@ mmd_sampler_new(NmbDevice *d, const struct NmbSamplerDescriptor *desc)
       free(s);
       return NULL;
    }
+   s->device = d;
+   s->refs = 1;
    return s;
+}
+
+/* gpuResourceID, as a texture's */
+uint64_t
+mm_sampler_resource_id(NmbSampler *s)
+{
+   if (s)
+      mo_name_add(&s->device->named, &s->device->named.samplers, &s->named, (uintptr_t)s, 1, s, &s->refs);
+   return (uintptr_t)s;
 }
 
 void
 mmd_sampler_release(NmbSampler *s)
 {
-   if (!s)
+   if (!s || !nm_unref(&s->refs))
       return;
+   mo_name_drop(&s->device->named, &s->device->named.samplers, &s->named, (uintptr_t)s, s);
    mm_sampler_destroy(s->s);
    free(s);
 }

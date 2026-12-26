@@ -4,6 +4,7 @@
 #define NM_DEVICE_H
 
 #include "objects.h"
+#include "memory/named.h"
 
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
@@ -53,6 +54,7 @@ struct NmbDevice {
    unsigned ft_n, ft_cap, ft_dropped;
    double ft_last_commit;
    struct mo_res_cache res_cache;
+   struct mo_named named; /* what argument buffers may name */
    struct mo_conv_dev *conv; /* G1: the conversion passes' atlas and pipelines (mo_conv_dev_get) */
    NmbTexture *null_texture; /* mo_null_image: what a texture slot the draw or dispatch leaves unbound reads */
    struct mo_gpu_blit *gpu_blit; /* P7: blits as passes (mo_gpu_blit_get), made at the first */

@@ -486,6 +486,7 @@ def main() -> None:
             "-framework",
             "Security",
             str(ROOT / "ios_auth_compat.m"),
+            str(ROOT / "files_volume.m"),
             "-o",
             str(dylib),
         ],

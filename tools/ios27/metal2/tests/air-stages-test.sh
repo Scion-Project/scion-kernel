@@ -31,6 +31,12 @@ one texture of an array|s/|| !arg.count) return m.fail("a resource without a cou
 an index that is an expression is 0|s/arg.index)) return true; .*$/arg.index)) arg.index = 0;/
 an alignment under 4|s/if (t.align < 4) t.align = 4; .*$//
 conditional arguments not marked|s/arg.conditional = conditional;//
+a struct's id is that of its first member|s/nested ? indirect : after(indirect, "air.location_index")/nested ? op(info, 0) : after(indirect, "air.location_index")/
+a struct takes one id|s/^\t\t\tif (indirect \&\& !nested) one->ids = 1;/\t\t\tif (indirect) one->ids = 1;/
+an array of textures is one texture|s/type.compare(0, 6, "array<") == 0/false/
+a number in an argument buffer is a resource|s/ \&\& !has(indirect, "air.indirect_constant")//
+an array takes one id|s/(count ? count : 1) \* one->ids/one->ids/
+a pointer that may be written is read|s/t.access = has(a, "air.read_write") ? "read_write" : /t.access = /
 an unknown member type is a float|s/one->kind = Type::Void; .*$/one->dataType = DTFloat;/
 BROKEN
 echo "air-stages: $n broken variants, every one failed"

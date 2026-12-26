@@ -39,15 +39,18 @@
 @end
 
 static MTLType *NBKMakeType(const airreflect::Type &t);
+static MTLBindingAccess NBKAccess(const std::string &access) {
+ return access=="write"?MTLBindingAccessWriteOnly:access=="read_write"?MTLBindingAccessReadWrite:MTLBindingAccessReadOnly;
+}
 
 @interface NBKPointerType : MTLPointerType { @public airreflect::Type _nbk; } @end
 @implementation NBKPointerType
 - (MTLDataType)dataType {return MTLDataTypePointer;}
 - (MTLDataType)elementType {return _nbk.element?(MTLDataType)_nbk.element->dataType:MTLDataTypeNone;}
-- (MTLBindingAccess)access {return MTLBindingAccessReadOnly;}
+- (MTLBindingAccess)access {return NBKAccess(_nbk.access);}
 - (NSUInteger)alignment {return _nbk.element?(NSUInteger)_nbk.element->align:0;}
 - (NSUInteger)dataSize {return _nbk.element?(NSUInteger)_nbk.element->size:0;}
-- (BOOL)elementIsArgumentBuffer {return NO;}
+- (BOOL)elementIsArgumentBuffer {return _nbk.element && _nbk.element->argumentBuffer;}
 - (MTLStructType *)elementStructType {return _nbk.element && _nbk.element->kind==airreflect::Type::Struct?(MTLStructType *)NBKMakeType(*_nbk.element):nil;}
 - (MTLArrayType *)elementArrayType {return _nbk.element && _nbk.element->kind==airreflect::Type::Array?(MTLArrayType *)NBKMakeType(*_nbk.element):nil;}
 @end
@@ -57,8 +60,11 @@ static MTLType *NBKMakeType(const airreflect::Type &t);
 - (MTLDataType)dataType {return MTLDataTypeArray;}
 - (MTLDataType)elementType {return (MTLDataType)_nbk.element->dataType;}
 - (NSUInteger)arrayLength {return (NSUInteger)_nbk.count;}
-- (NSUInteger)stride {return (NSUInteger)_nbk.element->size;}
-- (NSUInteger)argumentIndexStride {return 0;}
+- (NSUInteger)stride {   // a device says 0 of textures, samplers and pointers
+ const auto k=_nbk.element->kind;
+ return k==airreflect::Type::Texture || k==airreflect::Type::Sampler || k==airreflect::Type::Pointer?0:(NSUInteger)_nbk.element->size;
+}
+- (NSUInteger)argumentIndexStride {return (NSUInteger)_nbk.ids;}
 - (MTLStructType *)elementStructType {return _nbk.element->kind==airreflect::Type::Struct?(MTLStructType *)NBKMakeType(*_nbk.element):nil;}
 - (MTLArrayType *)elementArrayType {return _nbk.element->kind==airreflect::Type::Array?(MTLArrayType *)NBKMakeType(*_nbk.element):nil;}
 - (MTLTextureReferenceType *)elementTextureReferenceType {return _nbk.element->kind==airreflect::Type::Texture?(MTLTextureReferenceType *)NBKMakeType(*_nbk.element):nil;}
@@ -70,7 +76,7 @@ static MTLType *NBKMakeType(const airreflect::Type &t);
 - (NSString *)name {return [NSString stringWithUTF8String:_nbk.name.c_str()];}
 - (NSUInteger)offset {return (NSUInteger)_nbk.offset;}
 - (MTLDataType)dataType {return (MTLDataType)_nbk.type->dataType;}
-- (NSUInteger)argumentIndex {return 0;}
+- (NSUInteger)argumentIndex {return (NSUInteger)_nbk.id;}
 - (MTLStructType *)structType {return _nbk.type->kind==airreflect::Type::Struct?(MTLStructType *)NBKMakeType(*_nbk.type):nil;}
 - (MTLArrayType *)arrayType {return _nbk.type->kind==airreflect::Type::Array?(MTLArrayType *)NBKMakeType(*_nbk.type):nil;}
 - (MTLTextureReferenceType *)textureReferenceType {return _nbk.type->kind==airreflect::Type::Texture?(MTLTextureReferenceType *)NBKMakeType(*_nbk.type):nil;}
@@ -116,7 +122,7 @@ static MTLType *NBKMakeType(const airreflect::Type &t) {
   o->_nbkDepth=k.compare(0,6,"depth_")==0;o->_nbkTextureType=MTLTextureType2D;
   for(const auto &e:kinds)if(shape==e.kind)o->_nbkTextureType=e.type;
   o->_nbkTexel=t.element?(MTLDataType)t.element->dataType:MTLDataTypeNone;
-  o->_nbkAccess=t.access=="write"?MTLBindingAccessWriteOnly:t.access=="read_write"?MTLBindingAccessReadWrite:MTLBindingAccessReadOnly;
+  o->_nbkAccess=NBKAccess(t.access);
   return o;}
  case Type::Sampler: return nil;   // a sampler argument has no type description on a real device
  default: {NBKType *o=[NBKType new];o->_nbkDataType=(MTLDataType)t.dataType;return o;}

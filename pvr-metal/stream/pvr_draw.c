@@ -111,7 +111,8 @@ pvr_draw_shape(enum pvr_primitive primitive)
 	    primitive == PVR_LINES || primitive == PVR_LINE_STRIP ? PVR_SHAPE_LINE : PVR_SHAPE_TRIANGLE;
 }
 
-/* what the core may leave out before it runs a fragment's shader */
+/* what the core may leave out before it runs a fragment's shader. keeps: a fragment that is seen changes depth or stencil, which
+ * one that gives itself up must not */
 static enum pvr_seen
 pvr_draw_seen(const struct pvr_fragment_program *f, bool keeps)
 {
@@ -144,7 +145,7 @@ pvr_draw_state(uint32_t w[PVR_PPP_WORDS_MOST], const struct pvr_list *list, cons
 	const struct pvr_rectangle scissor = pvr_draw_scissor(list, &e->scissor);
 	const bool none = pipeline->nothing || scissor.x1 == 0;
 	const struct pvr_ppp state = {
-		.shape = shape, .seen = pvr_draw_seen(f, e->keeps_depth), .depth = e->depth, .keeps_depth = e->keeps_depth,
+		.shape = shape, .seen = pvr_draw_seen(f, e->keeps_depth || e->stencil), .depth = e->depth, .keeps_depth = e->keeps_depth,
 		.bias = e->bias, .stencil = e->stencil, .front = e->front, .back = e->back, .width = 16, .cull = e->cull,
 		.front_is_ccw = e->front_is_ccw, .clamps_depth = e->clamps_depth, .numbered = pvr_draw_reads(f, PVR_INPUT_PRIMITIVE),
 		.reads_depth = pvr_draw_reads(f, PVR_INPUT_DEPTH), .stores_early = f->stores && f->early, .viewport = e->viewport,

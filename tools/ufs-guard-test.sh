@@ -11,7 +11,7 @@ src=drivers/storage/ufs/guard
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 build() {
-	${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror $3 -fsanitize=address,undefined -fno-sanitize-recover=all \
 		-I "$1" tools/ufs_guard_test.c -o "$2"
 }
 build "$src" "$tmp/good"
@@ -30,7 +30,7 @@ if text.count(sys.argv[3]) != 1:
     sys.exit('ufs-guard-test: a mistake to plant is in the source %d times, not once: %s' % (text.count(sys.argv[3]), sys.argv[3]))
 open(sys.argv[2], 'w').write(text.replace(sys.argv[3], sys.argv[4]))
 PY
-	build "$tmp/m" "$tmp/broken" || { echo "ufs-guard-test: broken copy $n ($f: $from) does not compile"; exit 1; }
+	build "$tmp/m" "$tmp/broken" -w || { echo "ufs-guard-test: broken copy $n ($f: $from) does not compile"; exit 1; }
 	if "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-guard-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
 	echo "ufs-guard-test: broken copy $n ($f: $from): caught"
 done <<'M'

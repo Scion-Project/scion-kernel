@@ -102,8 +102,10 @@ main(int argc, char **argv)
 	test_samples();
 	test_passes_in_order();
 	test_passes_in_parts();
+	test_pictures_on_the_core();
 	test_builtins(argv[2]);
 	test_metal();
+	test_argument_buffers();
 	printf("pvr-driver-test: %lu checks, %lu wrong\n", test_checks, test_wrong);
 	return test_wrong != 0;
 }

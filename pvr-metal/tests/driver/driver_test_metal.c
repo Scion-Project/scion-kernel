@@ -117,7 +117,7 @@ metal_open(struct metal *m)
 	if (m->pipeline == NULL || m->samples == NULL || m->drawable == NULL) {
 		exit(1);
 	}
-	scene_reads(m->fake);
+	pvr_fake_memory(m->fake);
 }
 
 static void
@@ -141,7 +141,7 @@ metal_close(struct metal *m)
 	}
 	mmd_device_release(m->device);
 	free(m->surface);
-	scene_reads(NULL);
+	pvr_fake_memory(NULL);
 }
 
 /* -- a frame -- */

@@ -23,6 +23,7 @@
 #define MM_EXECUTION_WIDTH      32              /* a SIMD-group of the compiler: PVR_SIMD_WIDTH */
 #define MM_THREADGROUP_MEMORY   32768           /* it is ordinary memory here; as much as Apple's own GPUs say */
 
+#define MM_MAX_TEXTURES         32              /* of a function: what Metal lets every GPU have since Apple6, and as many as a mask has bits */
 #define MM_FILL_LINES           0
 #define MM_NO_FILL_LINES        "what the core is told for the outlines of triangles is not known yet"
 /* why a format is no colour attachment, where the format's own entry does not say */

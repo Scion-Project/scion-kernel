@@ -163,6 +163,21 @@ pvr_fake_at(struct pvr_fake *fake, uint64_t gpu, uint64_t bytes)
 	return cpu;
 }
 
+uint64_t
+pvr_fake_room(struct pvr_fake *fake, uint64_t gpu)
+{
+	uint64_t room = 0;
+
+	pthread_mutex_lock(&fake->lock);
+	for (unsigned heap = 0; heap < PVR_USER_HEAPS; heap++) {
+		for (const struct pvr_fake_memory *m = fake->memory[heap]; m != NULL; m = m->next) {
+			room = gpu >= m->gpu && gpu - m->gpu < m->size ? m->size - (gpu - m->gpu) : room;
+		}
+	}
+	pthread_mutex_unlock(&fake->lock);
+	return room;
+}
+
 unsigned
 pvr_fake_live(struct pvr_fake *fake, enum pvr_user_heap heap)
 {

@@ -119,6 +119,8 @@ struct air_sampler_state {
  * static assertion in air_metal.c rather than by one of them including the
  * other.
  *
+ * A runtime with a longer table says how long in air_to_nir_options.max_textures.
+ *
  * It is here, in the frontend's half, because the frontend now INVENTS an
  * index: a null texture is a reserved slot past the module's own (see
  * air_resource.null_texture), and inventing one that nothing can bind would be
@@ -207,6 +209,7 @@ struct air_resource {
    bool inline_sampler;
    uint64_t sampler_state;         /* the word itself, for a runtime that wants it raw */
    struct air_sampler_state sampler;  /* ... and decoded */
+   bool bicubic;                      /* it asked for filter::bicubic: linear above, and the shader does it */
 
    /* Metal's `[[raster_order_group(n)]]` on this resource: accesses to it from
     * overlapping fragments happen in rasterization order. -1 when the shader
@@ -233,11 +236,11 @@ struct air_resource {
     * argument of that kind already took, so that a member and an argument
     * cannot land in one Gallium slot.
     *
-    * The allocation is over every member the set declares, used or not, so
-    * that it depends on the metadata alone: the runtime's encoder has to answer
-    * `encodedLength` for a set whichever of its members this shader reads, and
-    * a numbering that skipped the unread ones would differ between two shaders
-    * sharing one set. See docs/air.md section 8.2.
+    * A translation has only the members the shader loads, in the order of their
+    * first loads (tools/mesa/air/air_argbuf.c); an interface read by itself
+    * (interface_only) has all of them, with the numbers they would have if all
+    * were loaded. What the encoder has to answer about a set as a whole is not
+    * here. See docs/air.md section 8.2.
     */
    unsigned argbuf_set;
    unsigned argbuf_id;
@@ -626,6 +629,9 @@ struct air_to_nir_options {
     * -- module globals, which an interface read otherwise skips. A driver that makes them with the pipeline needs
     * them when the body comes from its shader cache (mali-metal). */
    bool interface_inline_samplers;
+
+   /* How many textures a shader may have here: where the last slot for a null texture is. 0: AIR_MAX_TEXTURES */
+   unsigned max_textures;
 };
 
 /* Translates one AIR module (one function of a .metallib). entry_point may

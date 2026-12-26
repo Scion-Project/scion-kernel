@@ -81,7 +81,7 @@ simd_like(const struct simd_case *what, uint64_t a, uint64_t b)
 	return what->op == nir_intrinsic_vote_feq ? uif((uint32_t)a) == uif((uint32_t)b) : a == b;
 }
 
-/* what is read from another one: which, or -1 where that is not one that takes part */
+/* what is read from another one: which, or -1 where that is not one that takes part. The instance itself behind either end */
 static int
 simd_from(const struct simd_group *g, unsigned at)
 {
@@ -96,6 +96,9 @@ simd_from(const struct simd_group *g, unsigned at)
 	case nir_intrinsic_quad_swap_vertical: lane ^= 2; break;
 	case nir_intrinsic_quad_swap_diagonal: lane ^= 3; break;
 	default: lane = with; break;
+	}
+	if (lane >= WIDTH && g->what->op != nir_intrinsic_read_invocation) {
+		return (int)at;
 	}
 	at = at / WIDTH * WIDTH + lane;
 	return lane < WIDTH && at < g->n && g->on[at] ? (int)at : -1;

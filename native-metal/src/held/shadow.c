@@ -311,8 +311,8 @@ mo_xr_free(struct mo_xr *xr)
    if (!xr)
       return;
    pthread_mutex_destroy(&xr->lock);
-   if (xr->shadow_buf)
-      mmd_buffer_release(xr->shadow_buf);
+   mmd_buffer_release(xr->buffer);
+   mmd_buffer_release(xr->shadow_buf);
    if (xr->shadow_mem)
       munmap(xr->shadow_mem, xr->shadow_len);
    free(xr->mirror);

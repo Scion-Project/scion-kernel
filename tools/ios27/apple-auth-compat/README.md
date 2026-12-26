@@ -14,6 +14,7 @@ Adapted from `GIT-LINCC/nx789j-hakios-ios26` (`zus12873/nx789j-hakios-ios26`: `r
   - `cdpd` non-SEP interactive CDP/Octagon UI prompt short-circuit.
   - `cloudd` Personal Persona normalization, `*.icloud.com` C2 header alignment, and `*.icloud-content.com` HTTP/3 guard.
   - `apsd` default-on BAA opt-out (`APSIdentityUtilities`), standalone PKCS#12 client identity loader (`APSKeychainClientIdentityProvider`), and `akd` APNs fast-nil / `cmd=100` guard / optional token-file support.
+- `files_volume.m`, in the same library because it is the one `fileproviderd` already gets: its volume manager is told `apfs` where `statfs()` said `hfs`. Without it `fileproviderd` has no volume, ends with an assertion once in every start of iOS, and Files and the document pickers have no storage of its own to show.
 - `anisetted/`:
   - `unixnu_anisetted.mm` + `unixnu_anisette_util.h`: clean-room loopback Anisette HTTP daemon built against pinned MIT `apple-auth` (`v0.1.3` / `98c862f`) + `apple-auth-store-v1-md.patch` and MbedTLS (`3.6.2`). Creates `/private/var/db/unixnu-auth/adi` automatically on startup with zero pre-created files.
   - `org.unixnu.anisetted.plist`: default-on LaunchDaemon (`RunAtLoad=true`, `KeepAlive=true`, executing `/usr/libexec/unixnu-anisetted`).

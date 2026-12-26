@@ -18,9 +18,9 @@ set=$(grep -rl 'SWEET_MTL2_KERNEL_LIBS=' "$R/tools/ios27/fullroot" "$R/tools/ios
 grep -qF "printf 'SWEET_MTL2_KERNEL_LIBS=%s\\n' \"\${METAL_CA_KERNEL_LIBS:-*}\"" "$R/tools/ios27/fullroot/steps.d/metal-ca/80-metal-ca.sh" ||
 	{ echo "FAIL: the root's Metal step does not set SWEET_MTL2_KERNEL_LIBS for every client by default"; exit 1; }
 # MM_VISIBLE (mali-metal's half, NATIVE-METAL.md 9.3): on by default since 14 Dec 2026, set by the step that makes every
-# process native (83-metal-everywhere.sh, with its test) and nowhere else
+# process native (83-metal-everywhere.sh, with its two tests) and nowhere else
 set=$(grep -rl 'MM_VISIBLE=' "$R/tools/ios27/fullroot" "$R/tools/ios27/cmdline" "$R/tools/ios27/s9" 2>/dev/null |
-	grep -v -e '/steps.d/83-metal-everywhere.sh$' -e '/fullroot/mtl2-native-test.sh$' || true)
+	grep -v -e '/steps.d/83-metal-everywhere.sh$' -e '/fullroot/mtl2-native-test.sh$' -e '/fullroot/root-env-test.sh$' || true)
 [ -z "$set" ] || { echo "FAIL: MM_VISIBLE is set outside 83-metal-everywhere.sh in: $set"; exit 1; }
 grep -q 'MM_VISIBLE=1' "$R/tools/ios27/fullroot/steps.d/83-metal-everywhere.sh" ||
 	{ echo "FAIL: 83-metal-everywhere.sh does not set MM_VISIBLE=1 for mali-metal"; exit 1; }

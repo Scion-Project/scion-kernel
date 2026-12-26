@@ -10,6 +10,7 @@
 #include "pvr_pass_object.h"
 #include "pvr_pipeline_object.h"
 #include "pvr_starts.h"
+#include "../pvr_fake_memory.h"
 #include "../pvr_stream_test.h"
 
 #define SCENE_WIDTH     200u            /* seven tiles, the last not a whole one */
@@ -34,8 +35,6 @@ struct scene {
 	uint64_t line;                                  /* what submit() said last: everything up to there */
 };
 
-/* whose memory the reader of streams sees (pvr_stream_walk.c); a scene's until it ends */
-void scene_reads(struct pvr_fake *fake);
 void scene_begin(struct scene *s);
 void scene_end(struct scene *s);
 /* cleared to a quarter, a half, three quarters, 1; stored */

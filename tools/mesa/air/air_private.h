@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_groups.c and air_fc.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_choice.c, air_groups.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -33,7 +33,7 @@ enum air_ptr_class {
    /* An ARGUMENT BUFFER (`air.indirect_buffer`): .binding is the set's number
     * in air_ctx.argbufs and .offset the byte offset into it. Nothing is ever
     * loaded from such a pointer as a value -- a load through it RESOLVES to
-    * the member that byte offset names (argbuf_load), which is the whole of
+    * the member that byte offset names (air_argbuf_load), which is the whole of
     * why argument buffers need no addresses here.
     */
    AIR_PTR_ARGBUF,
@@ -61,7 +61,7 @@ struct air_ptr {
    enum air_ptr_class class;
    unsigned binding;
    bool is_image;                    /* a texture the shader writes: an image, not a view */
-   nir_def *offset;                  /* bytes, 32-bit; NULL means zero */
+   nir_def *offset;                  /* bytes, 32-bit; NULL means zero. A texture's or a sampler's: bindings (air_choice.c) */
    const struct air_type *pointee;   /* for sizes, and for loads without a type */
 };
 
@@ -115,17 +115,26 @@ struct air_argbuf_member {
     * one of the 82 048 members of Resident Evil 4's 7 857 argument buffers
     * carries `air.address_space` -- so this comes from the module's own struct
     * type, and every load through the member checks the pointer it loads
-    * against it (argbuf_load). 0 for a texture or a sampler.
+    * against it (air_argbuf_load). 0 for a texture or a sampler.
     */
    unsigned addrspace;
    bool read, write;
+   bool data;              /* a number (air.indirect_constant): bytes of the set itself, and no binding of its own */
+   unsigned size;
    const char *name, *type_name;
    const struct air_md *node;   /* the member's own air.indirect_argument descriptor */
 };
 
+/* An argument buffer has at most as many members, an array of descriptors being as many as its elements */
+#define AIR_MAX_ARGBUF_ARRAY 1024
+
 struct air_argbuf {
    unsigned metal_index;   /* the SET's own Metal [[buffer(n)]] */
-   unsigned size;          /* air.buffer_size: eight bytes per member */
+   unsigned size;          /* air.buffer_size */
+   bool device;            /* a `device` set: its numbers can be written */
+   bool has_data;          /* some of its members are numbers ... */
+   bool data_bound;        /* ... and the set is bound as a buffer for them */
+   const struct air_md *node;
    unsigned param;         /* the entry point's parameter the set arrives as */
    const char *name, *type_name;
    unsigned num_members;
@@ -177,31 +186,20 @@ struct air_ctx {
     * nir_inline_functions folds it in afterwards. These two carry the state
     * that needs: the functions already translated, so a callee shared by two
     * call sites is translated once, and -- while a callee is being
-    * translated -- the deref its `ret` has to store through, since a NIR call
-    * returns nothing and the convention is an out-parameter at index 0.
-    * ret_deref is NULL while the entry point is being translated, which is how
-    * emit_return tells the two apart.
+    * translated -- where its `ret` stores, since a NIR call returns nothing and
+    * the convention is out-parameters before the others: one for each number in
+    * the type it returns, a struct's member after member, a matrix's column
+    * after column. ret_type is NULL while the entry point is being translated,
+    * which is how emit_return tells the two apart.
     */
    struct hash_table *fns;
-   nir_deref_instr *ret_deref;
+   const struct air_type *ret_type;
+   nir_deref_instr **ret_fields;
 
    /* fcp_global()'s index of the module's stores (air_to_nir.c), made at the first question; NULL until then */
    struct hash_table *fcp_stores;
 
-   /* ... and, for a callee whose return type is a STRUCT, one out-parameter per
-    * member instead of one for the whole value: a NIR function parameter
-    * carries a number, and a struct is a tree of values in this translator and
-    * never a NIR value at all. ret_fields is indexed by the AIR member number
-    * and is NULL for a member that is not a number -- the `[8 x i8]` tail
-    * padding that Metal's own vertex-output structs carry, which takes no
-    * parameter because nothing may read or write it. num_ret_fields is
-    * non-zero only while such a callee is being translated, and that is how
-    * emit_return tells this case from the scalar one.
-    */
-   nir_deref_instr **ret_fields;
-   unsigned num_ret_fields;
-
-   /* ... and the members of that struct that are POINTERS (or hold one): a
+   /* ... and the members of a returned struct that are POINTERS (or hold one): a
     * texture, a sampler, a buffer at an offset. Those are resolutions made at
     * translation time and not NIR values, so they take no parameter either; the
     * callee's `ret` leaves what it returned here, by member number, and the
@@ -279,6 +277,13 @@ struct air_ctx {
    } *slots;
    unsigned num_slots;
 
+   /* the module's variables that are bindings (translate_global_bindings), and the slot each one's pointer is in */
+   struct air_global_binding {
+      const struct air_global *global;
+      unsigned slot;
+   } *global_bindings;
+   unsigned num_global_bindings;
+
    /* The reserved texture slot the null texture lives in, or -1 before anything
     * has asked for one. Allocated once per shader and shared by every
     * air.get_null_texture_* call in it, because a module with fifteen of them
@@ -326,6 +331,17 @@ bool air_error(struct air_ctx *c, const char *fmt, ...) PRINTFLIKE(2, 3);
 struct air_val *air_val_ssa(struct air_ctx *c, nir_def *def);
 struct air_val *air_val_ptr(struct air_ctx *c, struct air_ptr ptr);
 struct air_val *air_get(struct air_ctx *c, const struct air_value *v);
+
+/* air_choice.c: a pointer chosen while the shader runs */
+struct air_val *air_val_ptr_select(struct air_ctx *c, nir_def *cond, struct air_val *a, struct air_val *b);
+bool air_is_pointer(const struct air_val *v);   /* chosen or not */
+bool air_type_holds_pointer(const struct air_type *t);
+bool air_in_table(const struct air_ptr *p);     /* a texture or a sampler: a number of a binding, which can be chosen */
+nir_def *air_table_index(struct air_ctx *c, const struct air_ptr *p);
+struct air_ptr air_table_place(struct air_ctx *c, struct air_ptr p);
+struct air_val *air_choose(struct air_ctx *c, nir_def *cond, struct air_val *a, struct air_val *b);
+struct air_val *air_retype_pointer(struct air_ctx *c, const struct air_val *v, const struct air_type *pointee);
+struct air_val *air_load_choice(struct air_ctx *c, const struct air_val *v, const struct air_type *t, unsigned align);
 void air_set(struct air_ctx *c, const struct air_value *v, struct air_val *val);
 
 /* an SSA value, with aggregates and pointers refused */
@@ -387,6 +403,24 @@ struct air_name {
 
 /* air_atomics.c: air.atomic.{global,local}.* */
 bool air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
+void air_lower_float_atomics(nir_shader *nir);
+
+/* air_samplers.c: a sampler the shader declares itself (a `__air_sampler_state` global): a resource past the API's samplers,
+ * and, with PL, the global's plan */
+bool air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name, struct air_global_plan *pl);
+
+/* air_bicubic.c: what a sampler with filter::bicubic sees */
+void air_lower_bicubic(struct air_ctx *c);
+
+/* air_argbuf.c: an argument that is an argument buffer; a binding for each of its members, where only the interface is asked
+ * for; what a load through it means; and a pointer to a number in it as one into the buffer it is in (false: a descriptor) */
+bool air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned param);
+void air_allocate_argbufs(struct air_ctx *c);
+struct air_val *air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type, unsigned align);
+bool air_argbuf_number(struct air_ctx *c, struct air_ptr *ptr);
+/* a binding of the shader's, or NULL when NODE says something that is refused */
+struct air_resource *air_add_resource(struct air_ctx *c, enum air_resource_kind kind, unsigned index, unsigned size,
+                                      bool read, bool write, unsigned param, const struct air_md *node);
 
 /* air_groups.c: air.simd_* and air.quad_*. handled: the name is one of them */
 /* the rarer ones (air_more.c) and pixels in one word (air_pack.c) */

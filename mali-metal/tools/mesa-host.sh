@@ -54,9 +54,14 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
 		patch -s -p1 -d "$M" < "$here/tools/ios27/mesa-ios/$p.patch" || { echo "mesa-host: patch $p failed"; exit 1; }
 	done
 	patch -s -p1 -d "$M" < "$here/tools/mesa/air-frontend.patch" || { echo "mesa-host: air-frontend.patch failed"; exit 1; }
-	ln -sfn "$here/tools/mesa/air" "$M/src/compiler/air"
 	[ -n "$MESA_TARBALL" ] || rm -f "$T"
 	echo "$want" > "$stamp"
+fi
+# This tree's front end, also when the build was made from another. ninja goes by the files' times, and those of another tree may be
+# older than what was built from the last one: then its list of files stayed (26 December 2026: files another tree had, "not found")
+if [ "$(readlink "$M/src/compiler/air")" != "$here/tools/mesa/air" ]; then
+	ln -sfn "$here/tools/mesa/air" "$M/src/compiler/air"
+	find "$here/tools/mesa/air" -type f -exec touch {} +
 fi
 # The pin's kmod meson.build compiles starbite-drm on darwin (mk-panvk27.sh copies it in): on a Mac host the configure
 # step failed without it ("starbite-drm/starbite_drm.c does not exist"). Linux's build never reads it. Copied when

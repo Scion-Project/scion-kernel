@@ -55,7 +55,7 @@ mm_air_translate(void *ctx, const struct mm_air_function *fn, const struct mm_ai
    /* fold_through_scratch: a compiler turns scratch back into values anyway; doing it inside the function-constant
     * folding lets a flag that went through a stack struct fold its branches before the dead ones are optimised
     * (QuartzCore's fixed_frag: about 1.9 s a pipeline to about 1.1 s on an x86 host, with Bifrost's compiler) */
-   struct air_to_nir_options opts = {.fold_through_scratch = true, .image_levels = true};
+   struct air_to_nir_options opts = {.fold_through_scratch = true, .image_levels = true, .max_textures = MM_MAX_TEXTURES};
    struct air_stitch_function *lf = count ? rzalloc_array(ctx, struct air_stitch_function, count) : NULL;
    for (unsigned i = 0; i < count; i++)
       lf[i] = (struct air_stitch_function){.name = linked[i]->entry, .bitcode = linked[i]->bitcode, .size = linked[i]->size};

@@ -52,9 +52,17 @@ pvr_nir_comparison_of(const nir_def *is, struct pvr_nir_comparison *how)
 static void
 pvr_nir_compare(struct pvr_nir *c, const nir_alu_instr *alu, const struct pvr_nir_comparison *how)
 {
-	struct pvr_register a = pvr_nir_alu_src(c, alu, 0), b = pvr_nir_alu_src(c, alu, 1);
+	struct pvr_nir_float a, b;
+	struct pvr_instruction in;
 
-	pvr_ir_put(&c->ir, how->of_floats ? pvr_make_float_compare(how->floats, a, b) : pvr_make_integer_compare(how->numbers, how->type, a, b));
+	if (!how->of_floats) {
+		pvr_ir_put(&c->ir, pvr_make_integer_compare(how->numbers, how->type, pvr_nir_alu_src(c, alu, 0), pvr_nir_alu_src(c, alu, 1)));
+		return;
+	}
+	a = pvr_nir_float_src(c, alu, 0);
+	b = pvr_nir_float_src(c, alu, 1);
+	in = pvr_make_float_compare(how->floats, a.reg, b.reg);
+	pvr_ir_put(&c->ir, pvr_nir_float_with(in, a, (struct pvr_nir_float){ .reg = PVR_ZERO, .format = PVR_FORMAT_FLOAT }, b));
 }
 
 bool

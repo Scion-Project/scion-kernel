@@ -40,13 +40,13 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
    memset(out, 0, sizeof(*out));
    if (!fn)
       return true; /* a built-in function: what it samples, the encoder binds */
-   struct mm_own_sampler st[MM_MAX_TEXTURES];
+   struct mm_own_sampler st[MM_MAX_SAMPLERS];
    uint32_t own = 0;
    if (!mm_air_function_samplers(fn, &out->api, &own, st)) {
       mm_set_call(call);
       return false;
    }
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
+   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++) {
       if (!(own & (1u << i)))
          continue;
       uint32_t words[8];
@@ -65,7 +65,7 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
 void
 mo_samplers_free(struct mo_samplers *s)
 {
-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
+   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++)
       mm_sampler_destroy(s->own[i]);
    mm_sampler_destroy(s->filler);
    memset(s, 0, sizeof(*s));
@@ -76,8 +76,8 @@ mo_samplers_free(struct mo_samplers *s)
  * that the application left unbound (Metal does not ask for a sampler the function does not use; one it does use
  * reads with the filler's nearest-filtered clamp, as a texture slot left empty reads mo_null_image). */
 void
-mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
-                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n)
+mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_SAMPLERS],
+                 struct mm_sampler *out[MM_MAX_SAMPLERS], uint32_t n)
 {
    for (uint32_t i = 0; i < n; i++)
       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
