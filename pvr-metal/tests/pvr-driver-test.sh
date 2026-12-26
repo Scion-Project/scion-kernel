@@ -80,7 +80,8 @@ def run(d, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
     os.mkdir(d + "/cache")
-    return subprocess.run([*calm, d + "/test", tmp + "/air", d + "/cache"], timeout=300, **more).returncode
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    return subprocess.run(["sh", "-c", 'ulimit -t 300 && exec "$@"', "sh", *calm, d + "/test", tmp + "/air", d + "/cache"], timeout=1800, **more).returncode
 
 checked = ["-O1", "-g"] + sanitizers
 os.mkdir(tmp + "/c")
@@ -294,7 +295,14 @@ under_it("compiler/graphics/pvr_start.c", "nir_load_sample_id(b)) :", "nir_imm_i
 under_it("stream/pvr_pipeline.c", "many && (fragment->fragment.reads_pixel ||", "many && (false ||", "a shader that reads one of a pixel's samples")
 under_it("stream/pvr_picture.c", "\t\tif (all || t->stores) {", "\t\tif (t->stores) {", "a picture put aside without what is not stored in the end")
 under_it("stream/pvr_picture.c", "\t\t\tone.averages = true;\n", "", "samples where their average belongs")
+under_it("stream/pvr_draw.c", "primitive == PVR_LINE_STRIP ? PVR_SHAPE_LINE", "primitive == PVR_LINE_STRIP ? PVR_SHAPE_TRIANGLE", "lines drawn as triangles")
+under_it("tests/core/pvr_core_line.c", "place, part) && part[1] < 1", "place, part)", "a line with the pixel it ends in")
+under_it("tests/core/pvr_core_line.c", "(1 - t->edge[1].at * w[1]) / w[0]", "1 / w[0]", "colours that do not go along a line")
 under_it("stream/pvr_draw.c", "(1u << (1u << list->samples_log2)) - 1", "1", "only the first sample is drawn to")
+under_it("state/pvr_pixel.c", "{ 2, 1, 0, 3 }, 0, 1, false, 0x04,", "{ 2, 1, 0, 3 }, 0, 1, false, 0x35,", "BGR5A1 read as A1BGR5")
+under_it("state/pvr_pixel.c", "{ 3, 2, 1, 0 }, 0, 0, false, 0x02,", "{ 0, 1, 2, 3 }, 0, 0, false, 0x02,", "ABGR4 from the wrong end")
+under_it("stream/pvr_pixel_store.c", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_1_5_5_5", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_5_5_5_1", "A1BGR5 stored as BGR5A1")
+under_it("stream/pvr_pixel_store.c", "!pvr_pixel_packed[pixel].here && ", "", "what no shader stores is not drawn to")
 mistake("pass/pvr_pass_targets.c", "\tstate.samples_log2 = pass->samples_log2;\n", "", "a start that takes a pixel for one sample")
 mistake("pass/pvr_pass_targets.c", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, 0);", "memory for one of four samples")
 plain = ["-O1", "-w"]
@@ -310,7 +318,7 @@ def one(n):
     try:
         r = run(d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        r = 1
+        return "waits for ever, which is no answer: " + what
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]

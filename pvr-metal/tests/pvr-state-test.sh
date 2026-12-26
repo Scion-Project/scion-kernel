@@ -69,10 +69,8 @@ def missed(n):
         open(d + "/" + f, "w").write(bad if f == name else t)
     subprocess.run(["cc", "-std=c11", "-O1", "-w", "-I" + d, "-Itests", "tests/pvr_state_test.c"] +
         [d + "/" + f for f in files if f.endswith(".c")] + ["-lm", "-o", d + "/test"], check=True)
-    try:
-        r = subprocess.run([d + "/test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode
-    except subprocess.TimeoutExpired:
-        r = 1
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    r = subprocess.run(["sh", "-c", 'ulimit -t 60 && exec "$0"', d + "/test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     shutil.rmtree(d)
     return None if r else what
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:

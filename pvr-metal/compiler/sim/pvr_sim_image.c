@@ -23,7 +23,10 @@ static const struct pvr_sim_format pvr_sim_formats[] = {
 };
 
 /* those whose components are not as wide as each other: so many bits for each from the lowest on */
+#define PVR_SIM_4444            0x02u
+#define PVR_SIM_5551            0x04u
 #define PVR_SIM_565             0x05u
+#define PVR_SIM_1555            0x35u
 #define PVR_SIM_RGB10A2         0x0eu
 #define PVR_SIM_RGB9E5          0x1au
 #define PVR_SIM_RG11B10         0x3du
@@ -155,17 +158,27 @@ pvr_sim_small_float(uint32_t bits, unsigned mantissa)
 	return pvr_sim_as_bits(pvr_sim_from_half((uint16_t)(bits << (10u - mantissa))));
 }
 
+/* a texel of two bytes: so many bits for each component, from the lowest on */
+static bool
+pvr_sim_image_small(uint32_t word, const uint8_t bits[4], uint32_t to[4])
+{
+	for (unsigned i = 0; i < 4 && bits[i] != 0; i++) {
+		to[i] = pvr_sim_normal(word & ((1u << bits[i]) - 1u), bits[i], PVR_SIM_UNSIGNED);
+		word >>= bits[i];
+	}
+	return true;
+}
+
 static bool
 pvr_sim_image_uneven(uint32_t code, uint32_t word, bool as_float, uint32_t to[4])
 {
 	static const uint8_t place[4] = { 0, 10, 20, 30 };
 
 	switch (code) {
-	case PVR_SIM_565:
-		to[0] = pvr_sim_normal(word & 31u, 5, PVR_SIM_UNSIGNED);
-		to[1] = pvr_sim_normal(word >> 5 & 63u, 6, PVR_SIM_UNSIGNED);
-		to[2] = pvr_sim_normal(word >> 11 & 31u, 5, PVR_SIM_UNSIGNED);
-		return as_float;
+	case PVR_SIM_565: return pvr_sim_image_small(word, (const uint8_t[4]){ 5, 6, 5, 0 }, to) && as_float;
+	case PVR_SIM_5551: return pvr_sim_image_small(word, (const uint8_t[4]){ 5, 5, 5, 1 }, to) && as_float;
+	case PVR_SIM_1555: return pvr_sim_image_small(word, (const uint8_t[4]){ 1, 5, 5, 5 }, to) && as_float;
+	case PVR_SIM_4444: return pvr_sim_image_small(word, (const uint8_t[4]){ 4, 4, 4, 4 }, to) && as_float;
 	case PVR_SIM_RGB10A2:
 		for (unsigned i = 0; i < 4; i++) {
 			unsigned width = i < 3 ? 10 : 2;

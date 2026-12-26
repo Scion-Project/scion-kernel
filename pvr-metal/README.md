@@ -51,6 +51,13 @@ same work over and says same, nearly, different, refused or crashed. A front end
 can be drawn too. What the numbers are and which shaders differ for no fault of either side is a matter of reading the shader: noise made of
 the last bits of a sine, and inputs that a made-up switch leaves out. `sh pvr-metal/tests/pvr-compare-test.sh` tests the tool.
 
+`python3 pvr-metal/tests/compositor/build.py MESA_OUT TO` makes `TO/pvr-compositor` on a Mac, and
+`pvr-metal/tests/compositor/on-mac.sh TO/pvr-compositor PICTURES` runs it: 30 scenes of layers, among them shadows, backdrops, 36 blends,
+CoreAnimation's own filters, Liquid Glass, particles, video and bitmaps of every depth, are drawn by the Mac's CoreAnimation twice, once with the Mac's GPU and once with the phone's
+front end and this driver over the software core. `look.py` says how far the two pictures are apart and in `ALLOWED` why a few are. The Mac's
+GPU has to say that it is of the family ours says it is (`compositor_pose`), or CoreAnimation draws another way. What it does not show: what
+a real core does, how long that takes, and iOS's own CoreAnimation, which can ask for what the Mac's does not.
+
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.
 

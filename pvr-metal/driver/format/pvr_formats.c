@@ -8,9 +8,9 @@
 #include "mm_state.h"
 
 #include "pvr_graphics.h"
+#include "pvr_pixel_store.h"
 #include "util/format/u_format.h"
 
-#define PVR_NO_MEASURE  "the core's number for it was not measured yet"
 #define PVR_NO_BC       "the core was not seen to take BC formats"
 #define PVR_NO_PVRTC    "the core's numbers for PVRTC were not measured yet"
 #define PVR_NO_HDR      "the core's numbers for ASTC with floats were not measured yet"
@@ -39,9 +39,9 @@ static const struct pvr_format pvr_format_list[] = {
 	{ 33, PVR_PIXEL_RG8_UINT, PVR_VIEW_PLAIN, PIPE_FORMAT_R8G8_UINT, false, NULL },
 	{ 34, PVR_PIXEL_RG8_SINT, PVR_VIEW_PLAIN, PIPE_FORMAT_R8G8_SINT, false, NULL },
 	{ 40, PVR_PIXEL_B5G6R5_UNORM, PVR_VIEW_PLAIN, PIPE_FORMAT_B5G6R5_UNORM, false, NULL },
-	{ 41, PVR_PIXEL_NONE, PVR_VIEW_PLAIN, PIPE_FORMAT_NONE, false, PVR_NO_MEASURE },
-	{ 42, PVR_PIXEL_NONE, PVR_VIEW_PLAIN, PIPE_FORMAT_NONE, false, PVR_NO_MEASURE },
-	{ 43, PVR_PIXEL_NONE, PVR_VIEW_PLAIN, PIPE_FORMAT_NONE, false, PVR_NO_MEASURE },
+	{ 41, PVR_PIXEL_A1B5G5R5_UNORM, PVR_VIEW_PLAIN, PIPE_FORMAT_A1B5G5R5_UNORM, false, NULL },
+	{ 42, PVR_PIXEL_A4B4G4R4_UNORM, PVR_VIEW_PLAIN, PIPE_FORMAT_A4B4G4R4_UNORM, false, NULL },
+	{ 43, PVR_PIXEL_B5G5R5A1_UNORM, PVR_VIEW_PLAIN, PIPE_FORMAT_B5G5R5A1_UNORM, false, NULL },
 	{ 53, PVR_PIXEL_R32_UINT, PVR_VIEW_PLAIN, PIPE_FORMAT_R32_UINT, false, NULL },
 	{ 54, PVR_PIXEL_R32_SINT, PVR_VIEW_PLAIN, PIPE_FORMAT_R32_SINT, false, NULL },
 	{ 55, PVR_PIXEL_R32_FLOAT, PVR_VIEW_PLAIN, PIPE_FORMAT_R32_FLOAT, false, NULL },
@@ -200,9 +200,9 @@ pvr_format_find(uint64_t mtl)
 bool
 pvr_format_is_target(const struct pvr_format *f)
 {
-	const struct pvr_pixel_info *info = pvr_pixel_info(f->pixel);
+	struct pvr_store store;
 
-	return info != NULL && info->pack != PVR_PACK_NONE && f->view != PVR_VIEW_ARGB && pvr_storage_words(f->pipe) != 0;
+	return pvr_pixel_store(f->pixel, &store) != 0 && f->view != PVR_VIEW_ARGB && pvr_storage_words(f->pipe) != 0;
 }
 
 enum pipe_format
