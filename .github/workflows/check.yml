@@ -302,6 +302,8 @@ jobs:
         run: sh tools/mfc-stream-test.sh
       - name: "A decode session with the Exynos video codec block's firmware (hakios.mfc_session.h): the session against a model of the firmware over made-up streams, errors of every kind, frames held and given up, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-session-test.sh
+      - name: "The pictures the S9's video decoder library gives out (mfc27_frames.h): none written again before it was shown, copied whole, and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/mfc-frames-test.sh
       - name: "An encode session with the same firmware (hakios.mfc_encode.h): H.264 pictures in and access units out against a model of the firmware, its memory, sizes and refusals, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-encode-test.sh
       - name: "What both phones' video codecs are asked through (hakios.vcodec.h): what a block can do, where a picture lies in a surface, an encoder's settings, every number at its limit; and each rule broken in turn, each caught (sanitizers)"
