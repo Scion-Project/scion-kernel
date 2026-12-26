@@ -25,8 +25,10 @@
  *   - the kernel's reader of the parameter sets leaves the stream (more than 8 bits, not 4:2:0, fields, a crop at the
  *     top or left, too large for the block's memory or for the frames' allowance): its verdict is said;
  *   - the firmware and the reader disagree about the picture, or the picture is not the size the format says;
- *   - the pixel-buffer pool's surfaces are not frames the block can write to (the kernel looks at one: memory in one
- *     piece below 4 GB, rows of the firmware's length, planes large enough).
+ *   - no surface is to be had that the block can write to (the kernel looks at one: memory in one piece below 4 GB, rows
+ *     of the firmware's length, planes large enough).
+ * The block's frames never leave this process: each picture is copied into an ordinary frame of VideoToolbox's pool
+ * (mfc27_frames.h says why).
  * After the first frame there is no going back within a session, so nothing that can be known before is left for later.
  * What can only happen later (the firmware refuses an access unit, flags a picture, stops answering) never shows a
  * broken picture: the kernel marks every frame that is or leans on a damaged one, and such a frame is given to
@@ -57,6 +59,7 @@
 
 #include "hakios.mfc_dev.h"
 #include "hakios.mfc_nal.h"
+#include "mfc27_frames.h"
 
 #define PROGRAM                 "videocodecd"
 #define ERR_COULD_NOT_FIND      (-12906)        /* kVTCouldNotFindVideoDecoderErr */
@@ -65,7 +68,6 @@
 #define INFO_ASYNCHRONOUS       1u              /* kVTDecodeInfo_Asynchronous */
 #define INFO_DROPPED            2u              /* kVTDecodeInfo_FrameDropped */
 #define PENDING_MAX             64
-#define RECENT_FRAMES           6
 #define SLOTS                   32
 
 /* VideoToolbox's and CoreMedia's private functions: looked up, none of them is in the SDK's stubs (mfc27_register) */
@@ -88,26 +90,26 @@ struct mfc_decoder {
 	size_t header_bytes;
 	bool opened;                    /* the kernel has a session */
 	bool drained;                   /* the block has finished it: the next IDR picture opens another */
-	bool checked;                   /* one of the pool's surfaces has been shown to the kernel, and will do */
 	bool failed;                    /* the session cannot go on: every frame from here is an error */
 	int32_t width, height;
 	uint32_t stream_room;
 	CVPixelBufferRef slot[SLOTS];   /* the frames the block holds, by the kernel's slot: ours to keep from the pool until it lets go */
 	CFTypeRef matrix, primaries, transfer;
-	CVPixelBufferRef recent[RECENT_FRAMES]; /* the last frames emitted, kept a little (see emit) */
-	unsigned recent_at;
+	struct mfc27_held held;         /* the last pictures given out, kept a while (mfc27_frames.h) */
+	CVPixelBufferPoolRef frames;    /* the block's frames, below 4 GB: they never leave this process */
 	CVPixelBufferRef spare;         /* a frame from the pool that nothing was decoded into */
 	uint32_t next_tag;
 	void *pending[PENDING_MAX];     /* frameRefCons not yet shown, by tag % PENDING_MAX */
 	bool pending_set[PENDING_MAX];
 	uint8_t *stream;
 	size_t stream_bytes;
-	uint32_t n_in, n_out, n_dropped;
+	uint32_t n_in, n_out, n_dropped, n_copy_failed;
 };
 
 /*
- * A pool whose surfaces would not do was found only at a first frame (VideoToolbox gave no pool when the session
- * started): that session failed, and so that the next does not fail the same way, no more are taken in this process.
+ * Set when a session's first picture could not be copied into a frame of VideoToolbox's pool (none to be had, or not of
+ * the picture's shape): that session fails, and so that the next does not fail the same way, no more are taken in this
+ * process.
  */
 static bool no_more;
 
@@ -219,6 +221,10 @@ close_block(struct mfc_decoder *d)
 		CVPixelBufferRelease(d->spare);
 		d->spare = NULL;
 	}
+	if (d->frames != NULL) {
+		CVPixelBufferPoolRelease(d->frames);
+		d->frames = NULL;
+	}
 	if (d->fd >= 0) {
 		close(d->fd);           /* the kernel ends the session and lets go of every frame */
 		d->fd = -1;
@@ -226,19 +232,17 @@ close_block(struct mfc_decoder *d)
 	d->opened = false;
 }
 
-/* a frame from the session's pool (the spare one first); NULL when there is none to be had */
+/* a frame for the block to decode into (the spare one first); NULL when there is none to be had */
 static CVPixelBufferRef
 frame_from_pool(struct mfc_decoder *d)
 {
 	CVPixelBufferRef image = d->spare;
-	CVPixelBufferPoolRef pool;
 
 	d->spare = NULL;
 	if (image != NULL) {
 		return image;
 	}
-	pool = VTDecoderSessionGetPixelBufferPool_(d->session);
-	if (pool == NULL || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &image) != kCVReturnSuccess) {
+	if (d->frames == NULL || CVPixelBufferPoolCreatePixelBuffer(NULL, d->frames, &image) != kCVReturnSuccess) {
 		return NULL;
 	}
 	return image;
@@ -249,13 +253,13 @@ static bool
 frame_will_do(struct mfc_decoder *d, CVPixelBufferRef image)
 {
 	static const char *const why[] = { "", "the kernel finds no such surface",
-		"it is not a frame made for the block (the pool did not pass the property on, or the kernel's switch is off)",
+		"it is not a frame made for the block (the property was not passed on, or the kernel's switch is off)",
 		"its memory is not one piece below 4 GB (none was to be had)", "its rows or planes are not the firmware's shape" };
 	IOSurfaceRef surface = CVPixelBufferGetIOSurface(image);
 	struct hakios_mfc27_check check = { .surface = surface != NULL ? IOSurfaceGetID(surface) : 0, .why = 0 };
 
 	if (surface == NULL) {
-		say("the pool's frames have no surface: software");
+		say("the block's frames have no surface: software");
 		return false;
 	}
 	if (ioctl(d->fd, HAKIOS_MFC27_CHECK, &check) != 0) {
@@ -263,7 +267,7 @@ frame_will_do(struct mfc_decoder *d, CVPixelBufferRef image)
 		return false;
 	}
 	if (check.why != HAKIOS_MFC_WHY_OK) {
-		say("a frame of the pool will not do: %s (%zu bytes a row): software", check.why < sizeof(why) / sizeof(why[0]) ? why[check.why] :
+		say("a frame for the block will not do: %s (%zu bytes a row): software", check.why < sizeof(why) / sizeof(why[0]) ? why[check.why] :
 		    "for a reason this library does not know", CVPixelBufferGetBytesPerRowOfPlane(image, 0));
 		return false;
 	}
@@ -328,9 +332,9 @@ start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
 	KEEP(transfer, kCMFormatDescriptionExtension_TransferFunction);
 #undef KEEP
 	/*
-	 * The pool's frames: surfaces with the property the kernel's IOSurface service gives memory the block can address for,
-	 * rows of the firmware's length (the width up to 16), planes on 256 bytes, and below the picture the rows the firmware
-	 * may write past it.
+	 * The block's frames, in a pool of the session's own: surfaces with the property the kernel's IOSurface service gives
+	 * memory the block can address for, rows of the firmware's length (the width up to 16), planes on 256 bytes, and below
+	 * the picture the rows the firmware may write past it. VideoToolbox's pool, whose frames the client gets, has ordinary surfaces of the same format.
 	 */
 	CFNumberRef pixel_n = number(pixel), width_n = number(size.width), height_n = number(size.height), one_n = number(1),
 	    align_row_n = number(16), align_plane_n = number(256), extra_n = number((int32_t)(o.rows - o.height));
@@ -344,9 +348,16 @@ start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
 	const void *values[] = { pixel_n, width_n, height_n, surface, align_row_n, align_plane_n, extra_n };
 	CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 7, &kCFTypeDictionaryKeyCallBacks,
 	    &kCFTypeDictionaryValueCallBacks);
-	OSStatus status = VTDecoderSessionSetPixelBufferAttributes_(session, attributes);
+	CFDictionaryRef plain = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	const void *shown_values[] = { pixel_n, width_n, height_n, plain };
+	CFDictionaryRef shown = CFDictionaryCreate(NULL, keys, shown_values, 4, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	CVReturn made = CVPixelBufferPoolCreate(NULL, NULL, attributes, &d->frames);
+	OSStatus status = VTDecoderSessionSetPixelBufferAttributes_(session, shown);
 
 	CFRelease(attributes);
+	CFRelease(shown);
+	CFRelease(plain);
 	CFRelease(surface);
 	CFRelease(pixel_n);
 	CFRelease(width_n);
@@ -360,35 +371,91 @@ start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
 		close_block(d);
 		return ERR_COULD_NOT_FIND;
 	}
-	/* one of the pool's frames shown to the kernel now, while the stream can still go to software */
-	d->spare = frame_from_pool(d);
-	if (d->spare != NULL) {
-		if (!frame_will_do(d, d->spare)) {
-			close_block(d);
-			return ERR_COULD_NOT_FIND;
-		}
-		d->checked = true;
+	/* one of the block's frames shown to the kernel now, while the stream can still go to software */
+	d->spare = made == kCVReturnSuccess ? frame_from_pool(d) : NULL;
+	if (d->spare == NULL) {
+		say("no frame for the block (%d): software", (int)made);
+		close_block(d);
+		return ERR_COULD_NOT_FIND;
 	}
-	say("an %s session of %dx%d on the block: %zu parameter sets, %u slots, frames of %u bytes a row and %u rows%s",
+	if (!frame_will_do(d, d->spare)) {
+		close_block(d);
+		return ERR_COULD_NOT_FIND;
+	}
+	d->held.count = mfc27_held_count((uint32_t)size.width, (uint32_t)size.height);
+	say("an %s session of %dx%d on the block: %zu parameter sets, %u slots, frames of %u bytes a row and %u rows, %u pictures held",
 	    d->codec == HAKIOS_MFC_CODEC_HEVC ? "HEVC" : "H.264", size.width, size.height, count, o.slots, o.stride, o.rows,
-	    d->checked ? "" : " (no pool yet: its frames are looked at with the first one)");
+	    d->held.count);
 	return noErr;
 }
 
-/* a frame, or a dropped one (no image), goes back to VideoToolbox: its frameRefCon by its tag */
 static void
-emit(struct mfc_decoder *d, uint32_t tag, CVPixelBufferRef image)
+planes_of(CVPixelBufferRef image, struct mfc27_plane plane[2])
+{
+	for (size_t i = 0; i < 2; i++) {
+		plane[i] = (struct mfc27_plane){ CVPixelBufferGetBaseAddressOfPlane(image, i), CVPixelBufferGetBytesPerRowOfPlane(image, i),
+			                         CVPixelBufferGetWidthOfPlane(image, i), CVPixelBufferGetHeightOfPlane(image, i) };
+	}
+}
+
+/* the block's frame copied into an ordinary one of VideoToolbox's pool, the caller's to release; NULL when that cannot be */
+static CVPixelBufferRef
+picture_of(struct mfc_decoder *d, CVPixelBufferRef frame)
+{
+	CVPixelBufferPoolRef pool = VTDecoderSessionGetPixelBufferPool_(d->session);
+	CVPixelBufferRef picture = NULL;
+	struct mfc27_plane to[2], from[2];
+	bool copied = false;
+
+	if (pool == NULL || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &picture) != kCVReturnSuccess) {
+		return NULL;
+	}
+	if (CVPixelBufferGetPixelFormatType(picture) == CVPixelBufferGetPixelFormatType(frame) && CVPixelBufferGetPlaneCount(picture) == 2 &&
+	    CVPixelBufferGetPlaneCount(frame) == 2 && CVPixelBufferLockBaseAddress(frame, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+		if (CVPixelBufferLockBaseAddress(picture, 0) == kCVReturnSuccess) {
+			planes_of(picture, to);
+			planes_of(frame, from);
+			copied = mfc27_copy(to, from);
+			CVPixelBufferUnlockBaseAddress(picture, 0);
+		}
+		CVPixelBufferUnlockBaseAddress(frame, kCVPixelBufferLock_ReadOnly);
+	}
+	if (!copied) {
+		CVPixelBufferRelease(picture);
+		return NULL;
+	}
+	return picture;
+}
+
+/* a frame of the block's, or a dropped one (none), goes back to VideoToolbox as a picture: its frameRefCon by its tag */
+static void
+emit(struct mfc_decoder *d, uint32_t tag, CVPixelBufferRef frame)
 {
 	uint32_t i = tag % PENDING_MAX;
+	CVPixelBufferRef image;
 
 	if (!d->pending_set[i]) {
 		return;
 	}
 	d->pending_set[i] = false;
-	if (image == NULL) {
+	if (frame == NULL) {
 		d->n_dropped++;
 		mfc_au_gate_fault(&d->gate);    /* what leans on this one is not sound until the next sync frame */
 		VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, INFO_DROPPED, NULL);
+		return;
+	}
+	image = picture_of(d, frame);
+	if (image == NULL) {
+		/* the block's frame is sound, and so is what leans on it: only this picture is not shown */
+		if (d->n_copy_failed++ == 0) {
+			say("a picture could not be copied into a frame of VideoToolbox's: %s", d->n_out == 0 ? "the session is over, the next is software's" : "dropped");
+		}
+		d->n_dropped++;
+		if (d->n_out == 0) {
+			d->failed = true;
+			no_more = true;
+		}
+		VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], d->failed ? ERR_MALFUNCTION : noErr, d->failed ? 0 : INFO_DROPPED, NULL);
 		return;
 	}
 	if (d->matrix != NULL) {
@@ -403,20 +470,18 @@ emit(struct mfc_decoder *d, uint32_t tag, CVPixelBufferRef image)
 	d->n_out++;
 	VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, 0, image);
 	/*
-	 * The frame crosses to the client's process after this returns, and until the client has it nothing says it is in
-	 * use: released now, the pool gives it out again and the next picture overwrites it (seen on the phone on iOS 16.5:
-	 * frame 0 with frame 1's picture). So the last few stay held.
+	 * The picture crosses to the client's process after this returns, and nothing here says when it is done with: released
+	 * now, the pool gives it out again and a later picture overwrites it (seen on the phone on iOS 16.5: frame 0 with frame
+	 * 1's picture). So the last ones stay held (mfc27_frames.h).
 	 */
-	CVPixelBufferRetain(image);
-	if (d->recent[d->recent_at] != NULL) {
-		CVPixelBufferRelease(d->recent[d->recent_at]);
+	image = mfc27_hold(&d->held, image);
+	if (image != NULL) {
+		CVPixelBufferRelease(image);
 	}
-	d->recent[d->recent_at] = image;
-	d->recent_at = (d->recent_at + 1) % RECENT_FRAMES;
 }
 
 /*
- * One access unit (or, with no stream, one step of a drain) to the block, with a frame of the pool to decode into.
+ * One access unit (or, with no stream, one step of a drain) to the block, with a frame of its pool to decode into.
  * noErr; ERR_BAD_DATA (the firmware refuses this access unit: it is dropped, the session goes on); ERR_MALFUNCTION (the
  * session cannot go on).
  */
@@ -428,17 +493,8 @@ decode_unit(struct mfc_decoder *d, const uint8_t *stream, size_t bytes, uint32_t
 	IOSurfaceRef surface;
 
 	if (image == NULL) {
-		say("the pool gives no frame");
+		say("no frame for the block to decode into");
 		return ERR_MALFUNCTION;
-	}
-	if (!d->checked) {
-		if (!frame_will_do(d, image)) {
-			/* too late for software in this session: it fails, and this process takes no more (see no_more) */
-			CVPixelBufferRelease(image);
-			no_more = true;
-			return ERR_MALFUNCTION;
-		}
-		d->checked = true;
 	}
 	surface = CVPixelBufferGetIOSurface(image);
 	memset(&request, 0, sizeof(request));
@@ -637,9 +693,9 @@ finalize(void *object)
 		say("the session ends: %u access units in, %u frames out, %u dropped%s", d->n_in, d->n_out, d->n_dropped,
 		    d->failed ? "; it had failed" : "");
 	}
-	for (unsigned i = 0; i < RECENT_FRAMES; i++) {
-		if (d->recent[i] != NULL) {
-			CVPixelBufferRelease(d->recent[i]);
+	for (unsigned i = 0; i < MFC27_HELD_MOST; i++) {
+		if (d->held.frame[i] != NULL) {
+			CVPixelBufferRelease(d->held.frame[i]);
 		}
 	}
 	close_block(d);
