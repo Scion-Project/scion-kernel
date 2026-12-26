@@ -163,7 +163,8 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_radio, CTLTYPE_INT | CTLFLAG_RD | C
     "the registration's technology (33: LTE)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_bytes, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_bytes, "Q",
     "bytes through pdp_ip0 both ways");
-/* the Mobile Data switch in Settings (telephonyd's kEnableCellularData): 0 takes the data off pdp_ip0, 1 brings it back */
+/* the Mobile Data switch in Settings (telephonyd's kEnableCellularData): 0 takes the data off pdp_ip0, 1 brings it back.
+ * Written by root only, read by anybody */
 static int
 cell_data_on SYSCTL_HANDLER_ARGS
 {
@@ -181,7 +182,7 @@ cell_data_on SYSCTL_HANDLER_ARGS
 	    "pdp_ip0's address and route are taken off, nothing goes through");
 	return 0;
 }
-SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_data_on, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_data_on, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     cell_data_on, "I", "the Mobile Data switch: 1 on, 0 off (the data context stays, nothing goes through pdp_ip0)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_operator, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     cell_sb_operator, "A", "the serving network's name; empty when not registered");

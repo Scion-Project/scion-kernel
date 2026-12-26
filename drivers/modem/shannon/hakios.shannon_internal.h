@@ -63,6 +63,7 @@ struct shannon_state {
 	char apn[64];                   /* cp_apn: letters, digits, '.' and '-' only */
 	uint32_t data_step;             /* 0 not begun, 1 defined (asked), 2 activation asked, 3 active (watched), 4 deactivation asked, 5 over, 7 questions asked, 9 the attach profile asked */
 	uint64_t data_ms;
+	uint64_t iaa_ms;                /* when the LTE attach profile was sent (cp_iaa=2) or answered (cp_iaa=1) */
 	int data_result;                /* the general response's result word to the request waited for, -1 none yet */
 	uint8_t data_seq;               /* that request's sequence */
 	uint32_t data_notes, data_configs, data_packets, data_bytes;

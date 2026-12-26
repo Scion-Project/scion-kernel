@@ -205,6 +205,7 @@ attach_profile_early(void)
 	d[192] = 2;
 	say("cp: STAGE 5: the LTE attach profile (0x0D14, 194 bytes) before normal mode (cp_iaa=2): the first attach carries it\n");
 	(void)fmt_send(0x0d, 0x14, 0x03, d, 194);
+	cp.iaa_ms = now_ms();
 	cp.iaa_sent = true;     /* (stage 6 still waits for the packet service's attach, which is then at once) */
 }
 
@@ -250,14 +251,17 @@ data_stage(void)
 			return NULL;
 		}
 		if (shannon_iaa >= 1 && !cp.psw_done) {
-			/* the CP attaches with the profile by itself (domain 1 to state 2): waited for, up to 30 s, then its
-			 * contexts asked for */
-			if (cp.ps_reg != 2 && cp.ps_reg != 6 && now - cp.data_ms < 30000) {
+			/* the CP attaches with the profile by itself (domain 1 to state 2): waited for, up to 30 s from the
+			 * profile or the registration, whichever is later (cp_iaa=2 sends the profile before the radio is on), then
+			 * its contexts asked for */
+			uint64_t since = cp.iaa_ms > cp.registered_ms ? cp.iaa_ms : cp.registered_ms;
+
+			if (cp.ps_reg != 2 && cp.ps_reg != 6 && now - since < 30000) {
 				return NULL;
 			}
 			cp.psw_done = true;
-			say("cp: STAGE 6: the packet service's registration state %u, %llu ms after the attach profile's answer; "
-			    "the contexts asked for again\n", cp.ps_reg, now - cp.data_ms);
+			say("cp: STAGE 6: the packet service's registration state %u, %llu ms after the attach profile; "
+			    "the contexts asked for again\n", cp.ps_reg, now - cp.iaa_ms);
 			(void)fmt_send(0x0d, 0x04, 0x02, d, 0);
 			(void)fmt_send(0x0d, 0x03, 0x02, d, 0);
 			cp.data_step = 7;
@@ -315,6 +319,7 @@ data_stage(void)
 			    cp.data_result < 0 ? " (no answer in 10 s)" : "");
 			cp.data_result = -2;
 			cp.data_ms = now;
+			cp.iaa_ms = now;
 		}
 		if (now - cp.data_ms < 500) {
 			return NULL;

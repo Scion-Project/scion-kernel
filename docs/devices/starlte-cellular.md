@@ -5,8 +5,7 @@ scion-celld publishes it to configd, and Safari and applications use it. Off by 
 and roaming have not been tried. No SMS. Calls are not part of this.
 
 This branch was run on that phone on 26 December: registered, the data context active, Safari on mobile data, 4.4 MB down with no
-packet dropped. In that run the data context came up 41 s after the attach profile; in two runs of the development kernel it was
-cut from, half a second. The log lines at the end are from one of those.
+packet dropped. The data context was up about 6 s after the attach profile was sent, by the log's one-second lines. The log lines at the end are from one of those.
 
 ## Two things were missing
 

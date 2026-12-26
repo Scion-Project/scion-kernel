@@ -210,6 +210,7 @@ fmt_received(const uint8_t *m, uint32_t n)
 		}
 		cp.reg_state = st;
 		if (m[8] == 1) {
+			/* as it came: domain 1 says 7 (limited service) first and 2 once attached, and stage 6 waits for that 2 */
 			cp.ps_reg = raw;
 		}
 		cp.tech = m[7];

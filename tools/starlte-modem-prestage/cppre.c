@@ -219,11 +219,13 @@ static char run(void)
         if (name_is(&toc[i], "NV")) nv = &toc[i];
     }
     if (!boot || !mainp || !nv || boot->address != 0x40000000U || mainp->address <= boot->address ||
-        nv->address < mainp->address + mainp->size || nv->address - boot->address + nv->size > 0x08000000U) {
+        boot->size > mainp->address - boot->address || nv->address < (uint64_t)mainp->address + mainp->size ||
+        (uint64_t)nv->address - boot->address + nv->size > 0x08000000U || boot->size < 0xb0) {
         say("CPPRE: RADIO's table is not the known one\n");
         return '3';
     }
     uint64_t need = (uint64_t)mainp->offset + mainp->size;
+    if ((uint64_t)boot->offset + boot->size > need) need = (uint64_t)boot->offset + boot->size;
     if (vss && (uint64_t)vss->offset + vss->size > need) need = (uint64_t)vss->offset + vss->size;
     uint64_t blocks = (need + 4095) / 4096;
     if (CPP_STAGE + blocks * 4096 > CPP_STAGE_END || first + blocks - 1 > last || ufs_read_to(first, blocks, CPP_STAGE)) {
@@ -273,7 +275,7 @@ static char run(void)
 
     copy(CPP_MEM, CPP_STAGE + boot->offset, boot->size);
     copy(CPP_MEM + (mainp->address - boot->address), CPP_STAGE + mainp->offset, mainp->size);
-    if (vss && vss->address > boot->address && vss->address - boot->address + vss->size <= CPP_MEM_SIZE)
+    if (vss && vss->address > boot->address && (uint64_t)vss->address - boot->address + vss->size <= CPP_MEM_SIZE)
         copy(CPP_MEM + (vss->address - boot->address), CPP_STAGE + vss->offset, vss->size);
     copy(CPP_MEM + (nv->address - boot->address), nvbuf, nv->size);
     zero(nvbuf, (nv->size + 7) & ~7U);
