@@ -49,7 +49,7 @@ python3 "$MM/shaders/embed.py" "$O/gen/mm_tri_air.h" mm_tri_vs_bc="$O/gen/mm_tri
 	mm_ahole_vs_bc="$O/gen/mm_ahole_vs.bc"
 TARGETS=${TARGETS:-mmtest}
 objs=""
-for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.c" "$NM"/src/*/*.c "$MM/src/states.c" "$MM/src/gpu.c" "$MM/src/pass_report.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
+for f in "$MM/src/encoder.c" "$MM/src/frame.c" "$MM/src/shaders.c" "$MM/src/air.c" "$NM"/src/*/*.c "$MM/src/states.c" "$MM/src/gpu.c" "$MM/src/pass_report.c" "$MM/src/no_argbuf.c" "$MM/src/fake_gpu.c" "$MM/src/drm_gpu.c" \
 	"$MM/tables/src/mmt_raster.c" "$MM/tables/src/mmt_blend.c" "$MM/tables/src/mmt_format.c" \
 	"$MM/tables/src/mmt_sampler.c" "$MM/tables/src/mmt_depth.c" "$MM/tables/src/mmt_pass.c"; do
 	# shellcheck disable=SC2086

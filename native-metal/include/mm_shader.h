@@ -57,10 +57,10 @@ struct mm_own_sampler {
  * index the translator gave each, past the API's; states[] their states). False, with the error set, for a state
  * this GPU cannot sample with. */
 bool mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
-                              struct mm_own_sampler states[16 /* MM_MAX_TEXTURES */]);
+                              struct mm_own_sampler states[16 /* MM_MAX_SAMPLERS */]);
 /* A function's API bindings, for host tools that bind something at each (mm-pipelines' draws): buffers (constant and
- * device), sampled textures (one_d: a 1D texture) and the API's samplers; its own samplers, threadgroup memory and
- * storage images are not listed. Returns how many were written to out (at most max). */
+ * device), sampled textures (one_d: a 1D texture) and the API's samplers; its own samplers, threadgroup memory,
+ * storage images and what argument buffers name are not listed. Returns how many were written to out (at most max). */
 struct mm_air_binding {
    uint32_t kind; /* 0 buffer, 1 texture, 2 sampler */
    uint32_t index, size;

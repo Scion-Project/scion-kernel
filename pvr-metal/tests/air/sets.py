@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
-"""Kernels in AIR for pvr-nir-test.sh whose buffers and textures come in an argument buffer or are chosen while the shader runs, as
-make.py's: written here, after the shape of what Apple's compiler writes.
-usage: pvr-metal/tests/air/sets.py TO        (TO/pvr_sets_cs.ll, pvr_unnamed_sets_cs.ll, pvr_arrays_cs.ll)"""
+"""Kernels in AIR for pvr-nir-test.sh and pvr-driver-test.sh whose buffers and textures come in an argument buffer or are chosen
+while the shader runs, as make.py's: written here, after the shape of what Apple's compiler writes.
+usage: pvr-metal/tests/air/sets.py TO        (TO/pvr_sets_cs.ll, pvr_unnamed_sets_cs.ll, pvr_arrays_cs.ll, pvr_set_tint_fs.ll,
+       pvr_last_texture_cs.ll, pvr_past_texture_cs.ll)"""
 import sys
 
-from make import OUT, WHERE, Kernel
+from make import HEAD, OUT, TEXTURE, WHERE, Kernel
 
 THERE = "ptr addrspace(1)"
 SET = '''%"struct.metal::texture2d" = type { ptr addrspace(1) }
@@ -113,10 +114,61 @@ def arrays():
     return k.text()
 
 
+# mali-metal/shaders/mm_tint_fs.ll with everything it has in a set: a texture, a sampler, and where the tint is
+TINT_FS = HEAD % "pvr_set_tint_fs" + '''
+%"struct.metal::texture2d" = type { ptr addrspace(1) }
+%"struct.metal::sampler" = type { ptr addrspace(2) }
+%struct.Tint = type { <4 x float>, %"struct.metal::texture2d", %"struct.metal::sampler", ptr addrspace(2), [8 x i8] }
+declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
+
+define <4 x float> @pvr_set_tint_fs(<2 x float> %uv, ptr addrspace(2) %set) local_unnamed_addr {
+  %tp = getelementptr inbounds %struct.Tint, ptr addrspace(2) %set, i64 0, i32 1
+  %t = load ptr addrspace(1), ptr addrspace(2) %tp, align 8
+  %sp = getelementptr inbounds %struct.Tint, ptr addrspace(2) %set, i64 0, i32 2
+  %s = load ptr addrspace(2), ptr addrspace(2) %sp, align 8
+  %kp = getelementptr inbounds %struct.Tint, ptr addrspace(2) %set, i64 0, i32 3
+  %ka = load ptr addrspace(2), ptr addrspace(2) %kp, align 8
+  %r = tail call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %t, ptr addrspace(2) %s, <2 x float> %uv, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.000000e+00, float 0.000000e+00, i32 0)
+  %v = extractvalue { <4 x float>, i8 } %r, 0
+  %k = load <4 x float>, ptr addrspace(2) %ka, align 16
+  %o = fmul <4 x float> %v, %k
+  ret <4 x float> %o
+}
+
+!air.version = !{!0}
+!air.language_version = !{!1}
+!air.fragment = !{!2}
+!0 = !{i32 2, i32 8, i32 0}
+!1 = !{!"Metal", i32 4, i32 0, i32 0}
+!2 = !{ptr @pvr_set_tint_fs, !3, !5}
+!3 = !{!4}
+!4 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}
+!5 = !{!6, !7}
+!6 = !{i32 0, !"air.fragment_input", !"generated(2uvDv2_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float2", !"air.arg_name", !"uv"}
+!7 = !{i32 1, !"air.indirect_buffer", !"air.buffer_size", i32 48, !"air.location_index", i32 3, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !8, !"air.arg_type_size", i32 48, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"Tint", !"air.arg_name", !"set"}
+!8 = !{i32 0, i32 16, i32 0, !"float4", !"unused", !"air.indirect_argument", !12, i32 16, i32 8, i32 0, !"texture2d<float, sample>", !"t", !"air.indirect_argument", !9, i32 24, i32 8, i32 0, !"sampler", !"s", !"air.indirect_argument", !10, i32 32, i32 8, i32 0, !"float4", !"tint", !"air.indirect_argument", !11}
+!9 = !{i32 1, !"air.texture", !"air.location_index", i32 1, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
+!10 = !{i32 2, !"air.sampler", !"air.location_index", i32 2, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
+!11 = !{i32 3, !"air.buffer", !"air.location_index", i32 3, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"tint"}
+!12 = !{i32 0, !"air.indirect_constant", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"float4", !"air.arg_name", !"unused"}
+'''
+
+
+def one_texture(name, index):
+    """a kernel that reads one texture, and that is INDEX: the last a device has, or the one behind it"""
+    k = Kernel(name, "ptr addrspace(1) %out, ptr addrspace(1) %t, i32 %gid",
+               [OUT % (0, 0, 0), TEXTURE % (1, index, "read", "texture2d<float, read>", index), WHERE % (2, "uint")])
+    k.store("%out", k.do("zext i32 %gid to i64"), read(k, "%t", place(k)[0]), "float")
+    return k.text()
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     # in the second one the metadata names a type the module has under another name
-    for name, text in (("sets", sets("pvr_sets_cs", "Set")), ("unnamed_sets", sets("pvr_unnamed_sets_cs", "Kit")), ("arrays", arrays())):
+    for name, text in (("sets", sets("pvr_sets_cs", "Set")), ("unnamed_sets", sets("pvr_unnamed_sets_cs", "Kit")), ("arrays", arrays()),
+                       ("last_texture", one_texture("pvr_last_texture_cs", 31)), ("past_texture", one_texture("pvr_past_texture_cs", 32))):
         with open("%s/pvr_%s_cs.ll" % (sys.argv[1], name), "w") as f:
             f.write(text)
+    with open("%s/pvr_set_tint_fs.ll" % sys.argv[1], "w") as f:
+        f.write(TINT_FS)

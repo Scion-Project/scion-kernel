@@ -19,6 +19,7 @@
 #define MM_LINEAR_ALIGN 64 /* a texture's base and rows over a buffer or a surface: what the driver's own use */
 #define MM_IMAGES_IN_ROWS 1 /* every image is rows of texels: Mesa's linear layout (an AFBC one the CPU never reads) */
 #define MM_MAX_TEXTURE_SIDE 16384
+#define MM_MAX_TEXTURES 16 /* a function's textures, by Metal index (CoreAnimation's sample at most a few) */
 #define MM_THREADS_PER_GROUP 256 /* compute: Bifrost runs 256 threads a workgroup at any register count */
 #define MM_EXECUTION_WIDTH 4 /* a Bifrost v6 warp (pan_subgroup_size(6)) */
 #define MM_THREADGROUP_MEMORY 32768 /* Bifrost's shared memory, as PanVK's maxComputeSharedMemorySize */
