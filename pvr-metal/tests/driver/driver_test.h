@@ -40,6 +40,7 @@ void test_passes_in_parts(void);
 void test_pictures_on_the_core(void);
 void test_metal(void);
 void test_argument_buffers(void);
+void test_many_links(void);
 void test_kernel_service(void);
 
 #endif /* DRIVER_TEST_H */

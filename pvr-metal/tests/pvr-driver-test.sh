@@ -30,7 +30,8 @@ for k in tri_vs tint_vs tri_fs tint_fs mrt_fs tg_cs sample_cs texw_cs; do
 done
 mkdir "$tmp/ll"
 python3 pvr-metal/tests/air/sets.py "$tmp/ll"
-for k in sets_cs set_tint_fs last_texture_cs past_texture_cs; do
+python3 pvr-metal/tests/air/links.py "$tmp/ll"
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'

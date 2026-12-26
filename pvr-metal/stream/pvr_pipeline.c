@@ -82,10 +82,30 @@ pvr_shared_put(struct pvr_rooms *rooms, const struct pvr_shader *shader, const u
 
 /* -- a pipeline -- */
 
+/* One step makes up to four words, and does not ask whose they are: words of the same kind that lie behind the last step's, in the
+ * vertex and among the coefficients, are part of it. A shader with sixty floats of their own needs this, for a step for each would
+ * be more than a fragment's record can say. */
+static unsigned
+pvr_pipeline_step(struct pvr_iterate *step, unsigned n, const struct pvr_iterate *next)
+{
+	struct pvr_iterate *last = n != 0 ? &step[n - 1] : NULL;
+	const bool varies = next->what == PVR_COEFFICIENT_SMOOTH || next->what == PVR_COEFFICIENT_LINEAR || next->what == PVR_COEFFICIENT_FLAT;
+
+	if (last != NULL && varies && last->what == next->what && last->from + last->count == next->from && last->to + last->count == next->to &&
+	    last->count + next->count <= 4) {
+		last->count += next->count;
+		return n;
+	}
+	if (n < PVR_ITERATES_MOST) {
+		step[n] = *next;
+	}
+	return n + 1;
+}
+
 /* how a fragment's coefficients are made: the vertex shader was compiled to give them in this order */
 static enum pvr_result
-pvr_pipeline_iterates(struct pvr_iterate step[PVR_ITERATES_MOST], const struct pvr_program *vertex, const struct pvr_program *fragment,
-    struct pvr_say *say)
+pvr_pipeline_iterates(struct pvr_iterate step[PVR_ITERATES_MOST], unsigned *steps, const struct pvr_program *vertex,
+    const struct pvr_program *fragment, struct pvr_say *say)
 {
 	static const enum pvr_coefficient what[] = {
 		[PVR_INPUT_OVER_W] = PVR_COEFFICIENT_OVER_W, [PVR_INPUT_SMOOTH] = PVR_COEFFICIENT_SMOOTH,
@@ -97,9 +117,10 @@ pvr_pipeline_iterates(struct pvr_iterate step[PVR_ITERATES_MOST], const struct p
 	for (unsigned i = 0; i < fragment->fragment.n_inputs; i++) {
 		const struct pvr_input *in = &fragment->fragment.input[i];
 		const struct pvr_output *out = NULL;
+		struct pvr_iterate next = { .what = what[in->kind], .count = in->parts, .to = in->at };
 
-		step[i] = (struct pvr_iterate){ .what = what[in->kind], .count = in->parts, .to = in->at };
 		if (in->kind != PVR_INPUT_SMOOTH && in->kind != PVR_INPUT_LINEAR && in->kind != PVR_INPUT_FLAT) {
+			*steps = pvr_pipeline_step(step, *steps, &next);
 			continue;
 		}
 		for (unsigned k = 0; k < vertex->vertex.n_outputs; k++) {
@@ -110,9 +131,10 @@ pvr_pipeline_iterates(struct pvr_iterate step[PVR_ITERATES_MOST], const struct p
 		if (out == NULL || out->parts < in->parts || out->at < PVR_POSITION_WORDS) {
 			return pvr_no(say, "the vertex shader was not made for this fragment shader");
 		}
-		step[i].from = out->at - PVR_POSITION_WORDS;
+		next.from = out->at - PVR_POSITION_WORDS;
+		*steps = pvr_pipeline_step(step, *steps, &next);
 	}
-	return PVR_OK;
+	return *steps <= PVR_ITERATES_MOST ? PVR_OK : pvr_no(say, "a fragment shader with more inputs than its record can say");
 }
 
 static enum pvr_result
@@ -150,10 +172,11 @@ pvr_pipeline_make(struct pvr_pipeline *pipeline, const struct pvr_pipeline_state
 	struct pvr_need need = { 0 };
 	struct pvr_piece piece;
 	enum pvr_result result;
+	unsigned steps = 0;
 	uint64_t gpu;
 
 	if ((result = pvr_pipeline_look(state, say)) != PVR_OK ||
-	    (result = pvr_pipeline_iterates(step, vertex, fragment, say)) != PVR_OK) {
+	    (result = pvr_pipeline_iterates(step, &steps, vertex, fragment, say)) != PVR_OK) {
 		return result;
 	}
 	pvr_need(&need, PVR_ROOM_PROGRAMS, PVR_VERTEX_PIECE_WORDS * 4, PVR_PDS_ALIGN);
@@ -177,8 +200,8 @@ pvr_pipeline_make(struct pvr_pipeline *pipeline, const struct pvr_pipeline_state
 	r.shared_code = state->fragment->shared_code;
 	r.shared_data_words = pvr_shared_data_words(state->fragment->shared_loads);
 	r.shared_registers = fragment->shared_words;
-	if (fragment->fragment.n_inputs != 0) {
-		piece = pvr_iterate_piece(w, step, fragment->fragment.n_inputs);
+	if (steps != 0) {
+		piece = pvr_iterate_piece(w, step, steps);
 		r.iterate = pvr_piece_put(rooms, w, &piece);
 		r.iterate_data_words = piece.data_words;
 	}

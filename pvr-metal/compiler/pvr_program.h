@@ -47,7 +47,7 @@ struct pvr_shared {
 
 /* the words of a vertex's position; what it gives to fragments comes behind them */
 #define PVR_POSITION_WORDS      4u
-#define PVR_LINKS_MOST          32u
+#define PVR_LINKS_MOST          64u     /* outputs or inputs, each of up to four words */
 
 /*
  * What a vertex shader gives, words one after the other: the position, what is for fragments, and then, if there are any,

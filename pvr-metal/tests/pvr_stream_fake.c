@@ -97,21 +97,27 @@ fake_link(struct fake *vertex, struct fake *fragment, uint32_t smooth, uint32_t 
 	struct pvr_vertex_program *v = &vertex->program.vertex;
 	struct pvr_fragment_program *f = &fragment->program.fragment;
 	uint32_t at = PVR_POSITION_WORDS, to = 0;
-	uint8_t slot = 32;
+	uint8_t slot = 32, first;
 
 	v->output[v->n_outputs++] = (struct pvr_output){ .slot = 0, .parts = PVR_POSITION_WORDS };
 	if (smooth != 0) {
 		f->input[f->n_inputs++] = (struct pvr_input){ .kind = PVR_INPUT_OVER_W, .parts = 1, .at = (uint8_t)to++ };
 	}
 	for (uint32_t kind = 0; kind < 3; kind++) {
+		first = v->n_outputs;
 		for (uint32_t left = words[kind]; left != 0; slot++) {
-			const uint8_t parts = left > 4 ? 4 : (uint8_t)left;
+			const uint8_t most = 1 + slot * 7 % 4, parts = left > most ? most : (uint8_t)left;
 
 			v->output[v->n_outputs++] = (struct pvr_output){ .slot = slot, .parts = parts, .at = (uint8_t)at };
 			f->input[f->n_inputs++] = (struct pvr_input){ .kind = kinds[kind], .slot = slot, .parts = parts, .at = (uint8_t)to };
 			at += parts;
 			to += parts;
 			left -= parts;
+		}
+		/* for some the first of a kind is behind all others of it: next to each other among the coefficients, and not in the vertex */
+		for (uint32_t k = first + 1u; k < v->n_outputs && (smooth + flat + linear) % 2 == 0; k++) {
+			v->output[k].at -= v->output[first].parts;
+			v->output[first].at += v->output[k].parts;
 		}
 	}
 	v->smooth = (uint8_t)smooth;
