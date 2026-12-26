@@ -42,7 +42,8 @@ done
 python3 tests/air/make.py "$tmp"
 python3 tests/air/sets.py "$tmp"
 python3 tests/air/locals.py "$tmp"
-for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches; do
+python3 tests/air/calls.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches calls; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 "$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
@@ -230,7 +231,13 @@ mistakes = [
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
     (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
     (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
-    (AIR + "air_to_nir.c", "return !air_type_holds_pointer(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(t);", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "if (!air_type_holds_pointer(rt->members[i])) {\n            agg", "if (rt->members[i]->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(rt->members[i])) {\n            agg", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "const bool constant = in->operands[k]->kind == AIR_VALUE_CONSTANT;", "const bool constant = false;", "a table of the shader's own nobody chose"),
+    (AIR + "air_choice.c", "nir_goto_if(&c->b, a, nir_i2b(&c->b, v->def), b);", "nir_goto_if(&c->b, b, nir_i2b(&c->b, v->def), a);", "the function that was not chosen"),
+    (AIR + "air_choice.c", "   if (after)\n      nir_goto(&c->b, after);\n", "", "the next function of a table called as well"),
+    (AIR + "air_intrinsics.c", "bytes % 2 ? 0 : bytes % 4 ? 1 : 2;", "2;", "a struct of halves copied in words"),
+    (AIR + "air_intrinsics.c", "bytes % 2 ? 0 : bytes % 4 ? 1 : 2;", "bytes % 4 ? 1 : 2;", "a byte too many copied"),
+    (AIR + "air_more.c", "return nir_load_subgroup_id(b);", "return nir_load_num_subgroups(b);", "how many SIMD-groups there are for which one it is"),
     (AIR + "air_to_nir.c", "p.binding = index + i;", "p.binding = index;", "an array of textures that is one"),
     (AIR + "air_slots.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
     (AIR + "air_choice.c", "p.offset, air_table_index(c, &b->ptr));", "air_table_index(c, &b->ptr), p.offset);", "the texture that is not chosen"),

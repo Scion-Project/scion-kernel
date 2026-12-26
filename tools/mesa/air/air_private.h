@@ -55,6 +55,10 @@ enum air_ptr_class {
     * on (air_slots.c, air_slot_at_zero).
     */
    AIR_PTR_SLOT,
+
+   /* A FUNCTION: .binding is its number in air_module.functions. It is only ever put somewhere, taken out again and called, and what
+    * is called has to be known while translating. */
+   AIR_PTR_FUNCTION,
 };
 
 struct air_ptr {
@@ -63,6 +67,7 @@ struct air_ptr {
    bool is_image;                    /* a texture the shader writes: an image, not a view */
    nir_def *offset;                  /* bytes, 32-bit; NULL means zero. A texture's or a sampler's: bindings (air_choice.c) */
    const struct air_type *pointee;   /* for sizes, and for loads without a type */
+   const struct air_value *function; /* AIR_PTR_FUNCTION's */
 };
 
 enum air_val_kind {
@@ -360,6 +365,13 @@ struct air_ptr air_table_place(struct air_ctx *c, struct air_ptr p);
 struct air_val *air_choose(struct air_ctx *c, nir_def *cond, struct air_val *a, struct air_val *b);
 struct air_val *air_retype_pointer(struct air_ctx *c, const struct air_val *v, const struct air_type *pointee);
 struct air_val *air_load_choice(struct air_ctx *c, const struct air_val *v, const struct air_type *t, unsigned align);
+bool air_call_function(struct air_ctx *c, const struct air_inst *in, const struct air_value *f);
+bool air_call_pointer(struct air_ctx *c, const struct air_inst *in, const struct air_val *v);
+
+/* a number, or a tree of them, in registers (air_regs.c) */
+struct air_val *air_regs_new(struct air_ctx *c, nir_builder *entry, const struct air_type *t, unsigned *leaves);
+struct air_val *air_regs_load(struct air_ctx *c, const struct air_val *regs);
+bool air_regs_store(struct air_ctx *c, const struct air_val *regs, const struct air_val *v);
 void air_set(struct air_ctx *c, const struct air_value *v, struct air_val *val);
 struct air_val *air_val_agg(struct air_ctx *c, unsigned n);
 
@@ -390,6 +402,7 @@ nir_def *air_get_ssa(struct air_ctx *c, const struct air_value *v);
 
 /* the NIR type of an AIR type: bit size and components */
 unsigned air_nir_bit_size(struct air_ctx *c, const struct air_type *t);
+unsigned air_narrow_bits(struct air_ctx *c, const struct air_type *t);
 unsigned air_nir_components(const struct air_type *t);
 
 /* Records that the shader was translated with a caveat: what it asked for and

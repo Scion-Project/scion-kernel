@@ -138,11 +138,14 @@ question(struct air_ctx *c, const struct air_inst *in, const char *op)
       return nir_imm_int(b, 4);
    if (!strcmp(op, "get_thread_index_in_simdgroup"))
       return nir_load_subgroup_invocation(b);
-   if (!strcmp(op, "get_local_size") && in->num_operands > 1) {
-      /* the threads of a threadgroup along one side */
+   if (!strcmp(op, "get_simdgroup_index_in_threadgroup"))
+      return nir_load_subgroup_id(b);
+   if (in->num_operands > 1) {
+      /* along one side: the threads of a threadgroup, and which of the threadgroups this is */
+      const bool size = !strcmp(op, "get_local_size");
       uint64_t side;
-      if (air_const_uint(in->operands[1], &side) && side < 3)
-         return nir_channel(b, nir_load_workgroup_size(b), side);
+      if ((size || !strcmp(op, "get_group_id")) && air_const_uint(in->operands[1], &side) && side < 3)
+         return nir_channel(b, size ? nir_load_workgroup_size(b) : nir_load_workgroup_id(b), side);
    }
    return NULL;
 }

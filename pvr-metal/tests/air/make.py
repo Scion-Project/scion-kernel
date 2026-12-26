@@ -110,6 +110,7 @@ def more():
     short("air.get_simdgroup_size.i16")
     short("air.get_local_size.i16", "i16 0")
     whole("air.get_thread_index_in_simdgroup.i32")
+    short("air.get_simdgroup_index_in_threadgroup.i16")
     mask = k.do("trunc i32 %s to i16" % k.load("%in", "3"))
     whole("air.quad_shuffle_xor.i32", "i32 " + a, "i16 " + mask)
     for way in ("inclusive", "exclusive"):

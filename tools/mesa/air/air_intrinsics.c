@@ -994,17 +994,15 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
       uint64_t bytes;
       if (!air_const_uint(in->operands[3], &bytes))
          return air_error(c, "intrinsic: memcpy of a run-time length");
-      /* in 4-byte pieces, which is what every memcpy in the corpus is a
-       * multiple of (they copy float vectors out of constant buffers)
-       */
-      if (bytes % 4)
-         return air_error(c, "intrinsic: memcpy of %u bytes", (unsigned)bytes);
-      for (uint64_t off = 0; off < bytes; off += 4) {
+      /* In words. A length that is no whole number of them says that what is copied is not placed at words either (PridePoster's
+       * updateParticles copies structs of 14 bytes, each right behind the last), so its pieces are as small as it asks for. */
+      const unsigned log2 = bytes % 2 ? 0 : bytes % 4 ? 1 : 2;
+      const struct air_type number = { .kind = AIR_TYPE_INT, .bits = 8u << log2 };
+      for (uint64_t off = 0; off < bytes; off += 1u << log2) {
          struct air_ptr s = air_ptr_add(c, src->ptr, nir_imm_int(&c->b, off));
          struct air_ptr d = air_ptr_add(c, dst->ptr, nir_imm_int(&c->b, off));
-         static const struct air_type u32 = { .kind = AIR_TYPE_INT, .bits = 32 };
-         nir_def *v = air_load_ptr(c, s, &u32, 4);
-         if (!v || !air_store_ptr(c, d, v, 4))
+         nir_def *v = air_load_ptr(c, s, &number, 1u << log2);
+         if (!v || !air_store_ptr(c, d, v, 1u << log2))
             return false;
       }
       return !c->locals->in_memory || air_local_copy(c, dst->ptr, src->ptr, bytes);
@@ -1034,10 +1032,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
        * store of whatever bit size the value has.
        *
        * Three stores and not a byte loop, because the length is a constant and
-       * a byte loop would emit eighteen of them. `llvm.memcpy` keeps its
-       * multiple-of-four refusal: a tail there needs a LOAD of the same odd
-       * width as well, nothing in the image asks for one, and a lowering with
-       * no customer is a lowering with no test.
+       * a byte loop would emit eighteen of them.
        */
       uint64_t off = 0;
       for (; off + 4 <= bytes; off += 4) {

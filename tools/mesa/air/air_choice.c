@@ -120,3 +120,68 @@ air_load_choice(struct air_ctx *c, const struct air_val *v, const struct air_typ
                "value discarded");
    return air_choose(c, v->def, a, b);
 }
+
+/* -- a call through a pointer -- */
+
+bool
+air_call_function(struct air_ctx *c, const struct air_inst *in, const struct air_value *f)
+{
+   return f->name ? air_translate_call(c, in, f->name) : air_error(c, "instruction: a call of a function without a name");
+}
+
+static nir_block *
+new_block(struct air_ctx *c)
+{
+   nir_block *block = nir_block_create(c->b.impl);
+   exec_list_push_tail(&c->b.impl->body, &block->cf_node.node);
+   block->cf_node.parent = &c->b.impl->cf_node;
+   return block;
+}
+
+/* the function that `v` is, or each of those it is chosen from behind a branch of its own; what it returns goes into `regs` */
+static bool
+call_each(struct air_ctx *c, const struct air_inst *in, const struct air_val *v, const struct air_val *regs, nir_block *after)
+{
+   if (v->kind == AIR_VAL_PTR_SELECT) {
+      nir_block *a = new_block(c), *b = new_block(c);
+      nir_goto_if(&c->b, a, nir_i2b(&c->b, v->def), b);
+      c->b.cursor = nir_after_block(a);
+      if (!call_each(c, in, v->elems[0], regs, after))
+         return false;
+      c->b.cursor = nir_after_block(b);
+      return call_each(c, in, v->elems[1], regs, after);
+   }
+   if (v->kind != AIR_VAL_PTR || v->ptr.class != AIR_PTR_FUNCTION)
+      return air_error(c, "instruction: a call through a pointer that is not to a function of this module");
+   /* a linked function's module numbers its own */
+   if (v->ptr.binding >= c->m->num_functions || &c->m->functions[v->ptr.binding]->base != v->ptr.function)
+      return air_error(c, "instruction: a call through a pointer to another module's function");
+   if (!air_call_function(c, in, v->ptr.function) || (regs && !air_regs_store(c, regs, air_get(c, &in->base))))
+      return false;
+   if (after)
+      nir_goto(&c->b, after);
+   return true;
+}
+
+/* A function out of a table that a caller made (the four materials of a picture in Mercury's posters, chosen by a number in a buffer).
+ * There is no jump to an address here, and none is needed: every function that can be meant was met on the way. */
+bool
+air_call_pointer(struct air_ctx *c, const struct air_inst *in, const struct air_val *v)
+{
+   if (v->kind != AIR_VAL_PTR_SELECT)
+      return call_each(c, in, v, NULL, NULL);
+   const struct air_type *t = in->base.type;
+   const bool returns = t && t->kind != AIR_TYPE_VOID;
+   nir_builder entry = nir_builder_at(nir_before_impl(c->b.impl));
+   unsigned leaves = 0;
+   struct air_val *regs = returns ? air_regs_new(c, &entry, t, &leaves) : NULL;
+   if (returns && !regs)
+      return false;
+   nir_block *after = new_block(c);
+   if (!call_each(c, in, v, regs, after))
+      return false;
+   c->b.cursor = nir_after_block(after);
+   if (returns)
+      air_set(c, &in->base, air_regs_load(c, regs));
+   return true;
+}
