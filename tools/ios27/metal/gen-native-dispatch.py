@@ -505,6 +505,8 @@ nmd_native(void)
 }
 
 bool (*nmd_texture_swizzle)(NmbTexture *, uint64_t);
+uint64_t (*nmd_texture_resource_id)(NmbTexture *);
+uint64_t (*nmd_sampler_resource_id)(NmbSampler *);
 
 /* metal2vulkan's device for this process, when it may have one. /var/local/mtl2-bridge (mtl2-clients' syntax) names the
  * processes that may; absent, every process may, as before the file existed. A PanVK device wires 57 MiB before its first
@@ -639,6 +641,12 @@ nmd_device_open(const char *loader, const char *cache)
    nmd = t;
    /* Metal's texture swizzle: beside the ABI, so a library from before it still loads (and swizzles nothing, as before) */
    nmd_texture_swizzle = (bool (*)(NmbTexture *, uint64_t))dlsym(h, "mm_texture_swizzle");
+   /* what an argument buffer holds of a texture and a sampler, only from a driver that follows it there */
+   bool (*follows)(void) = (bool (*)(void))dlsym(h, "mm_argument_buffers");
+   if (follows && follows()) {
+      nmd_texture_resource_id = (uint64_t (*)(NmbTexture *))dlsym(h, "mm_texture_resource_id");
+      nmd_sampler_resource_id = (uint64_t (*)(NmbSampler *))dlsym(h, "mm_sampler_resource_id");
+   }
    __atomic_store_n(&nmd_is_native, 1, __ATOMIC_SEQ_CST);
    atexit(nmd_clean_exit);
 #ifdef __APPLE__
@@ -693,6 +701,9 @@ def main():
         h.write("/* mali-metal's mm_texture_swizzle (Metal's swizzle of a texture or a view no other object holds, MTLTextureSwizzleChannels as\n"
                 " * four bytes, red's lowest): NULL on the bridge or with a library that has none. */\n"
                 "extern bool (*nmd_texture_swizzle)(NmbTexture *, uint64_t);\n")
+        h.write("/* gpuResourceID of a texture and of a sampler, by which the driver finds them in an argument buffer. Both NULL where it does\n"
+                " * not look: the bridge, the Mali. */\n"
+                "extern uint64_t (*nmd_texture_resource_id)(NmbTexture *);\nextern uint64_t (*nmd_sampler_resource_id)(NmbSampler *);\n")
         h.write("/* The app went to the background (1) or came back (0): not armed while there (UIKit's notifications on Darwin). */\n")
         h.write("void nmd_app_state(int background);\n#ifdef __cplusplus\n}\n#endif\n#ifndef NMD_NO_MACROS\n")
         for _, name, _ in protos:

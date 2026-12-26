@@ -3,6 +3,7 @@
 #ifndef PVR_COMPILE_H
 #define PVR_COMPILE_H
 
+#include "mm_argbuf.h"
 #include "mm_shader.h"
 
 #include "compiler/shader_enums.h"
@@ -19,6 +20,7 @@ struct pvr_facts {
 	uint32_t constant_bytes[32];                    /* how much of a constant buffer it can read; 0: nobody says */
 	uint32_t threadgroup_bytes;                     /* arrays of its own in threadgroup memory */
 	uint32_t threadgroup_arg, threadgroup_arg_base; /* it takes some of the dispatch's, and from there on */
+	struct mm_argbuf argbuf;                        /* what it finds in argument buffers */
 };
 
 struct pvr_compiled {

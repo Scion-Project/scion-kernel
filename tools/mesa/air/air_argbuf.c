@@ -513,6 +513,7 @@ bind_member(struct air_ctx *c, const struct air_argbuf *ab, struct air_argbuf_me
    r->argbuf_set = ab->metal_index;
    r->argbuf_id = m->metal_id;
    r->argbuf_offset = (unsigned)m->offset;
+   r->type_name = m->type_name;   /* the descriptor has none of its own */
    return true;
 }
 

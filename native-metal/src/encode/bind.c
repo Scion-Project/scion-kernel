@@ -169,6 +169,20 @@ mo_stage_slot(const NmbEncoder *e, uint32_t stage)
    return stage == 1 || stage == 2 ? (int)stage - 1 : -1;
 }
 
+/* What a draw is given of a buffer from OFFSET on, by an argument table or by its address in an argument buffer */
+struct mm_buffer_binding
+mo_buffer_bound(NmbBuffer *b, uint64_t offset)
+{
+   if (!b)
+      return (struct mm_buffer_binding){0};
+   mo_buffer_to_gpu(b);
+   return (struct mm_buffer_binding){
+      .gpu = b->bo.gpu + offset,
+      .cpu = b->bo.cpu ? (const char *)b->bo.cpu + offset : NULL,
+      .size = (uint32_t)(b->length - offset > UINT32_MAX ? UINT32_MAX : b->length - offset),
+   };
+}
+
 /* stage: 0 compute, 1 vertex, 2 fragment. */
 bool
 mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t offset, uint32_t index)
@@ -184,17 +198,7 @@ mmd_encoder_set_buffer(NmbEncoder *e, uint32_t stage, NmbBuffer *b, uint64_t off
       return false;
    }
    e->buffer[s][index] = b;
-   if (b && b->bo.imported && !__atomic_load_n(&b->cpu_exposed, __ATOMIC_ACQUIRE)) {
-      pthread_mutex_lock(&b->device->imports_lock);
-      __atomic_store_n(&b->cpu_exposed, true, __ATOMIC_RELEASE);
-      b->cpu_dirty = true;
-      pthread_mutex_unlock(&b->device->imports_lock);
-   }
-   e->bind[s][index] = (struct mm_buffer_binding){
-      .gpu = b ? b->bo.gpu + offset : 0,
-      .cpu = b && b->bo.cpu ? (const char *)b->bo.cpu + offset : NULL,
-      .size = b ? (uint32_t)(b->length - offset > UINT32_MAX ? UINT32_MAX : b->length - offset) : 0,
-   };
+   e->bind[s][index] = mo_buffer_bound(b, offset);
    if (b)
       e->bind_mask[s] |= 1u << index;
    else
@@ -260,6 +264,27 @@ mmd_encoder_set_bytes(NmbEncoder *e, uint32_t stage, const void *bytes, size_t l
    return true;
 }
 
+/* T is read, or written by a kernel, by what is encoded from here on; whichever way it is given. False: with the error
+ * set, for INDEX's sake */
+bool
+mo_texture_bound(NmbEncoder *e, NmbTexture *t, uint32_t index)
+{
+   /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
+    * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
+   if (t->desc.type == 4 /* MTLTextureType2DMultisample */) {
+      MO_REFUSE("encoder_set_texture", MM_DRIVER ": not supported: texture %u is a multisampled texture of format %llu, "
+                "which has no memory to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
+                (unsigned long long)t->desc.format);
+      return false;
+   }
+   /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
+   if (!mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
+      return false;
+   mo_texture_fresh_all(t);
+   mo_texture_to_gpu(t);
+   return true;
+}
+
 bool
 mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t index)
 {
@@ -269,26 +294,13 @@ mmd_encoder_set_texture(NmbEncoder *e, uint32_t stage, NmbTexture *t, uint32_t i
                  index, stage, MM_MAX_TEXTURES - 1);
       return false;
    }
-   /* a multisampled texture (MM_MSAA) has no memory: its samples live in the tile buffer and leave resolved (a
-    * memoryless one-sample texture is another matter: the pass merge reads it from the tile buffer, G1) */
-   if (t && t->desc.type == 4 /* MTLTextureType2DMultisample */) {
-      MMD_REFUSE(MM_DRIVER ": not supported: texture %u is a multisampled texture of format %llu, which has no memory "
-                 "to sample or write (MM_MSAA: its samples live in the tile buffer)", index,
-                 (unsigned long long)t->desc.format);
+   if (t && !mo_texture_bound(e, t, index))
       return false;
-   }
-   /* an XR texture over a buffer is read (and, by a kernel that may write it, written) through its shadow */
-   if (t && !mo_xr_note(e, t, true, e->compute && (t->desc.usage & 2 /* MTLTextureUsageShaderWrite */), false))
-      return false;
-   if (t) {
-      mo_texture_fresh_all(t);
-      mo_texture_to_gpu(t);
-   }
    e->textures[s][index] = t ? t->image : NULL;
    if (t)
-      e->tex_mask[s] |= (uint16_t)(1u << index);
+      e->tex_mask[s] |= 1u << index;
    else
-      e->tex_mask[s] &= (uint16_t)~(1u << index);
+      e->tex_mask[s] &= ~(1u << index);
    return true;
 }
 
@@ -296,16 +308,16 @@ bool
 mmd_encoder_set_sampler(NmbEncoder *e, uint32_t stage, NmbSampler *s, uint32_t index)
 {
    const int slot = mo_stage_slot(e, stage);
-   if (slot < 0 || index >= MM_MAX_TEXTURES) {
+   if (slot < 0 || index >= MM_MAX_SAMPLERS) {
       MMD_REFUSE(MM_DRIVER ": not supported: sampler %u of stage %u (vertex and fragment, or kernel samplers 0..%u)",
-                 index, stage, MM_MAX_TEXTURES - 1);
+                 index, stage, MM_MAX_SAMPLERS - 1);
       return false;
    }
    e->samplers[slot][index] = s ? s->s : NULL;
    if (s)
-      e->samp_mask[slot] |= (uint16_t)(1u << index);
+      e->samp_mask[slot] |= 1u << index;
    else
-      e->samp_mask[slot] &= (uint16_t)~(1u << index);
+      e->samp_mask[slot] &= ~(1u << index);
    return true;
 }
 

@@ -21,6 +21,7 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
       return NULL;
    }
    b->device = d;
+   b->refs = 1;
    b->length = length;
    if (bytes)
       memcpy(b->bo.cpu, bytes, length);
@@ -50,6 +51,7 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
       return NULL;
    }
    b->device = d;
+   b->refs = 1;
    b->length = length;
    b->cpu_dirty = true;
    pthread_mutex_lock(&d->imports_lock);
@@ -64,9 +66,11 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
 void
 mmd_buffer_release(NmbBuffer *b)
 {
-   if (!b)
+   if (!b || !nm_unref(&b->refs))
       return;
    NmbDevice *d = b->device;
+   if (d)
+      mo_name_drop(&d->named, &d->named.buffers, &b->named, b->bo.gpu, b);
    if (b->bo.imported && d) {
       pthread_mutex_lock(&d->imports_lock);
       if (b->imp_prev)
@@ -96,16 +100,32 @@ mmd_buffer_contents(const NmbBuffer *b)
    return b->bo.cpu;
 }
 
+/* An encoder has it now. The caller's own memory may be written by the caller at any time, so from here on it is looked
+ * after as memory the CPU has written (support/coherency.c) */
+void
+mo_buffer_to_gpu(NmbBuffer *b)
+{
+   if (!b->bo.imported || __atomic_load_n(&b->cpu_exposed, __ATOMIC_ACQUIRE))
+      return;
+   pthread_mutex_lock(&b->device->imports_lock);
+   __atomic_store_n(&b->cpu_exposed, true, __ATOMIC_RELEASE);
+   b->cpu_dirty = true;
+   pthread_mutex_unlock(&b->device->imports_lock);
+}
+
 uint64_t
 mmd_buffer_length(const NmbBuffer *b)
 {
    return b->length;
 }
 
+/* A program asks for it to write it into memory a shader reads: from here on it is a name of the buffer (named.h) */
 uint64_t
 mmd_buffer_gpu_address(const NmbBuffer *b)
 {
-   return b->bo.gpu;
+   NmbBuffer *m = (NmbBuffer *)b;
+   mo_name_add(&m->device->named, &m->device->named.buffers, &m->named, m->bo.gpu, m->length, m, &m->refs);
+   return m->bo.gpu;
 }
 
 /* setPurgeableState: answers the state before. The driver never purges: a volatile or empty resource keeps its memory

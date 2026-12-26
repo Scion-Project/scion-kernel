@@ -137,6 +137,7 @@ static void missing(const char *cls, const char *sel)
  * the layout first. The base class has no answer, so the send aborted every Poster extension on 24C69 (phone 1, 19 Dec:
  * WeatherPoster, MercuryPosterExtension, PridePosterExtension; doesNotRecognizeSelector from Metal). No layout: the base
  * method then sends setStructType:withDevice: to nil and returns no encoder, the answer 27.2's callers already got.
+ * (Since our own newArgumentEncoderWithArguments:, ArgumentBuffers.h, Metal's method is reached only through its private form.)
  * device-selectors.txt lists what Metal's base methods send the device; tests/device-selectors-test.sh checks each is here.
  */
 - (id)newIndirectArgumentBufferLayoutWithStructType:(id)structType

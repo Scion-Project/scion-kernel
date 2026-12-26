@@ -35,7 +35,7 @@ sign() {
 native_dylib() {
 	name=$1; shift
 	# Every symbol the frontend dlsyms (gen-native-dispatch.py); native-dispatch-test.sh checks this line against it.
-	printf '_mmd_abi\n_mmd_abi_count\n_mm_set_refusal_hook\n_mm_set_log_hook\n_mm_texture_swizzle\n' > "$O/exports"
+	printf '_mmd_abi\n_mmd_abi_count\n_mm_set_refusal_hook\n_mm_set_log_hook\n_mm_texture_swizzle\n_mm_argument_buffers\n_mm_texture_resource_id\n_mm_sampler_resource_id\n' > "$O/exports"
 	# shellcheck disable=SC2086
 	$CC -dynamiclib -install_name "@loader_path/$name.dylib" -o "$W/sym/$name.dylib" "$@" \
 		-exported_symbols_list "$O/exports" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip

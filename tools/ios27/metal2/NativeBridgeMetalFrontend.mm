@@ -369,11 +369,7 @@ static bool textureDescriptor(MTLTextureDescriptor *d,NmbTextureDescriptor *out,
 }
 static uint64_t sweetTexelBytes(MTLPixelFormat f);
 static bool sweetBlock(MTLPixelFormat f, uint32_t *bw, uint32_t *bh, uint32_t *bytes);
-static MTLResourceID sweetResourceID(const void *p) {
- MTLResourceID r{};const uint64_t v=(uint64_t)(uintptr_t)p;
- static_assert(sizeof(r)==sizeof(v),"MTLResourceID size");
- memcpy(&r,&v,sizeof(r));return r;
-}
+#import "ArgumentBuffers.h"   // what an argument buffer holds of a texture or a sampler, and the encoder that writes it
 @protocol NBTextureViewDesc <NSObject>
 - (MTLPixelFormat)pixelFormat;
 - (MTLTextureType)textureType;
@@ -491,8 +487,8 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
 - (id<MTLTexture>)parentTexture {return _parent;}
 - (id<MTLResource>)rootResource {return _parent?(id<MTLResource>)_parent:(_buffer?(id<MTLResource>)_buffer:nil);}
 - (uint64_t)gpuAddress {return _buffer?[_buffer gpuAddress]+_offset:0;}
-- (uint64_t)gpuHandle {return (uint64_t)(uintptr_t)self.handle;}
-- (MTLResourceID)gpuResourceID {return sweetResourceID(self.handle);}
+- (uint64_t)gpuHandle {return NBTextureName(self.handle);}
+- (MTLResourceID)gpuResourceID {if(NBFollowsArgumentBuffers())_noRecycle=YES;return sweetResourceID(NBTextureName(self.handle));} // its name goes with it
 - (NSUInteger)resourceIndex {return 0;}
 - (NSUInteger)uniqueIdentifier {return (NSUInteger)(uintptr_t)self;}
 - (NSUInteger)rotation {return _turn;}
@@ -743,6 +739,8 @@ static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUIn
 - (NSData *)bitcodeData {return nil;}
 - (NSDictionary *)functionConstantsDictionary {return @{};}
 - (NSArray *)vertexAttributes {return NBStageAttributes(self);}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index {return NBFollowsArgumentBuffers()?NBEncoderOfFunction(self.device,self,index,nullptr):nil;}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)index reflection:(id __autoreleasing *)r {return NBFollowsArgumentBuffers()?NBEncoderOfFunction(self.device,self,index,r):nil;}
 - (NSArray *)stageInputAttributes {return NBStageAttributes(self);}
 - (NSInteger)patchControlPointCount {return 0;}
 - (MTLPatchType)patchType {return MTLPatchTypeNone;}
@@ -993,9 +991,9 @@ static bool sweetExtendedRange(MTLPixelFormat f) {
 @implementation NBSampler
 - (void)dealloc {nmb_sampler_release(_handle);}
 - (NSUInteger)pixelFormat {return MTLPixelFormatInvalid;}   // SPI: a sampler built from a plain descriptor names no format
-- (MTLResourceID)gpuResourceID {return sweetResourceID(_handle);}
+- (MTLResourceID)gpuResourceID {return sweetResourceID(NBSamplerName(_handle));}
 - (uint64_t)gpuAddress {return 0;}
-- (uint64_t)gpuHandle {return (uint64_t)(uintptr_t)_handle;}
+- (uint64_t)gpuHandle {return NBSamplerName(_handle);}
 - (NSUInteger)resourceIndex {return 0;}
 - (NSUInteger)uniqueIdentifier {return (NSUInteger)(uintptr_t)_handle;}
 @end
@@ -2551,6 +2549,8 @@ static char sweetMemoryOwnerKey;
 static uint64_t askAnswer(SEL cmd,NSUInteger arg);
 @implementation NBDeviceMethods
 - (NSString *)name {return gName;}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray *)arguments {return NBFollowsArgumentBuffers()?NBEncoderOfDescriptors((id<MTLDevice>)self,arguments):nil;}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferBinding:(id)binding {return NBFollowsArgumentBuffers()?NBEncoderOfBinding((id<MTLDevice>)self,binding):nil;}
 - (id)architecture {
  static NBArchitecture *arch;
  static dispatch_once_t once;
