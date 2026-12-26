@@ -11,5 +11,6 @@ com.apple.nearbyd                     # Ultra Wideband (no U1/UWB chip): SIGSEGV
 com.apple.appledepthd                 # TrueDepth/LiDAR depth camera (none on the S9); on demand only
 com.apple.watchdogd                   # Apple's AppleARMWatchDogTimer (the S9's watchdog is the kernel's own)
 com.apple.wifip2pd                    # AWDL (Apple Wireless Direct Link): the S9's Broadcom firmware has no AWDL; exit loop every 10 s
+com.apple.prngseedd                   # seputil --daemonize-reseed: new entropy for the kernel from the Secure Enclave, half-hourly (no SEP: fails, and is started again every 10 s for good)
 com.apple.replicatord                 # companion replication over AWDL/Apple peer links (needs AWDL above)
 bluetoothd                            # NOT hardware-less: Apple's bluetoothd is replaced by the hakios-inject one (92-audio-bt puts it back)
