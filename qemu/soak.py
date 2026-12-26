@@ -158,7 +158,9 @@ class Soak:
         p = self.phone
         closed = self.second_page()
         p.tap(*APPS2['Utilities'])
-        opened, _ = self.settle(closed, 60)
+        self.settle(closed, 60)
+        p.wait(6 * p.slow)                                             # slow enough to look still while it opens, and it takes no tap until then
+        opened = p.frame()
         p.tap(*FOLDER[i])
         return opened
 
