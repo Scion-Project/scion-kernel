@@ -8,6 +8,7 @@
 
 #include <stdatomic.h>
 #include <time.h>
+#include <unistd.h>
 
 #define METAL_WIDTH     256u
 #define METAL_HEIGHT    128u
@@ -396,6 +397,10 @@ test_events(struct metal *m)
 	    mmd_shared_event_value(event) == 2, "both are over", (long)mmd_shared_event_value(event));
 	/* the last command buffer is the kernel's: it was submitted behind the picture it reads */
 	test_check(m->fake->job[(m->fake->jobs - 1) % PVR_FAKE_JOBS].queue == PVR_USER_COMPUTE, "in the order of the event", 0);
+	/* an event's handler runs on a thread of its own, which nobody waits for: on a busy machine that is after all of this */
+	for (unsigned ms = 0; atomic_load(&told.value) == 0 && ms < 10000; ms++) {
+		usleep(1000);
+	}
 	mmd_command_buffer_release(waits);
 	mmd_command_buffer_release(signals);
 	mmd_queue_release(second);
