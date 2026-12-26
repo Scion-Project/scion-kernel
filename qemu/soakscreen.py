@@ -25,7 +25,7 @@ class Phone:
         self.log = open(os.path.join(run, 'log'), 'rb')
         self.lines, self.power, self.clock = 0, None, None      # power: None until CoreAnimation has spoken of it
         self.touched = 0                                        # when a finger was last on the screen
-        self.programs = []                                      # started since somebody emptied it
+        self.programs, self.crashed = [], []                    # started, and ended by themselves, since somebody emptied them
 
     def follow(self):
         """Read on in the serial log: how many lines, whether the display is on, the sampler's last clock."""
@@ -35,6 +35,8 @@ class Phone:
                 self.power = None if b'CA power ?' in line else b'CA power OFF' not in line
             elif line.startswith(b'exec ') and line != b'exec xpcproxy\n':
                 self.programs.append(line[5:].decode('utf-8', 'replace').strip())
+            elif line.startswith(b'CRASH ') and b'] sig ' in line:              # its name has at most 16 letters
+                self.crashed.append(line[6:line.index(b'[')].decode('utf-8', 'replace'))
             elif line.startswith(b'SOAK T '):
                 self.clock = [round(time.time(), 1)] + [float(v) for v in line.split()[2:4]]
 

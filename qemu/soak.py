@@ -5,10 +5,12 @@
 usage: soak.py RUNDIR SECONDS [--only NAME,...] [--pictures DIR] [--slow N]
   RUNDIR holds QEMU's socket "qmp" and its serial log "log" (qemu/run-lga-ufs.sh). Written there:
     marks.jsonl   one line per thing done: host time, line of the log at its start, name, seconds, how it ended, picture
+                  and the programs that crashed meanwhile
   Stops before SECONDS when QEMU ends or the file RUNDIR/stop appears. tools/ios27/soak/soak-report.py reads the marks and the log.
 
 A thing done starts and must end on the Home Screen. Ends: ok; blank (one colour where a program should be); same (Home never went
-away, or is back); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by its time, times are only written down.
+away, or is back); ended (the program crashed); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by
+its time, times are only written down.
 iOS locks itself 30 seconds after the last touch, so a wait taps the status bar's left corner every 9 seconds, which does nothing.
 """
 import argparse
@@ -30,6 +32,10 @@ PAGE2 = 'Weather Stocks FindMy Home Podcasts Books Fitness Watch Contacts Files 
 APPS2 = {name: (COLUMNS[i % 4], 0.12 + 0.1175 * (i // 4)) for i, name in enumerate(PAGE2.split())}
 # the places in an open folder (the middle of the icons: a touch between an icon and its name is lost now and then)
 FOLDER = tuple((x, y) for y in (0.36, 0.483, 0.605) for x in (0.26, 0.50, 0.74))
+# the program behind a name, where it is another
+PROGRAMS = dict(p.split('=') for p in '''Calendar=MobileCal Mail=MobileMail Notes=MobileNotes Clock=MobileTimer TV=AppleTV Wallet=Passbook
+Settings=Preferences Phone=MobilePhone Safari=MobileSafari Messages=MobileSMS Watch=Bridge iTunesStore=MobileStore
+Translate=SequoiaTranslator'''.split())
 # rows of a list (Settings), and how many screens of it are gone through
 LIST, PAGES = tuple(0.16 + 0.085 * i for i in range(9)), 5
 
@@ -106,6 +112,7 @@ class Soak:
             return
         p.follow()
         p.programs.clear()
+        p.crashed.clear()
         at, line = time.time(), p.lines
         for attempts in (0,) if act in (self.settings, self.lock) else (1, 0):      # a busy system loses a touch now and then
             before = p.frame()
@@ -136,9 +143,13 @@ class Soak:
         share, colour = colours(now)
         if end == 'ok':                                             # Home in motion looks like a program: a touch that missed, or one that ended
             end = 'blank' if share >= 0.999 else 'same' if is_home(now) else 'ok'
+        p.follow()
+        if PROGRAMS.get(name, name)[:16] in p.crashed:
+            end = 'ended'
         picture = 'r%d-%s.png' % (self.round, name)
         png(now, os.path.join(self.pictures, picture))
-        self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3), picture=picture, programs=p.programs[:20])
+        self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3),
+                  picture=picture, programs=p.programs[:20], crashed=p.crashed[:20])
 
     def scroll(self):
         self.phone.swipe(0.5, 0.75, 0.5, 0.35, 250)
