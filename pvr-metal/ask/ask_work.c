@@ -164,7 +164,7 @@ work_bind(struct NmbEncoder *e, uint32_t stage, struct NmbTexture *const *textur
 	return sampler == NULL || mmd_encoder_set_sampler(e, stage, sampler, 0);
 }
 
-/* the driver only takes whole groups: the biggest that divides the threads */
+/* the biggest group that divides the threads: smaller ones at the end are a question of their own */
 static uint64_t
 work_group(uint64_t threads)
 {

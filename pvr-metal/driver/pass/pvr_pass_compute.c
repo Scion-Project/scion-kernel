@@ -133,7 +133,9 @@ pvr_dispatch_piece(struct pvr_part *part, const struct mm_grid_piece *piece)
 static bool
 pvr_dispatch_behind(struct mm_pass *pass, const struct mm_dispatch *d)
 {
-	/* threadgroups of one grid may run in any order, and what one stores the others are not promised to see */
+	/* threadgroups of one grid may run in any order, and what one stores the others are not promised to see. Those of two parts
+	 * that run at the same time do not share threadgroup memory: which piece of it is theirs, the core's number for a running
+	 * group says (compiler/nir, the group's slot), and not the group's place in its part. pvr-ask asks for that: `uneven` */
 	if (d->piece != NULL && d->piece->follows) {
 		return true;
 	}

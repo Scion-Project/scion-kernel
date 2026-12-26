@@ -185,6 +185,42 @@ put_rounding(struct ask_gpu *gpu, struct ask_answer *a)
 	return triangles_drawn(gpu, a, "24 narrow triangles", ASK_BGRA8, &with);
 }
 
+/* Rectangles whose right edge is 1/1024 of a pixel further each time, from 1/32 before the middle of a pixel to 1/32 behind it: from which one
+ * on they have that pixel says on what steps a corner is */
+static bool
+put_steps(struct ask_gpu *gpu, struct ask_answer *a)
+{
+	enum { N = 65, APART = 4, WIDTH = 512, HEIGHT = 8 };
+	struct ask_corner c[6 * N];
+	struct NmbTexture *target = ask_target(gpu, ASK_RGBA8, WIDTH, HEIGHT);
+	struct NmbRenderPassDescriptor pass = ask_pass_of(target, NULL);
+	struct ask_draw d = { .vertex = "ask_corners", .fragment = "ask_color", .bytes = (const float[4]){ 0 }, .bytes_n = 16, .primitive = ASK_TRIANGLES, .count = 6 * N };
+	uint32_t from[2] = { N, 0 }, *is;
+
+	for (uint32_t i = 0; i < 6 * N; i++) {
+		static const uint8_t strip[6] = { 0, 1, 2, 2, 1, 3 };
+		const uint32_t n = i / 6, k = strip[i % 6];
+		const float x = (float)(n * APART + 1) + ((k & 1) != 0 ? 1.5f + ((float)n - 32) / 1024 : 0);
+
+		c[i] = corner(x * 2 / WIDTH - 1, (k & 2) != 0 ? -1 : 1, 0.5f, 1, 1, 1, 1, 1);
+	}
+	memset(pass.colors[0].clear, 0, sizeof(pass.colors[0].clear));
+	d.corners = ask_buffer(gpu, c, sizeof(c));
+	if (!ask_pass(gpu, &pass, &d, 1)) {
+		return false;
+	}
+	is = ask_texels(target);
+	for (uint32_t n = 0; n < N; n++) {
+		if (is[HEIGHT / 2 * WIDTH + n * APART + 2] != 0) {
+			from[0] = n < from[0] ? n : from[0];
+			from[1]++;
+		}
+	}
+	free(is);
+	ask_words(a, "the first edge behind the middle, and how many are", from, 2);
+	return true;
+}
+
 static bool
 put_numbered(struct ask_gpu *gpu, struct ask_answer *a)
 {
@@ -238,8 +274,7 @@ put_lines(struct ask_gpu *gpu, struct ask_answer *a)
 	struct NmbRenderPassDescriptor pass = ask_pass_of(target, NULL);
 	const struct ask_draw d = { .vertex = "ask_corners", .fragment = "ask_color", .corners = ask_buffer(gpu, c, sizeof(c)), .bytes = (const float[4]){ 0 }, .bytes_n = 16,
 	    .primitive = ASK_LINES, .count = 4 };
-	uint32_t white = 0, green = 0;
-	const uint32_t *is;
+	uint32_t white = 0, green = 0, *is;
 
 	memset(pass.colors[0].clear, 0, sizeof(pass.colors[0].clear));
 	if (!ask_pass(gpu, &pass, &d, 1)) {
@@ -250,7 +285,9 @@ put_lines(struct ask_gpu *gpu, struct ask_answer *a)
 		white += is[i] == 0xffffffffu;
 		green += is[i] == 0xff00ff00u;
 	}
+	free(is);
 	ask_says(a, "a line across has %u pixels of 199, and a slanted one %u of 180", white, green);
+	ask_shown(a, "which pixels they have", target);
 	return true;
 }
 
@@ -262,10 +299,13 @@ static const struct ask_question triangles_questions[] = {
 	{ "place", "every pixel says where it is", "a jump at a multiple of 32: the place counts inside a tile", put_place, 0 },
 	{ "covers", "small squares that cover each pixel once", "too many: which of two triangles has the pixel on their edge. None at all with small ones: a bit that drops small triangles", put_covers, 0 },
 	{ "rounding", "narrow triangles against the model's own rounding", "a few pixels at the edges are the chip's right: nothing follows from them", put_rounding, 0 },
+	{ "steps", "how finely a corner's place is told: edges 1/1024 of a pixel apart",
+	    "34 and 31 (as here): to the nearest 1/256. 33 and 32: not rounded. 36 and 29: down to 1/256. 65 and 0: 1/16. Each is the chip's right (PVR_CORE_STEPS, tests/core)", put_steps, 0 },
 	{ "numbered", "instances, and which side is in front", "the word that gives a fragment its number, or a winding the other way round", put_numbered, 0 },
 	{ "indexed", "two strips in one draw, an index that starts anew between them", "one triangle too many between the two: the restart bit (stream/pvr_draw.c)", put_indexed, 0 },
 	{ "points", "points of eight sizes and the place inside of each", "upside down: the direction of a point's y", put_points, 0 },
-	{ "lines", "two lines, one across and one slanted", "none: the primitive's number for lines", put_lines, ASK_NO_MODEL },
+	{ "lines", "two lines, one across and one slanted", "none: the primitive's number for lines. A few beside the model's: the chip's rule is right, and tests/core/pvr_core_line.c is not",
+	    put_lines, 0 },
 	{ "many", "a hundred thousand to two million triangles in one picture",
 	    "the memory for triangles has to grow while it draws, or the picture is drawn in parts: whose fault it is, the kernel's log says (drivers/gpu/pvr/render)", put_many, 0 },
 };
