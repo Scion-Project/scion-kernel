@@ -11,8 +11,6 @@
 #include "nir_builder.h"
 #include "nir_format_convert.h"
 
-#define PVR_TEXTURES_MOST       256u
-
 struct pvr_texture_use {
 	BITSET_DECLARE(read, PVR_TEXTURES_MOST);
 	BITSET_DECLARE(written, PVR_TEXTURES_MOST);
@@ -50,9 +48,15 @@ pvr_texture_is_flat(enum glsl_sampler_dim dim)
 
 /* the driver's words (PVR_SHARED_TEXTURE_SIZE): width, height, depth or how many layers, levels */
 static nir_def *
+pvr_texture_size_of(nir_builder *b, unsigned index)
+{
+	return nir_image_size(b, 4, 32, nir_imm_int(b, index), nir_imm_int(b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .image_array = true);
+}
+
+static nir_def *
 pvr_texture_size_words(nir_builder *b, nir_def *which)
 {
-	return nir_image_size(b, 4, 32, which, nir_imm_int(b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .image_array = true);
+	return pvr_chosen_word(b, which, b->shader->info.num_textures, pvr_texture_size_of);
 }
 
 static nir_def *
@@ -135,7 +139,7 @@ pvr_buffer_one(nir_builder *b, nir_instr *instr, void *data)
 	(void)data;
 	b->cursor = nir_before_instr(instr);
 	if (instr->type == nir_instr_type_tex) {
-		return nir_instr_as_tex(instr)->sampler_dim == GLSL_SAMPLER_DIM_BUF && pvr_buffer_texture(b, nir_instr_as_tex(instr));
+		return !pvr_texture_is_chosen(nir_instr_as_tex(instr)) && nir_instr_as_tex(instr)->sampler_dim == GLSL_SAMPLER_DIM_BUF && pvr_buffer_texture(b, nir_instr_as_tex(instr));
 	}
 	return instr->type == nir_instr_type_intrinsic && nir_intrinsic_has_image_dim(nir_instr_as_intrinsic(instr)) &&
 	    nir_intrinsic_image_dim(nir_instr_as_intrinsic(instr)) == GLSL_SAMPLER_DIM_BUF && pvr_buffer_image(b, nir_instr_as_intrinsic(instr));
@@ -187,7 +191,7 @@ pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
 		return;
 	}
 	level = pvr_texture_wide(b, tex->src[at].src.ssa, nir_type_uint);
-	there = nir_ult(b, level, nir_channel(b, pvr_texture_size_words(b, nir_imm_int(b, tex->texture_index)), 3));
+	there = nir_ult(b, level, nir_channel(b, pvr_texture_size_words(b, pvr_texture_which(b, tex)), 3));
 	nir_src_rewrite(&tex->src[at].src, nir_bcsel(b, there, level, nir_imm_int(b, 0)));
 	b->cursor = nir_after_instr(&tex->instr);
 	texel = nir_bcsel(b, there, &tex->def, nir_imm_zero(b, tex->def.num_components, tex->def.bit_size));
@@ -195,14 +199,16 @@ pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
 	b->cursor = nir_before_instr(&tex->instr);
 }
 
-/* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that */
+/* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that. And that of a texture that is
+ * chosen, which not all of a quad look at together (pvr_nir_lower_chosen.c) */
 static bool
 pvr_texture_least(nir_builder *b, nir_tex_instr *tex, void *data)
 {
 	nir_def *coord, *bias, *x, *y;
 
 	(void)data;
-	if ((tex->op != nir_texop_tex && tex->op != nir_texop_txb) || nir_tex_instr_src_index(tex, nir_tex_src_min_lod) < 0) {
+	if ((tex->op != nir_texop_tex && tex->op != nir_texop_txb) ||
+	    (nir_tex_instr_src_index(tex, nir_tex_src_min_lod) < 0 && !pvr_texture_is_chosen(tex))) {
 		return false;
 	}
 	b->cursor = nir_before_instr(&tex->instr);
@@ -225,7 +231,7 @@ pvr_texture_least(nir_builder *b, nir_tex_instr *tex, void *data)
 static bool
 pvr_texture_question(nir_builder *b, nir_tex_instr *tex)
 {
-	nir_def *which = nir_imm_int(b, tex->texture_index), *level = nir_get_tex_src(tex, nir_tex_src_lod), *answer;
+	nir_def *which = pvr_texture_which(b, tex), *level = nir_get_tex_src(tex, nir_tex_src_lod), *answer;
 
 	switch (tex->op) {
 	case nir_texop_txs:
@@ -283,6 +289,10 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 	}
 	pvr_texture_narrow(b, &tex->def, tex->dest_type);
 	tex->dest_type = nir_alu_type_get_base_type(tex->dest_type) | 32;
+	if (pvr_texture_is_chosen(tex)) {
+		b->cursor = nir_before_instr(&tex->instr);
+		pvr_texture_turns(b, tex);
+	}
 	return true;
 }
 
