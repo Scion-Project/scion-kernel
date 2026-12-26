@@ -110,6 +110,11 @@ class Soak:
         for attempts in (0,) if act in (self.settings, self.lock) else (1, 0):      # a busy system loses a touch now and then
             before = p.frame()
             opened = act()
+            if opened is False:                                     # did not get as far as the program: nothing that comes now is it
+                now, seconds, end = p.frame(), time.time() - at, 'same'
+                if not attempts or not self.home():
+                    break
+                continue
             if isinstance(opened, bytes):                           # what it went through on the way is not the program either
                 before = opened
             now, seconds = self.settle(before, limit)
@@ -162,11 +167,16 @@ class Soak:
         return page
 
     def folder(self, i):
-        """The app at place `i` of the folder Utilities on the second page; the picture of the open folder."""
+        """The app at place `i` of the folder Utilities on the second page; the picture of the open folder, False when it did not open."""
         p = self.phone
         closed = self.second_page()
         p.tap(*APPS2['Utilities'])
-        self.settle(closed, 60)
+        for _ in range(4):                                             # a busy system opens it after minutes; a tap meant for the folder would
+            self.settle(closed, 60)                                    # start what is under it on the Home Screen, or nothing
+            if not is_home(p.frame()):
+                break
+        else:
+            return False
         p.wait(6 * p.slow)                                             # slow enough to look still while it opens, and it takes no tap until then
         opened = p.frame()
         p.tap(*FOLDER[i])
