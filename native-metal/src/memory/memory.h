@@ -22,6 +22,7 @@ struct NmbBuffer {
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;
+   bool named; /* its GPU address was asked for (named.h) */
    bool tex_synced; /* mm_tex_once_mutation (tests only): a texture of it was cleaned once */
    /* P7: an XR or YCbCr texture's shadow (mo_shadow_new): the driver's own pages, cached. Its CPU writes (a load's rows)
     * are cleaned where they are made; after a pass every range the pass wrote is invalidated, for the store to read. */
@@ -36,6 +37,7 @@ struct NmbBuffer {
 
 uint64_t mo_purgeable(uint64_t *slot, uint64_t state);
 uint8_t *mo_buffer_cpu(const NmbBuffer *b);
+void mo_buffer_to_gpu(NmbBuffer *b);
 
 /* -- heap.c -- */
 

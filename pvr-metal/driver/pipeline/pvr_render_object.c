@@ -123,6 +123,12 @@ mm_pipeline_counts(const struct mm_pipeline *p, uint32_t *textures, uint32_t *sa
 	*samplers = pvr_program_samplers(&p->fragment.program);
 }
 
+const struct mm_argbuf *
+mm_pipeline_argbuf(const struct mm_pipeline *p, unsigned stage)
+{
+	return stage == 0 ? &p->vertex.facts.argbuf : &p->fragment.facts.argbuf;
+}
+
 void
 mm_pipeline_vs_counts(const struct mm_pipeline *p, uint32_t *textures, uint32_t *samplers)
 {

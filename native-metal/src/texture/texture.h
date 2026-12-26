@@ -33,11 +33,14 @@ struct NmbTexture {
    struct mm_image *afbc_old;
    unsigned first_level; /* a view: its level 0 is this level of the texture whose memory it is */
    NmbTexture *stencil; /* Depth32Float_Stencil8 (MM_DEPTH): its Stencil8 half; the texture itself is the Depth32Float one */
+   bool named;          /* its resource ID was asked for (memory/named.h) */
    uint32_t swizzle;    /* Metal's swizzle (mm_texture_swizzle), 0 for none: given again to an image that replaces its own */
 };
 
 struct NmbSampler {
-   struct mm_sampler *s;
+   struct mm_sampler *s; /* first: mali-metal/tests looks at it there */
+   NmbDevice *device;
+   bool named; /* as a texture's */
 };
 
 /* The texture whose memory a texture (or a view of it) is */

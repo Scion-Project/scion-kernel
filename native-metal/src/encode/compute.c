@@ -109,7 +109,8 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       return false;
    }
    memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
-   d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
+   d.texture_count = MM_MAX_TEXTURES;
+   d.sampler_count = MM_MAX_SAMPLERS;
    struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
    struct mm_image *null_3d = e->kernel->textures_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
    struct mm_image *null_cube =
@@ -123,6 +124,9 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
                                                              : null_image;
    d.written = e->tex_mask[0]; /* MM_VISIBLE: a kernel writes the textures the encoder bound, never the null image */
    mo_samplers_bind(&e->kernel->samplers, e->samplers[0], d.samplers, d.sampler_count);
+   struct mo_bound to = {d.buffers, NULL, d.textures, d.samplers, &d.written};
+   if (!mo_argbuf_bind(e, 0, mm_kernel_argbuf(e->kernel->k), e->kernel->samplers.filler, &to))
+      return false;
    mm_set_call("compute_dispatch");
    if (!mm_pass_dispatch(e->pass, &d))
       return false;

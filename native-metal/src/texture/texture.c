@@ -241,6 +241,7 @@ mmd_texture_release(NmbTexture *t)
 {
    if (!t || !nm_unref(&t->refs))
       return;
+   mo_name_drop(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, t);
    for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
       mm_image_destroy(t->level_view[l]);
    if (t->layer_view) {
@@ -261,6 +262,15 @@ mmd_texture_release(NmbTexture *t)
    if (t->bo.size)
       mo_bo_put(t->device, &t->bo);
    free(t);
+}
+
+/* gpuResourceID: what a program writes into an argument buffer, and a draw finds the texture by */
+uint64_t
+mm_texture_resource_id(NmbTexture *t)
+{
+   if (t)
+      mo_name_add(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, 1, t);
+   return (uintptr_t)t;
 }
 
 void

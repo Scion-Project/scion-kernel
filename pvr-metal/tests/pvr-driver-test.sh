@@ -28,6 +28,11 @@ mkdir "$tmp/air"
 for k in tri_vs tint_vs tri_fs tint_fs mrt_fs tg_cs sample_cs texw_cs; do
 	"$LLVM_AS" mali-metal/shaders/mm_$k.ll -o "$tmp/air/mm_$k.bc"
 done
+mkdir "$tmp/ll"
+python3 pvr-metal/tests/air/sets.py "$tmp/ll"
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs; do
+	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
+done
 python3 - "$tmp" "$OUT" <<'PY'
 import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
@@ -83,8 +88,8 @@ if os.environ.get("PVR_ONCE"):
     sys.exit(0)
 
 mistakes = []
-def mistake(name, was, bad, what):
-    path = "pvr-metal/driver/" + name
+def mistake(name, was, bad, what, root="pvr-metal/driver/"):
+    path = root + name
     text = open(path).read()
     if text.count(was) != 1:
         sys.exit("pvr-driver-test: the line of a mistake is not there exactly once: " + was)
@@ -134,7 +139,7 @@ mistake("state/pvr_states.c", "pvr_stencil_acts(&out->front) || pvr_stencil_acts
 mistake("compile/pvr_compile.c", "n = MAX2(n, program->shared[i].index + 1);", "n = MAX2(n, program->shared[i].index);", "a table one too short")
 mistake("compile/pvr_key.c", "{ t->format, state->target[i].at,", "{ 0, state->target[i].at,", "a shader for another format from the disk")
 mistake("compile/pvr_key.c", "a->offset, a->stride,", "a->offset, 0,", "a shader for vertices closer together from the disk")
-mistake("compile/pvr_kept.c", "util_dynarray_append_array(&arrays, uint8_t, p.shared,", "util_dynarray_append_array(&arrays, uint8_t, p.words,", "registers that are not those of the shader")
+mistake("compile/pvr_kept.c", "pvr_kept_add(&arrays, p.shared,", "pvr_kept_add(&arrays, p.words,", "registers that are not those of the shader")
 mistake("pipeline/pvr_render_state.c", "\t\tleft &= ~(1u << pipeline->slot_at[slot]);\n", "", "two vertex buffers that are one")
 mistake("pipeline/pvr_render_state.c", "words == 0 || at + words > PVR_PASS_PIXEL_WORDS", "words == 0", "more than a pixel can have")
 mistake("pipeline/pvr_render_state.c", "desc->blend[i].set ? desc->blend[i].color_mask : 0xf", "desc->blend[i].color_mask", "nothing written where nobody said a mask")
@@ -239,6 +244,19 @@ mistake("kernel/pvr_kernel_surfaces.c", "late ? 0 : drawn.surface, __ATOMIC_RELA
 mistake("kernel/pvr_kernel_surfaces.c", "__atomic_load_n(&k->late, __ATOMIC_RELAXED);", "0;", "every job waits for one that hangs")
 mistake("gpu/pvr_submit.c", "if (taken && gpu->ops->surfaces_behind", "if (gpu->ops->surfaces_behind", "a surface held back for a job that never was")
 mistake("kernel/pvr_kernel.c", "\tk->surfaces -= gone.surface != 0;\n", "\tk->surfaces = 0;\n", "surfaces forgotten when one goes")
+# argument buffers, whose half is in native-metal: any driver's
+def shared(name, was, bad, what):
+    mistake(name, was, bad, what, "native-metal/src/")
+shared("encode/argument_buffers.c", "(const char *)set->cpu + m->offset", "(const char *)set->cpu", "every member of a set is its first")
+shared("encode/argument_buffers.c", "mo_buffer_bound(b, at)", "mo_buffer_bound(b, 0)", "an address inside a buffer that is its start")
+shared("encode/argument_buffers.c", "to->textures[m->index] = t ? t->image :", "to->textures[m->index] = t && m->index == 0 ? t->image :", "only the first texture of a set")
+shared("encode/argument_buffers.c", "to->samplers[m->index] = s ? s->s : filler;", "to->samplers[m->index] = NULL;", "samplers of a set that nobody binds")
+shared("encode/draw.c", "if (!mo_argbuf_bind(e, s, mm_pipeline_argbuf(rp->p, s),", "if (s == 0 && !mo_argbuf_bind(e, s, mm_pipeline_argbuf(rp->p, s),", "a fragment function's sets left alone")
+shared("mesa/argbuf.c", ".offset = r->argbuf_offset,", ".offset = 8 * r->argbuf_id,", "members eight bytes apart, whatever they are")
+shared("memory/named.c", "n->all[at].from <= name", "n->all[at].from < name", "the name at the start of something is not found")
+shared("memory/named.c", "if (name - one->from < one->bytes) {", "if (true) {", "what is behind the end of a buffer is the buffer's")
+shared("memory/named.c", "         memmove(&n->all[at], &n->all[at + 1], (n->count - at - 1) * sizeof(n->all[0]));\n         n->count--;\n", "", "the name of what is gone")
+mistake("compile/pvr_compile.c", "buffers > MM_MAX_BUFFERS || textures > MM_MAX_TEXTURES || samplers > MM_MAX_SAMPLERS", "false", "a texture behind the last there can be")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):
