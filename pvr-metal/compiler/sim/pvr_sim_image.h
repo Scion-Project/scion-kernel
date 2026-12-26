@@ -31,8 +31,7 @@ bool pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struc
 struct pvr_size pvr_sim_image_size(const struct pvr_sim_image *image, uint32_t level);
 /* where a texel is that is there */
 uint64_t pvr_sim_image_texel(const struct pvr_sim_image *image, uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t layer);
-/* ... where a sample of it is, of an image that has several. The core has an order of its own for those, and nothing here
- * depends on it: in this one they are texels next to each other, two in a row */
+/* ... where a sample of it is, of an image that has several (pvr_sim_samples.h) */
 uint64_t pvr_sim_image_sample(const struct pvr_sim_image *image, uint32_t x, uint32_t y, uint32_t sample);
 /* its four components as a shader gets them: floats, or numbers as they are. false: stopped */
 bool pvr_sim_image_read(struct pvr_sim *sim, const struct pvr_sim_image *image, uint64_t address, bool as_float, uint32_t to[4]);

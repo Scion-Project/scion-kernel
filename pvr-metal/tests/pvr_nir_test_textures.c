@@ -4,6 +4,7 @@
  * level, so what a filter has to give between them is known without filtering anything.
  */
 #include "pvr_nir_test_textures.h"
+#include "pvr_sim_samples.h"
 
 #include <math.h>
 
@@ -50,10 +51,10 @@ test_sample(struct run *r, unsigned n, uint32_t x, uint32_t y, uint32_t sample)
 	if (i->samples_log2 == 0) {
 		return test_texel(r, n, 0, x, y, 0, 0);
 	}
-	if (!pvr_layout_make(&l, i->pixel, (struct pvr_size){ i->width * 2u, i->height << (i->samples_log2 - 1u), 1 }, false, 1)) {
+	if (!pvr_layout_make(&l, i->pixel, (struct pvr_size){ i->width, i->height, 1 }, false, 1)) {
 		abort();
 	}
-	return r->texels[n] + pvr_layout_texel(&l, 0, 2u * x + (sample & 1u), (y << (i->samples_log2 - 1u)) + (sample >> 1), 0);
+	return r->texels[n] + pvr_sim_sample_index(i->width, i->samples_log2, x, y, sample) * l.bytes;
 }
 
 void

@@ -31,7 +31,8 @@ done
 mkdir "$tmp/ll"
 python3 pvr-metal/tests/air/sets.py "$tmp/ll"
 python3 pvr-metal/tests/air/links.py "$tmp/ll"
-for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs; do
+python3 pvr-metal/tests/air/four.py "$tmp/ll"
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs four_vs four_fs four_number_fs four_mask_fs four_inside_fs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
@@ -265,6 +266,18 @@ shared("queue/holds.c", "         let_go(object);\n         return true;\n", "  
 shared("texture/texture.c", "      nm_ref(&on->refs);\n", "      (void)on;\n", "a texture in a set whose buffer is gone")
 shared("memory/named.c", "         memmove(&n->all[at], &n->all[at + 1], (n->count - at - 1) * sizeof(n->all[0]));\n         n->count--;\n", "", "the name of what is gone")
 mistake("compile/pvr_compile.c", "buffers > MM_MAX_BUFFERS || textures > MM_MAX_TEXTURES || samplers > MM_MAX_SAMPLERS", "false", "a texture behind the last there can be")
+# several samples a pixel, and pictures put aside: from the shader to the end of a tile
+def under_it(name, was, bad, what):
+    mistake(name, was, bad, what, "pvr-metal/")
+under_it("compiler/graphics/pvr_fragment_colors.c", "program->each_sample |= state->samples_log2 != 0 &&", "program->each_sample |= false &&", "samples blended with the colour of one of them")
+under_it("compiler/graphics/pvr_select_fragment.c", "nir_intrinsic_load_barycentric_centroid ? PVR_PLACE_CENTROID :", "nir_intrinsic_load_barycentric_centroid ? PVR_PLACE_MIDDLE :", "an input outside of its triangle")
+under_it("compiler/graphics/pvr_start.c", "nir_load_sample_id(b)) :", "nir_imm_int(b, 0)) :", "all samples loaded from the first")
+under_it("stream/pvr_pipeline.c", "many && (fragment->fragment.reads_pixel ||", "many && (false ||", "a shader that reads one of a pixel's samples")
+under_it("stream/pvr_picture.c", "\t\tif (all || t->stores) {", "\t\tif (t->stores) {", "a picture put aside without what is not stored in the end")
+under_it("stream/pvr_picture.c", "\t\t\tone.averages = true;\n", "", "samples where their average belongs")
+under_it("stream/pvr_draw.c", "(1u << (1u << list->samples_log2)) - 1", "1", "only the first sample is drawn to")
+mistake("pass/pvr_pass_targets.c", "\tstate.samples_log2 = pass->samples_log2;\n", "", "a start that takes a pixel for one sample")
+mistake("pass/pvr_pass_targets.c", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, 0);", "memory for one of four samples")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):

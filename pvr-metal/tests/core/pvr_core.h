@@ -8,8 +8,8 @@
  * It is as strict as the simulator of shaders. What a chip would hang on, or what is not known, ends the process with a
  * sentence; so does what a chip can do and this cannot yet ("not here: ...").
  *
- * One sample a pixel, triangles and points. Where a triangle's edge goes through a pixel's middle, and how its corners are
- * rounded, is only the chip's to say.
+ * Triangles and points, one sample a pixel or up to eight. Where a triangle's edge goes through a sample, and how its corners
+ * are rounded, is only the chip's to say.
  */
 #ifndef PVR_CORE_H
 #define PVR_CORE_H
@@ -26,6 +26,9 @@ struct pvr_core {
 	const struct pvr_grid_parts *parts;     /* of the device: what fences in its compute lists look like */
 	/* what there was so far */
 	uint64_t pictures, draws, vertices, primitives, fragments, dispatches, groups;
+	/* after so many draws a picture is put aside, as when the core has no room for more, and goes on from memory. 0: never */
+	uint64_t aside_each;
+	uint64_t aside;                         /* how often that was */
 	/* what shaders did that Metal leaves open (pvr_sim.h), and whether they may: with the tests' own nobody does */
 	uint32_t open;
 	bool may;
