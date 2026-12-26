@@ -38,6 +38,7 @@ void test_samples(void);
 void test_passes_in_order(void);
 void test_passes_in_parts(void);
 void test_pictures_on_the_core(void);
+void test_rows_on_the_core(void);
 void test_metal(void);
 void test_argument_buffers(void);
 void test_grids_of_threads(void);

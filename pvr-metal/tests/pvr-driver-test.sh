@@ -119,6 +119,12 @@ mistake("compile/pvr_builtin.c", "builtin->solid[0], builtin->solid[1], builtin-
 mistake("pipeline/pvr_render_object.c", "if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {", "if (false) {", "half a pipeline of the driver's own")
 mistake("compile/pvr_builtin.c", "_mesa_blake3_update(b, builtin->conv, sizeof(*builtin->conv));", "", "one conversion taken for another")
 # images
+mistake("stream/pvr_picture.c", "PVR_ROWS_ALIGN - 1", "255", "a surface that starts on 64 bytes and is not drawn to", "pvr-metal/")
+mistake("image/pvr_image_new.c", ".stride = row / bytes }", ".stride = s->width }", "rows read as if they were as long as the picture is wide")
+mistake("pass/pvr_pass_targets.c", ".width = pvr_pass_side(desc, false)", ".width = desc->width", "a pass that has to say how wide it is")
+mistake("pass/pvr_pass_targets.c", "least == 0 ? side[down] : MIN2(least, side[down])", "MAX2(least, side[down])", "a pass as large as its largest attachment")
+mistake("pass/pvr_pass_targets.c", ".stride = image->row / pvr_pixel_info(image->seen.pixel)->bytes }", ".stride = (image->seen.width + 1) & ~1u }", "rows drawn as long as the picture is wide")
+mistake("tests/core/pvr_core_target.c", "PVR_ROWS_ALIGN - 1 : 3", "0xff : 3", "a core that wants 256 bytes of a surface", "pvr-metal/")
 mistake("image/pvr_texels.c", "return (at - bits) & bits;", "return (at + 1) & bits;", "the next texel along one side")
 mistake("image/pvr_texels.c", "uint64_t z = first & bits.z;", "uint64_t z = 0;", "a box that does not start at the first slice")
 mistake("image/pvr_texels.c", "uint64_t y = first & bits.y;", "uint64_t y = 0;", "a box that does not start at the first row")

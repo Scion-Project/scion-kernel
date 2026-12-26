@@ -116,7 +116,7 @@ mistake("picture", "(pass->depth.depth.stores && s->depth.starts == PVR_START_CL
 mistake("picture", "clear >= 1 ? (uint32_t)most", "clear > 1 ? (uint32_t)most + 1", "a depth over 1")
 mistake("picture", "(double)clear * most + 0.5", "(double)clear * most", "a depth rounded down")
 mistake("picture", "stores > PVR_STORES_MOST", "stores > PVR_STORES_MOST + 1", "one image too many")
-mistake("picture", "(place->stride != 0 ? 255 : 3)", "3", "rows where none can start")
+mistake("picture", "(place->stride != 0 ? PVR_ROWS_ALIGN - 1 : 3)", "3", "rows where none can start")
 mistake("picture", "store->width = place->width;", "", "the order of a level taken for the picture's")
 mistake("picture", "place->width < width", "false", "a picture wider than its image")
 mistake("picture", "s->depth_height < s->height", "false", "... higher than its depth")
