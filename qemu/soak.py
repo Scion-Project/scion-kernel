@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from soakscreen import Phone, alert, change, colours, drawn, first_page, is_home, png  # noqa: E402
+from soakscreen import CORNER, Phone, alert, change, colours, drawn, first_page, is_home, png  # noqa: E402
 
 # the Home Screen of a new iPhone, places as fractions of the screen
 COLUMNS, ROWS = (0.137, 0.378, 0.622, 0.863), (0.355, 0.473, 0.590, 0.708)
@@ -170,6 +170,14 @@ class Soak:
         """The app at place `i` of the folder Utilities on the second page; the picture of the open folder, False when it did not open."""
         p = self.phone
         closed = self.second_page()
+        p.idle = FOLDER[8]                                             # empty, on the page and in the folder: a tap beside a folder closes it
+        try:
+            return self.open_folder(closed, i)
+        finally:
+            p.idle = CORNER
+
+    def open_folder(self, closed, i):
+        p = self.phone
         p.tap(*APPS2['Utilities'])
         for _ in range(4):                                             # a busy system opens it after minutes; a tap meant for the folder would
             self.settle(closed, 60)                                    # start what is under it on the Home Screen, or nothing

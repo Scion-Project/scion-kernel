@@ -12,12 +12,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import touch                                                        # noqa: E402
 
 BASE, W, H, STRIDE = 0x80000000, 1080, 2424, 4320                   # scion.fb= of the lga scripts, XRGB8888
+CORNER = 0.03, 0.012                                                # the status bar's left end: a tap there does nothing
 TICK = 9                                                            # seconds between two taps that keep the display on
 
 
 class Phone:
     def __init__(self, run, slow=1):
         self.run, self.slow = run, slow                         # slow: how many seconds here are one of the system's (README.md)
+        self.idle = CORNER                                      # where a wait taps
         os.environ['QEMU_QMP'] = os.path.join(run, 'qmp')
         self.qmp = touch.Qmp()
         self.log = open(os.path.join(run, 'log'), 'rb')
@@ -63,7 +65,7 @@ class Phone:
         while time.time() < end:
             time.sleep(min(1, max(0.1, end - time.time())))
             if awake and time.time() - self.touched > TICK * self.slow:
-                self.tap(0.03, 0.012)
+                self.tap(*self.idle)
         self.follow()
 
     def frame(self):
