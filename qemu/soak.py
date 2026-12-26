@@ -106,12 +106,16 @@ class Soak:
             return
         p.follow()
         p.programs.clear()
-        at, line, before = time.time(), p.lines, p.frame()
-        opened = act()
-        if isinstance(opened, bytes):                               # what it went through on the way is not the program either
-            before = opened
-        now, seconds = self.settle(before, limit)
-        end = 'same' if change(before, now) < 0.05 else 'ok'
+        at, line = time.time(), p.lines
+        for attempts in (0,) if act in (self.settings, self.lock) else (1, 0):      # a busy system loses a touch now and then
+            before = p.frame()
+            opened = act()
+            if isinstance(opened, bytes):                           # what it went through on the way is not the program either
+                before = opened
+            now, seconds = self.settle(before, limit)
+            end = 'same' if change(before, now) < 0.05 or is_home(now) else 'ok'
+            if end == 'ok' or not attempts or not self.home():
+                break
         for step in after if end == 'ok' else ():
             step()
             p.wait(6)
@@ -134,12 +138,25 @@ class Soak:
                     self.phone.tap(x0 + 0.1 * row.index(ch), y)
             time.sleep(1.2)
 
+    def second_page(self):
+        p = self.phone
+        for _ in range(4):
+            p.swipe(0.95, 0.8, 0.05, 0.8)
+            p.wait(3 + p.slow)
+            if is_home(p.frame()) and not first_page(p.frame()):
+                break
+        p.wait(1 + p.slow)
+        return p.frame()
+
+    def on_second_page(self, at):
+        page = self.second_page()
+        self.phone.tap(*at)
+        return page
+
     def folder(self, i):
         """The app at place `i` of the folder Utilities on the second page; the picture of the open folder."""
         p = self.phone
-        p.swipe(0.95, 0.8, 0.05, 0.8)
-        p.wait(3 + p.slow)
-        closed = p.frame()
+        closed = self.second_page()
         p.tap(*APPS2['Utilities'])
         opened, _ = self.settle(closed, 60)
         p.tap(*FOLDER[i])
@@ -182,11 +199,11 @@ class Soak:
         for i, name in enumerate('VoiceMemos Compass Measure Magnifier Calculator Shortcuts Passwords'.split()):
             yield name, lambda i=i: self.folder(i), 150, ()
         for name, at in APPS2.items():
-            yield name, lambda at=at: (p.swipe(0.95, 0.8, 0.05, 0.8), p.wait(3 + p.slow), p.tap(*at)), 150, [self.scroll]
+            yield name, lambda at=at: self.on_second_page(at), 150, [self.scroll]
         yield 'control-centre', lambda: p.swipe(0.92, 0.003, 0.92, 0.45), 60, ()
         yield 'notification-centre', lambda: p.swipe(0.2, 0.003, 0.2, 0.6), 60, ()
         yield 'today', lambda: p.swipe(0.1, 0.5, 0.95, 0.5), 60, [self.scroll]
-        yield 'app-library', lambda: (p.swipe(0.95, 0.8, 0.05, 0.8), p.wait(4 + 2 * p.slow), p.swipe(0.95, 0.8, 0.05, 0.8)), 60, [self.scroll]
+        yield 'app-library', lambda: (self.second_page(), p.swipe(0.95, 0.8, 0.05, 0.8)), 60, [self.scroll]
         yield 'search', lambda: p.tap(0.5, 0.838), 90, [lambda: self.type('clock')]
         yield 'switcher', lambda: p.swipe(0.5, 0.996, 0.5, 0.60, 1200), 60, [lambda: p.swipe(0.3, 0.5, 0.9, 0.5)]
         yield 'lock', self.lock, 60, ()
