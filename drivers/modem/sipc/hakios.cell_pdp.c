@@ -93,7 +93,7 @@ hakios_cell_pdp_drain(struct cell_pdp *pdp)
 		memcpy(b, pdp->pkt[pdp->head], n);
 		pdp->head = (uint16_t)((pdp->head + 1) % PDP_QUEUE);
 		lck_mtx_unlock(&pdp_lock);
-		if ((b[0] >> 4) != 4 || pdp_over_budget(pdp, n) || !pdp->send(b, n)) {
+		if ((b[0] >> 4) != 4 || pdp->user_off || pdp_over_budget(pdp, n) || !pdp->send(b, n)) {
 			pdp->dropped_out++;
 		} else {
 			pdp->out++;
@@ -110,7 +110,7 @@ hakios_cell_pdp_input(struct cell_pdp *pdp, const uint8_t *p, uint32_t n)
 	unsigned int chunks = 1;
 	mbuf_t m = NULL;
 
-	if (pdp->ifp == NULL || n == 0 || n > PDP_PACKET_MAX || pdp_over_budget(pdp, n) ||
+	if (pdp->ifp == NULL || pdp->user_off || n == 0 || n > PDP_PACKET_MAX || pdp_over_budget(pdp, n) ||
 	    mbuf_allocpacket(MBUF_DONTWAIT, n, &chunks, &m) != 0) {
 		pdp->dropped_in++;
 		return;

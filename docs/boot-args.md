@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1139 arguments**: 1024 read by the kernel, 25 by the loader, 116 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1144 arguments**: 1029 read by the kernel, 25 by the loader, 116 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -833,7 +833,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (394)
+## User space (399)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -934,13 +934,18 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `console_quiet` | K | `1003-avf-console-quiet.patch` | `CONFIG_CONSOLE_QUIET` |  |
 | `cow_mb` | K | `hakios.overlay_dev.c` | `CONFIG_COW_MB` |  |
 | `cp` | K | `hakios.shannon.c` | `CONFIG_CP` |  |
+| `cp_act` | K | `hakios.shannon.c` | `CONFIG_CP_ACT` |  |
 | `cp_apn` | K | `hakios.shannon.c` | `CONFIG_CP_APN` |  |
+| `cp_cid` | K | `hakios.shannon.c` | `CONFIG_CP_CID` |  |
 | `cp_delay` | K | `hakios.shannon.c` | `CONFIG_CP_DELAY` |  |
 | `cp_ds` | K | `hakios.shannon.c` | `CONFIG_CP_DS` |  |
+| `cp_gq` | K | `hakios.shannon.c` | `CONFIG_CP_GQ` |  |
+| `cp_iaa` | K | `hakios.shannon.c` | `CONFIG_CP_IAA` |  |
 | `cp_if` | K | `hakios.shannon.c` | `CONFIG_CP_IF` |  |
 | `cp_if_kb` | K | `hakios.shannon.c` | `CONFIG_CP_IF_KB` |  |
 | `cp_nv` | K | `hakios.shannon.c` | `CONFIG_CP_NV` |  |
 | `cp_ping` | K | `hakios.shannon.c` | `CONFIG_CP_PING` |  |
+| `cp_pre` | K | `hakios.shannon.c` | `CONFIG_CP_PRE` |  |
 | `cp_rev` | K | `hakios.shannon.c` | `CONFIG_CP_REV` |  |
 | `cp_rfs` | K | `hakios.shannon.c` | `CONFIG_CP_RFS` |  |
 | `cp_route` | K | `hakios.shannon.c` | `CONFIG_CP_ROUTE` |  |
