@@ -55,3 +55,4 @@ flash    tools/ios27/fullroot/build-full-root.sh  its `flash SERIAL IMG [BOOT]` 
 flash    tools/ios27/fullroot/verify-boot.sh      one verification boot for a developer: writes the BOOT image given to the phone whose serial is given, in TWRP, read back and compared; USERDATA is not touched
 flash    gate/lib/install.sh                       the regression gate puts a channel image on a test phone in TWRP: USERDATA (only the chunks that differ, each read back, whole partition compared) and BOOT (through ~/s9/flash.sh, read back); it hashes the protected partitions and VENDOR before and after and stops if any changed; nothing else is written
 flash    gate/channel/revert.sh                    one command to put a phone back on the stable channel: lib/install.sh with ~/s9/channels/stable (BOOT and USERDATA only, read back)
+open     tools/ios27/looksmgr/Icon@*.png  the app's icon, three sliders, drawn by its author danstronics (MIT, as the app; its README, #1132)
