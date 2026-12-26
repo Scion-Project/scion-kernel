@@ -8,7 +8,7 @@ usage: soak.py RUNDIR SECONDS [--only NAME,...] [--pictures DIR] [--slow N]
   Stops before SECONDS when QEMU ends or the file RUNDIR/stop appears. tools/ios27/soak/soak-report.py reads the marks and the log.
 
 A thing done starts and must end on the Home Screen. Ends: ok; blank (one colour where a program should be); same (Home never went
-away); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by its time, times are only written down.
+away, or is back); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by its time, times are only written down.
 iOS locks itself 30 seconds after the last touch, so a wait taps the status bar's left corner every 9 seconds, which does nothing.
 """
 import argparse
@@ -115,8 +115,8 @@ class Soak:
             p.wait(6)
         now = p.frame()
         share, colour = colours(now)
-        if end == 'ok' and share >= 0.999:
-            end = 'blank'
+        if end == 'ok':                                             # Home in motion looks like a program: a touch that missed, or one that ended
+            end = 'blank' if share >= 0.999 else 'same' if is_home(now) else 'ok'
         picture = 'r%d-%s.png' % (self.round, name)
         png(now, os.path.join(self.pictures, picture))
         self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3), picture=picture, programs=p.programs[:20])

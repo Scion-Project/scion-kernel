@@ -4,7 +4,7 @@ Hours of use under QEMU, written down so that two kernels can be compared. Three
 
 | File | Where it runs | What it does |
 |---|---|---|
-| `soakd.c`, `regions.c`, `build.sh` | in the system | every 60 s prints the numbers of the system and of every process to the console, so they are in the serial log between the kernel's own lines |
+| `soakd.c`, `regions.c`, `openfiles.c`, `build.sh` | in the system | every 60 s prints the numbers of the system and of every process to the console, so they are in the serial log between the kernel's own lines |
 | `../../../qemu/soak.py` | on the host | uses the system by touch: opens and closes every app, scrolls, types, Control Centre, Notification Centre, App Library, switcher, lock and unlock; writes `marks.jsonl` and pictures |
 | `soak-report.py` | on the host | reads the serial log and the marks: what grows and by how much an hour, what crashed or was started again and again, which log lines there are most of, clock drift |
 
@@ -39,6 +39,7 @@ Memory is in MB in `SOAK T`, in KB elsewhere; a round is one reading.
 | `SOAK S`, `SOAK O` | `kern.hakios.sweetsurf` (surfaces) and `kern.hakios.overlay` (writes held in memory) as they are |
 | `SOAK P` | pid, parent, footprint, threads, open files, Mach ports, processor seconds, state and priority of the first thread (R runs or wants to, S stopped, W waits, U waits in the kernel; H before it: the whole process is suspended), jetsam band and limit in MB, jetsam coalition (to the scheduler its threads are one group), name |
 | `SOAK M` | after a process that has 70 % of its jetsam limit: pid, KB, what fills it (a file's private pages, or the tag malloc and others ask with) |
+| `SOAK F` | every fifth round, after a process with 200 open files or more: pid, how many, in which directory (or socket, kqueue, pipe) |
 | `SOAK Z`, `SOAK W`, `SOAK C` | every tenth round: zones, wired memory by owner, IOKit objects by class |
 | `SOAK E` | the end of a round |
 

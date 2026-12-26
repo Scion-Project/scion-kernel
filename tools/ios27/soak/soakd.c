@@ -10,6 +10,8 @@
  *          when the whole process is suspended; band and limit are jetsam's; group is its jetsam coalition: the processes of one
  *          coalition share one turn at the processor
  *   SOAK M pid KB what                                                after a process at 70 % of its limit: what fills it (regions.c)
+ *   SOAK F pid count what                                             every fifth time, a process with 200 open files or more: where
+ *                                                                     they are (openfiles.c)
  *   SOAK Z used KB name                                               a kernel zone, SOAK W KB name = wired memory by owner,
  *   SOAK C count class                                                live IOKit objects; these three every tenth time
  *
@@ -164,12 +166,12 @@ first_thread(int pid, char out[16])
 }
 
 static void
-processes(void)
+processes(int print)
 {
 	static struct jetsam jetsam[2048];       /* the kernel takes 64 KB at most */
 	int bands = memorystatus_control(MEMORYSTATUS_CMD_GET_PRIORITY_LIST, 0, 0, jetsam, sizeof(jetsam)) / (int)sizeof(jetsam[0]);
 	static int pids[4096];
-	static struct { int32_t fd; uint32_t type; } files[8192];
+	static struct open_file files[8192];
 	int n = proc_listpids(PROC_ALL_PIDS, 0, pids, sizeof(pids)) / (int)sizeof(pids[0]);
 
 	for (int i = 0; i < n; i++) {
@@ -180,7 +182,7 @@ processes(void)
 		struct rusage_info_v4 use = {0};
 		char name[64] = "?";
 		char state[16];
-		int open_files, j = 0;
+		int opened, j = 0;
 
 		if (pids[i] == 0 || proc_pidinfo(pids[i], PROC_PIDTASKINFO, 0, &task, sizeof(task)) <= 0) {
 			continue;
@@ -190,16 +192,19 @@ processes(void)
 		(void)proc_pidinfo(pids[i], PROC_PIDIPCTABLEINFO, 0, &ports, sizeof(ports));
 		(void)proc_pidinfo(pids[i], PROC_PIDCOALITIONINFO, 0, &coalitions, sizeof(coalitions));
 		(void)proc_pid_rusage(pids[i], RUSAGE_INFO_V4, (rusage_info_t *)&use);
-		open_files = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, files, sizeof(files)) / (int)sizeof(files[0]);
+		opened = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, files, sizeof(files)) / (int)sizeof(files[0]);
 		first_thread(pids[i], state);
 		while (j < bands && jetsam[j].pid != pids[i]) {
 			j++;
 		}
-		say("SOAK P %d %u %llu %d %d %u %.1f %s %d %d %llu %s\n", pids[i], bsd.ppid, use.ri_phys_footprint >> 10, task.threadnum, open_files,
+		say("SOAK P %d %u %llu %d %d %u %.1f %s %d %d %llu %s\n", pids[i], bsd.ppid, use.ri_phys_footprint >> 10, task.threadnum, opened,
 		    ports.size - ports.free, seconds(task.total_user + task.total_system), state,
 		    j < bands ? jetsam[j].band : -1, j < bands ? jetsam[j].limit : -1, coalitions.id[1], name);
 		if (j < bands && jetsam[j].limit > 0 && use.ri_phys_footprint / 1024 > (uint64_t)jetsam[j].limit * 700) {
 			regions(pids[i], (unsigned)getpagesize() >> 10);
+		}
+		if (print && opened >= 200) {
+			open_files(pids[i], files, opened);
 		}
 	}
 }
@@ -303,7 +308,7 @@ main(int argc, char **argv)
 		    vm.wire_count * mb, vm.compressor_page_count * mb, zones / 1048576.0, number("kern.num_files"), number("kern.num_vnodes"));
 		text('S', "kern.hakios.sweetsurf");
 		text('O', "kern.hakios.overlay");
-		processes();
+		processes(round % 5 == 0);
 		if (round % 10 == 0) {
 			kernel_objects();
 		}
