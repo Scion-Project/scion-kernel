@@ -171,6 +171,13 @@ pvr_nir_intrinsic(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_get_ssbo_size:
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_BUFFER_BYTES, (uint32_t)nir_src_as_uint(in->src[0]));
 		return true;
+	/* handles of what the shader chooses from (pvr_nir_lower_chosen.c) */
+	case nir_intrinsic_load_tex_state_pco:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_TEXTURE, nir_intrinsic_binding(in));
+		return true;
+	case nir_intrinsic_load_smp_state_pco:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_SAMPLER, nir_intrinsic_binding(in));
+		return true;
 	case nir_intrinsic_barrier:
 		pvr_nir_barrier(c, in);
 		return true;

@@ -67,6 +67,7 @@ air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name
    unsigned next = 0;
    uint64_t word = 0;
    bool there = false;
+   struct air_sampler_state state;
 
    if (!inline_sampler_word(g, &word)) {
       air_error(c, "interface: an inline sampler whose state is not a constant");
@@ -87,6 +88,12 @@ air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name
    if (there)
       return true;
 
+   /* the runtime makes a linear sampler, and the shader the rest (air_bicubic.c) */
+   state = air_decode_sampler_state(word);
+   const bool bicubic = state.mag_filter == AIR_SAMPLER_BICUBIC && state.min_filter == AIR_SAMPLER_BICUBIC;
+   if (bicubic)
+      state.mag_filter = state.min_filter = AIR_SAMPLER_LINEAR;
+
    struct air_shader_info *info = c->info;
    info->resources = reralloc(c->mem_ctx, info->resources, struct air_resource,
                               info->num_resources + 1);
@@ -94,8 +101,8 @@ air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name
       .kind = AIR_RESOURCE_SAMPLER, .index = next, .read = true,
       .param = ~0u, .name = name,
       .inline_sampler = true, .sampler_state = word,
-      .sampler = air_decode_sampler_state(word),
-      /* not through add_resource, so the "no group" value has to be
+      .sampler = state, .bicubic = bicubic,
+      /* not through air_add_resource, so the "no group" value has to be
        * written here: a zeroed field would read as group 0, and a zeroed
        * argbuf_set as "member 0 of the set at Metal index 0" */
       .raster_order_group = -1,

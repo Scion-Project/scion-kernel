@@ -200,33 +200,39 @@ fragment_slopes(void)
 
 /* -- levels of a texture -- */
 
-enum fragment_level { LEVEL_OWN, LEVEL_BIAS, LEVEL_LEAST, LEVEL_GIVEN, LEVELS };
+enum fragment_level { LEVEL_OWN, LEVEL_BIAS, LEVEL_LEAST, LEVEL_GIVEN, LEVEL_CHOSEN, LEVELS };
 
 static nir_def *
 fragment_texture(nir_builder *b, nir_def *at, enum fragment_level how)
 {
-	static const nir_texop ops[LEVELS] = { nir_texop_tex, nir_texop_txb, nir_texop_tex, nir_texop_txl };
-	static const nir_tex_src_type says[LEVELS] = { [LEVEL_BIAS] = nir_tex_src_bias, [LEVEL_LEAST] = nir_tex_src_min_lod, [LEVEL_GIVEN] = nir_tex_src_lod };
+	static const nir_texop ops[LEVELS] = { nir_texop_tex, nir_texop_txb, nir_texop_tex, nir_texop_txl, nir_texop_tex };
+	static const nir_tex_src_type says[LEVELS] = { [LEVEL_BIAS] = nir_tex_src_bias, [LEVEL_LEAST] = nir_tex_src_min_lod, [LEVEL_GIVEN] = nir_tex_src_lod,
+	    [LEVEL_CHOSEN] = nir_tex_src_texture_offset };
 	nir_tex_instr *tex = test_tex(b, ops[how], GLSL_SAMPLER_DIM_2D, false, nir_type_float32, how == LEVEL_OWN ? 1 : 2);
 
 	test_tex_src(tex, nir_tex_src_coord, at);
-	if (how != LEVEL_OWN) {
+	if (how == LEVEL_CHOSEN) {
+		/* image 1 for the even columns, 2 for the others: no quad has one texture */
+		b->shader->info.num_textures = 3;
+		tex->texture_index = 1;
+		test_tex_src(tex, says[how], nir_iand_imm(b, nir_f2i32(b, nir_channel(b, nir_load_frag_coord(b), 0)), 1));
+	} else if (how != LEVEL_OWN) {
 		test_tex_src(tex, says[how], nir_imm_float(b, how == LEVEL_BIAS ? 1.0f : 3.0f));
 	}
 	return test_tex_put(b, tex);
 }
 
-/* an image of four levels, a texel of each saying which */
+/* image `n`, of four levels, a texel of each saying which, and ten more for every image before */
 static void
-fragment_levels(void)
+fragment_levels(unsigned n)
 {
-	test_image(&run, 0, GLSL_SAMPLER_DIM_2D, false, PVR_PIXEL_RGBA32_FLOAT, 4);
+	test_image(&run, n, GLSL_SAMPLER_DIM_2D, false, PVR_PIXEL_RGBA32_FLOAT, 4);
 	run.sampler[0] = test_sampler(false);
 	for (unsigned level = 0; level < 4; level++) {
 		for (unsigned i = 0; i < (32u >> level) * (16u >> level); i++) {
-			const float texel[4] = { (float)level, 0.0f, 0.0f, 0.0f };
+			const float texel[4] = { (float)(level + 10u * n), 0.0f, 0.0f, 0.0f };
 
-			memcpy(test_texel(&run, 0, level, i % (32u >> level), i / (32u >> level), 0, 0), texel, sizeof(texel));
+			memcpy(test_texel(&run, n, level, i % (32u >> level), i / (32u >> level), 0, 0), texel, sizeof(texel));
 		}
 	}
 }
@@ -235,20 +241,23 @@ fragment_levels(void)
 static void
 fragment_level(enum fragment_level how, unsigned apart)
 {
-	static const char *const names[LEVELS] = { "fragment: its own level", "fragment: a bias", "fragment: a least level", "fragment: a level given" };
+	static const char *const names[LEVELS] = { "fragment: its own level", "fragment: a bias", "fragment: a least level", "fragment: a level given",
+	    "fragment: the level of a texture that is chosen" };
 	nir_builder b = test_stage(MESA_SHADER_FRAGMENT, names[how]);
 	struct run_area area;
 	const struct pvr_fragment_state state = fragment_raw(1, &area, 0);
 	unsigned level = util_logbase2(apart), want = how == LEVEL_BIAS ? level + 1 : how == LEVEL_LEAST ? MAX2(level, 3) : how == LEVEL_GIVEN ? 3 : level;
 	nir_def *at = nir_trim_vector(&b, nir_load_frag_coord(&b), 2);
 
-	fragment_levels();
+	for (unsigned n = 0; n < 3; n++) {
+		fragment_levels(n);
+	}
 	fragment_give(&b, 0, fragment_texture(&b, nir_fmul(&b, at, nir_imm_vec2(&b, (float)apart / 32.0f, (float)apart / 16.0f)), how));
 	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
 		return;
 	}
 	for (unsigned i = 0; i < PIXELS; i++) {
-		test_near(fragment_word(&area, i, 0, 0), want, 0, names[how]);
+		test_near(fragment_word(&area, i, 0, 0), want + (how == LEVEL_CHOSEN ? 10u + 10u * (i % WIDTH % 2u) : 0u), 0, names[how]);
 	}
 }
 

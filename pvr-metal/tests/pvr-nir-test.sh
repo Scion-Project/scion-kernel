@@ -40,9 +40,11 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths tallies samplers; do
+python3 tests/air/sets.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
+"$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
 	tri_fs tint_fs ptint_fs ctex_fs tex3d_fs txs_fs sm_fs np_fs mrt_fs fetch_fs devbuf_fs; do
 	"$LLVM_AS" ../mali-metal/shaders/mm_$k.ll -o "$tmp/mm_$k.bc"
@@ -190,8 +192,8 @@ mistakes = [
     ("nir/pvr_nir_texture.c", "in.field[PVR_AS_FLOAT] = nir_alu_type_get_base_type(tex->dest_type) == nir_type_float;", "in.field[PVR_AS_FLOAT] = 1;", "whole numbers made floats"),
     ("nir/pvr_nir_texture.c", "PVR_TEXTURE_GATHER ? tex->component : parts - 1u", "PVR_TEXTURE_GATHER ? 0 : parts - 1u", "always the first component gathered"),
     ("nir/pvr_nir_texture.c", "store.field[PVR_WHEN] = PVR_IF_CLEAR;", "", "a texel stored beside the image"),
-    ("nir/pvr_nir_texture.c", "tex->texture_index, 1)", "0, 1)", "always the first texture"),
-    ("nir/pvr_nir_texture.c", "tex->sampler_index, 1)", "0, 1)", "always the first sampler"),
+    ("nir/pvr_nir_texture.c", "PVR_SHARED_TEXTURE, tex->texture_index)", "PVR_SHARED_TEXTURE, 0)", "always the first texture"),
+    ("nir/pvr_nir_texture.c", "PVR_SHARED_SAMPLER, tex->sampler_index)", "PVR_SHARED_SAMPLER, 0)", "always the first sampler"),
     ("nir/pvr_nir_texture.c", "(uint32_t)(deep || array) << 2", "(uint32_t)deep << 2", "always the first layer"),
     ("graphics/pvr_vertex_fetch.c", "nir_iadd(b, instance, nir_load_base_instance(b))", "instance", "an instance's attribute without the draw's first one"),
     ("graphics/pvr_vertex_fetch.c", "a->rate <= 1", "true", "an attribute that goes on with every instance"),
@@ -225,6 +227,25 @@ mistakes = [
     (AIR + "air_atomics.c", "aop = nir_atomic_op_fmin", "aop = nir_atomic_op_fmax", "the greatest float for the least"),
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = false;", "a slot for each of a shader's own samplers"),
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
+    (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
+    (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
+    (AIR + "air_to_nir.c", "return !air_type_holds_pointer(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(t);", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "p.binding = index + i;", "p.binding = index;", "an array of textures that is one"),
+    (AIR + "air_to_nir.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
+    (AIR + "air_choice.c", "p.offset, air_table_index(c, &b->ptr));", "air_table_index(c, &b->ptr), p.offset);", "the texture that is not chosen"),
+    (AIR + "air_argbuf.c", "nir_ieq_imm(&c->b, off, m->offset)", "nir_ine_imm(&c->b, off, m->offset)", "a texture of a set that is not the one chosen"),
+    (AIR + "air_argbuf.c", "ptr->binding = ab->metal_index;", "ptr->binding = ab->metal_index + 1;", "the numbers of a set out of another buffer"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_push_if(b, mine);", "nir_push_if(b, nir_imm_true(b));", "every instance the texture of the first"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_ieq_imm(b, which, i)", "nir_ine_imm(b, which, i)", "the width of another texture"),
+    ("nir/pvr_nir_lower_chosen.c", "PVR_SAMPLERS_MOST, pvr_chosen_sampler)", "PVR_SAMPLERS_MOST, pvr_chosen_texture)", "a texture taken for a sampler"),
+    ("nir/pvr_nir_lower_texture.c", "nir_tex_src_min_lod) < 0 && !pvr_texture_is_chosen(tex))", "nir_tex_src_min_lod) < 0)", "the level of a chosen texture from whoever has a turn"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_iadd_imm(b, more, tex->texture_index)", "more", "a texture's number without its first part"),
+    (AIR + "air_bicubic.c", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.5)", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.75)", "a bicubic filter of another curve"),
+    (AIR + "air_bicubic.c", "nir_fdiv(b, w2, middle)", "w2", "two texels in one look, not in their shares"),
+    (AIR + "air_bicubic.c", ".lod = nir_imm_float(b, 0)", ".lod = nir_imm_float(b, 1)", "a bicubic look at a smaller level"),
+    (AIR + "air_bicubic.c", "nir_channel(b, given, 2)", "nir_imm_float(b, 0)", "a bicubic look at the first layer"),
+    (AIR + "air_bicubic.c", "if (offset >= 0)", "if (false)", "a bicubic look without its offset"),
+    (AIR + "air_samplers.c", ".sampler = state, .bicubic = bicubic,", ".sampler = state,", "a bicubic sampler taken for a linear one"),
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),

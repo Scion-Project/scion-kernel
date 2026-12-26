@@ -2089,9 +2089,8 @@ sampler_state_from_air(const struct air_sampler_state *a, unsigned index,
    }
 
    /* Bicubic is a Metal filter with no MTLSamplerMinMagFilter and no Gallium
-    * equivalent. air_run samples it as linear and says so in its own line; a library
-    * hands a driver a result, so it refuses instead. No module of the corpus carries
-    * it (docs/air.md 3.3).
+    * equivalent. Where both filters are it, the shader does it and the sampler here is
+    * already the linear one (air_bicubic.c). Metal takes no sampler with only one of them.
     */
    if (a->mag_filter == AIR_SAMPLER_BICUBIC || a->min_filter == AIR_SAMPLER_BICUBIC) {
       say(why, why_size, "the shader's own sampler at index %u asks for filter::bicubic, "
@@ -3523,7 +3522,7 @@ check_bindings(const struct air_shader_info *info, const struct rwa_slot *slots,
          }
          /* `r->size` is air.buffer_size, which a member never carries: the frontend
           * adds a member's resource with a size of zero because the nested descriptor
-          * has no such key (air_to_nir.c's allocate_argbuf_indices). Where it IS
+          * has no such key (air_argbuf.c's air_allocate_argbufs). Where it IS
           * carried, what the shader can read has to be there AFTER the offset: a
           * buffer bound 1164 bytes in is 1164 bytes shorter for the shader than it is
           * for the application.

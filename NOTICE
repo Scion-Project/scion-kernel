@@ -34,6 +34,9 @@ Where this tree comes from:
   From 9 December 2026 (docs/UPSTREAM-SYNC-2026-12-08.md, "9 December"): `9b8b928` (vcvkk), ported under its author's
   name in userland/src/camera_device.c, camera_isp.c, camera_isp.h and audio_plugin.c. Its lines are under the Apple Public Source License 2.0 (LICENSE.APSL), as `common`'s NOTICE.md
   sets for userland/ (the owner's decision of 28 November 2026 for user-space commits), so those files are MIXED as above.
+  From 26 December 2026: `c238667` and `21637ade` (shimoku74), read for tools/mesa/air/air_argbuf.c and air_choice.c: how
+  Apple's compiler writes argument buffers and arrays of textures, and which shapes of them a translator meets. Written anew
+  for this tree's front end; upstream's translator is MIT, as those files are.
 
 In the repository:
 

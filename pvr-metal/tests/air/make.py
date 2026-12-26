@@ -3,7 +3,9 @@
 """Kernels in AIR for pvr-nir-test.sh, one call after the other: what iOS 27.3's shaders ask the front end for and no kernel of
 mali-metal/shaders does. Written here, with nothing of Apple's in it but the names of its functions and the shape of its metadata.
 usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll, pvr_tallies_cs.ll,
-       pvr_samplers_cs.ll)"""
+       pvr_samplers_cs.ll, pvr_bicubic_cs.ll, pvr_returned_cs.ll, pvr_module_mm_tint_fs.ll)"""
+import os
+import re
 import sys
 
 HEAD = '''source_filename = "%s"
@@ -36,7 +38,7 @@ class Kernel:
         return "%%v%d" % self.n
 
     def call(self, to, name, *arguments):
-        self.declared[name] = "declare %s @%s(%s)" % (to, name, ", ".join(a.rsplit(" ", 1)[0] for a in arguments))
+        self.declared[name] = "declare %s @%s(%s)" % (to, name, ", ".join(re.sub(r" (<i32[^<>]*>|\S+)$", "", a) for a in arguments))
         text = "tail call %s @%s(%s)" % (to, name, ", ".join(arguments))
         if to == "void":
             self.lines.append("  " + text)
@@ -241,10 +243,87 @@ def samplers():
     return k.text(before)
 
 
+def bicubic():
+    """a texture through bicubic samplers of the shader's own: by its sides, and by pixels of a layer with an offset"""
+    k = Kernel("pvr_bicubic_cs", "ptr addrspace(1) %out, ptr addrspace(1) %from, ptr addrspace(1) %layers, <2 x i32> %gid",
+               [OUT % (0, 0, 0), TEXTURE % (1, 0, "sample", "texture2d<float, sample>", 0),
+                TEXTURE % (2, 1, "sample", "texture2d_array<float, sample>", 0), WHERE % (3, "uint2")])
+    clamped = 34901797601036873 - (1 << 9) - (1 << 11) - (2 << 13)
+    curved = clamped + (2 << 9) + (2 << 11)
+    names = ("@__air_sampler_state", "@__air_sampler_state.1")
+    before = "%s = internal addrspace(2) constant i64 %d, align 8\n%s = internal addrspace(2) constant i64 %d, align 8\n" % (
+        names[0], curved, names[1], curved + (1 << 15))
+    gx, gy = (k.do("extractelement <2 x i32> %%gid, i64 %d" % i) for i in range(2))
+    # places all over 32 x 16 texels and a little beyond, in eighths of a texel
+    at = k.do("fmul <2 x float> %s, <float 1.125, float 5.625e-01>" % k.do("uitofp <2 x i32> %gid to <2 x float>"))
+    at = k.do("fsub <2 x float> %s, <float 1.0, float 1.0>" % at)
+    row = k.do("shl i64 %s, 1" % k.do("zext i32 %s to i64" % k.do("add i32 %s, %s" % (gx, k.do("shl i32 %s, 5" % gy)))))
+    looks = (("air.sample_texture_2d.v4f32", "%from", names[0], "<2 x float> " + k.do("fmul <2 x float> %s, <float 3.125e-02, float 6.25e-02>" % at),
+              "<2 x i32> zeroinitializer"),
+             ("air.sample_texture_2d_array.v4f32", "%layers", names[1], "<2 x float> %s, i32 2" % at, "<2 x i32> <i32 3, i32 -2>"))
+    for i, (op, texture, sampler, where, offset) in enumerate(looks):
+        # the level asked for is another than 0: such a sampler takes 0 all the same
+        texel = k.call("{ <4 x float>, i8 }", op, "ptr addrspace(1) " + texture, "ptr addrspace(2) " + sampler, where, "i1 true", offset,
+                       "i1 true", "float 1.0", "float 0.0", "i32 0")
+        part = k.do("extractelement <4 x float> %s, i64 0" % k.do("extractvalue { <4 x float>, i8 } %s, 0" % texel))
+        k.store("%out", k.do("add i64 %s, %d" % (row, i)), part, "float")
+    return k.text(before)
+
+
+def returned():
+    """a function of the module that gives back a matrix, as metal::matrix is one, a struct in the struct and the bytes that fill
+    it up: nine floats, an integer and a float for each thread"""
+    k = Kernel("pvr_returned_cs", BUFFERS, BUFFER_TEXTS)
+    kind = "{ %\"struct.metal::matrix\", { i32, float }, [8 x i8] }"
+    lines, last = [], "undef"
+    for column in range(3):
+        for row in range(3):
+            v = "%%c%d%d" % (column, row)
+            lines.append("  %s.x = fmul float %%x, %d.0" % (v, column * 3 + row + 1))
+            lines.append("  %s = insertelement <3 x float> %s, float %s.x, i64 %d" % (v, "undef" if row == 0 else "%%c%d%d" % (column, row - 1), v, row))
+        lines.append("  %%m%d = insertvalue %s %s, <3 x float> %%c%d2, 0, 0, %d" % (column, kind, last, column, column))
+        last = "%%m%d" % column
+    lines += ["  %%n = insertvalue %s %s, i32 %%i, 1, 0" % (kind, last), "  %nx = fneg float %x",
+              "  %%all = insertvalue %s %%n, float %%nx, 1, 1" % kind, "  ret %s %%all" % kind]
+    gid = k.do("zext i32 %gid to i64")
+    got = k.do("tail call fastcc %s @pvr_turn(float %s, i32 %%gid)" % (kind, k.load("%in", gid, "float")))
+    first = k.do("mul i64 %s, 11" % gid)
+    for i in range(11):
+        if i < 9:
+            part, type = k.do("extractelement <3 x float> %s, i64 %d" % (k.do("extractvalue %s %s, 0, 0, %d" % (kind, got, i // 3)), i % 3)), "float"
+        else:
+            part, type = k.do("extractvalue %s %s, 1, %d" % (kind, got, i - 9)), ("i32", "float")[i - 9]
+        k.store("%out", k.do("add i64 %s, %d" % (first, i)), part, type)
+    return k.text('%%"struct.metal::matrix" = type { [3 x <3 x float>] }\ndefine internal fastcc %s @pvr_turn(float %%x, i32 %%i) noinline {\n%s\n}\n'
+                  % (kind, "\n".join(lines)))
+
+
+def module_bindings():
+    """mm_tint_fs of mali-metal/shaders with its texture, its sampler and its buffer outside the function, as Metal's posters have theirs"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../mali-metal/shaders/mm_tint_fs.ll")) as f:
+        text = f.read()
+    kinds = {"t": ("ptr addrspace(1)", 7), "s": ("ptr addrspace(2)", 8), "tint": ("ptr addrspace(2)", 9)}
+    head, body = text.split(") local_unnamed_addr {\n")
+    head = head[:head.index(", ptr addrspace(1) %t, ")]
+    before, loads, named, notes = "", "", [], ""
+    for i, (name, (kind, note)) in enumerate(kinds.items()):
+        before += '%%"struct.%s" = type { %s }\n@%s = internal unnamed_addr addrspace(2) externally_initialized constant %%"struct.%s" undef, align 8\n' % (
+            name, kind, name, name)
+        loads += "  %%%s = load %s, ptr addrspace(2) @%s, align 8\n" % (name, kind, name)
+        named.append("!%d" % (20 + i))
+        notes += '!%d = !{!"air.global_binding", ptr addrspace(2) @%s, !%d}\n' % (20 + i, name, note)
+        body = re.sub(r"^!%d = !{i32 \d+," % note, "!%d = !{i32 -1," % note, body, flags=re.M)
+    body = body.replace("!5 = !{!6, !7, !8, !9}", "!5 = !{!6}")
+    at = head.index("\ndeclare ")
+    return head[:at] + "\n" + before + head[at:] + ") local_unnamed_addr {\n" + loads + body + "!air.global_bindings = !{%s}\n" % ", ".join(named) + notes
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths), ("tallies", tallies),
-                       ("samplers", samplers)):
+                       ("samplers", samplers), ("bicubic", bicubic), ("returned", returned)):
         with open("%s/pvr_%s_cs.ll" % (sys.argv[1], name), "w") as f:
             f.write(make())
+    with open("%s/pvr_module_mm_tint_fs.ll" % sys.argv[1], "w") as f:
+        f.write(module_bindings())

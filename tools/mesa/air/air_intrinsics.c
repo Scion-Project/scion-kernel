@@ -1341,6 +1341,10 @@ tex_handle(struct air_ctx *c, const struct air_inst *in, unsigned operand,
       return air_error(c, "intrinsic: argument %u is not a %s", operand - 1,
                        want == AIR_PTR_TEXTURE ? "texture" : "sampler");
    *out = v->ptr;
+   if (out->offset && nir_src_is_const(nir_src_for_ssa(out->offset))) {
+      out->binding += nir_src_as_uint(nir_src_for_ssa(out->offset));
+      out->offset = NULL;
+   }
    return true;
 }
 
@@ -1405,7 +1409,7 @@ query_texture(struct air_ctx *c, const struct air_ptr *tex, const struct air_tex
               nir_texop op, nir_def *lod, unsigned comps)
 {
    if (tex->is_image) {
-      nir_def *index = nir_imm_int(&c->b, tex->binding);
+      nir_def *index = air_table_index(c, tex);
       switch (op) {
       case nir_texop_txs: {
          /* an image size has as many components as the image has dimensions;
@@ -1426,7 +1430,7 @@ query_texture(struct air_ctx *c, const struct air_ptr *tex, const struct air_tex
       }
    }
 
-   nir_tex_instr *q = nir_tex_instr_create(c->nir, lod ? 1 : 0);
+   nir_tex_instr *q = nir_tex_instr_create(c->nir, (lod != NULL) + (tex->offset != NULL));
    q->op = op;
    q->sampler_dim = t->dim;
    q->is_array = t->is_array;
@@ -1435,6 +1439,8 @@ query_texture(struct air_ctx *c, const struct air_ptr *tex, const struct air_tex
    q->sampler_index = 0;
    if (lod)
       q->src[0] = (nir_tex_src){ .src_type = nir_tex_src_lod, .src = nir_src_for_ssa(lod) };
+   if (tex->offset)
+      q->src[lod != NULL] = (nir_tex_src){ .src_type = nir_tex_src_texture_offset, .src = nir_src_for_ssa(tex->offset) };
    /* NIR fixes the size of a query's result itself -- txs is two components
     * for a 2D texture whatever the caller asks one of them for -- so it is
     * asked here and the component picked afterwards.
@@ -1611,9 +1617,9 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       if (t->kind != AIR_VAL_PTR || t->ptr.class != AIR_PTR_TEXTURE)
          return air_error(c, "intrinsic: air.%s of something this frontend did not "
                              "resolve to a texture", n->part[0]);
-      bool is_null = c->null_texture_index >= 0 &&
-                     t->ptr.binding == (unsigned)c->null_texture_index;
-      air_set(c, &in->base, air_val_ssa(c, nir_imm_bool(&c->b, is_null)));
+      nir_def *is_null = c->null_texture_index < 0 ? nir_imm_false(&c->b) :
+                         nir_ieq_imm(&c->b, air_table_index(c, &t->ptr), c->null_texture_index);
+      air_set(c, &in->base, air_val_ssa(c, is_null));
       return true;
    }
 
@@ -1752,7 +1758,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       if (!tex.is_image)
          return air_error(c, "intrinsic: air.%s to a texture the interface says is not "
                              "written", n->part[0]);
-      nir_image_store(&c->b, nir_imm_int(&c->b, tex.binding),
+      nir_image_store(&c->b, air_table_index(c, &tex),
                       nir_pad_vector(&c->b, nir_u2u32(&c->b, coord), 4),
                       nir_imm_int(&c->b, 0), nir_pad_vector(&c->b, value, 4), lod,
                       .image_dim = t.dim, .image_array = t.is_array,
@@ -1782,7 +1788,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       nir_def *extra = image_level(c, in, arg);
       if (!extra)
          return false;
-      nir_def *res = nir_image_load(&c->b, 4, dest_bits, nir_imm_int(&c->b, tex.binding),
+      nir_def *res = nir_image_load(&c->b, 4, dest_bits, air_table_index(c, &tex),
                                     nir_pad_vector(&c->b, nir_u2u32(&c->b, coord), 4),
                                     t.is_ms ? extra : nir_imm_int(&c->b, 0),
                                     t.is_ms ? nir_imm_int(&c->b, 0) : extra,
@@ -1835,7 +1841,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
     * exactly six, and the next source anyone adds should not be the one that overflows
     * this silently.
     */
-   nir_tex_src srcs[7];
+   nir_tex_src srcs[9];
    unsigned nsrc = 0;
    srcs[nsrc++] = (nir_tex_src){ .src_type = nir_tex_src_coord,
                                  .src = nir_src_for_ssa(coord) };
@@ -1967,6 +1973,10 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       };
    }
 
+   if (tex.offset)
+      srcs[nsrc++] = (nir_tex_src){ .src_type = nir_tex_src_texture_offset, .src = nir_src_for_ssa(tex.offset) };
+   if (samp.offset)
+      srcs[nsrc++] = (nir_tex_src){ .src_type = nir_tex_src_sampler_offset, .src = nir_src_for_ssa(samp.offset) };
    nir_tex_instr *tex_instr = nir_tex_instr_create(c->nir, nsrc);
    tex_instr->op = op;
    tex_instr->sampler_dim = t.dim;

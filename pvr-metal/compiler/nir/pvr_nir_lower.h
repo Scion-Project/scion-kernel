@@ -27,6 +27,20 @@ const char *pvr_nir_lower_meetings(nir_shader *nir);
 #define PVR_TEXTURE_SHARED      1u
 void pvr_nir_lower_textures(nir_shader *nir);
 
+/* textures that are chosen when the shader runs (pvr_nir_lower_chosen.c): how many there can be of them and of samplers */
+#define PVR_TEXTURES_MOST       256u
+#define PVR_SAMPLERS_MOST       16u
+
+/* something about texture or sampler `index`, a number or a vector */
+typedef nir_def *pvr_chosen_say(struct nir_builder *b, unsigned index);
+
+nir_def *pvr_chosen_word(struct nir_builder *b, nir_def *which, unsigned all, pvr_chosen_say *word);
+/* its number, chosen or not */
+nir_def *pvr_texture_which(struct nir_builder *b, nir_tex_instr *tex);
+bool pvr_texture_is_chosen(nir_tex_instr *tex);
+/* gives it the handles; `b` is before it, and behind it afterwards */
+void pvr_texture_turns(struct nir_builder *b, nir_tex_instr *tex);
+
 /* no simplification takes a half for the float it was made from (pvr_nir_half.c) */
 bool pvr_nir_keep_halves(nir_shader *nir);
 /* conversions between halves or bytes and the other kind of number, through words (pvr_nir_lower_convert.c) */
