@@ -467,7 +467,9 @@ static void (*original_update_signal_item)(id self, SEL sel, long item, void *da
 static id cellular_aggregator;
 static int cellular_last_bars = -2, cellular_said;
 
-/* The getters and setters are blocks (their type is "@?"): called through the block's own invoke pointer, with the block first. */
+/* The getters and setters are blocks (their type is "@?"): called through the block's own invoke pointer, with the block first.
+ * On 16.5 they hold the raw data themselves: a setter takes only the value, a getter nothing (seen 25.12 on the S9: with
+ * the data passed too, the bars came out empty and the service string setter took the data object for the string). */
 struct block_layout {
 	void *isa;
 	int flags, reserved;
@@ -526,7 +528,7 @@ update_signal_item(id self, SEL sel, long item, void *data, id sim, void *getter
 		shown = 5;
 	}
 	if ((up > 0 || registered > 0) && shown > 0 && setter != NULL && data != NULL) {
-		BLOCK_CALL(setter, void (*)(void *, void *, int), data, shown);
+		BLOCK_CALL(setter, void (*)(void *, int), shown);
 		((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
 		if (shown != cellular_last_bars) {
 			say("hakios: cellular: %d bars shown (item %ld; kernel bars %d, %d dBm, registered %d)\n", shown, item, bars, dbm, registered);
@@ -561,11 +563,16 @@ update_service_item(id self, SEL sel, long item, void *data, id sim, id other, v
 		say("hakios: cellular: service item %ld: data %p, SIM info %p, other %p; string getter %p setter %p, content type getter %p "
 		    "setter %p; the kernel's network \"%s\"\n", item, data, (void *)sim, (void *)other, g1, s1, g3, s3, name);
 	}
-	if (registered > 0 && name[0] != 0 && s1 != NULL && data != NULL) {
+	/*
+	 * On the S9 (25.12, cppre13) the string setter was called with the data first and took the data object for the
+	 * string ("-[STTelephonyStatusDomainData getCString:maxLength:encoding:]: unrecognized selector"): SpringBoard died
+	 * in a loop. The setter takes the string alone. /private/var/local/scion-service-name-off switches the name off.
+	 */
+	if (registered > 0 && name[0] != 0 && s1 != NULL && data != NULL && access("/private/var/local/scion-service-name-off", F_OK) != 0) {
 		CFStringRef string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
 
 		if (string != NULL) {
-			BLOCK_CALL(s1, void (*)(void *, void *, CFStringRef), data, string);
+			BLOCK_CALL(s1, void (*)(void *, CFStringRef), string);
 			((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
 			if (strcmp(shown, name) != 0) {
 				snprintf(shown, sizeof(shown), "%s", name);
@@ -625,10 +632,1061 @@ signal_view_hook(void)
 	}
 }
 
+/*
+ * The data network item (the "LTE" beside the bars) and the network activity indicator, from the S9's modem
+ * (kern.hakios.cellular_data, _bytes: drivers/modem/shannon/hakios.shannon_sysctl.c). The data network updater is
+ * left to do its own work first; when it has put Wi-Fi there (type 5) nothing is changed, else while the kernel's
+ * data context is up the type is set to LTE (4, or the number in /private/var/local/scion-lte-type) and the item is
+ * switched on. The activity item is the one -_updateActivityItem switches (found the first time it runs, through
+ * -_setItem:enabled:); it is switched on while pdp_ip0's byte count moved in the last 2 s.
+ */
+static void (*original_update_data_item)(id self, SEL sel, long item, void *data, BOOL primary, void *getter, void *setter);
+static BOOL (*original_set_item)(id self, SEL sel, long item, BOOL enabled);
+static void (*original_update_activity_item)(id self, SEL sel);
+static long activity_item = -1;
+static int in_activity_update, cellular_moving;
+
+static long
+lte_type_value(void)
+{
+	static long v = -2;
+	if (v == -2) {
+		FILE *f = fopen("/private/var/local/scion-lte-type", "r");
+		v = 4;
+		if (f) {
+			long n;
+			if (fscanf(f, "%ld", &n) == 1 && n >= 0 && n < 32) {
+				v = n;
+			}
+			fclose(f);
+		}
+	}
+	return v;
+}
+
+static void
+update_data_item(id self, SEL sel, long item, void *data, BOOL primary, void *getter, void *setter)
+{
+	static int said;
+	int on = sysctl_int("kern.hakios.cellular_data");
+	long before = -1;
+
+	cellular_aggregator = self;
+	if (original_update_data_item) {
+		original_update_data_item(self, sel, item, data, primary, getter, setter);
+	}
+	if (getter != NULL && data != NULL) {
+		before = ((long (*)(void *))((struct block_layout *)getter)->invoke)(getter);
+	}
+	if (said++ < 6 || (on > 0 && said < 16)) {
+		say("hakios: cellular: data network item %ld (primary %d): type %ld after the updater; the kernel's data %d\n", item,
+		    primary, before, on);
+	}
+	if (on > 0 && primary && before != 5 && setter != NULL && data != NULL) {
+		BLOCK_CALL(setter, void (*)(void *, int), (int)lte_type_value());
+		((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
+		if (said < 12) {
+			said++;
+			say("hakios: cellular: data network item %ld: type %ld (LTE) shown\n", item, lte_type_value());
+		}
+	}
+}
+
+static BOOL
+set_item(id self, SEL sel, long item, BOOL enabled)
+{
+	if (in_activity_update && activity_item < 0) {
+		activity_item = item;
+		say("hakios: cellular: the activity item is %ld (the updater asked for it %s)\n", item, enabled ? "on" : "off");
+	}
+	if (activity_item >= 0 && item == activity_item && !enabled && cellular_moving) {
+		enabled = YES;          /* our packets move: the indicator stays on */
+	}
+	return original_set_item(self, sel, item, enabled);
+}
+
+static void
+update_activity_item(id self, SEL sel)
+{
+	cellular_aggregator = self;
+	in_activity_update = 1;
+	original_update_activity_item(self, sel);
+	in_activity_update = 0;
+	if (activity_item >= 0 && cellular_moving) {
+		original_set_item(self, sel_registerName("_setItem:enabled:"), activity_item, YES);
+	}
+}
+
+static void
+cellular_ui_hook(void)
+{
+	Class cls = objc_getClass("SBStatusBarStateAggregator");
+	const char *data_selector = "_updateDataNetworkItem:withData:primary:dataNetworkTypeGetter:dataNetworkTypeSetter:";
+	Method m;
+
+	if (cls == Nil) {
+		return;
+	}
+	if ((m = class_getInstanceMethod(cls, sel_registerName(data_selector))) != NULL) {
+		say("hakios: cellular: -[SBStatusBarStateAggregator %s] types \"%s\": replaced\n", data_selector,
+		    method_getTypeEncoding(m));
+		original_update_data_item = (void (*)(id, SEL, long, void *, BOOL, void *, void *))method_getImplementation(m);
+		method_setImplementation(m, (IMP)update_data_item);
+	} else {
+		say("hakios: cellular: no -[SBStatusBarStateAggregator %s]\n", data_selector);
+	}
+	if ((m = class_getInstanceMethod(cls, sel_registerName("_setItem:enabled:"))) != NULL) {
+		say("hakios: cellular: -[SBStatusBarStateAggregator _setItem:enabled:] types \"%s\": replaced\n", method_getTypeEncoding(m));
+		original_set_item = (BOOL (*)(id, SEL, long, BOOL))method_getImplementation(m);
+		method_setImplementation(m, (IMP)set_item);
+		if ((m = class_getInstanceMethod(cls, sel_registerName("_updateActivityItem"))) != NULL) {
+			original_update_activity_item = (void (*)(id, SEL))method_getImplementation(m);
+			method_setImplementation(m, (IMP)update_activity_item);
+			say("hakios: cellular: -[SBStatusBarStateAggregator _updateActivityItem] replaced\n");
+		}
+	}
+	/* every second: the data context and the byte count; the items asked to update when they change */
+	dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+
+	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
+	dispatch_source_set_event_handler(timer, ^{
+		static int last_data = -2, quiet;
+		static uint64_t last_bytes;
+		uint64_t bytes = 0;
+		size_t size = sizeof(bytes);
+		int data = sysctl_int("kern.hakios.cellular_data"), moving;
+
+		if (sysctlbyname("kern.hakios.cellular_bytes", &bytes, &size, NULL, 0) != 0) {
+			bytes = 0;
+		}
+		quiet = bytes != last_bytes ? 0 : quiet + 1;
+		last_bytes = bytes;
+		moving = data > 0 && quiet < 2;
+		if (cellular_aggregator == nil) {
+			return;
+		}
+		if (data != last_data) {
+			last_data = data;
+			SEL s = sel_registerName("_updateDataNetworkItem");
+			if (class_getInstanceMethod(object_getClass(cellular_aggregator), s)) {
+				((void (*)(id, SEL))objc_msgSend)(cellular_aggregator, s);
+			}
+			/* the no-argument updater leaves the item alone when CoreTelephony's type has not changed (seen 25.12):
+			 * the items themselves (9 primary, 10 secondary on 16.5) asked to update through -updateStatusBarItem: */
+			s = sel_registerName("updateStatusBarItem:");
+			if (class_getInstanceMethod(object_getClass(cellular_aggregator), s)) {
+				((void (*)(id, SEL, int))objc_msgSend)(cellular_aggregator, s, 9);
+				((void (*)(id, SEL, int))objc_msgSend)(cellular_aggregator, s, 10);
+			}
+			s = sel_registerName("_updateServiceItem");
+			if (class_getInstanceMethod(object_getClass(cellular_aggregator), s)) {
+				((void (*)(id, SEL))objc_msgSend)(cellular_aggregator, s);
+			}
+			say("hakios: cellular: the kernel's data context %s: the data network item asked to update\n", data > 0 ? "up" : "down");
+		}
+		if (moving != cellular_moving) {
+			static int said_sync;
+			cellular_moving = moving;
+			if (original_update_activity_item != NULL) {
+				((void (*)(id, SEL))objc_msgSend)(cellular_aggregator, sel_registerName("_updateActivityItem"));
+			}
+			/*
+			 * Item 32 alone draws nothing in 16.5's status bar (seen 25.12): the spinner beside the time is the
+			 * aggregator's sync activity indicator, and on the home screen its "activity indicator on home screen".
+			 * Both follow pdp_ip0's bytes.
+			 */
+			const char *const sels[] = { "setShowsSyncActivityIndicator:", "setShowsActivityIndicatorOnHomeScreen:" };
+			for (unsigned k = 0; k < 2; k++) {
+				SEL s = sel_registerName(sels[k]);
+				if (class_getInstanceMethod(object_getClass(cellular_aggregator), s)) {
+					((void (*)(id, SEL, BOOL))objc_msgSend)(cellular_aggregator, s, moving ? YES : NO);
+					if (said_sync < 6) {
+						say("hakios: cellular: -[SBStatusBarStateAggregator %s%s]\n", sels[k], moving ? "YES" : "NO");
+					}
+				} else if (said_sync < 6) {
+					say("hakios: cellular: no -[SBStatusBarStateAggregator %s]\n", sels[k]);
+				}
+			}
+			said_sync++;
+		}
+	});
+	dispatch_resume(timer);
+}
+
+/*
+ * Calls (the kernel's kern.hakios.cellular_call, _caller, _dial, _hangup; hakios.shannon_sysctl.c). There is no CommCenter
+ * and no callservicesd here, so SpringBoard itself does what the phone must: an incoming call wakes the screen, rings
+ * (a ringtone, again as each play ends) and vibrates every two seconds, with an alert that names the caller and refuses
+ * the call; a call that stops ringing unanswered leaves a "missed call" alert; a call made (the Phone application,
+ * src/phone_app.m) has an alert with "End". The alerts are CFUserNotifications, which SpringBoard serves itself: made and
+ * waited for on a queue of their own, never on the main thread. Numbers are shown, never logged.
+ */
+typedef void *cf_note_t;
+static cf_note_t (*note_create)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef);
+static SInt32 (*note_wait)(cf_note_t, CFTimeInterval, CFOptionFlags *);
+static SInt32 (*note_cancel)(cf_note_t);
+static void (*sound_play)(uint32_t);
+static int32_t (*sound_create)(CFURLRef, uint32_t *);
+static int32_t (*sound_dispose)(uint32_t);
+static int32_t (*sound_on_end)(uint32_t, CFRunLoopRef, CFStringRef, void (*)(uint32_t, void *), void *);
+static dispatch_queue_t call_queue;
+static cf_note_t call_note;             /* the alert on screen now (incoming or outgoing), NULL none; main thread's */
+static uint32_t ring_id;                /* the ringtone's system sound while it rings, 0 none */
+static int ringing_now;
+
+static const char *const ringtones[] = { "/Library/Ringtones/Opening.m4r", "/Library/Ringtones/Reflection.m4r",
+	"/Library/Ringtones/Marimba.m4r", "/System/Library/Audio/UISounds/alarm.caf", NULL };
+
+static void
+call_ui_init(void)
+{
+	void *at = dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", RTLD_LAZY);
+	void *cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
+
+	if (at != NULL) {
+		sound_play = (void (*)(uint32_t))dlsym(at, "AudioServicesPlaySystemSound");
+		sound_create = (int32_t (*)(CFURLRef, uint32_t *))dlsym(at, "AudioServicesCreateSystemSoundID");
+		sound_dispose = (int32_t (*)(uint32_t))dlsym(at, "AudioServicesDisposeSystemSoundID");
+		sound_on_end = (int32_t (*)(uint32_t, CFRunLoopRef, CFStringRef, void (*)(uint32_t, void *), void *))dlsym(at,
+		    "AudioServicesAddSystemSoundCompletion");
+	}
+	if (cf != NULL) {
+		note_create = (cf_note_t (*)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef))dlsym(cf,
+		    "CFUserNotificationCreate");
+		note_wait = (SInt32 (*)(cf_note_t, CFTimeInterval, CFOptionFlags *))dlsym(cf, "CFUserNotificationReceiveResponse");
+		note_cancel = (SInt32 (*)(cf_note_t))dlsym(cf, "CFUserNotificationCancel");
+	}
+	call_queue = dispatch_queue_create("hakios.calls", DISPATCH_QUEUE_SERIAL);
+	say("hakios: calls: sounds %s, alerts %s\n", sound_play && sound_create ? "yes" : "NO", note_create && note_wait ? "yes" : "NO");
+}
+
+static void
+screen_wake(void)
+{
+	Class bl_cls = objc_getClass("SBBacklightController");
+	SEL wake_sel = sel_registerName("turnOnScreenFullyWithBacklightSource:");
+
+	if (bl_cls != Nil && class_getClassMethod(bl_cls, sel_registerName("sharedInstance")) != NULL) {
+		id bl = ((id (*)(Class, SEL))objc_msgSend)(bl_cls, sel_registerName("sharedInstance"));
+
+		if (bl != nil && class_getInstanceMethod(object_getClass(bl), wake_sel) != NULL) {
+			((void (*)(id, SEL, long))objc_msgSend)(bl, wake_sel, 1);
+			say("hakios: calls: the screen woken (SBBacklightController)\n");
+			return;
+		}
+	}
+	/* 16.5 without that controller: the kernel's side button, but only when the screen is dark (a press would darken it) */
+	int dark = sysctl_int("kern.hakios.screen_dark");
+
+	say("hakios: calls: no SBBacklightController wake; the screen %s\n", dark > 0 ? "dark: the side button pressed" :
+	    dark == 0 ? "lit" : "state unknown");
+	if (dark > 0) {
+		int one = 1;
+
+		(void)sysctlbyname("kern.hakios.press_lock", NULL, NULL, &one, sizeof(one));
+	}
+}
+
+static void ring_again(uint32_t id, void *unused);
+
+static void
+ring_start(void)
+{
+	if (sound_create == NULL || sound_play == NULL) {
+		return;
+	}
+	for (unsigned i = 0; ring_id == 0 && ringtones[i] != NULL; i++) {
+		if (access(ringtones[i], R_OK) == 0) {
+			CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)ringtones[i], (CFIndex)strlen(ringtones[i]), false);
+
+			if (url != NULL) {
+				uint32_t id = 0;
+
+				if (sound_create(url, &id) == 0 && id != 0) {
+					ring_id = id;
+					say("hakios: calls: ringtone %s\n", ringtones[i]);
+				}
+				CFRelease(url);
+			}
+		}
+	}
+	if (ring_id == 0) {
+		say("hakios: calls: no ringtone file: the alarm sound 1005\n");
+		sound_play(1005);
+		return;
+	}
+	if (sound_on_end != NULL) {
+		(void)sound_on_end(ring_id, CFRunLoopGetMain(), kCFRunLoopCommonModes, ring_again, NULL);
+	}
+	sound_play(ring_id);
+}
+
+static void
+ring_again(uint32_t id, __unused void *unused)
+{
+	if (ringing_now == 1 && id == ring_id && sound_play != NULL) {
+		sound_play(id);
+	}
+}
+
+static void
+ring_stop(void)
+{
+	if (ring_id != 0 && sound_dispose != NULL) {
+		(void)sound_dispose(ring_id);    /* (stops it if it plays) */
+	}
+	ring_id = 0;
+}
+
+/* an alert; with a button that ends the call (hangup: its default button writes kern.hakios.cellular_hangup = 1) */
+static void
+call_alert(CFStringRef header, CFStringRef message, CFStringRef button, CFStringRef other, bool hangup, bool keep)
+{
+	if (note_create == NULL) {
+		return;
+	}
+	if (keep && call_note != NULL && note_cancel != NULL) {
+		(void)note_cancel(call_note);
+		call_note = NULL;
+	}
+	CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+
+	CFDictionarySetValue(d, CFSTR("AlertHeader"), header);
+	CFDictionarySetValue(d, CFSTR("AlertMessage"), message);
+	CFDictionarySetValue(d, CFSTR("DefaultButtonTitle"), button);
+	if (other != NULL) {
+		CFDictionarySetValue(d, CFSTR("AlternateButtonTitle"), other);
+	}
+	CFDictionarySetValue(d, CFSTR("SBUserNotificationLockScreenAlertHeader"), header);
+	CFDictionarySetValue(d, CFSTR("SBUserNotificationLockScreenAlertMessage"), message);
+	CFDictionarySetValue(d, CFSTR("SBUserNotificationDismissOnLock"), kCFBooleanFalse);
+	CFDictionarySetValue(d, CFSTR("SBUserNotificationDontDismissOnUnlock"), kCFBooleanTrue);
+	CFDictionarySetValue(d, CFSTR("SBUserNotificationAllowMenuButtonDismissal"), kCFBooleanFalse);
+	SInt32 err = 0;
+	cf_note_t note = note_create(NULL, 0, 3 /* kCFUserNotificationPlainAlertLevel */, &err, d);
+
+	CFRelease(d);
+	if (note == NULL) {
+		say("hakios: calls: the alert was not made (%d)\n", (int)err);
+		return;
+	}
+	if (keep) {
+		call_note = note;
+	}
+	dispatch_async(call_queue, ^{
+		CFOptionFlags flags = 0;
+		SInt32 r = note_wait != NULL ? note_wait(note, 0, &flags) : -1;
+
+		if (r == 0 && hangup && (flags & 3) == 0 /* kCFUserNotificationDefaultResponse */) {
+			int one = 1;
+
+			say("hakios: calls: \"%s\" pressed: the call ended\n", "default button");
+			(void)sysctlbyname("kern.hakios.cellular_hangup", NULL, NULL, &one, sizeof(one));
+		}
+		bool silence = r == 0 && (flags & 3) == 1;     /* kCFUserNotificationAlternateResponse: "Wycisz" */
+
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (silence && ringing_now) {
+				ringing_now = 2;        /* still ringing on the network, quiet here: no sound, no vibration */
+				ring_stop();
+			}
+			if (call_note == note) {
+				call_note = NULL;
+			}
+			CFRelease(note);
+		});
+	});
+}
+
+static __unused void
+call_alert_off(void)
+{
+	if (call_note != NULL && note_cancel != NULL) {
+		(void)note_cancel(call_note);
+	}
+	call_note = NULL;
+}
+
+/*
+ * The call's screen, laid out as iOS 16.5's own, in a window of SpringBoard's above the lock screen (the phone stays locked):
+ * incoming: the number, "Wycisz" where iOS has "Remind Me", red "Odrzuć", green "Odbierz";
+ * outgoing: the number, "dzwonię…" then the call's time, the six round buttons, the red end button.
+ * "Odbierz" and the six are shown greyed: answering, the microphone, the keypad's tones need the voice path, and without
+ * ABOX's firmware the modem dies of it.
+ */
+static id call_window, call_number_label, call_status_label, call_target, call_grid, call_pad;
+static int call_window_outgoing;
+static bool call_muted, call_on_speaker;
+static char call_digits[40];            /* the keypad's keys pressed in this call, shown where the number is */
+
+static id
+ui_make(const char *cls, CGRect frame)
+{
+	id o = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass(cls), sel_registerName("alloc"));
+
+	return ((id (*)(id, SEL, CGRect))objc_msgSend)(o, sel_registerName("initWithFrame:"), frame);
+}
+
+static id
+ui_color(double r, double g, double b, double a)
+{
+	return ((id (*)(id, SEL, double, double, double, double))objc_msgSend)((id)objc_getClass("UIColor"),
+	    sel_registerName("colorWithRed:green:blue:alpha:"), r, g, b, a);
+}
+
+static id
+ui_font(double size, double weight)
+{
+	return ((id (*)(id, SEL, double, double))objc_msgSend)((id)objc_getClass("UIFont"),
+	    sel_registerName("systemFontOfSize:weight:"), size, weight);
+}
+
+static id
+ui_label(id parent, CGRect frame, CFStringRef text, double size, double weight, double alpha)
+{
+	id label = ui_make("UILabel", frame);
+
+	((void (*)(id, SEL, id))objc_msgSend)(label, sel_registerName("setText:"), (id)text);
+	((void (*)(id, SEL, id))objc_msgSend)(label, sel_registerName("setTextColor:"), ui_color(1, 1, 1, alpha));
+	((void (*)(id, SEL, id))objc_msgSend)(label, sel_registerName("setFont:"), ui_font(size, weight));
+	((void (*)(id, SEL, long))objc_msgSend)(label, sel_registerName("setTextAlignment:"), 1 /* center */);
+	((void (*)(id, SEL, BOOL))objc_msgSend)(label, sel_registerName("setAdjustsFontSizeToFitWidth:"), YES);
+	((void (*)(id, SEL, id))objc_msgSend)(parent, sel_registerName("addSubview:"), label);
+	((void (*)(id, SEL))objc_msgSend)(label, sel_registerName("release"));
+	return label;
+}
+
+/* a round button around its centre: d across, an SF Symbol in it (white), its caption under it; no action: greyed */
+static void
+ui_round_button(id parent, double cx, double cy, double d, id color, const char *symbol, double symbol_size,
+    CFStringRef caption, const char *action)
+{
+	id button = ((id (*)(id, SEL, long))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("buttonWithType:"), 0);
+	id layer, image = nil;
+	Class image_cls = objc_getClass("UIImage"), config_cls = objc_getClass("UIImageSymbolConfiguration");
+	id name = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), symbol);
+
+	((void (*)(id, SEL, CGRect))objc_msgSend)(button, sel_registerName("setFrame:"), CGRectMake(cx - d / 2, cy - d / 2, d, d));
+	((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setBackgroundColor:"), color);
+	layer = ((id (*)(id, SEL))objc_msgSend)(button, sel_registerName("layer"));
+	((void (*)(id, SEL, double))objc_msgSend)(layer, sel_registerName("setCornerRadius:"), d / 2);
+	if (config_cls != Nil && class_getClassMethod(image_cls, sel_registerName("systemImageNamed:withConfiguration:")) != NULL) {
+		id config = ((id (*)(id, SEL, double))objc_msgSend)((id)config_cls, sel_registerName("configurationWithPointSize:"), symbol_size);
+
+		image = ((id (*)(id, SEL, id, id))objc_msgSend)((id)image_cls, sel_registerName("systemImageNamed:withConfiguration:"), name, config);
+	}
+	if (image != nil) {
+		((void (*)(id, SEL, id, unsigned long))objc_msgSend)(button, sel_registerName("setImage:forState:"), image, 0);
+		((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setTintColor:"), ui_color(1, 1, 1, 1));
+	}
+	if (action != NULL) {
+		((void (*)(id, SEL, id, SEL, unsigned long))objc_msgSend)(button, sel_registerName("addTarget:action:forControlEvents:"),
+		    call_target, sel_registerName(action), 1UL << 6 /* UIControlEventTouchUpInside */);
+	} else {
+		((void (*)(id, SEL, BOOL))objc_msgSend)(button, sel_registerName("setEnabled:"), NO);
+		((void (*)(id, SEL, double))objc_msgSend)(button, sel_registerName("setAlpha:"), 0.4);
+	}
+	((void (*)(id, SEL, id))objc_msgSend)(parent, sel_registerName("addSubview:"), button);
+	if (caption != NULL) {
+		ui_label(parent, CGRectMake(cx - d / 2 - 24, cy + d / 2 + 6, d + 48, 20), caption, 14, 0.0, action != NULL ? 1.0 : 0.45);
+	}
+}
+
+static void
+call_screen_decline(__unused id self, __unused SEL cmd, __unused id sender)
+{
+	int one = 1;
+
+	say("hakios: calls: the red button pressed on the call screen: the call ended\n");
+	ringing_now = 2;
+	ring_stop();
+	(void)sysctlbyname("kern.hakios.cellular_hangup", NULL, NULL, &one, sizeof(one));
+}
+
+static void
+call_screen_silence(__unused id self, __unused SEL cmd, __unused id sender)
+{
+	say("hakios: calls: \"Wycisz\" pressed on the call screen\n");
+	ringing_now = 2;        /* still ringing on the network, quiet here */
+	ring_stop();
+}
+
+static void
+call_screen_answer(__unused id self, __unused SEL cmd, __unused id sender)
+{
+	int one = 1, r;
+
+	ringing_now = 2;
+	ring_stop();
+	r = sysctlbyname("kern.hakios.cellular_answer", NULL, NULL, &one, sizeof(one));
+	say("hakios: calls: \"Odbierz\" pressed on the call screen: %s (%d)\n", r == 0 ? "answering" : "NOT answered", r == 0 ? 0 : errno);
+}
+
+/* a round button of the six shown on (white, its symbol dark) or off (grey, its symbol white) */
+static void
+call_button_lit(id button, bool on)
+{
+	((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setBackgroundColor:"),
+	    on ? ui_color(1, 1, 1, 1) : ui_color(1, 1, 1, 0.16));
+	((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setTintColor:"), on ? ui_color(0, 0, 0, 1) : ui_color(1, 1, 1, 1));
+}
+
+static bool
+call_switch(const char *name, bool *flag, id button)
+{
+	int v = !*flag, r = sysctlbyname(name, NULL, NULL, &v, sizeof(v));
+
+	if (r == 0) {
+		*flag = v;
+		call_button_lit(button, v);
+	}
+	say("hakios: calls: %s -> %d %s\n", name, v, r == 0 ? "set" : "REFUSED");
+	return r == 0;
+}
+
+static void
+call_screen_mute(__unused id self, __unused SEL cmd, id sender)
+{
+	(void)call_switch("kern.hakios.call_mute", &call_muted, sender);
+}
+
+static void
+call_screen_speaker(__unused id self, __unused SEL cmd, id sender)
+{
+	(void)call_switch("kern.hakios.call_speaker", &call_on_speaker, sender);
+}
+
+static void
+call_screen_keypad(__unused id self, __unused SEL cmd, __unused id sender)
+{
+	bool show = call_pad != nil && ((BOOL (*)(id, SEL))objc_msgSend)(call_pad, sel_registerName("isHidden"));
+
+	if (call_pad == nil || call_grid == nil) {
+		return;
+	}
+	((void (*)(id, SEL, BOOL))objc_msgSend)(call_pad, sel_registerName("setHidden:"), !show);
+	((void (*)(id, SEL, BOOL))objc_msgSend)(call_grid, sel_registerName("setHidden:"), show);
+	if (show && call_digits[0] != 0 && call_number_label != nil) {
+		CFStringRef t = CFStringCreateWithCString(NULL, call_digits, kCFStringEncodingUTF8);
+
+		((void (*)(id, SEL, id))objc_msgSend)(call_number_label, sel_registerName("setText:"), (id)t);
+		CFRelease(t);
+	}
+	say("hakios: calls: the keypad %s\n", show ? "shown" : "hidden");
+}
+
+static void
+call_screen_key_down(__unused id self, __unused SEL cmd, id sender)
+{
+	int key = (int)((long (*)(id, SEL))objc_msgSend)(sender, sel_registerName("tag")), r;
+	size_t n = strlen(call_digits);
+
+	r = sysctlbyname("kern.hakios.call_dtmf", NULL, NULL, &key, sizeof(key));
+	if (sound_play != NULL) {
+		/* the key's tone here too, as iOS plays it: the system sounds dtmf-0 ... dtmf-9 (1200-1209), star 1210, pound 1211 */
+		sound_play(key == '*' ? 1210 : key == '#' ? 1211 : 1200 + (key - '0'));
+	}
+	if (n + 1 >= sizeof(call_digits)) {
+		memmove(call_digits, call_digits + 1, n);
+		n--;
+	}
+	call_digits[n] = (char)key;
+	call_digits[n + 1] = 0;
+	if (call_number_label != nil) {
+		CFStringRef t = CFStringCreateWithCString(NULL, call_digits, kCFStringEncodingUTF8);
+
+		((void (*)(id, SEL, id))objc_msgSend)(call_number_label, sel_registerName("setText:"), (id)t);
+		CFRelease(t);
+	}
+	if (r != 0) {
+		say("hakios: calls: a keypad tone NOT sent (%d)\n", errno);
+	}
+}
+
+static void
+call_screen_key_up(__unused id self, __unused SEL cmd, __unused id sender)
+{
+	int zero = 0;
+
+	(void)sysctlbyname("kern.hakios.call_dtmf", NULL, NULL, &zero, sizeof(zero));
+}
+
+static id
+call_view(id parent, CGRect frame)
+{
+	id v = ui_make("UIView", frame);
+
+	((void (*)(id, SEL, id))objc_msgSend)(v, sel_registerName("setBackgroundColor:"), ui_color(0, 0, 0, 0));
+	((void (*)(id, SEL, id))objc_msgSend)(parent, sel_registerName("addSubview:"), v);
+	((void (*)(id, SEL))objc_msgSend)(v, sel_registerName("release"));
+	return v;
+}
+
+/* the keypad, as iOS's in a call: 1-9, * 0 #, round grey keys with the digit; a tone while held */
+static void
+call_keypad_make(id parent, double w, double h)
+{
+	static const char keys[] = "123456789*0#";
+	double d = 78;
+
+	for (int i = 0; i < 12; i++) {
+		double cx = w * (0.5 + 0.27 * (i % 3 - 1)), cy = h * 0.34 + (i / 3) * (d + 18);
+		id b = ((id (*)(id, SEL, long))objc_msgSend)((id)objc_getClass("UIButton"), sel_registerName("buttonWithType:"), 0);
+		char t[2] = { keys[i], 0 };
+		CFStringRef title = CFStringCreateWithCString(NULL, t, kCFStringEncodingUTF8);
+
+		((void (*)(id, SEL, CGRect))objc_msgSend)(b, sel_registerName("setFrame:"), CGRectMake(cx - d / 2, cy - d / 2, d, d));
+		((void (*)(id, SEL, id))objc_msgSend)(b, sel_registerName("setBackgroundColor:"), ui_color(1, 1, 1, 0.16));
+		((void (*)(id, SEL, double))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(b, sel_registerName("layer")),
+		    sel_registerName("setCornerRadius:"), d / 2);
+		((void (*)(id, SEL, id, unsigned long))objc_msgSend)(b, sel_registerName("setTitle:forState:"), (id)title, 0);
+		((void (*)(id, SEL, id, unsigned long))objc_msgSend)(b, sel_registerName("setTitleColor:forState:"), ui_color(1, 1, 1, 1), 0);
+		((void (*)(id, SEL, id))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(b, sel_registerName("titleLabel")),
+		    sel_registerName("setFont:"), ui_font(34, 0.0));
+		((void (*)(id, SEL, long))objc_msgSend)(b, sel_registerName("setTag:"), (long)keys[i]);
+		((void (*)(id, SEL, id, SEL, unsigned long))objc_msgSend)(b, sel_registerName("addTarget:action:forControlEvents:"),
+		    call_target, sel_registerName("keyDown:"), 1UL << 0 /* UIControlEventTouchDown */);
+		((void (*)(id, SEL, id, SEL, unsigned long))objc_msgSend)(b, sel_registerName("addTarget:action:forControlEvents:"),
+		    call_target, sel_registerName("keyUp:"), 1UL << 6 | 1UL << 7 | 1UL << 8 /* up inside, outside, cancelled */);
+		((void (*)(id, SEL, id))objc_msgSend)(parent, sel_registerName("addSubview:"), b);
+		CFRelease(title);
+	}
+	ui_round_button(parent, w * 0.79, h * 0.85, 60, ui_color(0, 0, 0, 0), "chevron.down", 24, CFSTR("ukryj"), "keypad:");
+}
+
+static void call_screen_hide(void);
+
+/*
+ * The call screen's window level: just above the lock screen (SBCoverSheetWindow), so that it covers it, and below the
+ * volume HUD's window, which must show over it while the keys are pressed (10000 hid it). Every SpringBoard window is
+ * looked at; the first time their classes and levels are said.
+ */
+static double
+call_window_level(void)
+{
+	static bool said;
+	double cover = -1, hud = -1, level;
+	Class W = objc_getClass("UIWindow");
+	SEL every = sel_registerName("allWindowsIncludingInternalWindows:onlyVisibleWindows:");
+	id all = nil;
+	unsigned long n;
+
+	if (W != Nil && class_getClassMethod(W, every) != NULL) {
+		all = ((id (*)(id, SEL, BOOL, BOOL))objc_msgSend)((id)W, every, YES, NO);
+	}
+	if (all == nil) {
+		id app = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+
+		all = app != nil ? ((id (*)(id, SEL))objc_msgSend)(app, sel_registerName("windows")) : nil;
+	}
+	n = all != nil ? ((unsigned long (*)(id, SEL))objc_msgSend)(all, sel_registerName("count")) : 0;
+	for (unsigned long i = 0; i < n; i++) {
+		id w = ((id (*)(id, SEL, unsigned long))objc_msgSend)(all, sel_registerName("objectAtIndex:"), i);
+		const char *name = object_getClassName(w);
+		double l = ((double (*)(id, SEL))objc_msgSend)(w, sel_registerName("windowLevel"));
+
+		if (w == call_window) {
+			continue;
+		}
+		if (!said) {
+			say("hakios: calls: window %s at level %.1f\n", name, l);
+		}
+		if (strstr(name, "CoverSheet") != NULL && l > cover) {
+			cover = l;
+		}
+		if ((strstr(name, "HUD") != NULL || strstr(name, "Volume") != NULL) && (hud < 0 || l < hud)) {
+			hud = l;
+		}
+	}
+	said = true;
+	level = cover >= 0 ? cover + 1 : 1060;
+	if (hud >= 0 && level >= hud) {
+		level = hud - 0.5;
+	}
+	return level;
+}
+
+/*
+ * The volume keys in a call: SpringBoard's AVSystemController changes the "PhoneCall" category's volume, which the audio
+ * plug-in never hears (no phone call audio session here); its notification is taken and the volume (0 to 100) written to
+ * kern.hakios.call_volume, which ABOX's driver applies to the call's downlink. The window's level is looked at again: the
+ * HUD's window may exist only from the first press.
+ */
+static void
+call_volume_changed(__unused CFNotificationCenterRef center, __unused void *observer, __unused CFNotificationName name,
+    __unused const void *object, CFDictionaryRef info)
+{
+	float v = -1;
+	char category[64] = "";
+
+	if (info != NULL && CFGetTypeID(info) == CFDictionaryGetTypeID()) {
+		CFTypeRef n = CFDictionaryGetValue(info, CFSTR("AVSystemController_AudioVolumeNotificationParameter"));
+		CFTypeRef c = CFDictionaryGetValue(info, CFSTR("AVSystemController_AudioCategoryNotificationParameter"));
+
+		if (n != NULL && CFGetTypeID(n) == CFNumberGetTypeID()) {
+			(void)CFNumberGetValue((CFNumberRef)n, kCFNumberFloatType, &v);
+		}
+		if (c != NULL && CFGetTypeID(c) == CFStringGetTypeID()) {
+			(void)CFStringGetCString((CFStringRef)c, category, sizeof(category), kCFStringEncodingUTF8);
+		}
+	}
+	if (call_window == nil && strstr(category, "PhoneCall") == NULL) {
+		return;
+	}
+	if (v >= 0 && v <= 1) {
+		int pct = (int)(v * 100 + 0.5f);
+
+		(void)sysctlbyname("kern.hakios.call_volume", NULL, NULL, &pct, sizeof(pct));
+		say("hakios: calls: the volume keys: %d%% (%s)\n", pct, category);
+	}
+	if (call_window != nil) {
+		((void (*)(id, SEL, double))objc_msgSend)(call_window, sel_registerName("setWindowLevel:"), call_window_level());
+	}
+}
+
+static void
+call_screen_status(CFStringRef text)
+{
+	if (call_status_label != nil) {
+		((void (*)(id, SEL, id))objc_msgSend)(call_status_label, sel_registerName("setText:"), (id)text);
+	}
+}
+
+static void
+call_screen_show(CFStringRef number, bool outgoing)
+{
+	if (call_window != nil && call_window_outgoing == (int)outgoing) {
+		if (call_pad == nil || ((BOOL (*)(id, SEL))objc_msgSend)(call_pad, sel_registerName("isHidden")) || call_digits[0] == 0) {
+			((void (*)(id, SEL, id))objc_msgSend)(call_number_label, sel_registerName("setText:"), (id)number);
+		}
+		return;
+	}
+	call_screen_hide();
+	if (call_target == nil) {
+		Class cls = objc_allocateClassPair(objc_getClass("NSObject"), "HKCallScreenTarget", 0);
+
+		if (cls != Nil) {
+			class_addMethod(cls, sel_registerName("decline:"), (IMP)call_screen_decline, "v@:@");
+			class_addMethod(cls, sel_registerName("silence:"), (IMP)call_screen_silence, "v@:@");
+			class_addMethod(cls, sel_registerName("answer:"), (IMP)call_screen_answer, "v@:@");
+			class_addMethod(cls, sel_registerName("mute:"), (IMP)call_screen_mute, "v@:@");
+			class_addMethod(cls, sel_registerName("speaker:"), (IMP)call_screen_speaker, "v@:@");
+			class_addMethod(cls, sel_registerName("keypad:"), (IMP)call_screen_keypad, "v@:@");
+			class_addMethod(cls, sel_registerName("keyDown:"), (IMP)call_screen_key_down, "v@:@");
+			class_addMethod(cls, sel_registerName("keyUp:"), (IMP)call_screen_key_up, "v@:@");
+			objc_registerClassPair(cls);
+		} else {
+			cls = objc_getClass("HKCallScreenTarget");
+		}
+		call_target = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)((id)cls, sel_registerName("alloc")),
+		    sel_registerName("init"));
+	}
+	id screen = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIScreen"), sel_registerName("mainScreen"));
+	CGRect bounds = ((CGRect (*)(id, SEL))objc_msgSend)(screen, sel_registerName("bounds"));
+	id app = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+	id scene = nil, win;
+
+	/* iOS 16: a window shows only in a scene; SpringBoard's own (the one of its key window, else any window scene) */
+	if (app != nil) {
+		id key = ((id (*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow"));
+
+		if (key != nil && class_getInstanceMethod(object_getClass(key), sel_registerName("windowScene")) != NULL) {
+			scene = ((id (*)(id, SEL))objc_msgSend)(key, sel_registerName("windowScene"));
+		}
+		if (scene == nil && class_getInstanceMethod(object_getClass(app), sel_registerName("connectedScenes")) != NULL) {
+			id all = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(app, sel_registerName("connectedScenes")),
+			    sel_registerName("allObjects"));
+			unsigned long n = ((unsigned long (*)(id, SEL))objc_msgSend)(all, sel_registerName("count"));
+
+			for (unsigned long i = 0; scene == nil && i < n; i++) {
+				id s = ((id (*)(id, SEL, unsigned long))objc_msgSend)(all, sel_registerName("objectAtIndex:"), i);
+
+				if (((BOOL (*)(id, SEL, Class))objc_msgSend)(s, sel_registerName("isKindOfClass:"), objc_getClass("UIWindowScene"))) {
+					scene = s;
+				}
+			}
+		}
+	}
+	win = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIWindow"), sel_registerName("alloc"));
+	if (scene != nil) {
+		win = ((id (*)(id, SEL, id))objc_msgSend)(win, sel_registerName("initWithWindowScene:"), scene);
+		((void (*)(id, SEL, CGRect))objc_msgSend)(win, sel_registerName("setFrame:"), bounds);
+	} else {
+		win = ((id (*)(id, SEL, CGRect))objc_msgSend)(win, sel_registerName("initWithFrame:"), bounds);
+	}
+	((void (*)(id, SEL, double))objc_msgSend)(win, sel_registerName("setWindowLevel:"), call_window_level());
+	((void (*)(id, SEL, id))objc_msgSend)(win, sel_registerName("setBackgroundColor:"), ui_color(0.09, 0.09, 0.10, 0.98));
+
+	double w = bounds.size.width, h = bounds.size.height, d = 76;
+	id red = ui_color(1.0, 0.23, 0.19, 1), green = ui_color(0.20, 0.78, 0.35, 1), grey = ui_color(1, 1, 1, 0.16);
+
+	call_number_label = ui_label(win, CGRectMake(16, h * 0.115, w - 32, 44), number, 32, 0.0, 1.0);
+	call_status_label = ui_label(win, CGRectMake(16, h * 0.115 + 46, w - 32, 24),
+	    outgoing ? CFSTR("dzwonię…") : CFSTR("Połączenie przychodzące"), 18, 0.0, 0.6);
+	if (!outgoing) {
+		ui_round_button(win, w * 0.25, h * 0.665, 44, ui_color(0, 0, 0, 0), "bell.slash.fill", 22, CFSTR("Wycisz"), "silence:");
+		ui_round_button(win, w * 0.25, h * 0.815, d, red, "phone.down.fill", 30, CFSTR("Odrzuć"), "decline:");
+		ui_round_button(win, w * 0.75, h * 0.815, d, green, "phone.fill", 30, CFSTR("Odbierz"), "answer:");
+	} else {
+		static const char *symbols[6] = { "mic.slash.fill", "circle.grid.3x3.fill", "speaker.wave.3.fill",
+		    "plus", "video.fill", "person.crop.circle" };
+		CFStringRef captions[6] = { CFSTR("wycisz"), CFSTR("klawiatura"), CFSTR("głośnik"),
+		    CFSTR("dodaj"), CFSTR("FaceTime"), CFSTR("kontakty") };
+
+		static const char *actions[6] = { "mute:", "keypad:", "speaker:", NULL, NULL, NULL };
+
+		call_muted = false;
+		call_on_speaker = false;
+		call_digits[0] = 0;
+		call_grid = call_view(win, bounds);
+		call_pad = call_view(win, bounds);
+		((void (*)(id, SEL, BOOL))objc_msgSend)(call_pad, sel_registerName("setHidden:"), YES);
+		for (int i = 0; i < 6; i++) {
+			ui_round_button(call_grid, w * (0.5 + 0.27 * (i % 3 - 1)), h * (i < 3 ? 0.42 : 0.56), d, grey, symbols[i], 26,
+			    captions[i], actions[i]);
+		}
+		call_keypad_make(call_pad, w, h);
+		ui_round_button(win, w * 0.5, h * 0.85, d, red, "phone.down.fill", 30, NULL, "decline:");
+	}
+	((void (*)(id, SEL, BOOL))objc_msgSend)(win, sel_registerName("setHidden:"), NO);
+	call_window = win;
+	call_window_outgoing = outgoing;
+	say("hakios: calls: the %s call screen shown (%.0fx%.0f, %s scene, level %.1f)\n", outgoing ? "outgoing" : "incoming", w,
+	    h, scene != nil ? "in the" : "NO", ((double (*)(id, SEL))objc_msgSend)(win, sel_registerName("windowLevel")));
+}
+
+static void
+call_screen_hide(void)
+{
+	if (call_window == nil) {
+		return;
+	}
+	((void (*)(id, SEL, BOOL))objc_msgSend)(call_window, sel_registerName("setHidden:"), YES);
+	((void (*)(id, SEL))objc_msgSend)(call_window, sel_registerName("release"));
+	call_window = nil;
+	call_number_label = nil;
+	call_status_label = nil;
+	call_grid = nil;
+	call_pad = nil;
+	call_muted = false;
+	call_on_speaker = false;
+	call_digits[0] = 0;
+	say("hakios: calls: the call screen hidden\n");
+}
+
+/* for the eye only: a Polish number in groups of three, with or without +48; anything else as it is */
+static void
+call_number_pretty(const char *in, char *out, size_t size)
+{
+	size_t n = strlen(in), lead = strncmp(in, "+48", 3) == 0 ? 3 : 0;
+	bool digits = n - lead == 9;
+
+	for (size_t i = lead; digits && i < n; i++) {
+		digits = in[i] >= '0' && in[i] <= '9';
+	}
+	if (!digits) {
+		strlcpy(out, in, size);
+		return;
+	}
+	snprintf(out, size, "%s%s%.3s %.3s %.3s", lead ? "+48" : "", lead ? " " : "", in + lead, in + lead + 3, in + lead + 6);
+}
+
+/*
+ * The Phone app's "Ostatnie" (recents): iOS's callservicesd writes every call there, we have none, so each call is put in
+ * through CallHistory.framework's own CHManager -addToCallHistory: (on call_queue: a store that hangs blocks no screen).
+ * status: 1 connected incoming, 2 connected outgoing, 8 missed (CHCallStatus).
+ */
+static id
+ch_msg0(id o, const char *s)
+{
+	return ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName(s));
+}
+
+static id
+ch_msg1(id o, const char *s, id a)
+{
+	return ((id (*)(id, SEL, id))objc_msgSend)(o, sel_registerName(s), a);
+}
+
+static bool
+ch_has(id o, const char *s)
+{
+	return o != nil && class_respondsToSelector(object_getClass(o), sel_registerName(s));
+}
+
+static void
+call_history_add(const char *number, unsigned status, double start, double duration)
+{
+	struct { char s[48]; } copy;     /* (a block may hold a struct, not an array) */
+
+	strlcpy(copy.s, number, sizeof(copy.s));
+	dispatch_async(call_queue, ^{
+		static id manager;
+		Class call_cls, handle_cls;
+
+		if (dlopen("/System/Library/PrivateFrameworks/CallHistory.framework/CallHistory", RTLD_NOW) == NULL) {
+			say("hakios: calls: history: no CallHistory.framework\n");
+			return;
+		}
+		call_cls = objc_getClass("CHRecentCall");
+		handle_cls = objc_getClass("CHHandle");
+		if (manager == nil && objc_getClass("CHManager") != Nil) {
+			manager = ch_msg0((id)ch_msg0((id)objc_getClass("CHManager"), "alloc"), "init");
+		}
+		if (call_cls == Nil || !ch_has(manager, "addToCallHistory:")) {
+			say("hakios: calls: history: CHRecentCall %s, CHManager -addToCallHistory: %s\n", call_cls ? "yes" : "NO",
+			    ch_has(manager, "addToCallHistory:") ? "yes" : "NO");
+			return;
+		}
+		id call = ch_msg0((id)ch_msg0((id)call_cls, "alloc"), "init");
+		id value = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
+		    sel_registerName("stringWithUTF8String:"), copy.s);
+		id date = ((id (*)(id, SEL, double))objc_msgSend)((id)objc_getClass("NSDate"),
+		    sel_registerName("dateWithTimeIntervalSinceReferenceDate:"), start);
+
+		ch_msg1((id)call, "setCallerId:", value);
+		if (handle_cls != Nil && ch_has(call, "setRemoteParticipantHandles:")) {
+			id handle = ((id (*)(id, SEL, long, id, id))objc_msgSend)(ch_msg0((id)handle_cls, "alloc"),
+			    sel_registerName("initWithType:value:normalizedValue:"), 2 /* phone number */, value, value);
+
+			ch_msg1((id)call, "setRemoteParticipantHandles:", ch_msg1((id)objc_getClass("NSSet"), "setWithObject:", handle));
+			ch_msg0((id)handle, "release");
+		}
+		if (ch_has(call, "setHandleType:")) {
+			((void (*)(id, SEL, long))objc_msgSend)(call, sel_registerName("setHandleType:"), 2);
+		}
+		ch_msg1((id)call, "setDate:", date);
+		((void (*)(id, SEL, double))objc_msgSend)(call, sel_registerName("setDuration:"), duration);
+		((void (*)(id, SEL, unsigned))objc_msgSend)(call, sel_registerName("setCallStatus:"), status);
+		((void (*)(id, SEL, unsigned))objc_msgSend)(call, sel_registerName("setCallType:"), 1 /* telephony */);
+		if (ch_has(call, "setMediaType:")) {
+			((void (*)(id, SEL, long))objc_msgSend)(call, sel_registerName("setMediaType:"), 1 /* audio */);
+		}
+		if (ch_has(call, "setServiceProvider:")) {
+			ch_msg1((id)call, "setServiceProvider:", (id)CFSTR("com.apple.Telephony"));
+		}
+		if (ch_has(call, "setIsoCountryCode:")) {
+			ch_msg1((id)call, "setIsoCountryCode:", (id)CFSTR("pl"));
+		}
+		if (ch_has(call, "setUniqueId:")) {
+			ch_msg1((id)call, "setUniqueId:", ch_msg0((id)ch_msg0((id)objc_getClass("NSUUID"), "UUID"), "UUIDString"));
+		}
+		if (ch_has(call, "setRead:")) {
+			((void (*)(id, SEL, BOOL))objc_msgSend)(call, sel_registerName("setRead:"), status == 8 ? NO : YES);
+		}
+		if (status == 8 && ch_has(call, "setUnreadCount:")) {
+			((void (*)(id, SEL, unsigned long))objc_msgSend)(call, sel_registerName("setUnreadCount:"), 1);
+		}
+		ch_msg1((id)manager, "addToCallHistory:", call);
+		ch_msg0((id)call, "release");
+		say("hakios: calls: history: a call added (status %u, %.0f s)\n", status, duration);
+	});
+}
+
+static void
+call_ui_hook(void)
+{
+	call_ui_init();
+	dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+
+	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 10);
+	dispatch_source_set_event_handler(timer, ^{
+		static int last = 0, ticks;
+		static char who[48];
+		static double started, connected;
+		static bool incoming;
+		int state = sysctl_int("kern.hakios.cellular_call");
+		char caller[48] = "";
+		size_t size = sizeof(caller) - 1;
+
+		if (state < 0) {
+			state = 0;
+		}
+		if (state != 0 && sysctlbyname("kern.hakios.cellular_caller", caller, &size, NULL, 0) == 0 && caller[0] != 0) {
+			strlcpy(who, caller, sizeof(who));
+		}
+		char pretty[64];
+
+		call_number_pretty(who[0] != 0 ? who : "nieznany numer", pretty, sizeof(pretty));
+		CFStringRef number = CFStringCreateWithCString(NULL, pretty, kCFStringEncodingUTF8);
+
+		ticks++;
+		if (state != last) {
+			say("hakios: calls: the call's state %d -> %d\n", last, state);
+			if (last == 0) {
+				started = CFAbsoluteTimeGetCurrent();
+				connected = 0;
+				incoming = state == 4;
+			}
+			if (state == 3 && connected == 0) {
+				connected = CFAbsoluteTimeGetCurrent();
+			}
+			if (state == 0 && last != 0) {
+				/* into "Ostatnie": an incoming one never answered is missed; an outgoing one is outgoing, answered or not */
+				call_history_add(who[0] != 0 ? who : "", incoming ? (connected ? 1 : 8) : 2, started,
+				    connected ? CFAbsoluteTimeGetCurrent() - connected : 0);
+			}
+			if (state == 4) {
+				ringing_now = 1;
+				screen_wake();
+				ring_start();
+				if (sound_play != NULL) {
+					sound_play(4095);       /* kSystemSoundID_Vibrate */
+				}
+				call_screen_show(number, false);
+			} else if (last == 4) {
+				ringing_now = 0;
+				ring_stop();
+				call_screen_hide();
+				if (state == 0) {
+					CFStringRef m = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@"), number);
+
+					screen_wake();
+					call_alert(CFSTR("Nieodebrane połączenie"), m, CFSTR("OK"), NULL, false, false);
+					CFRelease(m);
+				}
+			}
+			if ((state == 1 || state == 2 || state == 3) && (!incoming || state == 3)) {
+				call_screen_show(number, true);     /* (an incoming one answered: the same screen as a call made) */
+				if (state != 3) {
+					call_screen_status(CFSTR("dzwonię…"));
+				}
+			} else if (state == 0 && (last == 1 || last == 2 || last == 3)) {
+				call_screen_hide();
+			}
+			if (state == 0) {
+				who[0] = 0;
+			}
+			last = state;
+		} else if ((state == 1 || state == 2 || state == 3) && (!incoming || state == 3)) {
+			call_screen_show(number, true);
+			if (state == 3 && connected != 0) {
+				int t = (int)(CFAbsoluteTimeGetCurrent() - connected);
+				CFStringRef time = CFStringCreateWithFormat(NULL, NULL, CFSTR("%02d:%02d"), t / 60, t % 60);
+
+				call_screen_status(time);
+				CFRelease(time);
+			}
+		} else if (state == 4) {
+			call_screen_show(number, false);        /* the number, once the call list has it */
+			if (ringing_now == 1 && ticks % 4 == 0 && sound_play != NULL) {
+				sound_play(4095);       /* a vibration every two seconds while it rings */
+			}
+			if (ticks % 10 == 0) {
+				screen_wake();          /* the lock screen would darken it after a few seconds */
+			}
+		}
+		CFRelease(number);
+	});
+	dispatch_resume(timer);
+}
+
 static void
 cellular_hook(void)
 {
 	signal_view_hook();
+	cellular_ui_hook();
+	call_ui_hook();
 	{
 		const char *service_selector = "_updateServiceItem:withData:SIMInfo:otherSIMInfo:serviceStringGetter:serviceStringSetter:"
 		    "serviceCrossfadeStringGetter:serviceCrossfadeStringSetter:serviceContentTypeGetter:serviceContentTypeSetter:"
@@ -929,18 +1987,58 @@ ui_lite(void)
 
 static void (*original_lock_long_press)(id self, SEL selector, id recognizer);
 
-static bool
-lock_button_held(void)
+/* inject.c's com.hakios.button.lock: 1 released, 2 the power key held, 3 Bixby held for Siri; 0 not known */
+static uint64_t
+lock_button_state(void)
 {
 	static int token = NOTIFY_TOKEN_INVALID;
 	uint64_t state = 0;
 
 	if (token == NOTIFY_TOKEN_INVALID && notify_register_check("com.hakios.button.lock", &token) != NOTIFY_STATUS_OK) {
 		token = NOTIFY_TOKEN_INVALID;
-		return true;
+		return 0;
 	}
-	/* 1 = released; held, or not known: as SpringBoard has it */
-	return notify_get_state(token, &state) != NOTIFY_STATUS_OK || state != 1;
+	return notify_get_state(token, &state) == NOTIFY_STATUS_OK ? state : 0;
+}
+
+/*
+ * The power key held: the power-off slider, as Samsung's phones have it (an iPhone X wants the side button and a volume
+ * key together, which the S9's keys make awkward). SpringBoard's own action for it, found where it is.
+ */
+static bool
+responds_to(id object, SEL selector)
+{
+	return object != NULL && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(object, sel_registerName("respondsToSelector:"), selector);
+}
+
+static bool
+present_power_down(id lock_button)
+{
+	SEL actions[] = { sel_registerName("performPresentPowerDownTransientOverlayAction"),
+		sel_registerName("presentPowerDownTransientOverlay") };
+	const char *owners[] = { "SBMainWorkspace", "SBLockScreenManager", "SpringBoard" };
+
+	for (size_t a = 0; a < sizeof(actions) / sizeof(actions[0]); a++) {
+		if (responds_to(lock_button, actions[a])) {
+			((void (*)(id, SEL))objc_msgSend)(lock_button, actions[a]);
+			say("hakios: SpringBoard: the power key held: -[%s %s]\n", object_getClassName(lock_button), sel_getName(actions[a]));
+			return true;
+		}
+		for (size_t o = 0; o < sizeof(owners) / sizeof(owners[0]); o++) {
+			Class c = objc_getClass(owners[o]);
+			SEL shared = strcmp(owners[o], "SpringBoard") == 0 ? sel_registerName("sharedApplication") :
+			    sel_registerName("sharedInstance");
+			id owner = c != Nil && responds_to((id)c, shared) ? ((id (*)(id, SEL))objc_msgSend)((id)c, shared) : NULL;
+
+			if (responds_to(owner, actions[a])) {
+				((void (*)(id, SEL))objc_msgSend)(owner, actions[a]);
+				say("hakios: SpringBoard: the power key held: -[%s %s]\n", owners[o], sel_getName(actions[a]));
+				return true;
+			}
+		}
+	}
+	say("hakios: SpringBoard: the power key held, but no power-off slider action was found: Siri, as before\n");
+	return false;
 }
 
 static void
@@ -952,9 +2050,13 @@ lock_long_press(id self, SEL selector, id recognizer)
 	    ((long (*)(id, SEL))objc_msgSend)(recognizer, state_selector) : 0;
 
 	if (state == GESTURE_BEGAN) {
-		dropping = !lock_button_held();
+		uint64_t button = lock_button_state();
+
+		dropping = button == 1;
 		if (dropping) {
 			say("hakios: SpringBoard: a long press of the side button, which was released long ago: dropped\n");
+		} else if (button == 2 && present_power_down(self)) {
+			dropping = true;        /* (the rest of this long press is the slider's, not Siri's) */
 		}
 	}
 	if (dropping) {
@@ -3774,6 +4876,231 @@ phone_layout(const char *name)
 	    original_screen_size_category != NULL ? "too" : "NOT");
 }
 
+/*
+ * The Phone app's green button. With no callservicesd here, TelephonyUtilities' -[TUCallCenter dialWithRequest:...] has
+ * nobody to give the call to; in MobilePhone (and InCallService) each of its dial methods is replaced: the request's
+ * number (its handle's value, or its destination) is written to kern.hakios.cellular_dial and the S9's modem dials it
+ * (hakios.shannon_fmt.c, cell_dial; emergency numbers refused there). SpringBoard's alert shows the call and ends it
+ * (call_ui_hook). The number is never logged.
+ */
+static bool
+dial_from_request(id request)
+{
+	id number = nil;
+	SEL handle_sel = sel_registerName("handle"), value_sel = sel_registerName("value");
+	SEL dest_sel = sel_registerName("destinationID");
+
+	if (request == nil) {
+		return false;
+	}
+	if (class_getInstanceMethod(object_getClass(request), handle_sel) != NULL) {
+		id handle = ((id (*)(id, SEL))objc_msgSend)(request, handle_sel);
+
+		if (handle != nil && class_getInstanceMethod(object_getClass(handle), value_sel) != NULL) {
+			number = ((id (*)(id, SEL))objc_msgSend)(handle, value_sel);
+		}
+	}
+	if (number == nil && class_getInstanceMethod(object_getClass(request), dest_sel) != NULL) {
+		number = ((id (*)(id, SEL))objc_msgSend)(request, dest_sel);
+	}
+	if (number == nil) {
+		say("hakios: phone: a dial request without a number\n");
+		return false;
+	}
+	const char *s = ((const char *(*)(id, SEL))objc_msgSend)(number, sel_registerName("UTF8String"));
+
+	if (s == NULL) {
+		return false;
+	}
+	int r = sysctlbyname("kern.hakios.cellular_dial", NULL, NULL, (void *)s, strlen(s) + 1) == 0 ? 0 : errno;
+
+	say("hakios: phone: the keypad's call given to the modem: %s (%d)\n", r == 0 ? "dialling" : r == EPERM ?
+	    "an emergency number, refused" : "NOT dialled", r);
+	return r == 0;
+}
+
+static id
+dial_one(id self, SEL selector, id request)
+{
+	(void)self; (void)selector;
+	(void)dial_from_request(request);
+	return nil;
+}
+
+static id
+dial_two(id self, SEL selector, id request, void *completion)
+{
+	(void)self; (void)selector;
+	bool ok = dial_from_request(request);
+
+	if (completion != NULL) {
+		/* the completion's argument is the call made (or an error): nil, the call being SpringBoard's alert's */
+		BLOCK_CALL(completion, void (*)(void *, id), nil);
+	}
+	(void)ok;
+	return nil;
+}
+
+/*
+ * The keypad's green button itself (MobilePhone's DialerController -callButtonPressed: / -_callButtonPressed:): with no
+ * call provider, iOS never gets as far as TUCallCenter (pressed, nothing happens, seen 25.12). The number typed is read
+ * from the dialer's LCD (dialerView -> lcdView -> text) and dialled here; with nothing typed, iOS's own (the last number).
+ */
+static IMP original_call_pressed[2];
+
+static id
+obj_get(id o, const char *sel)
+{
+	SEL s = sel_registerName(sel);
+
+	if (o == nil || class_getInstanceMethod(object_getClass(o), s) == NULL) {
+		return nil;
+	}
+	return ((id (*)(id, SEL))objc_msgSend)(o, s);
+}
+
+static bool
+dial_typed(id self)
+{
+	id text = obj_get(obj_get(obj_get(self, "dialerView"), "lcdView"), "text");
+
+	if (text == nil) {
+		text = obj_get(obj_get(self, "lcdView"), "text");
+	}
+	if (text == nil || ((unsigned long (*)(id, SEL))objc_msgSend)(text, sel_registerName("length")) == 0) {
+		return false;
+	}
+	static CFAbsoluteTime last;
+	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+
+	if (now - last < 2.0) {
+		return true;            /* (one press through both selectors: dialled once) */
+	}
+	last = now;
+	const char *s = ((const char *(*)(id, SEL))objc_msgSend)(text, sel_registerName("UTF8String"));
+	int r = s != NULL && sysctlbyname("kern.hakios.cellular_dial", NULL, NULL, (void *)s, strlen(s) + 1) == 0 ? 0 : errno;
+
+	say("hakios: phone: the green button: %s (%d)\n", r == 0 ? "dialling" : r == EPERM ? "an emergency number, refused" :
+	    "NOT dialled", r);
+	return true;
+}
+
+static void
+call_pressed_0(id self, SEL selector, id sender)
+{
+	if (!dial_typed(self) && original_call_pressed[0] != NULL) {
+		((void (*)(id, SEL, id))original_call_pressed[0])(self, selector, sender);
+	}
+}
+
+static void
+call_pressed_1(id self, SEL selector, id sender)
+{
+	if (!dial_typed(self) && original_call_pressed[1] != NULL) {
+		((void (*)(id, SEL, id))original_call_pressed[1])(self, selector, sender);
+	}
+}
+
+static IMP original_update_call_button[2];
+
+static void
+call_button_enable(id self)
+{
+	id button = obj_get(obj_get(self, "dialerView"), "callButton");
+
+	if (button == nil) {
+		button = obj_get(self, "callButton");
+	}
+	if (button != nil && class_getInstanceMethod(object_getClass(button), sel_registerName("setEnabled:")) != NULL) {
+		((void (*)(id, SEL, BOOL))objc_msgSend)(button, sel_registerName("setEnabled:"), YES);
+	}
+}
+
+static void
+update_call_button_0(id self, SEL selector, BOOL a)
+{
+	((void (*)(id, SEL, BOOL))original_update_call_button[0])(self, selector, a);
+	call_button_enable(self);
+}
+
+static void
+update_call_button_1(id self, SEL selector, BOOL a, BOOL b)
+{
+	((void (*)(id, SEL, BOOL, BOOL))original_update_call_button[1])(self, selector, a, b);
+	call_button_enable(self);
+}
+
+static void
+phone_button_hook(const char *name)
+{
+	static const char *const sels[2] = { "callButtonPressed:", "_callButtonPressed:" };
+	Class cls = objc_getClass("DialerController");
+	Method m;
+
+	if ((m = class_getInstanceMethod(cls, sel_registerName("_updateCallButtonEnabledState:"))) != NULL) {
+		original_update_call_button[0] = method_setImplementation(m, (IMP)update_call_button_0);
+	}
+	if ((m = class_getInstanceMethod(cls, sel_registerName("_updateCallButtonEnabledState:updateNameNow:"))) != NULL) {
+		original_update_call_button[1] = method_setImplementation(m, (IMP)update_call_button_1);
+	}
+	say("hakios: %s: the green button kept enabled: %s\n", name, original_update_call_button[0] || original_update_call_button[1] ?
+	    "yes" : "no such method");
+
+	if (cls == Nil) {
+		cls = objc_getClass("PHHandsetDialerViewController");
+	}
+	if (cls == Nil) {
+		say("hakios: %s: no DialerController: the green button stays iOS's\n", name);
+		return;
+	}
+	for (unsigned i = 0; i < 2; i++) {
+		Method m = class_getInstanceMethod(cls, sel_registerName(sels[i]));
+
+		if (m != NULL) {
+			original_call_pressed[i] = method_setImplementation(m, i == 0 ? (IMP)call_pressed_0 : (IMP)call_pressed_1);
+			say("hakios: %s: -[%s %s] goes to the S9's modem\n", name, class_getName(cls), sels[i]);
+		}
+	}
+}
+
+static void
+phone_dial_hook(const char *name)
+{
+	if (strcmp(name, "MobilePhone") == 0) {
+		phone_button_hook(name);
+	}
+	static const char *const one[] = { "dialWithRequest:", NULL };
+	static const char *const two[] = { "dialWithRequest:completion:", "_dialWithRequest:completion:",
+		"launchAppForDialRequest:completion:", NULL };
+	Class cls = objc_getClass("TUCallCenter");
+	unsigned done = 0;
+
+	if (strcmp(name, "MobilePhone") != 0 && strcmp(name, "InCallService") != 0) {
+		return;
+	}
+	if (cls == Nil) {
+		say("hakios: %s: no TUCallCenter: the keypad's calls stay iOS's\n", name);
+		return;
+	}
+	for (unsigned i = 0; one[i] != NULL; i++) {
+		Method m = class_getInstanceMethod(cls, sel_registerName(one[i]));
+
+		if (m != NULL) {
+			method_setImplementation(m, (IMP)dial_one);
+			done++;
+		}
+	}
+	for (unsigned i = 0; two[i] != NULL; i++) {
+		Method m = class_getInstanceMethod(cls, sel_registerName(two[i]));
+
+		if (m != NULL) {
+			method_setImplementation(m, (IMP)dial_two);
+			done++;
+		}
+	}
+	say("hakios: %s: %u of TUCallCenter's dial methods go to the S9's modem\n", name, done);
+}
+
 /* After `slide`, and after status_bar_provider(), which measures the framebuffer. */
 static void
 home_screen_layout(void)
@@ -4003,6 +5330,7 @@ hakios_springboard_init(void)
 			layers();
 		});
 		phone_layout(name);
+		phone_dial_hook(name);
 		return;
 	}
 	caenv();
@@ -4017,6 +5345,10 @@ hakios_springboard_init(void)
 	 * this one opens it, the way a jailbreak's own hook does.
 	 */
 	load_tweaks();
+	/* the status bar's cellular entry from the S9's modem (src/scion_bars.m): only if the root has it */
+	if (access("/redwood/lib/libhakios.bars.dylib", F_OK) == 0 && dlopen("/redwood/lib/libhakios.bars.dylib", RTLD_NOW) == NULL) {
+		say("SpringBoard: libhakios.bars.dylib not opened: %s\n", dlerror());
+	}
 	/*
 	 * Everything the Metal driver says, it says with printf, and SpringBoard's standard output
 	 * goes nowhere -- so inside this process every refusal our driver prints has been invisible.
@@ -4152,6 +5484,8 @@ hakios_springboard_init(void)
 		    sysctl_int("kern.hakios.battery_soc"), sysctl_int("kern.hakios.battery_present"),
 		    sysctl_int("kern.hakios.battery_charger_present"), sysctl_int("kern.hakios.battery_charging"));
 		battery_post_notifications();
+		CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), NULL, call_volume_changed,
+		    CFSTR("AVSystemController_SystemVolumeDidChangeNotification"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 	});
 	notify_register_dispatch("com.hakios.unlock", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		unlock();

@@ -171,3 +171,6 @@ __pycache__/
 /xnuloader/sboot/out/
 tools/ios27/fullroot/warm-m2v/
 tools/ios27/fullroot/warm-mali-metal/
+
+# Samsung ABOX firmware taken off a phone: never in git
+drivers/audio/abox/fw/

@@ -18,6 +18,8 @@
 #include "scion_bootline.h"
 #include <stdbool.h>
 
+static void mg_cache_follow_baseband(void);
+
 #define PATTERN_SIZE    300000
 #define RB_HALT         0x08
 
@@ -1524,6 +1526,7 @@ run_command(char *line)
 		if (flash_root_mode && strcmp(argv[1], "/sbin/launchd.darwin") == 0) {
 			argv[1] = "/sbin/launchd";      /* the root is Darwin's own volume: its launchd is that */
 		}
+		mg_cache_follow_baseband();
 		execve(argv[1], argv + 1, envp);
 		printf("%s: %s\n", argv[1], strerror(errno));
 		return;
@@ -1739,6 +1742,48 @@ audio_plugins(void)
 	}
 	check(stat(hal, &st) == 0 && bind_dir(in_image("/hal"), hal),
 	    "our audio device in the audio server's plug-in directory (the system image has none)");
+}
+
+/*
+ * MobileGestalt keeps its answers on /var (HasBaseband, telephony, cellular-data among them), worked out once from the
+ * device tree. The loader's baseband=1 adds or leaves out /baseband, so when that changes from the last boot the cache
+ * goes (MobileGestalt makes it again) and a marker says which way it was made.
+ */
+static void
+mg_cache_follow_baseband(void)
+{
+	static const char cache[] = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/"
+	    "Library/Caches/com.apple.MobileGestalt.plist";
+	static const char marker[] = "/private/var/db/hakios-baseband";
+	static char args[1024];         /* (static: an initialised array on the stack would call bzero, not in libmini) */
+	size_t size = sizeof(args) - 1;
+	bool now, before;
+	struct stat st;
+
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		return;
+	}
+	args[size < sizeof(args) ? size : sizeof(args) - 1] = 0;
+	now = false;
+	for (size_t i = 0; args[i] != 0 && !now; i++) {
+		now = (i == 0 || args[i - 1] == ' ') && strncmp(args + i, "baseband=1", 10) == 0 &&
+		    (args[i + 10] == 0 || args[i + 10] == ' ');
+	}
+	before = stat(marker, &st) == 0;
+	if (now == before) {
+		return;
+	}
+	printf("init: the device tree's /baseband %s since the last boot: MobileGestalt's cache %s\n",
+	    now ? "came" : "went", unlink(cache) == 0 ? "removed, to be made again" : "not there");
+	if (now) {
+		int fd = open(marker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		if (fd >= 0) {
+			close(fd);
+		}
+	} else {
+		(void)unlink(marker);
+	}
 }
 
 int

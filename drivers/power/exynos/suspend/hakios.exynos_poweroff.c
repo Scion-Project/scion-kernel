@@ -48,6 +48,8 @@ bool hakios_exynos_power_off(const char *who, int (*say_as)(const char *, ...));
 void hakios_exynos_halt_off(boolean_t reboot);
 void hakios_shutdown_watch(int howto);
 
+extern volatile uint64_t loader_return_boot_pmu;       /* osfmk/arm64/loader_return.c: SWRESET into BOOT at the return */
+
 static volatile bool halting;           /* halt_all_cpus() reached: the watch has nothing to do */
 
 #define PMU_PA                  ((uint32_t)EXYNOS_PMU_PA)     /* flexpmu_cal_system_exynos9810.h:39 */
@@ -99,6 +101,48 @@ hakios_exynos_power_off(const char *who, int (*say_as)(const char *, ...))
 	return false;
 }
 
+/*
+ * Powered off with a charger attached (the PMIC keeps the phone up then): what was the loader's way restarted into
+ * recovery, so the phone came back in TWRP on its own. Instead the phone stays here, the panel dark, as Samsung's
+ * phones sit in their charging screen: the power key held a second starts iOS (the PMU's software reset into BOOT,
+ * INFORM2/3 cleared, as the console's "reboot"); the charger taken away powers the phone off (PS_HOLD), if the battery
+ * driver's value says so this late. The keys are read as hakios.exynos_keys.c reads them (power: GPA2 pin 4, 0 held).
+ */
+#define OFF_POLL_US             100000u         /* 0.1 s */
+#define OFF_KEY_POLLS           10              /* the power key held this many polls in a row: 1 s */
+
+static void
+charger_off_wait(void)
+{
+	vm_offset_t alive = ml_io_map(EXYNOS_GPIO_ALIVE_PA, 0x1000), pmu = ml_io_map(PMU_PA, 0x1000);
+	uint32_t held = 0, released_seen = 0;
+
+	if (alive == 0 || pmu == 0) {
+		say("halt_off: 4: the GPIO block or the PMU cannot be mapped: the loader's way\n");
+		return;
+	}
+	say("halt_off: 4: off on the charger: the power key held 1 s starts iOS, the charger taken away powers off\n");
+	for (;;) {
+		bool down = ((*(volatile uint32_t *)(alive + EXYNOS_KEYS_BANK_GPA2 + 0x04) >> 4) & 1) == 0;
+
+		/* (the press that asked for the power-off may still be held: it must be let go first) */
+		if (!down) {
+			released_seen = 1;
+			held = 0;
+		} else if (released_seen && ++held >= OFF_KEY_POLLS) {
+			say("halt_off: 4: the power key held: iOS again (the PMU's software reset into BOOT)\n");
+			loader_return_boot_pmu = pmu;
+			return;
+		}
+		if (hakios_battery_charger() == 0) {
+			say("halt_off: 4: the charger was taken away: powering off\n");
+			(void)hakios_exynos_power_off("halt_off: 5", say);
+			return;
+		}
+		delay(OFF_POLL_US);
+	}
+}
+
 /* halt_all_cpus(): with halt_off=N, a halt is the phone powered off; returns when it is not (the loader's way follows) */
 void
 hakios_exynos_halt_off(boolean_t reboot)
@@ -123,6 +167,7 @@ hakios_exynos_halt_off(boolean_t reboot)
 		    error == ENXIO ? "no ACPM, or no such channel" : "no answer", error);
 	}
 	(void)hakios_exynos_power_off("halt_off: 3", say);
+	charger_off_wait();
 }
 
 /*

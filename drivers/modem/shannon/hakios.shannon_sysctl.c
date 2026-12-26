@@ -53,3 +53,348 @@ cell_view(struct cell_view *v)
 	memcpy(v->dns4, cp.dns4, 4);
 	memcpy(v->dns4b, cp.dns4b, 4);
 }
+
+/*
+ * kern.hakios.cellular_*: what SpringBoard's status bar reads (userland/src/inject_sb.c, written for the Note9's
+ * hakios.mpss.c, which this kernel does not build): registered while either domain says home or roaming (the packet
+ * service's domain 1 once the attach profile is set; the other one's state 7 counted as home), the bars, the dBm, the
+ * network's name from its operator code (a small table, else the code), the data context up, and the bytes through
+ * pdp_ip0 (for the activity indicator: it changes while packets move). Read-only, read from the driver's state.
+ */
+SYSCTL_DECL(_kern_hakios);
+
+static bool
+cell_sb_registered(void)
+{
+	return cp.ps_reg == 2 || cp.ps_reg == 6 || cp.reg_state == 2 || cp.reg_state == 6;
+}
+
+static int
+cell_sb_int SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1)
+	int v = 0;
+
+	switch (arg2) {
+	case 0:                 /* up, registered */
+		v = cell_sb_registered() && cp.phone_state != 1 ? 1 : 0;
+		break;
+	case 1:
+		v = cell_sb_registered() ? (cp.bars < 0 ? 0 : cp.bars) : 0;
+		break;
+	case 2:
+		v = cell_sb_registered() ? cp.dbm : 0;
+		break;
+	case 3:
+		v = pdp.addressed && cp.data_step == 3 && !pdp.capped ? 1 : 0;
+		break;
+	case 4:
+		v = cp.tech;
+		break;
+	}
+	return sysctl_handle_int(oidp, &v, 0, req);
+}
+
+static int
+cell_sb_bytes SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	uint64_t v = pdp.in_bytes + pdp.out_bytes;
+
+	return sysctl_handle_quad(oidp, &v, 0, req);
+}
+
+static int
+cell_sb_operator SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	static const struct {
+		const char *code, *name;
+	} names[] = { { "26001", "Plus" }, { "26002", "T-Mobile" }, { "26003", "Orange" }, { "26006", "Play" } };
+	char s[24] = "";
+
+	if (cell_sb_registered() && cp.oper[0] != 0) {
+		char code[9];
+
+		memcpy(code, cp.oper, sizeof(cp.oper));
+		code[8] = 0;
+		strlcpy(s, code, sizeof(s));
+		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+			if (strcmp(code, names[i].code) == 0) {
+				strlcpy(s, names[i].name, sizeof(s));
+			}
+		}
+	}
+	return sysctl_handle_string(oidp, s, sizeof(s), req);
+}
+
+/* the serving network's code, MCC then MNC ("26006"), "" when not registered: telephonyd's mobile country and network code */
+static int
+cell_sb_plmn SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	char s[12] = "";
+
+	if (cell_sb_registered() && cp.oper[0] != 0) {
+		memcpy(s, cp.oper, sizeof(cp.oper) < sizeof(s) - 1 ? sizeof(cp.oper) : sizeof(s) - 1);
+		for (size_t i = 0; i < sizeof(s); i++) {
+			if (s[i] < '0' || s[i] > '9') {
+				s[i] = 0;       /* (the CP pads a 2-digit MNC: digits only) */
+				break;
+			}
+		}
+	}
+	return sysctl_handle_string(oidp, s, sizeof(s), req);
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_plmn, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_plmn, "A",
+    "the serving network's MCC and MNC, digits only");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_up, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_int, "I",
+    "1: the S9's modem registered, not in low power");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_registered, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_int, "I",
+    "1: registered (home or roaming)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_bars, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, cell_sb_int, "I",
+    "signal bars");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_dbm, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 2, cell_sb_int, "I",
+    "signal, dBm; 0 none");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_data, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 3, cell_sb_int, "I",
+    "1: the data context up with an address on pdp_ip0");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_radio, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 4, cell_sb_int, "I",
+    "the registration's technology (33: LTE)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_bytes, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_bytes, "Q",
+    "bytes through pdp_ip0 both ways");
+/* Settings' Network Selection: 1 written starts a search; read: 0 never, 1 searching, 2 listed, 3 failed */
+static int
+cell_net_scan_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = cell_net_scan_state, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (v != 1) {
+		return EINVAL;
+	}
+	cell_net_scan(&error);
+	return error;
+}
+
+static int
+cell_net_list_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	char s[sizeof(cell_net_list)];
+
+	strlcpy(s, cell_net_list, sizeof(s));
+	return sysctl_handle_string(oidp, s, sizeof(s), req);
+}
+
+/* read: "auto" or the PLMN chosen, then the CP's result (-1: none yet); written: "auto" or a PLMN of 5 or 6 digits */
+static int
+cell_net_select_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	char s[24];
+	int error;
+
+	snprintf(s, sizeof(s), "%s %d", cell_net_mode, cell_net_select_result);
+	error = sysctl_handle_string(oidp, s, sizeof(s), req);
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	s[sizeof(s) - 1] = 0;
+	cell_net_select(s, &error);
+	return error;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_net_scan, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_net_scan_sysctl, "I", "the network search: write 1; 0 never, 1 searching, 2 listed, 3 failed");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_net_list, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    cell_net_list_sysctl, "A", "the networks found: plmn:status:technology, status 1 unknown 2 available 3 current 4 forbidden");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_net_select, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_net_select_sysctl, "A", "the network selection: auto or a PLMN; read with the CP's result");
+
+/* the Mobile Data switch in Settings (telephonyd's kEnableCellularData): 0 takes the data off pdp_ip0, 1 brings it back */
+static int
+cell_data_on SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = pdp.user_off ? 0 : 1, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if ((v != 0) == !pdp.user_off) {
+		return 0;
+	}
+	pdp.user_off = v == 0;
+	say("cp: mobile data switched %s in Settings: %s\n", v != 0 ? "ON" : "OFF", v != 0 ? "pdp_ip0 gets its address again" :
+	    "pdp_ip0's address and route are taken off, nothing goes through");
+	return 0;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_data_on, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_data_on, "I", "the Mobile Data switch: 1 on, 0 off (the data context stays, nothing goes through pdp_ip0)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_operator, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    cell_sb_operator, "A", "the serving network's name; empty when not registered");
+
+/*
+ * Calls, for SpringBoard (inject_sb.c: the ring, the incoming and outgoing call's alert, the missed call) and the Phone
+ * application (src/phone_app.m): the state, a generation that changes with it, the other side's number (shown on this
+ * phone's screen only; the kernel never logs it), and two writes: a number to dial, 1 to end the call.
+ */
+static int
+cell_call_int SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1)
+	int v = 0;
+
+	if (cp.link) {
+		v = arg2 == 0 ? (int)cp.call_state : (int)cp.call_gen;
+	} else if (arg2 == 1) {
+		v = (int)cp.call_gen + 1000000;         /* (the modem gone: a change, state 0) */
+	}
+	return sysctl_handle_int(oidp, &v, 0, req);
+}
+
+static int
+cell_call_caller SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	char s[48] = "";
+
+	if (cp.link && cp.call_state != 0) {
+		strlcpy(s, cp.caller, sizeof(s));
+	}
+	return sysctl_handle_string(oidp, s, sizeof(s), req);
+}
+
+static int
+cell_call_dial SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	char s[96] = "";
+	int error = sysctl_handle_string(oidp, s, sizeof(s), req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	s[sizeof(s) - 1] = 0;
+	cell_dial(s, &error);
+	return error;
+}
+
+static int
+cell_call_hangup SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = 0, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL || v != 1) {
+		return error;
+	}
+	cell_hangup(&error);
+	return error;
+}
+
+/* the call's volume, 0 to 100, from SpringBoard's volume keys while a call is on: ABOX's driver applies it (weak: no ABOX) */
+extern void hakios_abox_call_volume(int pct) __attribute__((weak));
+static int cell_call_volume_pct = -1;
+
+static int
+cell_call_volume SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = cell_call_volume_pct, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (v < 0 || v > 100) {
+		return EINVAL;
+	}
+	cell_call_volume_pct = v;
+	if (hakios_abox_call_volume != NULL) {
+		hakios_abox_call_volume(v);
+	}
+	return 0;
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_volume, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_volume, "I", "the call's volume, 0 to 100 (SpringBoard's volume keys)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_call, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_call_int, "I",
+    "the call: 0 none, 1 dialling, 2 alerting, 3 active, 4 ringing here, 5 other");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_call_gen, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, cell_call_int, "I",
+    "changes with the call's state or number");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_caller, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_call_caller,
+    "A", "the other side's number while a call is on (this phone's screen only)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_dial, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_dial, "A", "write a number: it is dialled (no emergency numbers)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_hangup, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_hangup, "I", "write 1: the call is ended (or an incoming one refused)");
+
+static int
+cell_call_answer SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = 0, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL || v != 1) {
+		return error;
+	}
+	cell_answer(&error);
+	return error;
+}
+
+extern void hakios_abox_dtmf(int key) __attribute__((weak));
+
+static int
+cell_call_dtmf SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2)
+	int v = 0, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	cell_dtmf(v, &error);
+	if (error == 0 && hakios_abox_dtmf != NULL) {
+		hakios_abox_dtmf(v);    /* the tone heard here too */
+	}
+	return error;
+}
+
+/* the call screen's "wycisz" and "głośnik": the codec's microphone muted, the bottom (loud) amplifier on (weak: no audio) */
+extern void hakios_cs47l93_mic_mute(int on) __attribute__((weak));
+extern void hakios_max98512_receiver(int on) __attribute__((weak));
+static int cell_call_mute_on, cell_call_speaker_on;
+
+static int
+cell_call_switch SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1)
+	int *at = arg2 == 0 ? &cell_call_mute_on : &cell_call_speaker_on;
+	int v = *at, error = sysctl_handle_int(oidp, &v, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if ((v != 0 && v != 1) || cp.call_state == 0) {
+		return EINVAL;          /* (only in a call: the earpiece-alone setting is the call's, ABOX's driver undoes it) */
+	}
+	*at = v;
+	if (arg2 == 0 && hakios_cs47l93_mic_mute != NULL) {
+		hakios_cs47l93_mic_mute(v);
+	} else if (arg2 == 1 && hakios_max98512_receiver != NULL) {
+		hakios_max98512_receiver(v ? 2 : 1);     /* (2: the loudspeaker, louder; 1: the earpiece alone) */
+	}
+	return 0;
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_answer, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_answer, "I", "write 1: the ringing call is answered");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_dtmf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_dtmf, "I", "write a key's character (0-9 * #): its tone starts; 0: it stops");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_mute, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+    cell_call_switch, "I", "1: the microphone muted in the call; 0: on");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_speaker, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 1,
+    cell_call_switch, "I", "1: the call on the loudspeaker; 0: the earpiece");

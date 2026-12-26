@@ -362,6 +362,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# the stand-in for CommCenter's client services, com.apple.commcenter.xpc and .coretelephony.xpc: "no SIM, no
 		# service" for CoreTelephony's clients (src/telephonyd.m, com.hakios.telephonyd.plist, docs/telephonyd.md)
 		$DYN -fobjc-arc -framework Foundation -framework CoreTelephony -o obj/telephonyd src/telephonyd.m
+		# the console's "sh" (kernel devsh=1, a test image): files put over the cable, processes restarted (src/hakdevd.c)
+		$DYN -o obj/hakdevd src/hakdevd.c
 		$DYN -framework CoreFoundation -framework AudioToolbox -framework AVFoundation -lobjc -o obj/sound_test src/sound_test.c
 		$DYN -framework CoreFoundation -lMobileGestalt -o obj/mg_test src/mg_test.c
 		$DYN -framework CoreFoundation -framework AVFoundation -lobjc -o obj/torch_test src/torch_test.c
@@ -503,6 +505,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 			-o obj/libhakios.dylib src/inject.c
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.sb.dylib -framework CoreFoundation -framework CoreGraphics -framework IOKit -framework IOSurface -lobjc \
 			-o obj/libhakios.sb.dylib src/inject_sb.c
+		# (the status bar's cellular entry from the S9's modem: src/scion_bars.m, opened by libhakios.sb.dylib)
+		$DYN -fobjc-arc -dynamiclib -install_name /redwood/lib/libhakios.bars.dylib -framework Foundation \
+			-o obj/libhakios.bars.dylib src/scion_bars.m
 		# ... the tweak loader of the package manager's prefix (src/inject_tweaks.c): it goes into a
 		# program either as the one library the kernel inserts or opened by a library of ours
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.tweaks.dylib -framework CoreFoundation -lobjc \
@@ -692,6 +697,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/jb_seed ] && cp obj/jb_seed root/bin/
 	[ -f obj/passcoded ] && cp obj/passcoded root/bin/
 	[ -f obj/telephonyd ] && cp obj/telephonyd root/bin/
+	[ -f obj/hakdevd ] && cp obj/hakdevd root/bin/
 	[ -f obj/cputop ] && cp obj/cputop root/bin/
 	[ -f obj/var_sync ] && cp obj/var_sync root/bin/
 	[ -f obj/devname ] && cp obj/devname root/bin/
@@ -823,6 +829,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	mkdir -p root/dev root/private/var
 	mkdir -p root/lib
 	cp obj/libhakios.dylib obj/libhakios.sb.dylib root/lib/
+	[ ! -f obj/libhakios.bars.dylib ] || cp obj/libhakios.bars.dylib root/lib/
 	[ -f obj/libhakios.media.dylib ] && cp obj/libhakios.media.dylib root/lib/     # (as with cpu_test)
 	[ -f obj/libhakios.app.dylib ] && cp obj/libhakios.app.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
@@ -972,6 +979,8 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ ! -f root/bin/gnssd ] || cp com.hakios.gnssd.plist root/LaunchDaemons/
 	# CoreTelephony's server, saying "no SIM" (src/telephonyd.m, docs/telephonyd.md)
 	[ ! -f root/bin/telephonyd ] || cp com.hakios.telephonyd.plist root/LaunchDaemons/
+	# the console's "sh" helper: it exits at once unless the kernel has devsh=1 (src/hakdevd.c)
+	[ ! -f root/bin/hakdevd ] || cp com.hakios.devd.plist root/LaunchDaemons/
 	[ -z "$JB_KEPT_ONLY" ] || : > root/etc/jb.kept-only     # init: no graft on a memory filesystem (src/init.c)
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $DARWIN/rootfs.slt ] && VOLUME="--root-volume $DARWIN/rootfs.slt"

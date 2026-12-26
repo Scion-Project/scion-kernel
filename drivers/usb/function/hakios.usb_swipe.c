@@ -13,6 +13,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/hakios.exynos_acpm.h>
 #include <sys/hakios.input.h>
 #include <sys/hakios.xnu.h>
 
@@ -38,6 +39,10 @@ swipe_stroke(char dir, uint32_t ms)
 	default: y0 = 19660; y1 = 45875; break;
 	}
 	steps = steps < 2 ? 2 : steps;
+	/* A finger down for the governor, as the chip's own would be: the scion
+	 * touch floor holds while it is (gov_policy 2/3/4), so a synthetic run behaves
+	 * like a real one; the UP below lets go again */
+	hakios_exynos_cpufreq_fingers(1);
 	hakios_exynos_cpufreq_touch();
 	hakios_touch_post(HAKIOS_TOUCH_DOWN, 0, x0, y0);
 	for (uint32_t i = 1; i <= steps; i++) {
@@ -48,6 +53,7 @@ swipe_stroke(char dir, uint32_t ms)
 	}
 	IOSleep(SWIPE_STEP_MS);
 	hakios_touch_post(HAKIOS_TOUCH_UP, 0, x1, y1);
+	hakios_exynos_cpufreq_fingers(0);
 }
 
 static void

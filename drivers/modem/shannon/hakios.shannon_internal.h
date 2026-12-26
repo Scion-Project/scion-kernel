@@ -23,7 +23,16 @@
 #define SHANNON_SYM_STR(x)      SHANNON_SYM_STR2(x)
 #define SHANNON_SYM(name)       __asm__(SHANNON_SYM_STR(__USER_LABEL_PREFIX__) "hakios_shannon_" #name)
 
-#define DATA_CID                1               /* the one data context this driver ever defines */
+extern uint32_t shannon_iaa SHANNON_SYM(iaa);  /* hakios.shannon.c: cp_iaa= (0 by default) */
+extern uint32_t shannon_vdp SHANNON_SYM(vdp);  /* hakios.shannon.c: cp_vdp= (0: not sent; else 0x0A2D's two bytes, low first) */
+void fmt_queue_drain(void) SHANNON_SYM(fmt_queue_drain);       /* hakios.shannon_fmt.c: the console's message sent */
+extern uint32_t shannon_ps SHANNON_SYM(ps);  /* hakios.shannon.c: cp_ps= (0 by default) */
+extern uint32_t shannon_gq SHANNON_SYM(gq);  /* hakios.shannon.c: cp_gq= (0 by default) */
+extern uint32_t shannon_mds SHANNON_SYM(mds);  /* hakios.shannon.c: cp_mds= (0 by default) */
+extern uint32_t shannon_act_layout SHANNON_SYM(act_layout);  /* hakios.shannon.c: cp_act= (0 by default) */
+extern uint32_t shannon_data_cid SHANNON_SYM(data_cid);     /* hakios.shannon.c: cp_cid= (1 by default) */
+
+#define DATA_CID                ((uint8_t)shannon_data_cid)    /* the one data context this driver ever defines */
 
 struct ring {
 	uint16_t len, size;
@@ -56,14 +65,15 @@ struct shannon_state {
 	bool sim_asked;
 	/* stage 6 */
 	char apn[64];                   /* cp_apn: letters, digits, '.' and '-' only */
-	uint32_t data_step;             /* 0 not begun, 1 defined (asked), 2 activation asked, 3 active (watched), 4 deactivation asked, 5 over */
+	uint32_t data_step;             /* 0 not begun, 1 defined (asked), 2 activation asked, 3 active (watched), 4 deactivation asked, 5 over, 6 mobile data setting asked, 7 queries, 8 PS attach asked */
 	uint64_t data_ms;
 	int data_result;                /* the general response's result word to the request waited for, -1 none yet */
 	uint8_t data_seq;               /* that request's sequence */
 	uint32_t data_notes, data_configs, data_packets, data_bytes;
 	/* stage 7: the context's addresses are here for the run only and are never logged */
 	uint8_t ip4[4], dns4[4], ping4[4];
-	bool have4, ping_given;
+	bool have4, ping_given, mds_sent, gq_sent, ps_sent, ps_said, iaa_sent, det_sent, psw_done;
+	uint8_t ps_reg;                 /* the last registration state of domain 1 (the packet service: seen 2 once the attach profile is set) */
 	uint16_t zc_alloc, zc_pre;      /* the zero-copy ring: the next slot to offer, the next to take: ours, never read back */
 	uint16_t dns_port, dns_id;
 	uint64_t ping_sent_ms, ping_ms, dns_sent_ms, dns_ms;
@@ -96,7 +106,25 @@ struct shannon_state {
 	uint32_t rfs_open, rfs_opens;   /* cp_rfs=1: the CP's file opens answered "not there" (from RAM: nothing is read) */
 	uint64_t busy_ms;               /* the last time something came from the CP or waited to go to it */
 	uint64_t lost_ms;               /* when a registration was lost (0: registered, or never was) */
+	/* calls (hakios.shannon_fmt.c): the call list's first entry; the number is for the phone's own screen only, never logged */
+	uint32_t call_state;            /* 0 none, 1 dialling, 2 alerting, 3 active, 4 incoming (ringing), 5 held/other */
+	uint32_t call_gen;              /* bumped on every change of the above or of the number */
+	char caller[48];                /* the other side's number as the call list gives it ("" unknown) */
+	uint64_t dialed_ms;             /* when a dial was last asked (0 never) */
+	uint64_t list_ms;               /* when the call list was last asked */
+	bool list_want;                 /* a call notification came: the list to be asked */
 };
+void cell_dial(const char *number, int *error) SHANNON_SYM(cell_dial);        /* hakios.shannon_fmt.c: kern.hakios.cellular_dial */
+void cell_hangup(int *error) SHANNON_SYM(cell_hangup);                          /* kern.hakios.cellular_hangup */
+void cell_answer(int *error) SHANNON_SYM(cell_answer);                          /* kern.hakios.cellular_answer */
+void cell_dtmf(int tone, int *error) SHANNON_SYM(cell_dtmf);                    /* kern.hakios.call_dtmf */
+/* hakios.shannon_fmt.c: Settings' Network Selection (kern.hakios.cellular_net_*): the networks around (0x0804) and the choice (0x0802) */
+void cell_net_scan(int *error) SHANNON_SYM(cell_net_scan);
+void cell_net_select(const char *plmn, int *error) SHANNON_SYM(cell_net_select);
+extern char cell_net_list[400] SHANNON_SYM(cell_net_list);     /* "plmn:status:rat " each; status 1 unknown 2 available 3 current 4 forbidden */
+extern int cell_net_scan_state SHANNON_SYM(cell_net_scan_state); /* 0 never asked, 1 searching, 2 listed, 3 failed */
+extern char cell_net_mode[8] SHANNON_SYM(cell_net_mode);       /* "auto" or the PLMN chosen */
+extern int cell_net_select_result SHANNON_SYM(cell_net_select_result); /* the CP's answer to the last choice, -1 none yet */
 
 extern struct shannon_state cp SHANNON_SYM(cp);
 extern int cp_go SHANNON_SYM(cp_go);                   /* kern.hakios.cp.go */
@@ -161,6 +189,7 @@ void cp_stop(const char *why) SHANNON_SYM(cp_stop);
 /* hakios.shannon_load.c */
 bool read_toc(void) SHANNON_SYM(read_toc);
 bool load_and_check(void) SHANNON_SYM(load_and_check);
+bool load_pre_checked(void) SHANNON_SYM(load_pre_checked);
 
 /* hakios.shannon_boot.c */
 bool boot_ask(uint32_t question, uint32_t expected) SHANNON_SYM(boot_ask);
@@ -189,5 +218,6 @@ void cell_view(struct cell_view *v) SHANNON_SYM(cell_view);
 /* hakios.shannon_data.c */
 void data_received(uint8_t ch, const uint8_t *p, uint32_t n) SHANNON_SYM(data_received);
 const char *data_stage(void) SHANNON_SYM(data_stage);
+void attach_profile_early(void) SHANNON_SYM(attach_profile_early);     /* cp_iaa=2: the profile before normal mode */
 
 #endif /* HAKIOS_SHANNON_INTERNAL_H */

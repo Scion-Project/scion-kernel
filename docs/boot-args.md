@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1137 arguments**: 1022 read by the kernel, 25 by the loader, 116 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1151 arguments**: 1033 read by the kernel, 26 by the loader, 118 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -273,7 +273,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `soc_pas_mpss` | K | `hakios.mpss.c` | `CONFIG_SOC_PAS_MPSS` |  |
 | `soc_smem` | K | `hakios.mpss.c`, `hakios.socinfo.c` | `CONFIG_SOC_SMEM` |  |
 
-## Audio and battery (79)
+## Audio and battery (80)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -282,6 +282,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `abox_bclk_on` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_BCLK_ON` |  |
 | `abox_burst` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_BURST` |  |
 | `abox_dvfs` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_DVFS` |  |
+| `abox_fw` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_FW` |  |
 | `abox_gain` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_GAIN` |  |
 | `abox_hpf` | K | `hakios.exynos_abox.c` | `CONFIG_ABOX_HPF` |  |
 | `abox_mic` | K | `hakios.cs47l93.c`, `hakios.exynos_abox.c` | `CONFIG_ABOX_MIC` |  |
@@ -814,11 +815,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ustacks_threads` | K | `user_exception_trace.c` | `CONFIG_USTACKS_THREADS` |  |
 | `ustacks_tname` | K | `user_exception_trace.c` | `CONFIG_USTACKS_TNAME` |  |
 
-## Loader (12)
+## Loader (13)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
 | `adt_layer` | L | `loader.c` | `CONFIG_ADT_LAYER` |  |
+| `baseband` | L | `loader.c` | `CONFIG_BASEBAND` |  |
 | `core0` | KL | `loader.c`, `psci_smp.c` | `CONFIG_CORE0` |  |
 | `core1` | L | `loader.c` | `CONFIG_CORE1` |  |
 | `cpumask` | L | `loader.c` | `CONFIG_CPUMASK` |  |
@@ -831,7 +833,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (394)
+## User space (406)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -844,6 +846,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `a5touchbus` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHBUS` |  |
 | `a5touchlog` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHLOG` |  |
 | `a5touchprobe` | K | `a5xelte_touch.c` | `CONFIG_A5TOUCHPROBE` |  |
+| `abox_call_dvfs` | K | `hakios.abox_fw.h` | `CONFIG_ABOX_CALL_DVFS` |  |
+| `abox_call_mix` | K | `hakios.abox_fw.h` | `CONFIG_ABOX_CALL_MIX` |  |
 | `aks_default_class` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_DEFAULT_CLASS` |  |
 | `aks_verbose` | K | `0026-stage-hfs.patch` | `CONFIG_AKS_VERBOSE` |  |
 | `amp` | K | `starlte_amp.c` | `CONFIG_AMP` |  |
@@ -932,17 +936,25 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `console_quiet` | K | `1003-avf-console-quiet.patch` | `CONFIG_CONSOLE_QUIET` |  |
 | `cow_mb` | K | `hakios.overlay_dev.c` | `CONFIG_COW_MB` |  |
 | `cp` | K | `hakios.shannon.c` | `CONFIG_CP` |  |
+| `cp_act` | K | `hakios.shannon.c` | `CONFIG_CP_ACT` |  |
 | `cp_apn` | K | `hakios.shannon.c` | `CONFIG_CP_APN` |  |
+| `cp_cid` | K | `hakios.shannon.c` | `CONFIG_CP_CID` |  |
 | `cp_delay` | K | `hakios.shannon.c` | `CONFIG_CP_DELAY` |  |
 | `cp_ds` | K | `hakios.shannon.c` | `CONFIG_CP_DS` |  |
+| `cp_gq` | K | `hakios.shannon.c` | `CONFIG_CP_GQ` |  |
+| `cp_iaa` | K | `hakios.shannon.c` | `CONFIG_CP_IAA` |  |
 | `cp_if` | K | `hakios.shannon.c` | `CONFIG_CP_IF` |  |
 | `cp_if_kb` | K | `hakios.shannon.c` | `CONFIG_CP_IF_KB` |  |
+| `cp_mds` | K | `hakios.shannon.c` | `CONFIG_CP_MDS` |  |
 | `cp_nv` | K | `hakios.shannon.c` | `CONFIG_CP_NV` |  |
 | `cp_ping` | K | `hakios.shannon.c` | `CONFIG_CP_PING` |  |
+| `cp_pre` | K | `hakios.shannon.c` | `CONFIG_CP_PRE` |  |
+| `cp_ps` | K | `hakios.shannon.c` | `CONFIG_CP_PS` |  |
 | `cp_rev` | K | `hakios.shannon.c` | `CONFIG_CP_REV` |  |
 | `cp_rfs` | K | `hakios.shannon.c` | `CONFIG_CP_RFS` |  |
 | `cp_route` | K | `hakios.shannon.c` | `CONFIG_CP_ROUTE` |  |
 | `cp_sim` | K | `hakios.shannon.c` | `CONFIG_CP_SIM` |  |
+| `cp_vdp` | K | `hakios.shannon.c` | `CONFIG_CP_VDP` |  |
 | `cp_vss` | K | `hakios.shannon.c` | `CONFIG_CP_VSS` |  |
 | `cp_wait` | K | `hakios.shannon.c` | `CONFIG_CP_WAIT` |  |
 | `cp_warm` | K | `hakios.shannon.c` | `CONFIG_CP_WARM` |  |
@@ -1192,6 +1204,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `switcher_wallpaper` | U | `inject_sb.c` | `CONFIG_SWITCHER_WALLPAPER` |  |
 | `systrace_name` | K | `hakios.systrace.c` | `CONFIG_SYSTRACE_NAME` |  |
 | `tee_probe` | K | `hakios.exynos_tee.c` | `CONFIG_TEE_PROBE` |  |
+| `tel_dump` | U | `telephonyd.m` | `CONFIG_TEL_DUMP` |  |
+| `tel_sim` | U | `telephonyd.m` | `CONFIG_TEL_SIM` |  |
 | `torch_ma` | K | `starlte_torch.c` | `CONFIG_TORCH_MA` |  |
 | `touch_fault` | U | `inject.c` | `CONFIG_TOUCH_FAULT` |  |
 | `trusty` | K | `hakios.trusty.c` | `CONFIG_TRUSTY` |  |

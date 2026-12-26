@@ -1,0 +1,643 @@
+--- a/iokit/Kernel/GenericARMPE.cpp
++++ b/iokit/Kernel/GenericARMPE.cpp
+@@ -217,6 +217,13 @@
+ static GenericARMCPU ** gCPUList;               /* GenericARMPE::start()'s cpus[], by cpu number */
+ static uint32_t gPanelSleep, gSleepCores, gSleepCoresAfter = 10;
+ /*
++ * sleep_cores_boot=N: no core is taken off in the first N seconds of the run (180). iOS may put the screen off while the
++ * system still starts: on the Galaxy S9 (25 Dec) the M3s went 10 s after such an early off, and the slower cores (started
++ * 28 s in), the loader's core (after ufs=3's switch) and the modem's driver then never came. An off that early is acted on
++ * at N seconds, if the screen is still off then.
++ */
++static uint32_t gSleepCoresBoot = 180;
++/*
+  * sleep_cores_keep=MPIDR: a core of the cluster that stays (~0: none). The Exynos 9810's default: 0x100, its first M3, as
+  * Samsung's hotplug takes only cpus 5-7 down (fast_hp_cpus) and Scion-Project/xnu#67 never cpu 4.
+  */
+@@ -254,6 +261,21 @@
+ {
+ 	uint64_t t0;
+ 
++	if (gDisplayOn == 0 && gParked == 0) {
++		uint64_t up;
++
++		absolutetime_to_nanoseconds(mach_absolute_time(), &up);
++		if (up < (uint64_t)gSleepCoresBoot * NSEC_PER_SEC) {
++			uint64_t wait = (uint64_t)gSleepCoresBoot * NSEC_PER_SEC - up, deadline;
++
++			nanoseconds_to_absolutetime(wait, &deadline);
++			deadline += mach_absolute_time();
++			thread_call_enter_delayed(gSleepCoresCall, deadline);
++			hakios_say("GenericARMPE: sleep_cores: the screen off %llu s into the run: nothing taken off before %u s "
++			    "(sleep_cores_boot=)\n", up / NSEC_PER_SEC, gSleepCoresBoot);
++			return;
++		}
++	}
+ 	if (gDisplayOn == 0) {
+ 		for (unsigned int number = 0; number < MAX_CPUS && number < 32 && gDisplayOn == 0; number++) {
+ 			if ((gParked & (1u << number)) || !sleepCoreWanted(number)) {
+@@ -351,6 +373,7 @@
+ 	PE_parse_boot_argn("sleep_cores_keep", &gSleepKeepMpidr, sizeof(gSleepKeepMpidr));
+ 	PE_parse_boot_argn("sleep_cores_aff1", &gSleepAff1, sizeof(gSleepAff1));
+ 	PE_parse_boot_argn("sleep_cores_after", &gSleepCoresAfter, sizeof(gSleepCoresAfter));
++	PE_parse_boot_argn("sleep_cores_boot", &gSleepCoresBoot, sizeof(gSleepCoresBoot));
+ 	if (gSleepCores != 0 && ml_get_cpu_count() > 1) {
+ 		gSleepCoresCall = thread_call_allocate_with_options(sleepCoresWork, NULL, THREAD_CALL_PRIORITY_KERNEL,
+ 		    THREAD_CALL_OPTIONS_ONCE);
+--- a/iokit/Kernel/MiniIOMobileFramebuffer.cpp
++++ b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
+@@ -47,7 +47,8 @@
+ extern "C" bool hakios_vgpu3d_host_owns(uint32_t sid);
+ 
+ extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
+-extern "C" void scion_splash_end(void);    /* the boot screen (splash=1) is over with the first frame */
++extern "C" void scion_splash_end(void);
++extern "C" uint32_t hakios_vc_quiet;       /* vc_quiet (Scion boot #20): osfmk/console/video_console.c */    /* the boot screen (splash=1) is over with the first frame */
+ extern "C" void hakios_display_power(int on);   /* GenericARMPE.cpp (patch 1517) */
+ extern "C" int hakios_panel_brightness(int level);       /* drivers/display/panel/hakios.backlight.cpp: 0 if a panel driver took it, else ENODEV */
+ extern "C" void hakios_backlight_publish(IOService * display);  /* the same: AppleARMBacklight, with boot-arg backlight= */
+@@ -400,6 +401,30 @@
+ SYSCTL_DECL(_kern_hakios);
+ static uint32_t gShownSurface;
+ SYSCTL_UINT(_kern_hakios, OID_AUTO, fb_surface, CTLFLAG_RD | CTLFLAG_LOCKED, &gShownSurface, 0, "the IOSurface last put on the panel");
++/*
++ * Boot-arg fb_vlock=N (Scion boot #18, 24 December 2026; 0, the default, changes nothing): this driver's clocks on the
++ * panel's own refresh. The S9's S6E3HA8 runs in command mode on its own clock (its TE line), and the DECON counts its
++ * refreshes (hakios_scanout_refreshes()). Without this the refresh notifications (vsync(): CoreAnimation's frame clock
++ * with ca_vbl=1) and fb_beat's beat run on free 60 Hz grids of this kernel's timer, whose place in the panel's refresh
++ * drifts: a frame drawn to the notification and held for the beat can come just after the DECON took the flip before and
++ * wait a whole refresh (20 to 40 ms between the frames of a swipe for a third of them, hp-122016.log, boot #17).
++ *   bit 1  the notifications locked to the DECON's frame count: fb_vlock_us after its change (default 1500), the grid's
++ *          interval the panel's period as measured (iokit/Kernel/arm/hakios.sweetfb_phaselock.h, the iOS 27 fork's
++ *          sweetfb_lock; host test tools/sweetfb-phaselock-test.sh)
++ *   bit 2  a frame the DPU flips (fb_flip, fb_dpp) not held for fb_beat's beat: the DECON takes a flip at its next
++ *          refresh by itself, and a flip waits for the one before to be taken
++ * Both can be changed on a running phone: sysctl kern.hakios.fb_vlock and kern.hakios.fb_vlock_us (microseconds, may be
++ * negative). With fps_log=1 a line a second says whether the lock holds ("fps: vlock: ...").
++ */
++static TUNABLE(uint32_t, gVLockArg, "fb_vlock", 0);
++static TUNABLE(uint32_t, gVLockUsArg, "fb_vlock_us", 1500);
++static uint32_t gVLock;
++static int32_t gVLockUs = 1500;
++SYSCTL_UINT(_kern_hakios, OID_AUTO, fb_vlock, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &gVLock, 0,
++    "bit 1: refresh notifications on the panel's refresh; bit 2: DPU flips not held for fb_beat");
++SYSCTL_INT(_kern_hakios, OID_AUTO, fb_vlock_us, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, &gVLockUs, 0,
++    "fb_vlock bit 1: the notification this many microseconds after the DECON's frame count changes");
++static void vlockSetup(void);
+ 
+ #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
+ static TUNABLE(uint32_t, gQueue, "fb_queue", 2);
+@@ -506,6 +531,24 @@
+     "SwapWait waits until the swap is on the panel (1)");
+ SYSCTL_UINT(_kern_hakios, OID_AUTO, fb_rt, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gRenderRT, 0,
+     "the render thread made real-time at its next swap (1)");
++/* vc_quiet (Scion boot #20): boot-arg vc_quiet=1: from the first frame shown the text console paints nothing */
++static uint32_t gVcQuietArg;
++SYSCTL_UINT(_kern_hakios, OID_AUTO, vc_quiet, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &hakios_vc_quiet, 0,
++    "the kernel's text console paints nothing (1; the serial and loader logs still get it all)");
++static void
++vcQuietAtFirstFrame(void)
++{
++	static bool parsed;
++
++	if (!parsed) {
++		parsed = true;
++		(void) PE_parse_boot_argn("vc_quiet", &gVcQuietArg, sizeof(gVcQuietArg));
++	}
++	if (gVcQuietArg != 0 && !hakios_vc_quiet) {
++		hakios_vc_quiet = 1;
++		IOLog("MiniIOMobileFramebuffer: vc_quiet=1: the first frame is shown, the text console paints no more\n");
++	}
++}
+ /* kern.hakios.ksample: a thread's stacks while it runs, for what holds frames up (osfmk/arm64/user_exception_trace.c) */
+ extern "C" int hakios_ksample_get(void);
+ extern "C" bool hakios_ksample_set(int value);
+@@ -639,6 +682,133 @@
+ {
+ 	return gRefreshHz >= 1 && gRefreshHz <= 240 ? gRefreshHz : kFBRefreshHz;
+ }
++
++/* fb_vlock: the phase lock (under gSplLock), its probe (a thread call reading the DECON's frame count), what fps_log says */
++#include "arm/hakios.sweetfb_phaselock.h"
++static struct spl_state gSpl;
++static IOSimpleLock * gSplLock;
++static thread_call_t gSplCall;
++static uint64_t gSplStart, gSplSpin;    /* the probe's next window, ns */
++static bool gSplOn;                     /* the probe is armed */
++static uint32_t gSplLate, gVLockTicks, gVLockFree;
++/* fb_vlock dry stop (boot #19c): probes in a row with no edge while not locked; stops; the counter when it stopped */
++static uint32_t gSplDry, gSplDryStops, gSplStopCount;
++static int64_t gVLockPhase;             /* the last locked tick's place after the edge, ns */
++
++static inline uint64_t
++vlNs(uint64_t absolute)
++{
++	uint64_t ns;
++
++	absolutetime_to_nanoseconds(absolute, &ns);
++	return ns;
++}
++
++static inline uint64_t
++vlAbs(uint64_t ns)
++{
++	uint64_t absolute;
++
++	nanoseconds_to_absolutetime(ns, &absolute);
++	return absolute;
++}
++
++static void vlockProbe(thread_call_param_t p0, thread_call_param_t p1);
++
++/* (at the driver's start) */
++static void
++vlockSetup(void)
++{
++	gVLock = gVLockArg;
++	gVLockUs = (int32_t) gVLockUsArg;
++	spl_init(&gSpl);
++	gSplLock = IOSimpleLockAlloc();
++	gSplCall = thread_call_allocate_with_priority(vlockProbe, NULL, THREAD_CALL_PRIORITY_KERNEL_HIGH);
++	scanSay("MiniIOMobileFramebuffer: fb_vlock=%u (fb_vlock_us %d)%s\n", gVLock, gVLockUs,
++	    gSplLock != NULL && gSplCall != NULL ? "" : ": no lock or thread call, it stays off");
++}
++
++/* (gSplLock held) the probe's next window, armed */
++static void
++vlockArm(uint64_t now_ns, int pace)
++{
++	spl_plan(&gSpl, now_ns, pace, &gSplStart, &gSplSpin);
++	thread_call_enter_delayed_with_leeway(gSplCall, NULL, vlAbs(gSplStart), 0, THREAD_CALL_DELAY_LEEWAY);
++}
++
++/* the notifications' lock wanted (bit 1, a 60 Hz panel the DECON counts for): the probe started if it is not running */
++static bool
++vlockWanted(void)
++{
++	uint32_t hz = refreshHz();
++
++	uint32_t now_count = hakios_scanout_refreshes();
++
++	if (!(gVLock & 1) || gSplLock == NULL || gSplCall == NULL || hz < 55 || hz > 62 || now_count == 0) {
++		return false;
++	}
++	IOSimpleLockLock(gSplLock);
++	if (!gSplOn && gSplDryStops != 0 && now_count == gSplStopCount) {
++		IOSimpleLockUnlock(gSplLock);   /* (the panel still not refreshing: no probe, the free timer) */
++		return false;
++	}
++	if (!gSplOn) {
++		gSplDry = 0;
++		gSplOn = true;
++		spl_init(&gSpl);
++		vlockArm(vlNs(mach_absolute_time()), 1);
++	}
++	IOSimpleLockUnlock(gSplLock);
++	return true;
++}
++
++/* the probe: the DECON's frame count read around the moment it should change (as the fork's sweet_fb_pl_edge) */
++static void
++vlockProbe(thread_call_param_t p0 __unused, thread_call_param_t p1 __unused)
++{
++	if (!(gVLock & 1) || hakios_scanout_refreshes() == 0) {
++		IOSimpleLockLock(gSplLock);
++		spl_init(&gSpl);                /* (off, or the DECON gone: from scratch next time) */
++		gSplOn = false;
++		IOSimpleLockUnlock(gSplLock);
++		return;
++	}
++	uint64_t start = gSplStart, end = start + gSplSpin, prev_ns = vlNs(mach_absolute_time()), edge_ns = 0;
++	uint32_t c0 = hakios_scanout_refreshes(), count = c0;
++	bool late = gSpl.locked && prev_ns > start + gSplSpin / 2;
++
++	while (!late && prev_ns < end) {
++		uint64_t t_ns = vlNs(mach_absolute_time());
++
++		count = hakios_scanout_refreshes();
++		if (count != c0) {
++			edge_ns = (prev_ns + t_ns) / 2;
++			break;
++		}
++		prev_ns = t_ns;
++	}
++	IOSimpleLockLock(gSplLock);
++	if (late) {
++		gSplLate++;
++	} else if (edge_ns != 0) {
++		gSplDry = 0;
++		spl_edge(&gSpl, edge_ns, count);
++	} else {
++		spl_miss(&gSpl);
++		if (!gSpl.locked && ++gSplDry >= 3) {
++			/* (fb_vlock dry stop: the counter stands still -- the panel is off; no spinning until it moves again) */
++			gSplDryStops++;
++			gSplStopCount = count;
++			gSplDry = 0;
++			spl_init(&gSpl);
++			gSplOn = false;
++			IOSimpleLockUnlock(gSplLock);
++			return;
++		}
++	}
++	vlockArm(vlNs(mach_absolute_time()), !late);
++	IOSimpleLockUnlock(gSplLock);
++}
+ static inline uint32_t
+ recStep(void)
+ {
+@@ -1256,6 +1426,7 @@
+ 		scanSay("MiniIOMobileFramebuffer: the kernel's timer coalescing left %s (fb_tcoal=%u)\n",
+ 		    mach_timer_coalescing_enabled ? "on" : "off", gTimerCoalescing);
+ 	}
++	vlockSetup();
+ 	if (gFpsLog) {
+ 		uint64_t deadline;
+ 
+@@ -1328,6 +1499,7 @@
+ 	if (fFirstFrame == 0) {
+ 		fFirstFrame = now;
+ 		scion_splash_end();
++		vcQuietAtFirstFrame();
+ 	}
+ 	if (fRecBase == NULL || fRecDone || s->info.width < fWidth || s->info.height < fHeight) {
+ 		return;
+@@ -2656,6 +2828,7 @@
+ 	if (!fScanSaid) {
+ 		fScanSaid = true;
+ 		scion_splash_end();
++		vcQuietAtFirstFrame();
+ 		scanSay("MiniIOMobileFramebuffer: scan-out: the first frame drawn into buffer %u (%#llx, %ux%u)%s; mode %d\n", t,
+ 		    fScanPhys[t], fScanWidth, fScanHeight, covered ? "" : ", what is shown copied in first", fScanMode);
+ 	}
+@@ -3086,6 +3259,24 @@
+ 		    waitsSlept ? micros(waitSlept) / waitsSlept : 0, waitsTimedOut, gSwapWait ? " (fb_swapwait)" : "");
+ 		loader_log_line(line);
+ 		IOLog("%s", line);
++		/* the fourth (fb_vlock): whether the lock holds, the panel's period, where the ticks sit after the counter's edge */
++		if (gVLock != 0 && gSplLock != NULL) {
++			struct spl_state s;
++			uint32_t late, ticks = gVLockTicks, free = gVLockFree;
++
++			IOSimpleLockLock(gSplLock);
++			s = gSpl;
++			late = gSplLate;
++			IOSimpleLockUnlock(gSplLock);
++			gVLockTicks = gVLockFree = 0;
++			snprintf(line, sizeof(line), "fps: vlock: %u (%d us after the edge), %s, period %llu.%03llu us, the last tick "
++			    "%lld us after the edge; ticks locked %u, free %u; probes %u, relocks %u, steps %u, late %u, dry stops %u\n", gVLock,
++			    (int) gVLockUs, s.locked ? "locked" : "NOT locked", (unsigned long long) (s.period_ns / 1000),
++			    (unsigned long long) (s.period_ns % 1000), (long long) (gVLockPhase / 1000), ticks, free, s.probes,
++			    s.relocks, s.steps, late, gSplDryStops);
++			loader_log_line(line);
++			IOLog("%s", line);
++		}
+ 	} else if (fFpsIdle++ == 0) {
+ 		snprintf(line, sizeof(line), "fps: idle (%u refreshes in the last second; %s)\n", refreshed, mode);
+ 		loader_log_line(line);
+@@ -3510,7 +3701,7 @@
+ 	if (fBeamIntf != 0) {
+ 		/* (on the panel when that scan reads it: that is the beat now, kept by the panel) */
+ 		fStatOnBeat++;
+-	} else if (gOnTheBeat) {
++	} else if (gOnTheBeat && !((gVLock & 2) && fScanMode >= 1)) {  /* (fb_vlock bit 2: the DECON's refresh is the beat) */
+ 		uint64_t period, aim, next;
+ 
+ 		nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
+@@ -3931,13 +4122,42 @@
+ void
+ IOMobileFramebufferUserClient::armVSync(void)
+ {
+-	uint64_t period, now = mach_absolute_time();
++	uint64_t period, now = mach_absolute_time(), last = fVSyncTime;
++	bool fresh = false;
+ 
+ 	/* one refresh after the last, not after whenever we got round to this: the rate does not drift */
+ 	nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
+ 	fVSyncTime += period;
+ 	if (fVSyncTime <= now || fVSyncTime > now + 2 * period) {
+ 		fVSyncTime = now + period;
++		fresh = true;
++	}
++	/*
++	 * fb_vlock bit 1: on the panel's refresh instead -- the grid's interval the period measured, and the tick moved toward
++	 * fb_vlock_us after the DECON's frame count changes, 250 us a tick at most (a fresh start: at once)
++	 */
++	if (vlockWanted()) {
++		uint64_t interval, next_ns, edge_ns, period_ns;
++		bool locked;
++
++		IOSimpleLockLock(gSplLock);
++		locked = gSpl.locked;
++		period_ns = gSpl.period_ns;
++		next_ns = (fresh ? vlNs(now) : vlNs(last)) + period_ns;
++		next_ns = spl_tick(&gSpl, next_ns, (int64_t) gVLockUs * 1000,
++		    fresh ? (int64_t) period_ns : (int64_t) SPL_STEP_NS, &interval);
++		edge_ns = gSpl.edge_ns;
++		IOSimpleLockUnlock(gSplLock);
++		uint64_t next = vlAbs(next_ns);
++		if (locked && next > now && next <= now + 2 * period) {
++			fVSyncTime = next;
++			gVLockTicks++;
++			gVLockPhase = spl_wrap((int64_t) (next_ns - edge_ns), period_ns);
++		} else {
++			gVLockFree++;
++		}
++		thread_call_enter_delayed_with_leeway(fVSyncCall, NULL, fVSyncTime, 0, THREAD_CALL_DELAY_LEEWAY);
++		return;
+ 	}
+ 	thread_call_enter_delayed(fVSyncCall, fVSyncTime);
+ }
+--- a/osfmk/arm/pal_routines.c
++++ b/osfmk/arm/pal_routines.c
+@@ -36,6 +36,12 @@
+ #include <mach/mach_types.h>
+ #include <pexpert/arm/protos.h>
+ 
++/* hakios (#11): when the console's 'kdp' command owns the ACM link, the debugger's bytes ride that link
++ * instead of the serial hardware (which the Galaxy S9 does not have: an empty gPESF list). */
++extern volatile int hakios_kdp_mode;        /* hakios.usb_acm.c: 1 = the link belongs to KDP */
++extern int hakios_kdp_getc(void);
++extern void hakios_kdp_putc_nocr(char c);
++
+ /* Serial routines */
+ int
+ pal_serial_init(void)
+@@ -46,6 +52,10 @@
+ void
+ pal_serial_putc_nocr(char c)
+ {
++	if (hakios_kdp_mode) {
++		hakios_kdp_putc_nocr(c);
++		return;
++	}
+ 	serial_putc(c);
+ }
+ 
+@@ -58,5 +68,8 @@
+ int
+ pal_serial_getc(void)
+ {
++	if (hakios_kdp_mode) {
++		return hakios_kdp_getc();
++	}
+ 	return serial_getc();
+ }
+--- a/osfmk/arm64/loader_return.c
++++ b/osfmk/arm64/loader_return.c
+@@ -646,6 +646,14 @@
+ 	avf_console_puts("avf: the firmware refused to end the machine\n", NULL);
+ }
+ 
++/*
++ * The USB console's "reboot" (drivers/usb/function/hakios.usb_console.c, the Galaxy S9): the PMU's page, mapped there.
++ * Set, the end of the run below is the PMU's software reset with INFORM2/3 cleared, so that S-Boot starts BOOT (this
++ * image) and not recovery: the loader writes them for recovery (xnuloader/loader.c, recovery_after_reset()) right
++ * before its own restart, so this is done here, after everything above is quiet, and the loader is not returned to.
++ */
++volatile uint64_t loader_return_boot_pmu;
++
+ void
+ loader_return(void)
+ {
+@@ -704,6 +712,21 @@
+ 		}
+ 	}
+ 	hakios_usb_gadget_quiesce();   /* last: the panic text above goes out over USB too, before the controller stops */
++	if (loader_return_boot_pmu != 0) {
++		volatile uint32_t *pmu = (volatile uint32_t *)(uintptr_t)loader_return_boot_pmu;
++		uint64_t t0 = mach_absolute_time(), ns = 0;
++
++		pmu[0x808 / 4] = 0;             /* INFORM2: not "a restart" */
++		pmu[0x80C / 4] = 0;             /* INFORM3: not recovery */
++		__builtin_arm_dsb(DSB_SY);
++		pmu[0x400 / 4] = 1;             /* SWRESET (xnuloader/platforms/starlte.c's pmu_swreset) */
++		__builtin_arm_dsb(DSB_SY);
++		__builtin_arm_isb(ISB_SY);
++		while (ns < NSEC_PER_SEC) {
++			absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
++		}
++		loader_log_puts("\n--- reboot: still running a second after SWRESET: the loader's restart instead (recovery) ---\n");
++	}
+ 	loader_jump(0, 0);
+ 	loader_exit_without_loader();
+ }
+--- a/osfmk/arm64/user_exception_trace.c
++++ b/osfmk/arm64/user_exception_trace.c
+@@ -536,6 +536,8 @@
+ 	bool user;
+ 	uint64_t pc[KSAMPLE_FRAMES];
+ 	unsigned count;
++	uint64_t kpc[KSAMPLE_FRAMES];   /* tl: kk (boot #19): the kernel's frames when interrupted in the kernel */
++	unsigned kcount;
+ };
+ 
+ /* a user word through the translation in force on this processor (the interrupted thread's), or false */
+@@ -570,6 +572,23 @@
+ 	}
+ 	s->user = interrupted != NULL && PSR64_IS_USER(get_saved_state_cpsr(interrupted));
+ 	s->count = 0;
++	s->kcount = 0;
++	if (interrupted != NULL && !s->user && thread->kernel_stack != 0) {
++		vm_offset_t lo = thread->kernel_stack, hi = lo + kernel_stack_size;
++		uint64_t kfp = get_saved_state_fp(interrupted);
++
++		s->kpc[s->kcount++] = get_saved_state_pc(interrupted);
++		s->kpc[s->kcount++] = get_saved_state_lr(interrupted);
++		while (s->kcount < KSAMPLE_FRAMES && (kfp & 7) == 0 && kfp >= lo && kfp + 16 <= hi) {
++			uint64_t next = ((volatile uint64_t *)kfp)[0];
++
++			s->kpc[s->kcount++] = ((volatile uint64_t *)kfp)[1];
++			if (next <= kfp) {
++				break;
++			}
++			kfp = next;
++		}
++	}
+ 	s->pc[s->count++] = get_saved_state_pc(state);
+ 	s->pc[s->count++] = get_saved_state_lr(state);
+ 	fp = get_saved_state_fp(state);
+@@ -591,6 +610,39 @@
+ 	task_t task;
+ 
+ 	lck_mtx_lock(&tasks_threads_lock);
++	if (mode >= 100000000) {        /* ksample tid mode (boot #19d): 100000000+TID, that thread of any process */
++		uint64_t tid = mode - 100000000;
++
++		queue_iterate(&tasks, task, task_t, tasks) {
++			struct proc *proc = get_bsdtask_info(task);
++
++			if (proc == NULL) {
++				continue;
++			}
++			task_lock(task);
++			queue_iterate(&task->threads, thread, thread_t, task_threads) {
++				if (thread_tid(thread) == tid) {
++					found = thread;
++					thread_reference(found);
++					break;
++				}
++			}
++			task_unlock(task);
++			if (found != THREAD_NULL) {
++				vm_shared_region_t region = vm_shared_region_get(task);
++
++				*slide = 0;
++				if (region != NULL) {
++					*slide = region->sr_slide;
++					vm_shared_region_deallocate(region);
++				}
++				hakios_tl("tl: K %s %d 0x%llx slide 0x%x\n", proc_name_address(proc), proc_pid(proc), thread_tid(found), *slide);
++				break;
++			}
++		}
++		lck_mtx_unlock(&tasks_threads_lock);
++		return found;
++	}
+ 	queue_iterate(&tasks, task, task_t, tasks) {
+ 		struct proc *proc = get_bsdtask_info(task);
+ 		const char *name = proc ? proc_name_address(proc) : "";
+@@ -655,6 +707,15 @@
+ 	}
+ 	snprintf(line + at, sizeof(line) - at, "\n");
+ 	hakios_tl("%s", line);
++	if (s->kcount != 0) {
++		at = snprintf(line, sizeof(line), "tl: kk %llu", us);
++		for (unsigned i = 0; i < s->kcount && at < (int)sizeof(line) - 16; i++) {
++			at += snprintf(line + at, sizeof(line) - at, " %llx",
++			    (unsigned long long)(VM_KERNEL_UNSLIDE(s->kpc[i]) & 0x0000000fffffffffULL));
++		}
++		snprintf(line + at, sizeof(line) - at, "\n");
++		hakios_tl("%s", line);
++	}
+ }
+ 
+ static void
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1235,9 +1235,20 @@
+ 	gc_ops.update_color(color, fore);
+ }
+ 
++/*
++ * vc_quiet (Scion boot #20; MiniIOMobileFramebuffer.cpp sets it, boot-arg vc_quiet=, sysctl kern.hakios.vc_quiet):
++ * nonzero: the text console paints nothing. Once iOS draws the screen its buffer is not shown, and painting a character
++ * and scrolling the whole buffer in software cost the writer's thread (backboardd's drawing thread, for its log lines)
++ * half of its time. The serial and loader logs still get every character (kmoutput's own path).
++ */
++uint32_t hakios_vc_quiet;
++
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
++	if (hakios_vc_quiet) {
++		return;
++	}
+ 	if (gc_initialized && gc_enabled) {
+ 		VCPUTC_LOCK_LOCK();
+ 		if (gc_enabled) {
+--- a/osfmk/kdp/kdp_udp.c
++++ b/osfmk/kdp/kdp_udp.c
+@@ -264,6 +264,15 @@
+ #define KDP_SERIAL_ENABLED()  (0)
+ #endif
+ 
++/* hakios (#11): failsafes for console-started sessions ('kdp' on the USB console), so a bridge that
++ * never sees a client again cannot hold the machine in the debugger forever. The flag is raised by the
++ * two watchdogs below and by the console's 'kdpoff'; it is consumed once, at the check before the loop's
++ * 'goto again' - which on arm64 it otherwise always takes (the way out there is x86-only). */
++#define KDP_HAKIOS_WAIT_SECONDS     240     /* no client at all: leave the debugger after this long */
++#define KDP_HAKIOS_SESSION_SECONDS  120     /* silence inside a running session: end it after this long */
++
++volatile int hakios_kdp_leave_flag = 0;
++
+ static uint32_t kdp_current_ip_address = 0;
+ static struct kdp_ether_addr kdp_current_mac_address = {.ether_addr_octet = {0, 0, 0, 0, 0, 0}};
+ static void *kdp_current_ifp;
+@@ -1114,10 +1123,35 @@
+ 
+ 	kdp.saved_state = saved_state;  // see comment in kdp_raise_exception
+ 
++	/* hakios (#11): session failsafe - a client that dies or goes quiet must not hold the machine
++	 * here. Any packet restarts the silence clock; the deadline or 'kdpoff' ends the session at once:
++	 * is_halted FALSE leaves this handler, and the consumption point below 'again' in
++	 * kdp_debugger_loop leaves the debugger itself. */
++	uint64_t                hakios_silence_deadline;
++
++	clock_interval_to_deadline(KDP_HAKIOS_SESSION_SECONDS * 1000, 1000 * 1000, &hakios_silence_deadline);
++
+ 	do {
+ 		while (!pkt.input) {
+ 			kdp_poll();
++			if (!pkt.input) {
++				uint64_t hakios_now;
++
++				if (hakios_kdp_leave_flag) {
++					kdp.is_halted = FALSE;      /* 'kdpoff': out of the handler now */
++					goto again;
++				}
++				clock_get_uptime(&hakios_now);
++				if (hakios_now >= hakios_silence_deadline) {
++					printf("kdp: no client for %d s - ending the session\n", KDP_HAKIOS_SESSION_SECONDS);
++					hakios_kdp_leave_flag = 1;
++					kdp.is_conn = FALSE;
++					kdp.is_halted = FALSE;
++					goto again;
++				}
++			}
+ 		}
++		clock_interval_to_deadline(KDP_HAKIOS_SESSION_SECONDS * 1000, 1000 * 1000, &hakios_silence_deadline);
+ 
+ #if DO_ALIGN
+ 		bcopy((char *)&pkt.data[pkt.off], (char *)hdr, sizeof(*hdr));
+@@ -1256,6 +1290,13 @@
+ 
+ 	exception_seq = 0;
+ 
++	/* hakios (#11): idle failsafe - if no client ever shows up, leave after this long instead of
++	 * parking the machine here forever. The flag is NOT cleared here: the single consumption point
++	 * before the loop's 'goto again' in kdp_debugger_loop does that (E5d below). */
++	uint64_t                hakios_wait_deadline;
++
++	clock_interval_to_deadline(KDP_HAKIOS_WAIT_SECONDS * 1000, 1000 * 1000, &hakios_wait_deadline);
++
+ 	do {
+ 		kdp_hdr_t aligned_hdr, *hdr = &aligned_hdr;
+ 
+@@ -1274,6 +1315,19 @@
+ 				}
+ 			}
+ 			kdp_poll();
++			if (!pkt.input) {
++				uint64_t hakios_now;
++
++				if (hakios_kdp_leave_flag) {
++					return;          /* 'kdpoff' or an earlier watchdog: out now, flag stays for E5d */
++				}
++				clock_get_uptime(&hakios_now);
++				if (hakios_now >= hakios_wait_deadline) {
++					printf("kdp: no debugger for %d s - leaving\n", KDP_HAKIOS_WAIT_SECONDS);
++					hakios_kdp_leave_flag = 1;
++					return;
++				}
++			}
+ 		}
+ 
+ #if DO_ALIGN
+@@ -1474,6 +1528,16 @@
+ 
+ 	kdp_sync_cache();
+ 
++	/* hakios (#11): the one place the leave flag is consumed. Reached after every pass of the loop:
++	 * session ended (handler cleared is_conn via DISCONNECT/'c'/ack-timeout), a watchdog fired in
++	 * kdp_connection_wait, or 'kdpoff' from the console. Leaving here runs kdp_en_setmode(FALSE)
++	 * and DebuggerResumeOtherCores() back in DebuggerWithContext. */
++	if (hakios_kdp_leave_flag || !kdp.is_conn) {
++		hakios_kdp_leave_flag = 0;
++		kdp_remove_all_breakpoints();
++		goto exit_debugger_loop;
++	}
++
+ #if defined(__x86_64__)
+ 	/* We only support returning from KDP on x86 */
+ 	if (reattach_wait == 1)

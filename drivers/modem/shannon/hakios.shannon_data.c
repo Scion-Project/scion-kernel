@@ -185,16 +185,140 @@ send_dns(void)
 
 
 /* one step of the data stage, called while the phone is registered: NULL while it goes on, else why it is over */
+/*
+ * cp_iaa=2: the LTE attach profile (and cp_vdp's voice domain preference) set in low power mode, right before normal mode
+ * is asked for, as Android's RIL sets the initial attach APN before the radio is on: the first attach then carries it.
+ * With cp_iaa=1 the profile came after the registration, and the CP detached and attached again by itself 10 s later
+ * (seen on every boot of 25.12: "10001 ms after the attach profile's answer"). Stage 6 then skips both waits.
+ */
+void
+attach_profile_early(void)
+{
+	uint8_t d[200];
+
+	if (shannon_iaa != 2 || cp.apn[0] == 0 || cp.iaa_sent) {
+		return;
+	}
+	bzero(d, sizeof(d));
+	if (shannon_vdp != 0) {
+		uint8_t v[2] = { (uint8_t)(shannon_vdp & 0xff), (uint8_t)((shannon_vdp >> 8) & 0xff) };
+
+		say("cp: STAGE 5: the voice domain preference %u %u (0x0A2D, cp_vdp) before normal mode\n", v[0], v[1]);
+		(void)fmt_send(0x0a, 0x2d, 0x03, v, 2);
+	}
+	d[0] = 1;
+	d[1] = 1;
+	d[2] = 2;
+	strlcpy((char *)d + 3, cp.apn, 101);
+	d[192] = 2;
+	say("cp: STAGE 5: the LTE attach profile (0x0D14, 194 bytes) before normal mode (cp_iaa=2): the first attach carries it\n");
+	(void)fmt_send(0x0d, 0x14, 0x03, d, 194);
+	cp.iaa_sent = true;     /* (stage 6 still waits for the packet service's attach, which is then at once) */
+}
+
 const char *
 data_stage(void)
 {
 	uint64_t now = now_ms();
-	uint8_t d[127];
+	uint8_t d[200];
 
 	bzero(d, sizeof(d));
 	switch (cp.data_step) {
 	case 0:
-		if (now - cp.registered_ms < 5000) {
+		if (now - cp.registered_ms < 1000) {       /* (5 s before 25.12: nothing waited for) */
+			return NULL;
+		}
+		if (shannon_gq == 1 && !cp.gq_sent) {
+			/* cp_gq=1: what the CP holds, asked before anything is set: its contexts, its packet service state */
+			cp.gq_sent = true;
+			say("cp: STAGE 6: asking the CP for its contexts (GET 0x0D04) and its packet service state (GET 0x0D03)\n");
+			(void)fmt_send(0x0d, 0x04, 0x02, d, 0);
+			(void)fmt_send(0x0d, 0x03, 0x02, d, 0);
+			cp.data_step = 7;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_iaa == 1 && !cp.iaa_sent) {
+			/* cp_iaa=1: the LTE attach profile: mode 1, profile 1, IPv4, the APN, the roaming type IPv4 */
+			d[0] = 1;
+			d[1] = 1;
+			d[2] = 2;
+			strlcpy((char *)d + 3, cp.apn, 101);
+			d[192] = 2;
+			cp.iaa_sent = true;
+			if (shannon_vdp != 0) {
+				/* cp_vdp=N: the voice domain preference first (0x0A2D, SET, two bytes: the RIL's
+				 * IpcTxSetDeviceCapa), so that the attach the profile sets off carries it */
+				uint8_t v[2] = { (uint8_t)(shannon_vdp & 0xff), (uint8_t)((shannon_vdp >> 8) & 0xff) };
+
+				say("cp: STAGE 6: the voice domain preference %u %u (0x0A2D, cp_vdp)\n", v[0], v[1]);
+				(void)fmt_send(0x0a, 0x2d, 0x03, v, 2);
+			}
+			cp.data_result = -1;
+			say("cp: STAGE 6: the LTE attach profile (0x0D14, 194 bytes) with the builder's access point name (cp_iaa=1)\n");
+			if (!fmt_send(0x0d, 0x14, 0x03, d, 194)) {
+				return "the attach profile could not be sent";
+			}
+			cp.data_seq = cp.mseq;
+			cp.data_step = 9;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_iaa >= 1 && shannon_ps == 0 && !cp.psw_done) {
+			/* cp_iaa=1 alone: the CP attaches again by itself with the profile (domain 1 to state 2 seen 25.12):
+			 * waited for, up to 30 s, then its contexts asked for again */
+			if (cp.ps_reg != 2 && cp.ps_reg != 6 && now - cp.data_ms < 30000) {
+				return NULL;
+			}
+			cp.psw_done = true;
+			say("cp: STAGE 6: the packet service's registration state %u, %llu ms after the attach profile's answer; "
+			    "the contexts asked for again\n", cp.ps_reg, now - cp.data_ms);
+			(void)fmt_send(0x0d, 0x04, 0x02, d, 0);
+			(void)fmt_send(0x0d, 0x03, 0x02, d, 0);
+			cp.data_step = 7;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_ps == 1 && shannon_iaa == 1 && !cp.det_sent) {
+			/* the detach first, so the CP attaches again with the profile */
+			cp.det_sent = true;
+			cp.data_result = -1;
+			say("cp: STAGE 6: asking for the packet service's detach (0x0D03: 00 00 00), to attach again\n");
+			if (!fmt_send(0x0d, 0x03, 0x03, d, 3)) {
+				return "the packet service detach could not be sent";
+			}
+			cp.data_seq = cp.mseq;
+			cp.data_step = 9;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_ps == 1 && !cp.ps_sent) {
+			/* cp_ps=1: the packet service attached first: attach 1, 0, 0 */
+			d[0] = 1;
+			cp.ps_sent = true;
+			cp.data_result = -1;
+			say("cp: STAGE 6: asking for the packet service's attach (0x0D03: 01 00 00, cp_ps=1)\n");
+			if (!fmt_send(0x0d, 0x03, 0x03, d, 3)) {
+				return "the packet service attach could not be sent";
+			}
+			cp.data_seq = cp.mseq;
+			cp.data_step = 8;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_mds == 1 && !cp.mds_sent) {
+			/* cp_mds=1: the mobile data setting first, as the S9's RIL sends it: data on, roaming off */
+			d[0] = 1;
+			d[1] = 0;
+			cp.mds_sent = true;
+			cp.data_result = -1;
+			say("cp: STAGE 6: the mobile data setting (0x0D1D): data on, roaming off (cp_mds=1)\n");
+			if (!fmt_send(0x0d, 0x1d, 0x03, d, 2)) {
+				return "the mobile data setting could not be sent";
+			}
+			cp.data_seq = cp.mseq;
+			cp.data_step = 6;
+			cp.data_ms = now;
 			return NULL;
 		}
 		/* the context defined: enable, the context's number, type 2, the access point's name in 124 bytes */
@@ -220,17 +344,84 @@ data_stage(void)
 			say("cp: STAGE 6: THE CP REFUSED THE DEFINITION (result %#x): nothing else is tried\n", cp.data_result);
 			return "the CP refused the data context's definition";
 		}
-		/* accepted: the context activated: enable, the context's number, no user name, no password */
+		/*
+		 * accepted: the context activated: enable, the context's number, no user name, no password. cp_act=1:
+		 * libsamsung-ipc's layout (struct ipc_gprs_pdp_context, 103 bytes: 6 bytes, user name 32, password 32, 32, 1;
+		 * ipc_gprs_pdp_context_setup() sets 1, 1, 0x13 and the last byte 1); cp_act=0: 101 bytes, enable and cid only.
+		 * cp_act=2: the S9's own RIL (G960FXXUHFVG4 libsec-ril.so, IpcProtocol41::IpcTxSetPdpContext): 105 bytes:
+		 * the action (1 activate, 0 deactivate), the cid, a 4-byte flags word (bit 0 a user name, bit 1 a password,
+		 * bit 4 an authentication type), the user name 32, the password 32, 32 bytes, the authentication type, 2 bytes.
+		 * No user name, no password, no authentication: 1, the cid, the rest 0.
+		 */
 		d[0] = 1;
 		d[1] = DATA_CID;
-		say("cp: STAGE 6: the definition is accepted; asking for the context's activation\n");
+		if (shannon_act_layout == 1) {
+			d[2] = 0x13;
+			d[102] = 1;
+		}
+		say("cp: STAGE 6: the definition is accepted; asking for the context's activation (cp_act=%u: %u bytes)\n",
+		    shannon_act_layout, shannon_act_layout == 2 ? 105u : shannon_act_layout == 1 ? 103u : 101u);
 		cp.data_result = -1;
-		if (!fmt_send(0x0d, 0x04, 0x03, d, 101)) {
+		if (!fmt_send(0x0d, 0x04, 0x03, d, shannon_act_layout == 2 ? 105 : shannon_act_layout == 1 ? 103 : 101)) {
 			return "the activation could not be sent";
 		}
 		cp.data_seq = cp.mseq;
 		cp.data_step = 2;
 		cp.data_ms = now;
+		return NULL;
+	case 9:
+		/* the attach profile's or the detach's answer, then 3 s */
+		if (cp.data_result < 0 && now - cp.data_ms < 10000) {
+			return NULL;
+		}
+		if (cp.data_result != -2) {
+			say("cp: STAGE 6: %s's result %#x%s\n", cp.det_sent ? "the detach" : "the attach profile",
+			    cp.data_result < 0 ? 0u : (uint32_t)cp.data_result, cp.data_result < 0 ? " (no answer in 10 s)" : "");
+			cp.data_result = -2;
+			cp.data_ms = now;
+		}
+		if (now - cp.data_ms < 500) {           /* (3 s before 25.12) */
+			return NULL;
+		}
+		cp.data_step = 0;
+		return NULL;
+	case 8:
+		/* the attach's answer, then 5 s more for the CP's own note of the attach (GPRS 0x3 type 0x3, logged) */
+		if (cp.data_result < 0 && now - cp.data_ms < 30000) {
+			return NULL;
+		}
+		if (!cp.ps_said) {
+			cp.ps_said = true;
+			say("cp: STAGE 6: the packet service attach's result %#x%s after %llu ms\n",
+			    cp.data_result < 0 ? 0u : (uint32_t)cp.data_result, cp.data_result < 0 ? " (no answer in 30 s)" : "",
+			    now - cp.data_ms);
+			if (cp.data_result >= 0 && cp.data_result != 0x8000) {
+				return "the CP refused the packet service attach";
+			}
+			cp.data_ms = now;
+		}
+		if (now - cp.data_ms < 5000) {
+			return NULL;
+		}
+		bzero(d, sizeof(d));
+		(void)fmt_send(0x0d, 0x03, 0x02, d, 0);           /* the state again, logged with its answer */
+		cp.data_step = 7;
+		cp.data_ms = now;
+		return NULL;
+	case 7:
+		if (now - cp.data_ms < 500) {           /* the GET answers come in milliseconds (3 s before 25.12) */
+			return NULL;
+		}
+		cp.data_step = 0;
+		return NULL;
+	case 6:
+		if (cp.data_result < 0 && now - cp.data_ms < 5000) {
+			return NULL;
+		}
+		say("cp: STAGE 6: the mobile data setting's result %#x%s\n", cp.data_result < 0 ? 0u : (uint32_t)cp.data_result,
+		    cp.data_result < 0 ? " (no answer in 5 s)" : "");
+		cp.data_step = 0;
+		bzero(d, sizeof(d));
 		return NULL;
 	case 2:
 		if (cp.data_result < 0) {
@@ -249,6 +440,15 @@ data_stage(void)
 			/* cp_if=1: the context stays; its packets go through pdp_ip0 until asked to stop */
 			static uint64_t next_try, next_say;
 
+			if (pdp.user_off) {
+				/* switched off in Settings: the address and the route off pdp_ip0, so the stack uses Wi-Fi or nothing */
+				if (pdp.addressed && now >= next_try) {
+					next_try = now + 5000;
+					hakios_cell_pdp_detach(&pdp);
+				}
+				hakios_cell_pdp_drain(&pdp);    /* (drops what still waited) */
+				return NULL;
+			}
 			if ((pdp.ifp == NULL || !pdp.addressed || (cp.route_on && !pdp.routed && now - cp.data_ms < 60000)) &&
 			    now - cp.data_ms >= 1000 && now >= next_try) {
 				next_try = now + 5000;
@@ -289,7 +489,7 @@ data_stage(void)
 		    "from the CP): asking for its deactivation\n", (now - cp.data_ms) / 1000, cp.data_notes, cp.data_configs,
 		    cp.data_packets, cp.data_bytes);
 		cp.data_result = -1;
-		if (!fmt_send(0x0d, 0x04, 0x03, d, 101)) {
+		if (!fmt_send(0x0d, 0x04, 0x03, d, shannon_act_layout == 2 ? 105 : 101)) {
 			return "the deactivation could not be sent";
 		}
 		cp.data_seq = cp.mseq;

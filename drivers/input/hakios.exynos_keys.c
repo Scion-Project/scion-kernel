@@ -32,6 +32,8 @@
 #include "hakios.key_post.h"
 #include "hakios.key_state.h"
 
+extern void hakios_abox_call_key(int up) __attribute__((weak));     /* hakios.abox_fw.h */
+
 /* (every line to the loader's log as well, as the other drivers do: see hakios.buttons.c) */
 
 #define ALIVE_PA        EXYNOS_GPIO_ALIVE_PA    /* pinctrl@14050000: the ALIVE GPIO block */
@@ -87,6 +89,11 @@ keys_poll(void)
 		case HAKIOS_KEY_DOWN:
 			hakios_key_post(k->button, true);
 			say("exynos_keys: %s down\n", k->name);
+			/* in a call the volume keys also step the call's volume (ABOX's driver; iOS still shows its HUD) */
+			if ((k->button == HAKIOS_BUTTON_VOLUME_UP || k->button == HAKIOS_BUTTON_VOLUME_DOWN) &&
+			    hakios_abox_call_key != NULL) {
+				hakios_abox_call_key(k->button == HAKIOS_BUTTON_VOLUME_UP);
+			}
 			break;
 		case HAKIOS_KEY_UP:
 			hakios_key_post(k->button, false);

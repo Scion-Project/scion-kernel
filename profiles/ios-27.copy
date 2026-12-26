@@ -526,6 +526,7 @@ drivers/soc/pci/hakios.dwc_pcie.h bsd/dev/hakios.dwc_pcie.h
 drivers/soc/pci/hakios.dwc_pcie_regs.h bsd/dev/hakios.dwc_pcie_regs.h
 drivers/display/panel/lga/hakios.gs_panels.h bsd/dev/hakios.gs_panels.h
 drivers/audio/abox/hakios.exynos_abox.c bsd/dev/hakios.exynos_abox.c
+drivers/audio/abox/hakios.abox_fw.h bsd/dev/hakios.abox_fw.h
 drivers/audio/codec/max98/hakios.max98512.c bsd/dev/hakios.max98512.c
 drivers/audio/codec/cs47l93/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
 drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h

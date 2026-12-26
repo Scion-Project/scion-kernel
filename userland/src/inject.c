@@ -1096,8 +1096,12 @@ send_touch(IOHIDServiceClientRef screen, const struct hakios_touch *t)
  * lock_long_press()): kept as the state of a Darwin notification, 2 = held, 1 = released
  * (0, what a name nobody has set says, = not known), and set before the event is sent.
  */
+#define LOCK_RELEASED                   1       /* com.hakios.button.lock's states */
+#define LOCK_HELD                       2       /* the power key */
+#define LOCK_HELD_FOR_SIRI              3       /* Bixby, held: the side button's press made here for Siri */
+
 static void
-publish_lock_button(bool down)
+publish_lock_button(int state)
 {
 	static int token = NOTIFY_TOKEN_INVALID;
 
@@ -1105,27 +1109,79 @@ publish_lock_button(bool down)
 		token = NOTIFY_TOKEN_INVALID;
 		return;
 	}
-	notify_set_state(token, down ? 2 : 1);
+	notify_set_state(token, (uint64_t)state);
+}
+
+static void
+post_usage(IOHIDServiceClientRef buttons, uint64_t time, uint32_t usage, bool down)
+{
+	IOHIDEventRef event = IOHIDEventCreateKeyboardEvent(NULL, time, HID_PAGE_CONSUMER, usage, down, 0);
+
+	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
+	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
+	CFRelease(event);
+}
+
+/*
+ * Bixby (HAKIOS_BUTTON_HOME from the S9's keys), which an iPhone X has no use for, is Siri: held 0.4 s, it becomes a held
+ * side button, marked LOCK_HELD_FOR_SIRI so that SpringBoard's long press (inject_sb.c, lock_long_press()) goes on to
+ * Siri; a shorter press does nothing. The power key's own long press is the power-off slider there.
+ */
+#define BIXBY_SIRI_MS                   400
+
+static void
+bixby_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
+{
+	static dispatch_queue_t queue;
+	static uint32_t presses;
+	static bool held, lock_sent;
+	bool down = t->type == HAKIOS_BUTTON_DOWN;
+
+	if (queue == NULL) {
+		queue = dispatch_queue_create("hakios.bixby", NULL);
+	}
+	dispatch_async(queue, ^{
+		if (down) {
+			uint32_t mine = ++presses;
+
+			held = true;
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, BIXBY_SIRI_MS * NSEC_PER_MSEC), queue, ^{
+				if (mine == presses && held && !lock_sent) {
+					lock_sent = true;
+					publish_lock_button(LOCK_HELD_FOR_SIRI);
+					post_usage(buttons, mach_absolute_time(), HID_USAGE_POWER, true);
+					say("hakios: input: Bixby held: the side button held for Siri\n");
+				}
+			});
+		} else {
+			held = false;
+			if (lock_sent) {
+				lock_sent = false;
+				publish_lock_button(LOCK_RELEASED);
+				post_usage(buttons, mach_absolute_time(), HID_USAGE_POWER, false);
+			}
+		}
+	});
 }
 
 static void
 send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 {
-	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == HAKIOS_BUTTON_HOME ? HID_USAGE_MENU :
+	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER :
 	    t->finger == HAKIOS_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == HAKIOS_BUTTON_VOLUME_DOWN ?
 	    HID_USAGE_VOLUME_DOWN : 0;
-	IOHIDEventRef event;
 
+	if (t->finger == HAKIOS_BUTTON_HOME) {
+		bixby_button(buttons, t);
+		return;
+	}
 	if (usage == 0) {
 		return;
 	}
 	if (t->finger == HAKIOS_BUTTON_LOCK) {
-		publish_lock_button(t->type == HAKIOS_BUTTON_DOWN);
+		publish_lock_button(t->type == HAKIOS_BUTTON_DOWN ? LOCK_HELD : LOCK_RELEASED);
 	}
-	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == HAKIOS_BUTTON_DOWN, 0);
-	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
-	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
-	CFRelease(event);
+	post_usage(buttons, t->time, usage, t->type == HAKIOS_BUTTON_DOWN);
 }
 
 /*

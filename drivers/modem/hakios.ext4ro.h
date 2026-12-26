@@ -37,6 +37,7 @@ struct ext4ro {
 #define EXT4RO_INCOMPAT_64BIT   0x0080
 #define EXT4RO_INCOMPAT_ENCRYPT 0x10000
 #define EXT4RO_INODE_EXTENTS    0x00080000
+#define EXT4RO_INODE_ENCRYPT    0x00000800      /* EXT4_ENCRYPT_FL: this inode's data (or names) are encrypted */
 #define EXT4RO_INODE_INLINE     0x10000000
 #define EXT4RO_ROOT_INO         2
 #define EXT4RO_MAX_DEPTH        5
@@ -89,9 +90,8 @@ ext4ro_open(struct ext4ro *fs)
 	    fs->blocks > EXT4RO_MAX_BLOCKS) {
 		return EINVAL;
 	}
-	if (incompat & EXT4RO_INCOMPAT_ENCRYPT) {
-		return ENOTSUP;
-	}
+	/* (EXT4RO_INCOMPAT_ENCRYPT only allows encryption policies -- Samsung's EFS has it on the whole file system; an
+	 * inode that is encrypted is refused where its data is read, ext4ro_map()) */
 	return 0;
 }
 
@@ -148,7 +148,7 @@ ext4ro_map(struct ext4ro *fs, const uint8_t *inode, uint32_t lblk, uint64_t *pbl
 	int e;
 
 	*pblk = 0;
-	if (flags & EXT4RO_INODE_INLINE) {
+	if (flags & (EXT4RO_INODE_INLINE | EXT4RO_INODE_ENCRYPT)) {
 		return ENOTSUP;
 	}
 	if (flags & EXT4RO_INODE_EXTENTS) {

@@ -59,6 +59,7 @@
 #include <mach/mach_time.h>
 #include <kern/clock.h>
 #include <kern/thread_call.h>
+#include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
@@ -74,6 +75,10 @@
 #include "hakios.usb_peers.h"
 
 static bool want_return;                /* the console asked to end the run */
+void hakios_shannon_console(const char *arg);  /* hakios.shannon_fmt.c: the console's "cp" */
+extern volatile uint64_t loader_return_boot_pmu;        /* osfmk/arm64/loader_return.c: "reboot" (into BOOT, not recovery) */
+extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+#define S9_PMU_PA       0x14060000u     /* the Exynos 9810's PMU (socs/exynos9810, EXYNOS_PMU_PA) */
 static bool wifi_report_said, want_wifi_report;           /* the console is up: the radio's log said again, once (hakios.lx.c) */
 static thread_call_t return_call;       /* what end_the_run() does, on a thread of its own */
 static uint64_t return_asked_at;        /* when it was started (mach_absolute_time), 0: not yet */
@@ -253,11 +258,72 @@ console_usb(const char *arg)
 	}
 }
 
+/* ---- hakios (#11): the KDP debugger session, started from this console --------------------------------
+ * 'kdp' hands the ACM link to the kernel debugger (osfmk/kdp): hakios.usb_acm.c then carries the debugger's
+ * raw SKDP bytes instead of console lines, and kdp_call() runs the session on a thread of its own while the
+ * rest of the machine waits. 'kdpoff' asks a session to leave. The failsafes live in kdp_udp.c (240 s with
+ * no client at all, 120 s of silence inside a session), so a bridge that never sees a client again cannot
+ * hold the machine here. Note: while a session owns the link, the host's bytes go to the debugger's RX ring,
+ * so 'kdpoff' only lands in the window after the client is gone but before the daemon tore down; for a
+ * wedged session the watchdogs (and a reboot) are the failsafe. Deliberately not in help: the verb list and
+ * the boot log stay exactly as in #10. */
+extern volatile int hakios_kdp_mode;         /* hakios.usb_acm.c: 1 = the link belongs to KDP */
+extern void hakios_kdp_rx_reset(void);       /* hakios.usb_acm.c: empty the debugger's RX ring */
+extern volatile int hakios_kdp_leave_flag;   /* osfmk/kdp/kdp_udp.c: raised to end a session */
+extern void kdp_call(void);                  /* osfmk/kdp/kdp_machdep.c: the session itself */
+
+static volatile bool kdp_daemon_running;     /* one session at a time (console lines are serialized) */
+
+static void
+kdp_daemon(__unused void *parameter, __unused wait_result_t result)
+{
+	kdp_call();                      /* connects, serves, and returns when the session ends */
+	hakios_kdp_mode = 0;             /* the link is the console's again before anything is said */
+	hakios_kdp_rx_reset();           /* and its ring is emptied for whoever comes next */
+	kdp_daemon_running = false;
+	usb_con("usb: kdp: session over; the console is back on this port\n");
+	thread_terminate(current_thread());
+}
+
+static void
+kdp_console_begin(void)
+{
+	thread_t thread;
+
+	if (kdp_daemon_running) {
+		usb_con("usb: kdp: a session is already running\n");
+		return;
+	}
+	kdp_daemon_running = true;
+	hakios_kdp_leave_flag = 0;       /* a stale flag from an earlier session: not this one's */
+	/* said BEFORE the mode goes on: from then tap() drops the log, and nothing here would be seen */
+	usb_con("usb: kdp: arming the debugger link (SKDP on this port; idle timeout 240 s, session silence 120 s)\n");
+	hakios_kdp_mode = 1;
+	if (kernel_thread_start(kdp_daemon, NULL, &thread) != KERN_SUCCESS) {
+		hakios_kdp_mode = 0;
+		kdp_daemon_running = false;
+		usb_con("usb: kdp: no thread for the session\n");
+		return;
+	}
+	thread_deallocate(thread);        /* the daemon has its own stack; this reference is spent (hakios.sound.c's way) */
+}
+
+static void
+kdp_console_stop(void)
+{
+	if (!kdp_daemon_running) {
+		usb_con("usb: kdp: no session running\n");
+		return;
+	}
+	hakios_kdp_leave_flag = 1;       /* consumed at the debugger's next check (kdp_udp.c, E5d) */
+	usb_con("usb: kdp: leaving asked; the session ends at its next packet or watchdog\n");
+}
+
 /* the verbs that reach the Galaxy S9's own drivers: not to be run on another SoC's registers */
 static bool
 s9_verb(const char *verb)
 {
-	static const char *const verbs[] = { "camshot", "irshot", "abox", "codec", "sensors", "bt", "warm" };
+	static const char *const verbs[] = { "camshot", "irshot", "abox", "codec", "sensors", "bt", "warm", "reboot", "cp" };
 
 	for (unsigned i = 0; i < sizeof(verbs) / sizeof(verbs[0]); i++) {
 		if (strcmp(verb, verbs[i]) == 0) {
@@ -305,7 +371,8 @@ usb_console_line(char *line)
 		    "[X2 Y2 [MS]] (a tap or a swipe, in thousandths of the screen), button lock|home|up|down (a press), usb [restart | "
 		    "drop MS | unplug MS | muic MS | vbus MS | watch on|off] (the link and the cable), sh LINE (devsh=1: a line for the test "
 		    "root's helper; a trailing backslash continues it), warm [dry | recovery | line L | ARGS] (restart without a reset, "
-		    "sweetwarm=), return (end the run)\n");
+		    "sweetwarm=), return (end the run), reboot (the S9: end the run as return does, then straight into BOOT, "
+		    "not recovery)\n");
 	} else if (strcmp(line, "stat") == 0) {
 		usb_con("usb: %s, %s speed, %llu resets, %llu requests (%llu stalled), %llu bytes sent, %llu received, %u lost, %llu events, "
 		    "%llu shots, %llu restarts\n", dwc3.state, dwc3.high_speed ? "high" : "full", dwc3.n_resets, dwc3.n_setups, dwc3.n_stalls, usb_fn.n_in, usb_fn.n_out,
@@ -370,8 +437,26 @@ usb_console_line(char *line)
 		hakios_ufs_summary("asked on the USB console", 1);
 	} else if (strcmp(line, "sh") == 0) {
 		usb_devsh_line(arg);
+	} else if (strcmp(line, "put") == 0) {
+		usb_devsh_put(arg);             /* a file for the devsh helper: "put N", then N raw bytes */
+	} else if (strcmp(line, "cp") == 0) {
+		hakios_shannon_console(arg);   /* the modem's control messages: calls, voice domain (hakios.shannon_fmt.c) */
 	} else if (strcmp(line, "warm") == 0) {
 		hakios_warm_console(arg);       /* a restart without a reset (sweetwarm=); "warm dry" only checks */
+	} else if (strcmp(line, "kdp") == 0) {
+		kdp_console_begin();            /* hand this link to the kernel debugger (#11) */
+	} else if (strcmp(line, "kdpoff") == 0) {
+		kdp_console_stop();
+	} else if (strcmp(line, "reboot") == 0) {
+		vm_offset_t pmu = ml_io_map(S9_PMU_PA, 0x1000);
+
+		if (pmu == 0) {
+			usb_con("usb: reboot: the PMU cannot be mapped: not done (return ends the run into recovery)\n");
+		} else {
+			loader_return_boot_pmu = pmu;
+			usb_con("usb: ending the run, then the PMU's software reset with INFORM2/3 cleared: S-Boot starts BOOT\n");
+			want_return = true;
+		}
 	} else if (strcmp(line, "return") == 0) {
 		usb_con("usb: ending the run: the loader will restart the phone\n");
 		want_return = true;     /* done by tick() once this event is handled and the controller let go */

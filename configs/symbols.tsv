@@ -14,7 +14,10 @@ ABOX	arg	abox	Audio and battery	k	hakios.exynos_abox.c	the first N of ABOX's eig
 ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
 ABOX_BURST	arg	abox_burst	Audio and battery	k	hakios.exynos_abox.c	RDMA0's CTRL0 BURST_LEN [22:19], 1 to 15 (8, set only when it reads 0; given, set anyway; 0: left)
+ABOX_CALL_DVFS	arg	abox_call_dvfs	User space	k	hakios.abox_fw.h	
+ABOX_CALL_MIX	arg	abox_call_mix	User space	k	hakios.abox_fw.h	
 ABOX_DVFS	arg	abox_dvfs	Audio and battery	k	hakios.exynos_abox.c	ACPM's AUD DVFS domain (index 9) set to this before step 3 (none: left as found, only read)
+ABOX_FW	arg	abox_fw	Audio and battery	k	hakios.exynos_abox.c	
 ABOX_GAIN	arg	abox_gain	Audio and battery	k	hakios.exynos_abox.c	eighths of a dB of gain before the speakers' guard, 0 to 96 (0)
 ABOX_HPF	arg	abox_hpf	Audio and battery	k	hakios.exynos_abox.c	the guard's high-pass corner: 200 (the default), 150 or 120 Hz; lower lets more of the bass through
 ABOX_MIC	arg	abox_mic	Audio and battery	k	hakios.cs47l93.c,hakios.exynos_abox.c	with abox=8: /dev/hakios-mic, the codec's main microphone for iOS, recorded through UAIF0 and WDMA1
@@ -101,6 +104,7 @@ APPSYNC	arg	appsync	CPU, memory and boot	k	(patch)
 AUTOUNLOCK	arg	autounlock	User space	u	inject_sb.c	
 AVF_EXIT	arg	avf_exit	CPU, memory and boot	k	loader_return.c	
 BACKLIGHT	arg	backlight	GPU and display	k	SweetBacklight.cpp,hakios.backlight.cpp	
+BASEBAND	arg	baseband	Loader	l	loader.c	the iPhone's /baseband node, its type and compatible alone (no IMEI, no functions): MobileGestalt's
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.scfb_battery.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c	every property once, for the log (which number is which on this phone's firmware)
 BB_MG	arg	bb_mg	User space	u	sbmg.c	
@@ -231,17 +235,25 @@ CORE0	arg	core0	Loader	kl	loader.c,psci_smp.c	the kernel's box for this core (ab
 CORE1	arg	core1	Loader	l	loader.c	core 1, which S-Boot uses for its own display work, listed for the kernel all the same
 COW_MB	arg	cow_mb	User space	k	hakios.overlay_dev.c	
 CP	arg	cp	User space	k	hakios.shannon.c	
+CP_ACT	arg	cp_act	User space	k	hakios.shannon.c	the activation request in libsamsung-ipc's layout (103 bytes, 0x13 at byte 2, 1 last); 0: 101 bytes, enable
 CP_APN	arg	cp_apn	User space	k	hakios.shannon.c	the access point name stage 6 asks the data context for (the operator's published default; none: no stage 6)
+CP_CID	arg	cp_cid	User space	k	hakios.shannon.c	
 CP_DELAY	arg	cp_delay	User space	k	hakios.shannon.c	seconds after the boot before the modem's driver does anything (30), so that its lines are in the log
 CP_DS	arg	cp_ds	User space	k	hakios.shannon.c	the dual SIM field told to the modem (0)
+CP_GQ	arg	cp_gq	User space	k	hakios.shannon.c	before the data context: the CP asked (GET, no data) for its contexts (0x0D04) and its packet
+CP_IAA	arg	cp_iaa	User space	k	hakios.shannon.c	the same profile, but set in low power mode just before normal mode (as Android's RIL): no second attach 10 s later
 CP_IF	arg	cp_if	User space	k	hakios.shannon.c	with cp=6 or 7 and cp_apn: the active data context becomes a network interface, pdp_ip0 (IPv4, point to point, the CP's address for it), and stays
 CP_IF_KB	arg	cp_if_kb	User space	k	hakios.shannon.c	with cp_if=1: at most N KB through pdp_ip0 in a boot, both ways (2048 by default; the owner's mobile plan), then it drops
+CP_MDS	arg	cp_mds	User space	k	hakios.shannon.c	
 CP_NV	arg	cp_nv	User space	k	hakios.shannon.c	the phone's own NV data, a file nv_data.bin the image's builder put beside the kernel, is given to the modem (none: zeros, and no stage 4)
 CP_PING	arg	cp_ping	User space	k	hakios.shannon.c	the address stage 7 sends its one echo request to (none: the context's first DNS server)
+CP_PRE	arg	cp_pre	User space	k	hakios.shannon.c	
+CP_PS	arg	cp_ps	User space	k	hakios.shannon.c	before the data context: the packet service attached (0x0D03, SET, 3 bytes 01 00 00), as the S9's
 CP_REV	arg	cp_rev	User space	k	hakios.shannon.c	the board's revision told to the modem (26, this phone's)
 CP_RFS	arg	cp_rfs	User space	k	hakios.shannon.c	
 CP_ROUTE	arg	cp_route	User space	k	hakios.shannon.c	with cp_if=1: an IPv4 default route through pdp_ip0 (only when there is none yet: Wi-Fi's wins)
 CP_SIM	arg	cp_sim	User space	k	hakios.shannon.c	in low power mode, once the SIM is ready, one read of its administrative data file (EF_AD, 4 bytes: no identity) is asked, to see if the modem takes
+CP_VDP	arg	cp_vdp	User space	k	hakios.shannon.c	
 CP_VSS	arg	cp_vss	User space	k	hakios.shannon.c	the image's VSS part (the voice processor's) is not copied
 CP_WAIT	arg	cp_wait	User space	k	hakios.shannon.c	seconds the started modem is watched before it is put back in reset (20; 25 with the link)
 CP_WARM	arg	cp_warm	User space	k	hakios.shannon.c	go on with a CP that an earlier kernel of this power-on started (after a warm restart), reading and writing its memory as before 18 Nov
@@ -929,6 +941,8 @@ SYSTEM_APFS	arg	system_apfs	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,in
 SYSTRACE	arg	systrace	Debugging	k	hakios.exec.c,hakios.systrace.c,user_exception_trace.c	
 SYSTRACE_NAME	arg	systrace_name	User space	k	hakios.systrace.c	
 TEE_PROBE	arg	tee_probe	User space	k	hakios.exynos_tee.c	one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
+TEL_DUMP	arg	tel_dump	User space	u	telephonyd.m	the properties of CoreTelephony's classes that carry a subscription, a network or its data, once
+TEL_SIM	arg	tel_sim	User space	u	telephonyd.m	
 THERMAL_LOG	arg	thermal_log	Chip, thermal and PMIC	k	hakios.thermal.c	a summary line this often (0: only on a rise; 60)
 THERMAL_TM0	arg	thermal_tm0	Chip, thermal and PMIC	k	hakios.thermal.c	
 THERMAL_TM1	arg	thermal_tm1	Chip, thermal and PMIC	k	hakios.thermal.c	

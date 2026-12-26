@@ -63,6 +63,9 @@ void usb_console_poll(void);            /* what a line asked for that is done wi
 
 /* hakios.usb_devsh.c and hakios.usb_swipe.c: two of its verbs */
 void usb_devsh_line(const char *arg);
+void usb_devsh_put(const char *arg);    /* "put N": the next N raw bytes from the host are a file for the helper */
+extern volatile uint32_t usb_devsh_put_left;   /* bytes of a "put" still to come (hakios.usb_acm.c hands them over) */
+void usb_devsh_put_byte(uint8_t c);
 void usb_swipe_begin(const char *arg);
 
 #endif /* _HAKIOS_USB_FUNCTION_H_ */

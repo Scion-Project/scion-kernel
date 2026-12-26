@@ -69,6 +69,9 @@ void dwc3_ep_disable(uint32_t physical);
 /* hakios.dwc3.c: the controller's events looked at now, by a thread that waits for one; false: somebody else has it, or there is no link */
 bool dwc3_poll_now(void);
 
+/* hakios.dwc3.c: the ACM's events and pump now, for the KDP debugger's thread while it owns the machine (#11); false: busy could not be taken */
+bool dwc3_acm_poll_now(void);
+
 /* hakios.dwc3_link.c */
 void dwc3_set_state(const char *s);
 void dwc3_link_say(int (*out)(const char *, ...), const char *when);

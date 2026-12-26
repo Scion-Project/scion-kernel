@@ -94,6 +94,13 @@ void xpc_release(xpc_object_t);
 xpc_object_t xpc_dictionary_create_reply(xpc_object_t);
 const char *xpc_dictionary_get_string(xpc_object_t, const char *);
 bool xpc_dictionary_apply(xpc_object_t, xpc_dictionary_applier_t);
+xpc_object_t xpc_dictionary_get_value(xpc_object_t, const char *);
+void xpc_dictionary_set_bool(xpc_object_t, const char *, bool);
+bool xpc_bool_get_value(xpc_object_t);
+int64_t xpc_int64_get_value(xpc_object_t);
+extern const struct _xpc_type_s _xpc_type_bool, _xpc_type_int64;
+#define XPC_TYPE_BOOL (&_xpc_type_bool)
+#define XPC_TYPE_INT64 (&_xpc_type_int64)
 
 /* libobjc's, as the runtime has it: a protocol method's types with the class names and the blocks' own signatures */
 const char *_protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
@@ -136,10 +143,16 @@ count(const char *service, NSString *what, pid_t pid)
 {
 	NSString *key = [NSString stringWithFormat:@"%s %@", service, what];
 	NSString *who = process_name(pid);
+	NSString *per = [NSString stringWithFormat:@"%@ %@", key, [who componentsSeparatedByString:@"["][0]];
+	static NSMutableSet<NSString *> *seen;  /* "service what process": the first of each process logged, not only the first of all */
 	bool first;
 
 	@synchronized(asked) {
-		first = asked[key] == nil;
+		if (seen == nil) {
+			seen = [NSMutableSet set];
+		}
+		first = ![seen containsObject:per];
+		[seen addObject:per];
 		asked[key] = @(asked[key].unsignedLongValue + 1);
 		if (askers[key] == nil) {
 			askers[key] = [NSMutableSet set];
@@ -175,6 +188,7 @@ struct modem {
 	bool published;                 /* the kernel has kern.hakios.cellular_* at all */
 	int up, registered, bars, dbm, radio;
 	char operator_[48];             /* "MCC MNC name" of the serving network, "" when none */
+	char plmn[12];                  /* its MCC and MNC, digits ("26006"), kern.hakios.cellular_plmn (the S9's driver) */
 };
 
 static int
@@ -204,6 +218,10 @@ modem_read(struct modem *m)
 	if (sysctlbyname("kern.hakios.cellular_operator", m->operator_, &size, NULL, 0) != 0) {
 		m->operator_[0] = '\0';
 	}
+	size = sizeof(m->plmn) - 1;
+	if (sysctlbyname("kern.hakios.cellular_plmn", m->plmn, &size, NULL, 0) != 0) {
+		m->plmn[0] = '\0';
+	}
 }
 
 /*
@@ -216,8 +234,238 @@ modem_read(struct modem *m)
 static bool
 have_subscription(const struct modem *m)
 {
-	(void)m;
-	return false;
+	static int wanted = -1;         /* boot-arg tel_sim=0: "no SIM" as before, whatever the modem says */
+
+	if (wanted < 0) {
+		char args[1024] = "";
+		size_t size = sizeof(args) - 1;
+
+		wanted = sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || strstr(args, "tel_sim=0") == NULL;
+	}
+	/* the Shannon driver's: the CP up and on a network means a SIM it registered with (it never registers without one) */
+	return wanted && m->published && m->up != 0 && m->registered != 0;
+}
+
+/* the serving network from kern.hakios.cellular_operator ("MCC MNC name"): its parts, "" when not there */
+static void
+operator_parts(const struct modem *m, char *mcc, char *mnc, char *name, size_t size)
+{
+	const char *p = m->operator_, *sp1 = strchr(p, ' '), *sp2 = sp1 != NULL ? strchr(sp1 + 1, ' ') : NULL;
+
+	mcc[0] = mnc[0] = name[0] = '\0';
+	if (sp1 == NULL) {
+		strlcpy(name, p, size);         /* the S9's: the name alone, the code in kern.hakios.cellular_plmn */
+		if (strlen(m->plmn) >= 5) {
+			snprintf(mcc, size, "%.3s", m->plmn);
+			strlcpy(mnc, m->plmn + 3, size);
+		}
+		return;
+	}
+	snprintf(mcc, size, "%.*s", (int)(sp1 - p), p);
+	if (sp2 == NULL) {
+		strlcpy(mnc, sp1 + 1, size);
+		return;
+	}
+	snprintf(mnc, size, "%.*s", (int)(sp2 - sp1 - 1), sp1 + 1);
+	strlcpy(name, sp2 + 1, size);
+}
+
+/* a property set through key-value coding, by its declared type: an array or a set of `object`, or the value itself */
+static void
+set_property(id target, const char *key, id value)
+{
+	objc_property_t property = class_getProperty(object_getClass(target), key);
+	const char *attributes = property != NULL ? property_getAttributes(property) : NULL;
+
+	if (attributes == NULL) {
+		say("tel_sim: %s has no property %s", class_getName(object_getClass(target)), key);
+		return;
+	}
+	if (strncmp(attributes, "T@\"NSArray\"", 11) == 0 && ![value isKindOfClass:[NSArray class]]) {
+		value = @[ value ];
+	} else if (strncmp(attributes, "T@\"NSSet\"", 9) == 0 && ![value isKindOfClass:[NSSet class]]) {
+		value = [NSSet setWithObject:value];
+	}
+	@try {
+		[target setValue:value forKey:@(key)];
+	} @catch (NSException *e) {
+		say("tel_sim: %s.%s (%s): %s", class_getName(object_getClass(target)), key, attributes, e.reason.UTF8String);
+	}
+}
+
+/* an object of `cls` with its collections empty and its numbers 0 (what "nothing yet" is for a usage record) */
+static id
+empty_object(const char *cls)
+{
+	Class c = objc_getClass(cls);
+	id o = c != Nil ? [c new] : nil;
+	unsigned n = 0;
+	objc_property_t *props = o != nil ? class_copyPropertyList(c, &n) : NULL;
+
+	for (unsigned k = 0; k < n; k++) {
+		const char *a = property_getAttributes(props[k]);
+		id v = strncmp(a, "T@\"NSArray\"", 11) == 0 ? @[] : strncmp(a, "T@\"NSMutableArray\"", 18) == 0 ? [NSMutableArray array] :
+		    strncmp(a, "T@\"NSDictionary\"", 16) == 0 ? @{} : strncmp(a, "T@\"NSMutableDictionary\"", 23) == 0 ?
+		    [NSMutableDictionary dictionary] : strncmp(a, "T@\"NSNumber\"", 12) == 0 ? @0 : nil;
+
+		if (v != nil && strstr(a, ",R") == NULL) {
+			@try {
+				[o setValue:v forKey:@(property_getName(props[k]))];
+			} @catch (NSException *e) {
+			}
+		}
+	}
+	free(props);
+	return o;
+}
+
+/*
+ * The data used, for Settings' Mobile Data list: the bytes through pdp_ip0 (kern.hakios.cellular_bytes, from this boot),
+ * added up across boots in this program's defaults. The kernel does not count by application: all of it is one entry
+ * of the system services. Period 0 is the current one; the earlier ones are 0.
+ */
+static unsigned long asked_periods = 1;         /* dataUsageForLastPeriods:'s argument, set before it is answered */
+
+static unsigned long long
+data_used_total(void)
+{
+	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+	unsigned long long now = 0, last = [[d objectForKey:@"UsageLastSeen"] unsignedLongLongValue],
+	    base = [[d objectForKey:@"UsageBase"] unsignedLongLongValue];
+	size_t size = sizeof(now);
+
+	if (sysctlbyname("kern.hakios.cellular_bytes", &now, &size, NULL, 0) != 0) {
+		return base + last;
+	}
+	if (now < last) {                       /* a new boot: what the last one counted goes into the base */
+		base += last;
+		[d setObject:@(base) forKey:@"UsageBase"];
+	}
+	if (now != last) {
+		[d setObject:@(now) forKey:@"UsageLastSeen"];
+		[d synchronize];
+	}
+	return base + now;
+}
+
+static id
+data_usage_record(void)
+{
+	unsigned long periods = asked_periods > 0 && asked_periods <= 64 ? asked_periods : 1;
+	unsigned long long total = data_used_total();
+	id usage = [objc_getClass("CTDeviceDataUsage") new];
+	NSMutableArray *used = [NSMutableArray array];
+
+	if (usage == nil) {
+		return nil;
+	}
+	for (unsigned long i = 0; i < periods; i++) {
+		id native = ((id (*)(id, SEL, unsigned long long, unsigned long long, unsigned long long))objc_msgSend)(
+		    [objc_getClass("CTDataUsage") alloc], sel_registerName("initWithHome:roaming:wifi:"), i == 0 ? total : 0, 0, 0);
+		id none = ((id (*)(id, SEL, unsigned long long, unsigned long long, unsigned long long))objc_msgSend)(
+		    [objc_getClass("CTDataUsage") alloc], sel_registerName("initWithHome:roaming:wifi:"), 0, 0, 0);
+		id one = ((id (*)(id, SEL, id, id))objc_msgSend)([objc_getClass("CTDataUsed") alloc],
+		    sel_registerName("initWithUsage:proxied:"), native, none);
+
+		if (one != nil) {
+			[used addObject:one];
+		}
+	}
+	id all = ((id (*)(id, SEL, id, unsigned long))objc_msgSend)([objc_getClass("CTPerAppDataUsage") alloc],
+	    sel_registerName("init:withPeriods:"), @"Transmisja danych (pdp_ip0)", periods);
+
+	@try {
+		[all setValue:used forKey:@"used"];     /* (read-only: through its ivar) */
+	} @catch (NSException *e) {
+		say("usage: CTPerAppDataUsage.used: %s", e.reason.UTF8String);
+	}
+	((void (*)(id, SEL, unsigned long))objc_msgSend)(usage, sel_registerName("setPeriods:"), periods);
+	((void (*)(id, SEL, id))objc_msgSend)(usage, sel_registerName("setApps:"), [NSMutableDictionary dictionary]);
+	((void (*)(id, SEL, id))objc_msgSend)(usage, sel_registerName("setUninstalledApps:"), [NSMutableDictionary dictionary]);
+	((void (*)(id, SEL, id))objc_msgSend)(usage, sel_registerName("setProxiedOnlyApps:"), [NSMutableDictionary dictionary]);
+	((void (*)(id, SEL, id))objc_msgSend)(usage, sel_registerName("setSystemServices:"),
+	    all != nil ? [NSMutableDictionary dictionaryWithObject:all forKey:@"com.hakios.datausage.pdp_ip0"] : [NSMutableDictionary dictionary]);
+	/* Wi-Fi Assist's use, one per period as `used` (Settings and the description read it by period) */
+	NSMutableArray *assist = [NSMutableArray array];
+
+	for (unsigned long i = 0; i < periods; i++) {
+		id none = ((id (*)(id, SEL, unsigned long long, unsigned long long, unsigned long long))objc_msgSend)(
+		    [objc_getClass("CTDataUsage") alloc], sel_registerName("initWithHome:roaming:wifi:"), 0, 0, 0);
+
+		if (none != nil) {
+			[assist addObject:none];
+		}
+	}
+	((void (*)(id, SEL, id))objc_msgSend)(usage, sel_registerName("setWifiAssist:"), assist);
+	say("usage: %lu periods asked; this one %llu bytes through pdp_ip0", periods, total);
+	return usage;
+}
+
+/* the classes of a data usage record, logged once: their properties and types */
+static void
+dump_usage_classes(void)
+{
+	static const char *const names[] = { "CTDeviceDataUsage", "CTDataUsage", "CTDataUsed", "CTAppDataUsage", "CTPerAppDataUsage" };
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		Class c = objc_getClass(names[i]);
+		unsigned n = 0;
+		objc_property_t *props = c != Nil ? class_copyPropertyList(c, &n) : NULL;
+		/* one line per property: the console drops a line that is too long */
+		say("usage class %s (%s): %u properties", names[i], c != Nil ? class_getImageName(c) : "NOT HERE", n);
+		for (unsigned k = 0; k < n; k++) {
+			say("usage   %s.%s %s", names[i], property_getName(props[k]), property_getAttributes(props[k]));
+		}
+		free(props);
+		Method *ms = c != Nil ? class_copyMethodList(c, &n) : NULL;
+		for (unsigned k = 0; k < n; k++) {
+			const char *sel = sel_getName(method_getName(ms[k]));
+
+			if (strncmp(sel, "init", 4) == 0 || strstr(sel, "add") != NULL || strstr(sel, "set") == sel) {
+				say("usage   %s -%s %s", names[i], sel, method_getTypeEncoding(ms[k]));
+			}
+		}
+		free(ms);
+	}
+}
+
+/* tel_dump=1: the properties of CoreTelephony's classes that carry a subscription, a network or its data, once */
+static void
+dump_classes(void)
+{
+	static const char *const words[] = { "Subscription", "Context", "Registration", "DataStatus", "Signal", "Network",
+		"Operator", "PhoneNumber", "SimLabel", "Descriptor", "SIM", "Sim", "Plan", "Bundle" };
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1;
+	unsigned count = 0;
+	const char **names;
+
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || strstr(args, "tel_dump=1") == NULL) {
+		return;
+	}
+	names = objc_copyClassNamesForImage("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", &count);
+	for (unsigned i = 0; names != NULL && i < count; i++) {
+		bool wanted = false;
+
+		for (size_t w = 0; w < sizeof(words) / sizeof(words[0]) && !wanted; w++) {
+			wanted = strstr(names[i], words[w]) != NULL;
+		}
+		if (!wanted) {
+			continue;
+		}
+		unsigned n = 0;
+		objc_property_t *props = class_copyPropertyList(objc_getClass(names[i]), &n);
+		NSMutableString *line = [NSMutableString stringWithFormat:@"tel_dump: %s:", names[i]];
+
+		for (unsigned k = 0; k < n; k++) {
+			const char *a = property_getAttributes(props[k]), *comma = strchr(a, ',');
+
+			[line appendFormat:@" %s(%.*s)", property_getName(props[k]), comma != NULL ? (int)(comma - a - 1) : (int)strlen(a) - 1, a + 1];
+		}
+		free(props);
+		say("%s", line.UTF8String);
+	}
+	free(names);
 }
 
 /* ---- com.apple.commcenter.xpc: _CTServerConnection ---------------------------------------------------- */
@@ -226,12 +474,93 @@ have_subscription(const struct modem *m)
  * The answer to one request. Empty is "no value" for every property a request can ask for (see the top of
  * this file); requests that need more than that go here.
  */
+/*
+ * The packet properties (kPacketGetProperty / kPacketSetProperty / kPacketSetPropertyWithReply): the property is the
+ * request's own key ("kEnableCellularData": Settings' Mobile Data switch), its value a BOOL; the answer carries the same
+ * key. kEnableCellularData is the kernel's switch (data_switch_*); the others are kept here while telephonyd runs.
+ */
+static NSMutableDictionary<NSString *, NSNumber *> *packet_properties;
+
+/* the Mobile Data switch: the kernel's (kern.hakios.cellular_data_on, which takes the data off pdp_ip0), kept across boots in
+ * this program's defaults; -1: the kernel has no such switch */
+static int
+data_switch_read(void)
+{
+	int v = 0;
+	size_t size = sizeof(v);
+
+	return sysctlbyname("kern.hakios.cellular_data_on", &v, &size, NULL, 0) == 0 ? v : -1;
+}
+
+static void
+data_switch_write(bool on, bool remember)
+{
+	int v = on ? 1 : 0;
+
+	if (sysctlbyname("kern.hakios.cellular_data_on", NULL, NULL, &v, sizeof(v)) != 0) {
+		say("mobile data %s: the kernel's switch: %s", on ? "on" : "off", strerror(errno));
+	} else {
+		say("mobile data switched %s (the kernel's switch)", on ? "ON" : "OFF");
+	}
+	if (remember) {
+		[[NSUserDefaults standardUserDefaults] setBool:on forKey:@"MobileDataOn"];
+		[[NSUserDefaults standardUserDefaults] synchronize];
+	}
+}
+
+/* at the start: the switch as it was left */
+static void
+data_switch_restore(void)
+{
+	NSNumber *kept = [[NSUserDefaults standardUserDefaults] objectForKey:@"MobileDataOn"];
+
+	if (kept != nil && data_switch_read() >= 0 && (data_switch_read() != 0) != kept.boolValue) {
+		data_switch_write(kept.boolValue, false);
+	}
+}
+
 static void
 serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 {
-	(void)request;
-	(void)message;
-	(void)reply;
+	bool get = strcmp(request, "kPacketGetProperty") == 0;
+	bool set = strcmp(request, "kPacketSetProperty") == 0 || strcmp(request, "kPacketSetPropertyWithReply") == 0;
+
+	if (!get && !set) {
+		return;
+	}
+	if (packet_properties == nil) {
+		packet_properties = [NSMutableDictionary dictionaryWithDictionary:@{ @"kEnableCellularData": @YES,
+		    @"kEnableCellularDataEx": @YES }];
+	}
+	int kernel = data_switch_read();
+
+	if (kernel >= 0) {
+		packet_properties[@"kEnableCellularData"] = packet_properties[@"kEnableCellularDataEx"] = @(kernel != 0);
+	}
+	xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) {
+		NSString *name = @(key);
+
+		if (strcmp(key, "kRequest") == 0) {
+			return true;
+		}
+		if (set) {
+			bool on = xpc_get_type(value) == XPC_TYPE_BOOL ? xpc_bool_get_value(value) :
+			    xpc_get_type(value) == XPC_TYPE_INT64 ? xpc_int64_get_value(value) != 0 : true;
+
+			packet_properties[name] = @(on);
+			say("%s %s = %s", request, key, on ? "yes" : "no");
+			if (strcmp(key, "kEnableCellularData") == 0 || strcmp(key, "kEnableCellularDataEx") == 0) {
+				packet_properties[@"kEnableCellularData"] = packet_properties[@"kEnableCellularDataEx"] = @(on);
+				if (kernel >= 0 && (kernel != 0) != on) {
+					data_switch_write(on, true);
+				}
+			}
+		}
+		if (packet_properties[name] != nil) {
+			xpc_dictionary_set_bool(reply, key, packet_properties[name].boolValue);
+		}
+		return true;
+	});
 }
 
 static void
@@ -371,6 +700,10 @@ learn_protocol(Protocol *protocol)
 			const char *extended = _protocol_getMethodTypeEncoding(protocol, list[i].name, required, YES);
 			NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:list[i].types];
 
+			if (strstr(sel_getName(list[i].name), "ataUsage") != NULL || strstr(sel_getName(list[i].name), "DataRate") != NULL ||
+			    strstr(sel_getName(list[i].name), "canSetCapability") != NULL) {
+				say("method %s: %s", sel_getName(list[i].name), extended ? extended : list[i].types);
+			}
 			m->selector = list[i].name;
 			m->types = list[i].types;
 			m->reply = -1;
@@ -397,6 +730,8 @@ struct answer {
 	bool failed;
 };
 
+static bool net_manual(void);  /* (Network Selection, below: the modem set to a network by hand) */
+
 static int dual_sim_not_supported;
 
 /*
@@ -404,14 +739,162 @@ static int dual_sim_not_supported;
  * network or a call, which this device has none of: no value and an error.
  */
 static struct answer
-answer_for(NSString *name, const struct modem *modem)
+subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *modem)
+{
+	static id context, info, all;
+	static dispatch_once_t once;
+	static char mcc[48], mnc[48], operator_name[48];
+	struct answer answer = { nil, 0, true };
+	NSString *first = nil;
+	char first_type = 0;
+
+	dispatch_once(&once, ^{
+		context = [objc_getClass("CTXPCServiceSubscriptionContext") new];
+		set_property(context, "slotID", @1);    /* kOne */
+		set_property(context, "uuid", [[NSUUID alloc] initWithUUIDString:@"5C10D000-CE11-4A7A-9000-5C1000000002"]);
+		set_property(context, "labelID", @"5C10D000-CE11-4A7A-9000-5C1000000003");
+		set_property(context, "label", @"Główny");
+		set_property(context, "userDataPreferred", @YES);
+		set_property(context, "userDefaultVoice", @YES);
+		set_property(context, "isSimPresent", @YES);
+		set_property(context, "isSimGood", @YES);
+		info = [objc_getClass("CTXPCServiceSubscriptionInfo") new];
+		set_property(info, "subscriptions", context);
+		set_property(info, "subscriptionsInUse", context);
+		set_property(info, "subscriptionsValid", context);
+		all = [objc_getClass("CTXPCContexts") new];
+		set_property(all, "subscriptions", context);
+		set_property(all, "dataPreferred", [context valueForKey:@"uuid"]);
+		set_property(all, "voicePreferred", [context valueForKey:@"uuid"]);
+		say("tel_sim: one subscription described: slot 1, the data's and the voice's");
+	});
+	operator_parts(modem, mcc, mnc, operator_name, sizeof(mcc));
+	for (int i = 0; m != nil && i < m->replyCount; i++) {
+		if (m->replyType[i] != '@' || ![m->replyClass[i] isEqualToString:@"NSError"]) {
+			first = m->replyType[i] == '@' ? (m->replyClass[i] ?: @"id") : nil;
+			first_type = m->replyType[i];
+			break;
+		}
+	}
+	id made = nil;      /* an answer made now, from the modem as it is */
+
+	if ([first isEqualToString:@"CTDeviceDataUsage"]) {
+		made = data_usage_record();
+	} else if ([first isEqualToString:@"CTRegistrationDisplayStatus"]) {
+		made = [objc_getClass("CTRegistrationDisplayStatus") new];
+		set_property(made, "registrationDisplayStatus", @"kCTRegistrationStatusRegisteredHome");
+		set_property(made, "isInHomeCountry", @YES);
+	} else if ([first isEqualToString:@"CTSignalStrengthInfo"]) {
+		made = [objc_getClass("CTSignalStrengthInfo") new];
+		set_property(made, "bars", @(modem->bars));
+		set_property(made, "displayBars", @(modem->bars));
+		set_property(made, "maxDisplayBars", @4);
+	} else if ([first isEqualToString:@"CTDataStatus"]) {
+		made = [objc_getClass("CTDataStatus") new];
+		set_property(made, "attached", @(modem->registered != 0));
+		set_property(made, "dataSim", @YES);
+	} else if ([first isEqualToString:@"CTDataStatusBasic"]) {
+		made = [objc_getClass("CTDataStatusBasic") new];
+		set_property(made, "attached", @(modem->registered != 0));
+		set_property(made, "hasIndicator", @YES);
+		set_property(made, "inHomeCountry", @YES);
+		set_property(made, "cellularDataPossible", @YES);
+	} else if ([first isEqualToString:@"CTNetwork"] || [first isEqualToString:@"CTNetworkSelectionInfo"]) {
+		id network = [objc_getClass("CTNetwork") new];
+
+		set_property(network, "name", @(operator_name));
+		set_property(network, "plmn", @(modem->plmn));
+		set_property(network, "rat", @"LTE");
+		made = network;
+		if ([first isEqualToString:@"CTNetworkSelectionInfo"]) {
+			made = [objc_getClass("CTNetworkSelectionInfo") new];
+			/* CoreTelephony's numbers: mode 1 automatic, 2 manual (anything else "disabled": the switch greyed);
+			 * state 1 idle, 2 scanning, 3 scanned, 4 chosen, 5 joining, 6 joined on manual */
+			int scan = 0;
+			size_t size = sizeof(scan);
+
+			(void)sysctlbyname("kern.hakios.cellular_net_scan", &scan, &size, NULL, 0);
+			set_property(made, "selectionMode", net_manual() ? @2 : @1);
+			set_property(made, "selectionState", scan == 1 ? @2 : net_manual() ? @6 : scan == 2 ? @3 : @1);
+			set_property(made, "selection", network);
+		}
+	}
+	if (made != nil) {
+		static NSMutableArray *made_kept;       /* (the answer is unretained: kept alive here a while) */
+
+		if (made_kept == nil) {
+			made_kept = [NSMutableArray array];
+		}
+		@synchronized(made_kept) {
+			[made_kept addObject:made];
+			if (made_kept.count > 64) {
+				[made_kept removeObjectAtIndex:0];
+			}
+		}
+		return (struct answer){ made, 0, false };
+	}
+	if ([first isEqualToString:@"CTXPCServiceSubscriptionContext"]) {
+		answer = (struct answer){ context, 0, false };
+	} else if ([first isEqualToString:@"CTXPCServiceSubscriptionInfo"]) {
+		answer = (struct answer){ info, 0, false };
+	} else if ([first isEqualToString:@"CTXPCContexts"]) {
+		answer = (struct answer){ all, 0, false };
+	} else if ([first isEqualToString:@"NSString"]) {
+		NSString *value = nil;
+
+		if ([name rangeOfString:@"SIMStatus" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+			value = @"kCTSIMSupportSIMStatusReady";
+		} else if ([name rangeOfString:@"MobileCountryCode"].location != NSNotFound && mcc[0] != 0) {
+			value = @(mcc);
+		} else if ([name rangeOfString:@"MobileNetworkCode"].location != NSNotFound && mnc[0] != 0) {
+			value = @(mnc);
+		} else if (([name rangeOfString:@"OperatorName"].location != NSNotFound ||
+		    [name rangeOfString:@"ProviderName"].location != NSNotFound ||
+		    [name rangeOfString:@"CarrierName"].location != NSNotFound) && operator_name[0] != 0) {
+			value = @(operator_name);
+		} else if ([name rangeOfString:@"CountryCode" options:NSCaseInsensitiveSearch].location != NSNotFound &&
+		    strcmp(mcc, "260") == 0) {
+			value = @"pl";
+		}
+		if (value != nil) {
+			static NSMutableArray *kept;    /* (the answer is unretained: kept alive here) */
+
+			if (kept == nil) {
+				kept = [NSMutableArray array];
+			}
+			@synchronized(kept) {
+				[kept addObject:value];
+				if (kept.count > 64) {
+					[kept removeObjectAtIndex:0];
+				}
+			}
+			answer = (struct answer){ value, 0, false };
+		}
+	} else if (first_type == 'B') {
+		/* yes/no questions about the SIM: present, ready; the eSIM ones: no */
+		if ([name rangeOfString:@"eSIM" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+		    [name rangeOfString:@"EmbeddedSIM"].location != NSNotFound) {
+			answer = (struct answer){ nil, 0, false };
+		} else if ([name rangeOfString:@"SIMPresent" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+		    [name rangeOfString:@"SimInserted" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+			answer = (struct answer){ nil, 1, false };
+		}
+	}
+	return answer;
+}
+
+static struct answer
+answer_for(NSString *name, TelephonyMethod *method, const struct modem *modem)
 {
 	static id subscription_info, contexts, descriptors;
 	static dispatch_once_t once;
 	struct answer answer = { nil, 0, true };
 
 	if (have_subscription(modem)) {
-		/* never yet: a subscription's answers (its context, its SIM, its network) are to be written here */
+		answer = subscription_answer(name, method, modem);
+		if (!answer.failed || [name isEqualToString:@"getSubscriptionInfo:"] || [name isEqualToString:@"getActiveContexts:"]) {
+			return answer;
+		}
 	}
 	dispatch_once(&once, ^{
 		id info = [objc_getClass("CTXPCServiceSubscriptionInfo") new];
@@ -446,6 +929,304 @@ struct block_layout {
 	int flags, reserved;
 	void (*invoke)(void *, ...);
 };
+
+/*
+ * Settings' Network Selection, from the kernel's kern.hakios.cellular_net_* (the S9's modem, 0x0804 and 0x0802): a
+ * search started (fetchNetworkList:), its list told when it comes (networkListAvailable:list:), a network chosen by its
+ * PLMN or the automatic choice again, and the result told (networkSelected:success:mode:).
+ */
+static NSMutableArray *net_kept;        /* (answers are unretained: kept alive here a while) */
+
+static id
+keep(id object)
+{
+	if (object == nil) {
+		return nil;
+	}
+	@synchronized(net_kept) {
+		[net_kept addObject:object];
+		if (net_kept.count > 64) {
+			[net_kept removeObjectAtIndex:0];
+		}
+	}
+	return object;
+}
+
+static NSString *
+net_name(NSString *plmn)
+{
+	NSDictionary *names = @{ @"26001": @"Plus", @"26002": @"T-Mobile", @"26003": @"Orange", @"26006": @"Play",
+		@"26034": @"NetWorkS!", @"26017": @"Aero2" };
+
+	return names[plmn] ?: plmn;
+}
+
+/* the modem's technology byte (the RIL's ConvertNetRatToIpc) as CoreTelephony's RAT selection */
+static NSString *
+net_rat(int ipc)
+{
+	if (ipc == 0x21 || ipc == 0x24) {
+		return @"kCTRegistrationRATSelectionLTE";
+	}
+	if (ipc == 0x01 || ipc == 0x02 || ipc == 0x03) {
+		return @"kCTRegistrationRATSelectionGSM";
+	}
+	if (ipc == 0x04 || (ipc >= 0x11 && ipc <= 0x19)) {
+		return @"kCTRegistrationRATSelectionUMTS";
+	}
+	return @"kCTRegistrationRATSelectionUnknown";
+}
+
+static int
+sysctl_read_string(const char *name, char *s, size_t size)
+{
+	size_t n = size - 1;
+
+	if (sysctlbyname(name, s, &n, NULL, 0) != 0) {
+		s[0] = 0;
+		return -1;
+	}
+	s[n < size ? n : size - 1] = 0;
+	return 0;
+}
+
+static bool
+net_manual(void)
+{
+	char s[24];
+
+	return sysctl_read_string("kern.hakios.cellular_net_select", s, sizeof(s)) == 0 && strncmp(s, "auto", 4) != 0;
+}
+
+static id
+net_list_object(void)
+{
+	char s[512];
+	id list = [objc_getClass("CTNetworkList") new];
+	NSMutableArray *networks = [NSMutableArray array];
+
+	/* one entry a network: the modem lists each once per technology (LTE, UMTS, GSM), and Settings marks every entry
+	 * with the chosen PLMN; the best technology is kept (LTE, then UMTS, then GSM) */
+	NSMutableDictionary<NSString *, NSNumber *> *best = [NSMutableDictionary dictionary];
+	NSMutableArray<NSString *> *order = [NSMutableArray array];
+
+	(void)sysctl_read_string("kern.hakios.cellular_net_list", s, sizeof(s));
+	for (NSString *item in [@(s) componentsSeparatedByString:@" "]) {
+		NSArray<NSString *> *f = [item componentsSeparatedByString:@":"];
+
+		if (f.count != 3 || f[0].length < 5) {
+			continue;
+		}
+		int rat = f[2].intValue;
+		int rank = (rat == 0x21 || rat == 0x24) ? 3 : (rat == 0x04 || (rat >= 0x11 && rat <= 0x19)) ? 2 : 1;
+
+		if (best[f[0]] == nil) {
+			[order addObject:f[0]];
+		}
+		if (best[f[0]] == nil || (best[f[0]].intValue >> 8) < rank) {
+			best[f[0]] = @(rank << 8 | rat);
+		}
+	}
+	for (NSString *plmn in order) {
+		id n = [objc_getClass("CTNetwork") new];
+
+		set_property(n, "plmn", plmn);
+		set_property(n, "name", net_name(plmn));
+		set_property(n, "rat", net_rat(best[plmn].intValue & 0xff));
+		[networks addObject:n];
+	}
+	set_property(list, "networks", networks);
+	set_property(list, "moreComing", @NO);
+	return list;
+}
+
+/* a Network Selection method answered here: true, and `answer` set */
+static bool
+network_answer(NSString *name, NSInvocation *invocation, struct answer *answer)
+{
+	if ([name isEqualToString:@"isNetworkSelectionMenuAvailable:completion:"]) {
+		*answer = (struct answer){ nil, 1, false };
+	} else if ([name isEqualToString:@"fetchNetworkList:completion:"]) {
+		int one = 1;
+		bool ok = sysctlbyname("kern.hakios.cellular_net_scan", NULL, NULL, &one, sizeof(one)) == 0;
+
+		say("network search asked by Settings: %s", ok ? "the modem searches" : strerror(errno));
+		*answer = (struct answer){ nil, 0, !ok };
+	} else if ([name isEqualToString:@"copyNetworkList:completion:"]) {
+		*answer = (struct answer){ keep(net_list_object()), 0, false };
+	} else if ([name isEqualToString:@"selectNetwork:network:completion:"] ||
+	    [name isEqualToString:@"automaticallySelectNetwork:completion:"]) {
+		__unsafe_unretained id network = nil;
+		NSString *plmn = @"auto";
+
+		if ([name hasPrefix:@"selectNetwork"]) {
+			[invocation getArgument:&network atIndex:3];
+			plmn = [network valueForKey:@"plmn"];
+		}
+		const char *c = plmn.UTF8String ?: "";
+		bool ok = sysctlbyname("kern.hakios.cellular_net_select", NULL, NULL, (void *)c, strlen(c) + 1) == 0;
+
+		say("network chosen in Settings: %s: %s", c, ok ? "asked of the modem" : strerror(errno));
+		*answer = (struct answer){ nil, 0, !ok };
+	} else if ([name isEqualToString:@"copyNetworkSelectionMode:completion:"]) {
+		*answer = (struct answer){ net_manual() ? @"kCTRegistrationNetworkSelectionModeManual" :
+		    @"kCTRegistrationNetworkSelectionModeAutomatic", 0, false };
+	} else if ([name isEqualToString:@"copyNetworkSelectionState:completion:"]) {
+		int state = 0;
+		size_t size = sizeof(state);
+
+		(void)sysctlbyname("kern.hakios.cellular_net_scan", &state, &size, NULL, 0);
+		*answer = (struct answer){ state == 1 ? @"kCTRegistrationNetworkSelectionStateScanning" :
+		    state == 2 ? @"kCTRegistrationNetworkSelectionStateScanned" : @"kCTRegistrationNetworkSelectionStateIdle", 0,
+		    false };
+	} else {
+		return false;
+	}
+	return true;
+}
+
+/*
+ * The clients told when the modem changes (CoreTelephonyClientDelegateProxyInterface, their exported side): the SIM
+ * appearing (it is described once the modem registers), the registration, the operator, the signal. Read every 2 s
+ * from the kernel; a client that connected before a change asks again when it hears of it (Settings' Mobile Data).
+ */
+static NSHashTable<NSXPCConnection *> *clients;
+
+static void
+tell_clients(const char *what, SEL selector, id first, id second, int arguments)
+{
+	NSArray<NSXPCConnection *> *all;
+
+	@synchronized(clients) {
+		all = clients.allObjects;
+	}
+	for (NSXPCConnection *c in all) {
+		id proxy = [c remoteObjectProxyWithErrorHandler:^(NSError *error) {
+			(void)error;
+		}];
+
+		if (arguments == 0) {
+			((void (*)(id, SEL))objc_msgSend)(proxy, selector);
+		} else {
+			((void (*)(id, SEL, id, id))objc_msgSend)(proxy, selector, first, second);
+		}
+	}
+	say("told %lu clients: %s", (unsigned long)all.count, what);
+}
+
+static struct answer answer_for(NSString *name, TelephonyMethod *method, const struct modem *modem);
+
+static void
+watch_modem(void)
+{
+	static bool had_subscription;
+	static int registered = -1, bars = -1;
+	static char operator_name[48];
+	struct modem modem;
+
+	/* (from "nothing known": the first look after the start tells the clients once, harmless and a test of it) */
+	modem_read(&modem);
+	bool sub = have_subscription(&modem);
+
+	id context = sub ? answer_for(@"getCurrentDataSubscriptionContext:", methods[@"getCurrentDataSubscriptionContext:"],
+	    &modem).object : nil;
+
+	if (sub != had_subscription) {
+		had_subscription = sub;
+		tell_clients(sub ? "the SIM is there (subscriptionInfoDidChange, activeSubscriptionsDidChange)" :
+		    "the SIM is gone (subscriptionInfoDidChange, activeSubscriptionsDidChange)", sel_registerName("subscriptionInfoDidChange"),
+		    nil, nil, 0);
+		tell_clients("activeSubscriptionsDidChange", sel_registerName("activeSubscriptionsDidChange"), nil, nil, 0);
+		if (context != nil) {
+			tell_clients("simStatusDidChange:status: ready", sel_registerName("simStatusDidChange:status:"), context,
+			    @"kCTSIMSupportSIMStatusReady", 2);
+		}
+	}
+	/* the network search's list, and the choice's result, when the modem gives them */
+	static int scan_state = -1, select_result = -2;
+	int scan = 0;
+	size_t size = sizeof(scan);
+	char selected[24];
+
+	(void)sysctlbyname("kern.hakios.cellular_net_scan", &scan, &size, NULL, 0);
+	if (scan != scan_state) {
+		if (scan_state == 1 && (scan == 2 || scan == 3) && context != nil) {
+			tell_clients(scan == 2 ? "networkListAvailable:list: the networks found" : "networkListAvailable:list: the search failed",
+			    sel_registerName("networkListAvailable:list:"), context, keep(net_list_object()), 2);
+		}
+		scan_state = scan;
+	}
+	if (sysctl_read_string("kern.hakios.cellular_net_select", selected, sizeof(selected)) == 0) {
+		char *space = strchr(selected, ' ');
+		int result = space != NULL ? atoi(space + 1) : -1;
+
+		if (result != select_result) {
+			if (select_result == -1 && result != -1 && context != nil) {
+				NSArray *all;
+				BOOL ok = result == 0x8000;
+				NSString *mode = strncmp(selected, "auto", 4) == 0 ? @"kCTRegistrationNetworkSelectionModeAutomatic" :
+				    @"kCTRegistrationNetworkSelectionModeManual";
+
+				@synchronized(clients) {
+					all = clients.allObjects;
+				}
+				for (NSXPCConnection *c in all) {
+					((void (*)(id, SEL, id, BOOL, id))objc_msgSend)([c remoteObjectProxyWithErrorHandler:^(NSError *e) {
+						(void)e;
+					}], sel_registerName("networkSelected:success:mode:"), context, ok, mode);
+				}
+				say("told %lu clients: networkSelected:success:mode: %s (%#x)", (unsigned long)all.count, ok ? "yes" : "no",
+				    result);
+			}
+			select_result = result;
+		}
+	}
+	if (context == nil) {
+		registered = modem.registered;
+		bars = modem.bars;
+		strlcpy(operator_name, modem.operator_, sizeof(operator_name));
+		return;
+	}
+	if (modem.registered != registered || strcmp(modem.operator_, operator_name) != 0) {
+		id status = answer_for(@"copyRegistrationDisplayStatus:completion:", methods[@"copyRegistrationDisplayStatus:completion:"],
+		    &modem).object;
+		id name = answer_for(@"copyOperatorName:completion:", methods[@"copyOperatorName:completion:"], &modem).object;
+
+		registered = modem.registered;
+		strlcpy(operator_name, modem.operator_, sizeof(operator_name));
+		if (status != nil) {
+			tell_clients("displayStatusChanged:status:", sel_registerName("displayStatusChanged:status:"), context, status, 2);
+		}
+		if (name != nil) {
+			tell_clients("operatorNameChanged:name:", sel_registerName("operatorNameChanged:name:"), context, name, 2);
+		}
+	}
+	if (modem.bars != bars) {
+		id info = answer_for(@"getSignalStrengthInfo:completion:", methods[@"getSignalStrengthInfo:completion:"], &modem).object;
+
+		bars = modem.bars;
+		if (info != nil) {
+			tell_clients("signalStrengthChanged:info:", sel_registerName("signalStrengthChanged:info:"), context, info, 2);
+		}
+	}
+}
+
+static void
+start_watching(void)
+{
+	static dispatch_source_t timer;
+
+	clients = [NSHashTable weakObjectsHashTable];
+	net_kept = [NSMutableArray array];
+	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_queue_create("telephonyd.watch", NULL));
+	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 4);
+	dispatch_source_set_event_handler(timer, ^{
+		@autoreleasepool {
+			watch_modem();
+		}
+	});
+	dispatch_resume(timer);
+}
 
 /*
  * CTXPCServiceInterface's exported object. It implements none of the methods itself: NSXPC decodes a message
@@ -488,7 +1269,17 @@ struct block_layout {
 		return;
 	}
 	modem_read(&modem);
-	answer = answer_for(name, &modem);
+	if (have_subscription(&modem) && network_answer(name, invocation, &answer)) {
+		goto answered;
+	}
+	if ([name hasPrefix:@"dataUsageForLastPeriods"]) {
+		unsigned long long periods = 0;
+
+		[invocation getArgument:&periods atIndex:2];
+		asked_periods = (unsigned long)periods;
+	}
+	answer = answer_for(name, m, &modem);
+answered:
 	if (answer.failed) {
 		error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENODEV
 		                        userInfo:@{ NSLocalizedDescriptionKey: @"No cellular service on this device (telephonyd)" }];
@@ -549,8 +1340,11 @@ struct block_layout {
 	});
 	connection.exportedInterface = exported;
 	connection.exportedObject = self;
-	connection.remoteObjectInterface = remote;    /* (never called: nothing is sent unasked) */
+	connection.remoteObjectInterface = remote;    /* (watch_modem: told of the modem's changes) */
 	[connection resume];
+	@synchronized(clients) {
+		[clients addObject:connection];
+	}
 	return YES;
 }
 
@@ -568,9 +1362,25 @@ listen_coretelephony(TelephonyService *service)
 	[listener resume];
 }
 
-int
-main(void)
+/* a newer copy put on the phone over the cable (hakdevd's "save telephonyd") is run instead of this one, until removed */
+static void
+newer_copy(char **argv)
 {
+	static const char path[] = "/private/var/db/hakios-dev/telephonyd";
+
+	if (getenv("HAKIOS_DEV_COPY") == NULL && access(path, X_OK) == 0) {
+		setenv("HAKIOS_DEV_COPY", "1", 1);
+		say("the copy in /private/var/db/hakios-dev is run instead of this one");
+		execv(path, argv);
+		say("it could not be run (%s): this one serves", strerror(errno));
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	(void)argc;
+	newer_copy(argv);
 	@autoreleasepool {
 		static TelephonyService *service;
 		static dispatch_source_t usr1;
@@ -586,6 +1396,10 @@ main(void)
 			return 1;
 		}
 		learn_protocol(protocol);
+		data_switch_restore();
+		start_watching();
+		dump_classes();
+		dump_usage_classes();
 		/* kCTServerConnectionDualSimCapability* by number (CoreTelephony's, not in the SDK's stubs) */
 		const char *(*capability_name)(int) = dlsym(RTLD_DEFAULT, "CTServerConnectionDualSimCapabilityAsString");
 		for (int i = 0; capability_name != NULL && i < 8; i++) {

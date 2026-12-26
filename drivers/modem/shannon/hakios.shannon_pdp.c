@@ -21,4 +21,4 @@ pdp_send(const uint8_t *packet, uint32_t n)
 	return true;
 }
 
-struct cell_pdp pdp = { .who = "cp", .budget_arg = "cp_if_kb", .context = DATA_CID, .send = pdp_send };
+struct cell_pdp pdp = { .who = "cp", .budget_arg = "cp_if_kb", .context = 1,       /* (cp_cid=: set at the start, hakios.shannon.c) */ .send = pdp_send };

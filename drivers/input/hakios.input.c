@@ -11,6 +11,7 @@
 #include <sys/proc.h>
 #include <sys/hakios.input.h>
 #include <sys/hakios.exynos_abox.h>
+#include <sys/hakios.exynos_acpm.h>
 #include <sys/hakios.touch_queue.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
@@ -386,6 +387,7 @@ console_touch_runs(__unused void *parameter, __unused wait_result_t result)
 	uint32_t x1 = console_touch.x[1] * 65535 / 1000, y1 = console_touch.y[1] * 65535 / 1000;
 	char line[96];
 
+	hakios_exynos_cpufreq_fingers(1);   /* console tap/swipe: hold the governor's touch floor too */
 	hakios_touch_post(HAKIOS_TOUCH_DOWN, CONSOLE_FINGER, x0, y0);
 	for (uint32_t i = 1; i <= steps; i++) {
 		delay_for_interval(console_touch.ms / steps ? console_touch.ms / steps : 1, NSEC_PER_MSEC);
@@ -396,6 +398,7 @@ console_touch_runs(__unused void *parameter, __unused wait_result_t result)
 		delay_for_interval(80, NSEC_PER_MSEC);
 	}
 	hakios_touch_post(HAKIOS_TOUCH_UP, CONSOLE_FINGER, steps ? x1 : x0, steps ? y1 : y0);
+	hakios_exynos_cpufreq_fingers(0);
 	snprintf(line, sizeof(line), "usb: touch: %s done\n", steps ? "the swipe" : "the tap");
 	loader_log_line(line);
 	console_touch.busy = false;

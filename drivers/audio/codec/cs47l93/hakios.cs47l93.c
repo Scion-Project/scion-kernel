@@ -1054,6 +1054,22 @@ cap_thread(__unused void *arg, __unused wait_result_t result)
 	}
 }
 
+/* the call's microphone muted or not (kern.hakios.call_mute): IN3L's MUTE bit, with IN_VU so it takes effect */
+void hakios_cs47l93_mic_mute(int on);
+void
+hakios_cs47l93_mic_mute(int on)
+{
+	uint16_t back = 0;
+
+	if (step <= STEPS) {
+		say("cs47l93: the call's microphone not %s: the codec's steps are not all done\n", on ? "muted" : "unmuted");
+		return;
+	}
+	(void)update(CS47L93_ADC_DIGITAL_VOLUME_3L, 0x0300, on ? 0x0300 : 0x0200);
+	(void)reg_read(CS47L93_ADC_DIGITAL_VOLUME_3L, &back);
+	say("cs47l93: the call's microphone %s (ADC_DIGITAL_VOLUME_3L %04x)\n", on ? "MUTED" : "on again", back);
+}
+
 void
 hakios_cs47l93_capture(uint32_t word)
 {

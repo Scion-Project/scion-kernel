@@ -165,6 +165,8 @@
 #include <sys/errno.h>
 
 extern void loader_log_line(const char *line);
+extern int hakios_loader_core_taken(void);     /* osfmk/arm64/psci_smp.c (patch 1513): 1 once core 0 is the kernel's */
+static bool lit_min_asked;                      /* cpufreq_gov_lit_min= given: the A55s' floor is the owner's */
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
 extern int kernel_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
 /* the TMU driver's last reading of a zone (0 BIG, 1 LITTLE), millidegrees; -273000 before one or without the driver */
@@ -2037,10 +2039,18 @@ cluster_setup(struct cluster *c, uint32_t asked_max, uint32_t asked_min, uint32_
  * The floor now: the A55s' 1053000 holds only while the screen is on. It is there for core 0's UFS service, whose load
  * the scheduler does not see; with the screen off little is read or written, and on the Note9 the phone drew about
  * 400 mA asleep (round 20, a day of use) with all eight cores held up. Dark: 598000 (cpufreq_gov_lit_dark=, 0: as lit).
+ * Once the kernel has core 0 (core0=1, after ufs=3's switch; on the S9 about a minute into the run: "the loader's core
+ * has joined") nothing runs unseen on an A55 any more and the loader serves no storage, so the A55s' floor is their
+ * lowest level (455000), screen on or off: the load law and the touch and frame boosts raise them as for the M3s. Seen
+ * 25.12 before this: idle, screen on, the A55s held at 1053000 with 0-1% load for minutes, 762500 uV against 593750.
+ * cpufreq_gov_lit_min= still wins.
  */
 static uint32_t
 cluster_floor(const struct cluster *c)
 {
+	if (c == &clusters[0] && !lit_min_asked && hakios_loader_core_taken()) {
+		return c->levels[c->lowest];
+	}
 	return c->floor_dark != 0 && c->floor_dark < c->floor && hakios_panel_asleep() ? c->floor_dark : c->floor;
 }
 
@@ -2068,6 +2078,7 @@ hakios_exynos_cpufreq_gov_start(void)
 	}
 	(void)PE_parse_boot_argn("cpufreq_gov_lit_max", &lit_max, sizeof(lit_max));
 	(void)PE_parse_boot_argn("cpufreq_gov_lit_min", &lit_min, sizeof(lit_min));
+	lit_min_asked = lit_min != 0;
 	(void)PE_parse_boot_argn("cpufreq_gov_big_max", &big_max, sizeof(big_max));
 	(void)PE_parse_boot_argn("cpufreq_gov_big_min", &big_min, sizeof(big_min));
 	(void)PE_parse_boot_argn("gov_boost_big", &touch_big, sizeof(touch_big));

@@ -1011,9 +1011,36 @@ surface_changed(struct eagl *e, struct image *image)
 		return false;
 	}
 	image->looked = e->frames + 1;
-	for (size_t at = 0; at + 8 <= size; at += 8) {
-		memcpy(&word, base + at, 8);
-		sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
+	{
+		/* surface_changed: 4 lanes (Scion boot #21): the same step in four independent sums, 32 bytes a turn, so that
+		 * the multiplies overlap (one chain ran at a multiply's latency per 8 bytes: ~30% of the drawing thread) */
+		uint64_t s1 = 0x243f6a8885a308d3ull, s2 = 0x13198a2e03707344ull, s3 = 0xa4093822299f31d0ull, w1, w2, w3;
+		size_t at = 0;
+
+		for (; at + 32 <= size; at += 32) {
+			memcpy(&word, base + at, 8);
+			memcpy(&w1, base + at + 8, 8);
+			memcpy(&w2, base + at + 16, 8);
+			memcpy(&w3, base + at + 24, 8);
+			sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
+			s1 = (s1 ^ w1) * 0x9e3779b97f4a7c15ull;
+			s2 = (s2 ^ w2) * 0x9e3779b97f4a7c15ull;
+			s3 = (s3 ^ w3) * 0x9e3779b97f4a7c15ull;
+			sum ^= sum >> 29;
+			s1 ^= s1 >> 29;
+			s2 ^= s2 >> 29;
+			s3 ^= s3 >> 29;
+		}
+		for (; at + 8 <= size; at += 8) {
+			memcpy(&word, base + at, 8);
+			sum = (sum ^ word) * 0x9e3779b97f4a7c15ull;
+			sum ^= sum >> 29;
+		}
+		sum = (sum ^ s1) * 0x9e3779b97f4a7c15ull;
+		sum ^= sum >> 29;
+		sum = (sum ^ s2) * 0x9e3779b97f4a7c15ull;
+		sum ^= sum >> 29;
+		sum = (sum ^ s3) * 0x9e3779b97f4a7c15ull;
 		sum ^= sum >> 29;
 	}
 	if (sum == image->sum) {

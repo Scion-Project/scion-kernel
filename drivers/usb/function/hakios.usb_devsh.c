@@ -146,8 +146,79 @@ devsh_out_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	return 0;
 }
 
+/*
+ * "put N" (devsh=1): the next N bytes from the host are taken raw (not as lines) into put_buf, at most PUT_MAX; then the
+ * console says "put: N bytes in, fnv1a X" and kern.hakios.devsh.file (root) gives them to the helper, once (its "save
+ * PATH" writes them out). A file's way onto the phone over the cable, without a new image.
+ */
+#define PUT_MAX         (4u << 20)
+static uint8_t put_buf[PUT_MAX];
+static uint32_t put_len, put_want, put_fnv;
+static volatile bool put_ready;
+volatile uint32_t usb_devsh_put_left;
+
+void
+usb_devsh_put(const char *arg)
+{
+	uint32_t n = 0;
+
+	if (!devsh_enabled()) {
+		usb_con("usb: put: off (boot-arg devsh=1, a test image only)\n");
+		return;
+	}
+	while (*arg == ' ') {
+		arg++;
+	}
+	while (*arg >= '0' && *arg <= '9' && n <= PUT_MAX) {
+		n = n * 10 + (uint32_t)(*arg++ - '0');
+	}
+	if (n == 0 || n > PUT_MAX) {
+		usb_con("usb: put N: N from 1 to %u bytes\n", PUT_MAX);
+		return;
+	}
+	put_ready = false;
+	put_len = 0;
+	put_want = n;
+	put_fnv = 2166136261u;
+	usb_devsh_put_left = n;
+	usb_con("usb: put: waiting for %u bytes\n", n);
+}
+
+void
+usb_devsh_put_byte(uint8_t c)
+{
+	if (put_len < put_want) {
+		put_buf[put_len++] = c;
+		put_fnv = (put_fnv ^ c) * 16777619u;
+	}
+	if (--usb_devsh_put_left == 0) {
+		put_ready = true;
+		usb_con("usb: put: %u bytes in, fnv1a %08x\n", put_len, put_fnv);
+	}
+}
+
+static int
+devsh_file_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	if (!devsh_enabled()) {
+		return ENOENT;
+	}
+	if (req->newptr != USER_ADDR_NULL || !kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	if (!put_ready) {
+		return ENODATA;
+	}
+	if (req->oldptr == USER_ADDR_NULL) {
+		return SYSCTL_OUT(req, NULL, put_len);
+	}
+	return SYSCTL_OUT(req, put_buf, put_len);
+}
+
 SYSCTL_NODE(_kern_hakios, OID_AUTO, devsh, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "devsh=1: the console's \"sh\" lines for a root helper");
 SYSCTL_PROC(_kern_hakios_devsh, OID_AUTO, cmd, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, devsh_cmd_sysctl, "A",
     "the next queued line (root; reading takes it)");
 SYSCTL_PROC(_kern_hakios_devsh, OID_AUTO, out, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, devsh_out_sysctl, "A",
     "a line of the helper's output, to the console (root)");
+SYSCTL_PROC(_kern_hakios_devsh, OID_AUTO, file, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, devsh_file_sysctl, "S",
+    "the bytes of the last \"put\" (root)");

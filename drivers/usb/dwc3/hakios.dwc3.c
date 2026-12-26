@@ -225,6 +225,36 @@ dwc3_poll_now(void)
 	return true;
 }
 
+/* hakios (#11): what the KDP debugger's thread needs while it owns the machine: the ACM's events and pump
+ * now, without waiting for the next tick. During a session the debugger's XCall has the other processors
+ * stopped and their ticks do not run there, so this is the link's only heartbeat. Bounded retries on busy:
+ * a stopped core could have left it held mid-tick. */
+bool
+dwc3_acm_poll_now(void)
+{
+	bool got = false;
+
+	if (stage < 5) {
+		return false;
+	}
+	for (int i = 0; i < 1000; i++) {
+		if (os_atomic_cmpxchg(&busy, 0, 1, acquire)) {
+			got = true;
+			break;
+		}
+		delay(100);            /* the poll is mid-way; hakios_usb_gadget_quiesce's own idiom */
+	}
+	if (!got) {
+		return false;           /* somebody still has it: ask again later */
+	}
+	if (!dwc3.link_stopped) {
+		dwc3_events();
+		usb_acm_pump();
+	}
+	os_atomic_store(&busy, 0, release);
+	return true;
+}
+
 /*
  * On the way back to the loader (loader_return(), the other processors already stopped, the panic text appended): what
  * is left of the log sent while the host takes it, for up to usb_gadget_drain ms; then the pull-up off, the events

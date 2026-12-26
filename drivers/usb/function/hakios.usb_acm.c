@@ -22,11 +22,86 @@ static uint64_t hold_log_until;         /* after a restart: the log waits for th
 static uint64_t hold_open_at;           /* when the host opened the port, while the log is held */
 #define HOLD_LOG_SECONDS        10
 
+/* ---- The KDP debugger bridge (boot #11) ----------------------------------------------------
+ * The console's 'kdp' command (hakios.usb_console.c) sets hakios_kdp_mode: from then on this link carries the
+ * kernel debugger's raw bytes instead of console lines and log text. The debugger (osfmk/kdp) talks through
+ * pal_serial_getc/putc_nocr (osfmk/arm/pal_routines.c), which route here while the mode is on.
+ * RX: bulk OUT completions push into kdp_rx; every push happens under dwc3's busy flag (dwc3_events), one
+ * producer role at a time, so a plain ring with ordered head/tail is enough - the debugger's thread is the
+ * only reader. TX: putc appends to the log ring - empty of log while the mode is on, because tap() drops -
+ * and kicks the pump for the first byte of each burst, so a reply never waits for the next tick. Inert
+ * unless a command turns it on: without 'kdp', nothing here behaves differently. */
+
+volatile int hakios_kdp_mode = 0;
+
+static unsigned char kdp_rx[RING_SIZE];     /* host -> kernel: the debugger's packets */
+static uint32_t kdp_rx_head, kdp_rx_tail;   /* the writer's and the reader's cursors */
+static uint32_t kdp_rx_dropped;             /* bytes dropped when the ring was full (a client that lags) */
+
+static void
+kdp_rx_push(unsigned char c)
+{
+	uint32_t h = kdp_rx_head, t = os_atomic_load(&kdp_rx_tail, acquire);
+
+	if (h - t >= RING_SIZE) {
+		kdp_rx_dropped++;
+		return;
+	}
+	kdp_rx[h & (RING_SIZE - 1)] = c;
+	os_atomic_store(&kdp_rx_head, h + 1, release);
+}
+
+void
+hakios_kdp_rx_reset(void)
+{
+	kdp_rx_head = kdp_rx_tail = kdp_rx_dropped = 0;
+}
+
+/* one byte for the debugger, or -1 when none is waiting: pulls the controller along while looking */
+int
+hakios_kdp_getc(void)
+{
+	for (int i = 0; i < 4; i++) {
+		uint32_t t = kdp_rx_tail, h = os_atomic_load(&kdp_rx_head, acquire);
+
+		if (t != h) {
+			unsigned char c = kdp_rx[t & (RING_SIZE - 1)];
+
+			os_atomic_store(&kdp_rx_tail, t + 1, release);
+			return c;
+		}
+		if (!dwc3_acm_poll_now()) {
+			break;               /* another core holds the controller: the caller polls again */
+		}
+	}
+	return -1;
+}
+
+/* one byte from the debugger towards the host: the ring, and a kick when this is its first byte */
+void
+hakios_kdp_putc_nocr(char c)
+{
+	uint32_t h = usb_fn.ring_head, t = os_atomic_load(&usb_fn.ring_tail, acquire);
+	bool first = h == t;
+
+	if (h - t < RING_SIZE) {
+		usb_fn.ring[h & (RING_SIZE - 1)] = c;
+		os_atomic_store(&usb_fn.ring_head, h + 1, release);
+	}
+	if (first) {
+		(void)dwc3_acm_poll_now();   /* this byte has to start an IN transfer now */
+	}
+}
+
 /* The log's way out: a ring the log fills (under its lock) and the poll empties. */
 
 static void
 tap(char c)
 {
+	if (hakios_kdp_mode) {
+		usb_fn.ring_dropped++;       /* the debugger's stream owns the wire; the count tells later */
+		return;
+	}
 	uint32_t h = usb_fn.ring_head, t = os_atomic_load(&usb_fn.ring_tail, acquire);
 
 	if (h - t >= RING_SIZE) {
@@ -141,6 +216,21 @@ usb_acm_pump(void)
 	if (dwc3.steps < 5 || usb_fn.acm.config == 0 || dwc3.pep[PEP_IN].active || (usb_fn.acm.halted & 2)) {
 		return;
 	}
+	if (hakios_kdp_mode) {
+		/* The debugger's raw stream: no CRLF turning, no lost-log notice, no pictures, no holding. */
+		uint32_t t = usb_fn.ring_tail, h = os_atomic_load(&usb_fn.ring_head, acquire);
+		uint32_t n = 0;
+
+		while (t != h && n < IN_CHUNK) {
+			dwc3.dma[IN_OFF + n++] = (uint8_t)usb_fn.ring[t & (RING_SIZE - 1)];
+			t++;
+		}
+		os_atomic_store(&usb_fn.ring_tail, t, release);
+		if (n != 0) {
+			(void)dwc3_start_xfer(PEP_IN, dwc3.dma_pa + IN_OFF, n, TRBCTL_NORMAL);
+		}
+		return;
+	}
 	if (hold_log_until != 0) {
 		/*
 		 * A host that opens the port and closes it before reading would lose what was sent meanwhile, so the log waits
@@ -202,9 +292,17 @@ usb_acm_complete(int p)
 		usb_acm_pump();
 	} else if (p == PEP_OUT) {
 		usb_fn.n_out += done;
-		for (uint32_t i = 0; i < done; i++) {
-			if (usbacm_line_feed(&usb_fn.cline, dwc3.dma[OUT_OFF + i])) {
-				usb_console_line(usb_fn.cline.line);
+		if (hakios_kdp_mode) {
+			for (uint32_t i = 0; i < done; i++) {
+				kdp_rx_push(dwc3.dma[OUT_OFF + i]);    /* raw bytes for the debugger, not console lines */
+			}
+		} else {
+			for (uint32_t i = 0; i < done; i++) {
+				if (usb_devsh_put_left != 0) {
+					usb_devsh_put_byte(dwc3.dma[OUT_OFF + i]);     /* a "put": raw bytes, not lines */
+				} else if (usbacm_line_feed(&usb_fn.cline, dwc3.dma[OUT_OFF + i])) {
+					usb_console_line(usb_fn.cline.line);
+				}
 			}
 		}
 		if (usb_fn.acm.config != 0 && !(usb_fn.acm.halted & 1)) {
