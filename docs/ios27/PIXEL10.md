@@ -201,9 +201,12 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 - **`46-timebase`**: iOS has 24 MHz built in as constants; the Tensor's counter runs at 38.4 MHz as every document says. The step puts 625/24
   in the places [TIMEBASE.md](TIMEBASE.md) lists. **The loader's first line prints `CNTFRQ=`**: another number there means building the root
   again with `TIMEBASE_HZ=` that number; until then every clock and animation of iOS runs at the wrong speed.
-- **`48-cache-words`**: six words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had four of them since
-  October, at its own cache's addresses; the other two are the size of the screen
-  (below). PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
+- **`48-cache-words`**: twelve words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had four of them since
+  October, at its own cache's addresses; three are the size of the screen (below); three keep Weather's animated backgrounds, which are
+  Metal's, from starting while there is no Metal device (the app ended itself at every start and when it left the screen; now its background
+  stands still); one is the 30 seconds QuartzCore waits for a GPU in every program that wants to draw with Metal (300 looks, 100 ms apart). backboardd
+  does not pay them (the kernel answers it), but Safari's drawing process did, and WebKit ends that after 15 seconds without an answer, again and
+  again, so every web page stayed white. Those four are marked `cpu:`, and the step puts the words back when the GPU draws. PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
   was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
   context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
   `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
@@ -231,7 +234,7 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 
 ### The status bar and the size of the screen
 
-The panel is 360 x 808 points at three pixels a point, and no iPhone has that. Two places in iOS had to be told what to take instead:
+The panel is 360 x 808 points at three pixels a point, and no iPhone has that. Three places in iOS had to be told what to take instead:
 
 - **The Home Screen's layout.** SpringBoardHome knows a phone by its exact size or else goes down a ladder of sizes, and a screen smaller than all
   of them comes out as type 4, "iPhone X (D22, Zoomed)": the small icons of an iPhone with Display Zoom. The word at `0x1c6d855fc` makes the
@@ -239,6 +242,15 @@ The panel is 360 x 808 points at three pixels a point, and no iPhone has that. T
 - **The status bar's layout**, which SystemStatusUI picks by the width in pixels and the size of the notch. For 1080 pixels it has the two minis'
   only. SpringBoard takes the notch from the same type, but the bar multiplies it by the screen's scale over the mini's 2.88 (the mini draws at 3
   and scales down), so at our 3 nothing fitted and the bar had no time. The word at `0x229af55e0` says 3 for that layout.
+- **Voice Memos' columns.** The app gives its list the width that 388 points for the recording leave over: 360 - 0.5 - 388 - 1 = -29.5. UIKit has
+  two split views and picks by the same switch as Liquid Glass. Every iPhone gets the new one, which takes the number (in one column it means
+  nothing); while the CPU draws, glass is off (`84-ca-software`) and we get the old one, which throws, so the app ended at every start. The word
+  at `0x18537bf60` lets the old one take it as well.
+- **Pictures that exist only in wide colour.** The loader tells iOS that the screen is sRGB (`dt_identity()` in `xnuloader/devicetree.c`): with the
+  iPhone's own P3, WebKit and UIKit draw into ten-bit surfaces, which our drivers do not all take. But CoreUI looks for a picture in P3 first and
+  then in sRGB when the screen is P3, and in sRGB alone when it is not, so whatever Apple ships in P3 only was not found: Journal ended itself at
+  its empty page, Reminders' welcome page showed a question mark. The word at `0x1bc71d9f4` makes CoreUI always look the first way. The surfaces
+  stay as they are.
 
 The S9 has the first problem too; there `userland/src/inject_sb.c` sets the stored type before anything asks.
 
