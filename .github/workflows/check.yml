@@ -132,7 +132,7 @@ jobs:
         run: bash tools/ios27/fullroot/frankel-steps-test.sh
       - name: "Root step 99-var-temp: a booted root's leftover temp (/private/var/dirs_cleaner, folders/*/*/T, tmp) emptied, the directories, caches and the rest kept, on a synthetic root"
         run: bash tools/ios27/fullroot/var-temp-step-test.sh
-      - name: "What a run in QEMU leaves in a Pixel root is taken out before a phone gets it (warm-clean.sh): on a made-up root, and broken in nine ways"
+      - name: "What a run in QEMU leaves in a Pixel root is taken out before a phone gets it (warm-clean.sh): on a made-up root, and broken in ten ways"
         run: bash tools/ios27/pixel/warm-clean-test.sh
       - name: "The report on a long run of iOS (soak-report.py): a leak, a restart loop, a slow clock and a starved process found in a made-up log"
         run: python3 tools/ios27/soak/soak-report-test.py
