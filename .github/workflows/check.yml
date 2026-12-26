@@ -261,6 +261,8 @@ jobs:
       - name: "The S9 and S8 kernels' C and C++ compile: S9 ios-27 and ios-16.5, S8 ios-16.5 (tools/ios27/ksyntax.py: the changed units against the Mac's compile packs)"
         run: |
           python3 tools/ios27/ksyntax.py selftest
+          # Linux only (ci/scion-ci/linux-only): a runner whose installed linux-only list predates this step has no pack to check
+          if [ "$(uname)" != Linux ]; then echo "skipped on macOS: the compile packs are kept on the VPS (check-linux checks them)"; exit 0; fi
           python3 tools/ios27/ksyntax.py check
       - name: The web clips (manifest, icons, plists, the room they take in etc/var.skel) are made the same way every time
         run: python3 tools/webclips-test.py

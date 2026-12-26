@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>application-identifier</key><string>org.s9.looksmgr</string><key>platform-application</key><true/>
+<key>com.apple.private.security.no-sandbox</key><true/><key>com.apple.frontboard.shutdown</key><true/>
+<key>com.apple.security.exception.mach-lookup.global-name</key><array><string>com.apple.frontboard.systemappservices</string></array>
+</dict></plist>
