@@ -21,6 +21,8 @@ All with `rd=ufsroot0 rootrw=1`. `mkimage.sh -R usb`, `-R ram:NAME` and `-R own:
 memory if it was ever written, and from below if not; a write goes to memory, with the rest of its piece read from below first.
 `cow_mb=N` is how much memory that may take: 1024 MB, and never more than a third of the machine's. After that a write to a new place fails,
 is said in the log, and is counted; what is already there can still be written. `sysctl kern.hakios.overlay` says how much is used.
+What the file system frees (deleted files, HFS+'s trim) is memory for new writes, once all four 4 KB blocks of a piece are free. So the
+limit counts what iOS has on the disk at a time, not all it ever wrote; the memory itself stays with the overlay.
 There is no way from this code to the disk below: it is given a function that reads, and none that writes.
 
 ## The image over the cable
