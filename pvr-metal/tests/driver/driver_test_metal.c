@@ -470,6 +470,27 @@ test_rows_of_64(struct metal *m)
 	mmd_texture_release(narrow);
 }
 
+/* most apps leave renderTargetWidth and renderTargetHeight at 0: the pass is as its smallest attachment, a level of a texture too */
+static void
+test_no_size(struct metal *m)
+{
+	const uint64_t levels[2] = { 2, 1 }, slices[2] = { 0, 1 };
+	const struct pvr_user_pass *pass;
+
+	for (unsigned i = 0; i < 4; i++) {
+		static const uint32_t width[4] = { METAL_WIDTH, METAL_WIDTH, 32, 100 }, height[4] = { METAL_HEIGHT, METAL_HEIGHT, 32, METAL_HEIGHT };
+		NmbTexture *level = mmd_texture_new_view(m->blurred, METAL_BGRA, 2, levels, slices, false), *target = i == 2 ? level : m->drawable;
+		NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
+
+		test_check(level != NULL && metal_pass(m, cb, target, i == 1 ? m->glow : NULL, i == 3 ? 100 : 0, 0, m->icon, 1) && mmd_command_buffer_commit(cb) &&
+		    mmd_command_buffer_wait(cb, 10000) == 0 && mmd_command_buffer_status(cb) == 4, "a pass that does not say how large it is", i);
+		pass = &m->fake->job[(m->fake->jobs - 1) % PVR_FAKE_JOBS].pass;
+		test_check(pass->width == width[i] && pass->height == height[i], "as large as its smallest attachment", (long)(pass->width * 10000 + pass->height));
+		mmd_command_buffer_release(cb);
+		mmd_texture_release(level);
+	}
+}
+
 static double
 metal_now(void)
 {
@@ -509,6 +530,7 @@ test_metal(void)
 	test_failed_job(&m);
 	test_four_samples(&m);
 	test_rows_of_64(&m);
+	test_no_size(&m);
 	test_many_frames(&m);
 	if (getenv("PVR_TIME") != NULL) {
 		metal_time(&m);
