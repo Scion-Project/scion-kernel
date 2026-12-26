@@ -2,7 +2,7 @@
 # by fullroot/steps.d/48-cache-words.sh. The S9's list for the same iOS is ../s9/patches-24C69.txt (iPhone12,1: other addresses), and
 # docs/ios27/UPDATING-IOS.md names each function. Found on 23 December 2026 with ../speed/samecode.py: the 48 instructions around each of
 # the S9's words, addresses masked, are in this cache exactly once. Numbers read from the image; no Apple code is in this file.
-# The last two are the Pixel's alone, for a screen no iPhone has (docs/ios27/PIXEL10.md, "The status bar and the size of the screen").
+# The last three are the Pixel's alone, for a screen no iPhone has (docs/ios27/PIXEL10.md, "The status bar and the size of the screen").
 # The S9's fifth word (QuartzCore's 10 Hz clamp) is not here: it had no effect on a phone (docs/ios27/NIGHT.md).
 0x1abcbb438 d503237f d65f03c0 SystemConfiguration: the wait-for-IOKit-to-quiesce block returns at once (Settings hung in it)
 0x1aadb4a1c d503237f d65f03c0 SafariCore: WBSSetUpAccessToAppDataContainerWithIdentifier returns at once (kbd crashed on first use)
@@ -10,3 +10,4 @@
 0x1a5dd7bac 948ad235 1400000e CoreImage: a default CIContext without Metal is the software context, not nil (the call it replaces asks isOpenCLAvailable)
 0x1c6d855fc 52800089 52800129 SpringBoardHome: a phone smaller than every known one is laid out as an iPhone 12 mini (type 9), not as a zoomed iPhone X (type 4)
 0x229af55e0 fd478500 1e611000 SystemStatusUI: the layout for 1080 pixels and that phone's notch is for 3 pixels a point (this panel), not the mini's 2.88: without a layout that fits, the bar has no time
+0x18537bf60 5400028a 14000014 UIKitCore: the split view of before Liquid Glass takes a negative column width, as today's does (Voice Memos ended itself at every start: 360 points are fewer than it counts on)
