@@ -79,7 +79,8 @@ put_texels(struct ask_gpu *gpu, struct ask_answer *a)
 {
 	static const struct { const char *name; uint64_t format; } formats[] = { { "RGBA8", ASK_RGBA8 }, { "BGRA8", ASK_BGRA8 }, { "BGRA8 sRGB", ASK_BGRA8_SRGB },
 	    { "RGB10A2", ASK_RGB10A2 }, { "BGR10A2", ASK_BGR10A2 }, { "RGBA16F", ASK_RGBA16F }, { "RG16F", ASK_RG16F }, { "R8", ASK_R8 }, { "RG8", ASK_RG8 },
-	    { "R32F", ASK_R32F }, { "RGBA32F", ASK_RGBA32F } };
+	    { "R32F", ASK_R32F }, { "RGBA32F", ASK_RGBA32F },
+	    { "B5G6R5", ASK_B5G6R5 }, { "BGR5A1", ASK_BGR5A1 }, { "A1BGR5", ASK_A1BGR5 }, { "ABGR4", ASK_ABGR4 } };
 	uint32_t at[16 * 9][4];
 
 	for (uint32_t i = 0; i < ASK_COUNT(at); i++) {
@@ -268,6 +269,32 @@ put_solids(struct ask_gpu *gpu, struct ask_answer *a)
 	    textures_look(gpu, a, "3D, linear", "ask_deep", deep, linear, places, 96, -0.012f, 1);
 }
 
+/* a cube's memory seen as six layers, read and written by a side's number */
+static bool
+put_sides(struct ask_gpu *gpu, struct ask_answer *a)
+{
+	enum { SIDE = 8, N = 6 * SIDE * SIDE };
+	const struct NmbTextureDescriptor d = ask_describe(ASK_CUBE, ASK_RGBA8, SIDE, SIDE, ASK_READ | ASK_WRITE);
+	struct NmbTexture *filled = textures_filled(gpu, ASK_CUBE, ASK_RGBA8, SIDE, SIDE, 1, 1), *written = ask_texture(gpu, &d, NULL);
+	struct NmbBuffer *out = ask_buffer(gpu, NULL, 16 * N);
+	uint32_t at[N][4];
+	float should[4 * N];
+
+	for (uint32_t i = 0; i < N; i++) {
+		const uint32_t x = i % SIDE, y = i / SIDE % SIDE, side = i / SIDE / SIDE;
+
+		memcpy(at[i], (const uint32_t[4]){ x, y, side, 0 }, 16);
+		memcpy(should + 4 * i, (const float[4]){ (float)(16 * x) / 255, (float)(16 * y) / 255, (float)(16 * side) / 255, 1 }, 16);
+	}
+	if (!textures_look(gpu, a, "read", "ask_side_texels", filled, NULL, at, N, 1e-6f, 1) ||
+	    !ask_kernel(gpu, &(struct ask_kernel){ .name = "ask_sides_written", .textures = { written }, .threads = { SIDE, SIDE, 6 }, .group = { SIDE, SIDE } }) ||
+	    !ask_kernel(gpu, &(struct ask_kernel){ .name = "ask_side_texels", .buffers = { ask_buffer(gpu, at, sizeof(at)), out }, .textures = { written }, .threads = { N } })) {
+		return false;
+	}
+	ask_floats_known(a, "written, and read", 1e-6f, ask_bytes_of(out), should, 4 * N);
+	return true;
+}
+
 static bool
 put_shadows(struct ask_gpu *gpu, struct ask_answer *a)
 {
@@ -399,6 +426,7 @@ static const struct ask_question textures_questions[] = {
 	{ "edges", "each way to go on behind a texture's edge, nearest and linear", "the sampler's word for that way (state/pvr_sampler.c)", put_edges, 0 },
 	{ "levels", "levels chosen by number and by slope", "the sampler's least and most level (state/pvr_sampler.c); by a slope a little off is a rounder ellipse", put_levels, 0 },
 	{ "solids", "cubes inside a side and over an edge, and 3D", "only over an edge: the chip filters there as Apple's does not, or needs a bit for it", put_solids, 0 },
+	{ "sides", "a cube's texels read and written by the side's number", "the sides are not one behind the other as layers are (driver/objects, the cube's second image)", put_sides, 0 },
 	{ "shadows", "depths compared by the sampler", "the comparison's number, or which side of it the reference is on", put_shadows, 0 },
 	{ "four", "four texels at once, and a bicubic filter made of linear ones", "the order of the four; bicubic a little off: the steps of `weights`", put_four, 0 },
 	{ "missing", "texels, levels and layers there are not",

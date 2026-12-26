@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* Pixels: formats, blending, depth, slopes, several samples, and what a pass finds that another one left. */
+/* Pixels: formats, blending, depth, slopes, and what a pass finds that another one left. */
 #include "ask_work.h"
 
 #include "mmd_abi.h"
@@ -42,7 +42,7 @@ put_targets(struct ask_gpu *gpu, struct ask_answer *a)
 {
 	static const struct { const char *name; uint64_t format; } formats[] = { { "RGBA8", ASK_RGBA8 }, { "BGRA8", ASK_BGRA8 }, { "BGRA8 sRGB", ASK_BGRA8_SRGB },
 	    { "RGB10A2", ASK_RGB10A2 }, { "BGR10A2", ASK_BGR10A2 }, { "RGBA16F", ASK_RGBA16F }, { "RG16F", ASK_RG16F }, { "R16F", ASK_R16F }, { "R8", ASK_R8 }, { "RG8", ASK_RG8 },
-	    { "RGBA32F", ASK_RGBA32F } };
+	    { "RGBA32F", ASK_RGBA32F }, { "B5G6R5", ASK_B5G6R5 }, { "BGR5A1", ASK_BGR5A1 }, { "A1BGR5", ASK_A1BGR5 }, { "ABGR4", ASK_ABGR4 } };
 	const float some[4] = { 0.3f, 0.1f, 0.6f, 0.4f };
 
 	for (unsigned i = 0; i < ASK_COUNT(formats); i++) {
@@ -244,6 +244,32 @@ put_slopes(struct ask_gpu *gpu, struct ask_answer *a)
 	return true;
 }
 
+/* narrow bands side by side whose place grows in one and stands still in the next, as CoreAnimation draws the soft edge of a layer */
+static bool
+put_bands(struct ask_gpu *gpu, struct ask_answer *a)
+{
+	enum { BANDS = 12 };
+	struct NmbTexture *target = ask_target(gpu, ASK_RGBA32F, PIXELS_WIDTH, PIXELS_HEIGHT);
+	const struct NmbRenderPassDescriptor pass = ask_pass_of(target, NULL);
+	struct ask_corner c[2 * (BANDS + 1)] = { 0 };
+	struct ask_draw d = pixels_draw("ask_slopes", NULL);
+
+	for (unsigned i = 0; i < ASK_COUNT(c); i++) {
+		const float across = (float)(i / 2) / BANDS * 0.7f - 0.6f;
+
+		/* a little slanted: every place an edge can have in a group of four pixels */
+		memcpy(c[i].at, (const float[4]){ across + (i & 1 ? 0.23f : 0), i & 1 ? -0.9f : 0.9f, 0.5f, 1 }, 16);
+		c[i].more[0] = c[i].more[1] = (float)((i / 2 + 1) / 2);
+	}
+	d.corners = ask_buffer(gpu, c, sizeof(c));
+	d.count = ASK_COUNT(c);
+	if (!ask_pass(gpu, &pass, &d, 1)) {
+		return false;
+	}
+	ask_shown(a, "slopes in narrow bands", target);
+	return true;
+}
+
 static bool
 put_textured(struct ask_gpu *gpu, struct ask_answer *a)
 {
@@ -274,52 +300,69 @@ put_textured(struct ask_gpu *gpu, struct ask_answer *a)
 	return true;
 }
 
-/* -- several samples -- */
+/* -- who sees it -- */
 
-/* where Metal's four samples are in a pixel */
-static float
-pixels_share(float x, float y)
-{
-	static const float at[4][2] = { { 0.375f, 0.125f }, { 0.875f, 0.375f }, { 0.125f, 0.625f }, { 0.625f, 0.875f } };
-	float n = 0;
-
-	for (unsigned i = 0; i < 4; i++) {
-		/* under the line from the upper left to the lower right corner, a little steeper than any row of samples */
-		n += (y + at[i][1]) / PIXELS_HEIGHT > (x + at[i][0]) / PIXELS_WIDTH;
-	}
-	return n / 4;
-}
-
+/* pictures in rows of any 64 bytes, starting at any 64, as the interface has them for small layers: read by a kernel, and drawn to */
 static bool
-put_samples(struct ask_gpu *gpu, struct ask_answer *a)
+put_rows(struct ask_gpu *gpu, struct ask_answer *a)
 {
-	struct NmbTextureDescriptor t = ask_describe(4, ASK_RGBA8, PIXELS_WIDTH, PIXELS_HEIGHT, ASK_TARGET);
-	struct NmbTexture *many, *target = ask_target(gpu, ASK_RGBA8, PIXELS_WIDTH, PIXELS_HEIGHT);
-	const struct ask_corner c[3] = { { { -1, 1, 0.5f, 1 }, { 1, 1, 1, 1 }, { 0 } }, { { 1, -1, 0.5f, 1 }, { 1, 1, 1, 1 }, { 0 } }, { { -1, -1, 0.5f, 1 }, { 1, 1, 1, 1 }, { 0 } } };
-	struct ask_draw d = pixels_draw("ask_color", ask_buffer(gpu, c, sizeof(c)));
-	struct NmbRenderPassDescriptor pass = ask_pass_of(target, NULL);
-	static float is[PIXELS_WIDTH * PIXELS_HEIGHT], should[PIXELS_WIDTH * PIXELS_HEIGHT];
-	const uint8_t *texels;
+	enum { HIGH = 40, START = 64, MOST = 80 };
+	static const uint32_t sizes[][2] = { { 16, 64 }, { 13, 64 }, { 32, 128 }, { 48, 192 }, { 33, 192 }, { 80, 320 } };       /* pixels, bytes a row */
+	const float white[4] = { 1, 1, 1, 1 };
+	static uint32_t texels[START / 4 + MOST * HIGH + 16], at[MOST * HIGH][4];
+	static float should[4 * MOST * HIGH];
 
-	t.samples = 4;
-	many = ask_texture(gpu, &t, NULL);
-	d.primitive = ASK_TRIANGLES;
-	d.count = 3;
-	pass.samples = 4;
-	pass.colors[0] = (struct NmbPassAttachment){ .texture = many, .load = 2, .store = 2, .resolve_texture = target };
-	if (!ask_pass(gpu, &pass, &d, 1)) {
-		return false;
+	for (unsigned i = 0; i < ASK_COUNT(sizes); i++) {
+		const uint32_t wide = sizes[i][0], row = sizes[i][1] / 4, n = wide * HIGH, all = START / 4 + row * HIGH + 16;
+		const struct NmbTextureDescriptor t = ask_describe(ASK_2D, ASK_RGBA8, wide, HIGH, ASK_TARGET | ASK_READ);
+		struct NmbBuffer *memory, *out = ask_buffer(gpu, NULL, 16 * n);
+		uint32_t beside = 0, none = 0, *is;
+		struct NmbTexture *texture;
+		struct ask_kernel k = { .name = "ask_texels", .threads = { n } };
+		struct ask_draw d = pixels_draw("ask_place_shown", pixels_rectangle(gpu, -1, 1, 1, -1, pixels_flat, white, 1));
+		char what[48];
+
+		for (uint32_t w = 0; w < all; w++) {
+			texels[w] = 0xff000000u | w * 0x10305u;
+		}
+		for (uint32_t p = 0; p < n; p++) {
+			const uint32_t texel = texels[START / 4 + p / wide * row + p % wide];
+
+			memcpy(at[p], (const uint32_t[4]){ p % wide, p / wide, 0, 0 }, 16);
+			for (unsigned c = 0; c < 4; c++) {
+				should[4 * p + c] = (float)(texel >> 8 * c & 255) / 255;
+			}
+		}
+		memory = ask_buffer(gpu, texels, 4 * all);
+		texture = mmd_texture_new_on_buffer(memory, &t, START, 4 * row, true);
+		k.buffers[0] = ask_buffer(gpu, at, 16 * n);
+		k.buffers[1] = out;
+		k.textures[0] = texture;
+		if (texture == NULL || !ask_kernel(gpu, &k)) {
+			return false;
+		}
+		snprintf(what, sizeof(what), "%u pixels, rows of %u bytes: read", wide, 4 * row);
+		ask_floats_known(a, what, 1e-6f, ask_bytes_of(out), should, 4 * n);
+
+		const struct NmbRenderPassDescriptor pass = ask_pass_of(texture, NULL);
+
+		if (!ask_pass(gpu, &pass, &d, 1)) {
+			return false;
+		}
+		snprintf(what, sizeof(what), "%u pixels, rows of %u bytes: drawn to", wide, 4 * row);
+		ask_shown(a, what, texture);
+		/* and nothing before it, behind it, or at the ends of its rows */
+		is = ask_bytes_of(memory);
+		for (uint32_t w = 0; w < all; w++) {
+			const uint32_t in = w - START / 4;
+
+			beside += (w < START / 4 || in >= row * HIGH || in % row >= wide) && is[w] != texels[w];
+		}
+		snprintf(what, sizeof(what), "%u, %u: words beside it that changed", wide, 4 * row);
+		ask_words_known(a, what, &beside, &none, 1);
 	}
-	texels = ask_texels(target);
-	for (uint32_t i = 0; i < PIXELS_WIDTH * PIXELS_HEIGHT; i++) {
-		is[i] = (float)texels[4 * i] / 255;
-		should[i] = pixels_share((float)(i % PIXELS_WIDTH), (float)(i / PIXELS_WIDTH));
-	}
-	ask_floats_known(a, "how much of each pixel a slanted edge leaves", -0.01f, is, should, PIXELS_WIDTH * PIXELS_HEIGHT);
 	return true;
 }
-
-/* -- who sees it -- */
 
 /* a picture in a buffer's memory, as a surface is: the CPU looks as soon as the job is over */
 static bool
@@ -355,6 +398,8 @@ static const struct ask_question pixels_questions[] = {
 	{ "targets", "each format a target may have, cleared, drawn over and blended", "one format: how a pixel is packed at a tile's end (state/pvr_pixel.c). sRGB too dark: blended after it was packed",
 	    put_targets, 0 },
 	{ "shown", "a hundred pictures in memory like a surface's, looked at by the CPU at once", "old pixels: the picture was in the GPU's cache. The kernel has to write it back (step 11's line)", put_shown, 0 },
+	{ "rows", "pictures in rows of 64, 128, 192 and 320 bytes, starting at 64, read and drawn to",
+	    "only the 320 or the 128 right: the chip's rows or starts are coarser, and MM_LINEAR_ALIGN has to say so (state/pvr_image.c, stream/pvr_picture.c)", put_rows, 0 },
 	{ "blended", "twelve translucent triangles on top of each other, in one draw and in twelve",
 	    "one draw wrong and twelve right: triangles of a draw are merged, and blending needs the bit against it too (0x200 in a fragment's record, stream/pvr_draw.c)", put_blended, 0 },
 	{ "over", "a shader that reads the pixel it writes", "the second one sees what is under the first: the same bit, or the wait before a pixel is read", put_over, 0 },
@@ -365,9 +410,9 @@ static const struct ask_question pixels_questions[] = {
 	{ "stencil", "a stencil that is written, compared and counted", "the operations' numbers (stream/pvr_draw.c), or where the stencil lies in its image", put_stencil, 0 },
 	{ "slopes", "how a value changes from pixel to pixel, with all pixels there and with half of them",
 	    "the second one only: a pixel that ended does not help its neighbours any more; discards have to wait until the slopes are read", put_slopes, 0 },
+	{ "bands", "slopes in narrow bands that touch each other",
+	    "only pixels at the edges: the chip takes the slope from the neighbour's triangle, as Apple's does. Every pixel: its groups of four", put_bands, 0 },
 	{ "textured", "a texture that gets smaller to the back, its level chosen by the slope", "one level off: Metal's and the chip's level for the same slope", put_textured, 0 },
-	{ "samples", "four samples a pixel, against where Metal has them", "other shares at the edge: the samples' places; no edge at all: the resolve. MM_MSAA=1 can be the default when this is right",
-	    put_samples, ASK_NO_MODEL | ASK_MSAA },
 };
 
 const struct ask_questions ask_about_pixels = { pixels_questions, ASK_COUNT(pixels_questions) };

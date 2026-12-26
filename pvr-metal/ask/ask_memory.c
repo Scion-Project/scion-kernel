@@ -117,13 +117,14 @@ put_atomics(struct ask_gpu *gpu, struct ask_answer *a)
 
 /* -- groups -- */
 
+/* `across` x `down` threads in groups of `wide` x `high` */
 static bool
-memory_meets(struct ask_gpu *gpu, struct ask_answer *a, const char *what, uint32_t size)
+memory_meets_in(struct ask_gpu *gpu, struct ask_answer *a, const char *what, uint32_t across, uint32_t down, uint32_t wide, uint32_t high)
 {
-	const uint32_t groups = 24, n = groups * size;
+	const uint32_t n = across * down;
 	uint32_t *should = calloc(n, 4);
 	struct NmbBuffer *out = ask_buffer(gpu, NULL, 4ull * n);
-	const struct ask_kernel k = { .name = "ask_meets", .buffers = { out }, .group_memory = (4 * size + 15) & ~15u, .threads = { n }, .group = { size } };
+	const struct ask_kernel k = { .name = "ask_meets", .buffers = { out }, .group_memory = (4 * wide * high + 15) & ~15u, .threads = { across, down }, .group = { wide, high } };
 
 	/* the one before it got what it itself left */
 	for (uint32_t i = 0; i < n; i++) {
@@ -137,10 +138,25 @@ memory_meets(struct ask_gpu *gpu, struct ask_answer *a, const char *what, uint32
 }
 
 static bool
+memory_meets(struct ask_gpu *gpu, struct ask_answer *a, const char *what, uint32_t size)
+{
+	return memory_meets_in(gpu, a, what, 24 * size, 1, size, 1);
+}
+
+static bool
 put_meets(struct ask_gpu *gpu, struct ask_answer *a)
 {
 	return memory_meets(gpu, a, "groups of 16", 16) && memory_meets(gpu, a, "groups of 32", 32) && memory_meets(gpu, a, "groups of 100", 100) &&
 	    memory_meets(gpu, a, "groups of 512", 512);
+}
+
+/* the groups at the ends of the grid are smaller, and are sent as grids of their own: none may use the memory of one that still runs */
+static bool
+put_uneven(struct ask_gpu *gpu, struct ask_answer *a)
+{
+	return memory_meets_in(gpu, a, "100 in groups of 32", 100, 1, 32, 1) && memory_meets_in(gpu, a, "1000 in groups of 300", 1000, 1, 300, 1) &&
+	    memory_meets_in(gpu, a, "3 in a group of 16", 3, 1, 16, 1) && memory_meets_in(gpu, a, "61 x 37 in groups of 8 x 8", 61, 37, 8, 8) &&
+	    memory_meets_in(gpu, a, "130 x 70 in groups of 32 x 16", 130, 70, 32, 16);
 }
 
 static bool
@@ -239,6 +255,8 @@ static const struct ask_question memory_questions[] = {
 	{ "atomics", "2048 threads at one word", "a sum too small: the operation is not the one that was meant, or not one step", put_atomics, 0 },
 	{ "meets", "threads of a group wait for each other, in groups of half a task, one, some and sixteen",
 	    "right up to 32 and wrong above: the barrier counts something else than tasks (stream/pvr_grid.c). No answer at all: it waits for ever", put_meets, 0 },
+	{ "uneven", "the same in grids that their groups do not divide",
+	    "`meets` right and this wrong: the smaller groups at the ends share memory with whole ones (driver/pass/pvr_pass_compute.c, pvr_dispatch_behind), or are told a wrong size", put_uneven, 0 },
 	{ "together", "what the 32 threads of a task tell each other, and who counts when only some go one way", "the row's instruction (compiler/nir/pvr_nir_subgroup.c)", put_together, 0 },
 	{ "askew", "words that start at any byte, which Metal forbids and shaders do", "the low bits of an address are cut off: nothing to change, but shaders that do it differ from Apple's", put_askew, 0 },
 };

@@ -38,7 +38,7 @@ def asked(program, *options):
 def said_there(console):
     return open(console).read().splitlines()
 
-QUESTIONS, NOT_HERE = 53, 6                                                 # those the core cannot do, or that are wrong on purpose
+QUESTIONS, NOT_HERE = 60, 4                                                 # those the core cannot do, or that are wrong on purpose
 build(["-O1", "-g"] if not once else ["-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
 status, said = asked(tmp + "/tool/pvr-ask", "-t", "300", "-w", "60")
 if status != 0 or "the GPU does small jobs, after" not in said or "asked: %d as they should be, 0 other, 0 did not end well, %d left out" % (QUESTIONS - NOT_HERE, NOT_HERE) not in said:
@@ -57,8 +57,17 @@ chips = [
     (CORE + "compute.c", "y = i / d->size[0] % d->size[1]", "y = i / d->size[0]", "where", "OTHER", "a row too far in a group"),
     (CORE + "iterate.c", "(source & PVR_CORE_BY_W) != 0)", "false)", "triangle", "OTHER", "colours without the depth's part"),
     (CORE + "triangle.c", "return fabs(e->x) > slope * 1e-9 ? e->x > 0 : e->y > 0;", "return true;", "covers", "OTHER", "both triangles have the edge between them"),
+    (CORE + "triangle.c", "PVR_CORE_STEPS          256.0", "PVR_CORE_STEPS          16.0", "steps", "OTHER", "corners on steps of 1/16 of a pixel"),
+    (CORE + "pack.c", "(const uint8_t[4]){ 5, 5, 5, 1 }", "(const uint8_t[4]){ 1, 5, 5, 5 }", "targets", "OTHER", "BGR5A1 with its alpha at the other end"),
     (CORE + "fragment.c", "(float)f->x + 0.5f", "(float)(f->x % 32) + 0.5f", "place", "OTHER", "places inside of a tile"),
     (CORE + "fragment.c", "own ? f->depth[i] : depth", "f->depth[i]", "depth", "OTHER", "a shader's own depth ignored"),
+    (CORE + "store.c", "s->va + (uint64_t)(y * s->stride + x) * bytes", "(s->va & ~255ull) + (uint64_t)(y * s->stride + x) * bytes", "rows", "OTHER", "rows that start at 256 only, whatever it is told"),
+    (CORE + "fragment.c", "f->x, f->y, f->sample) * p->pixel_words]", "f->x, f->y, 0) * p->pixel_words]", "blended4", "OTHER", "all samples blended with the first"),
+    (CORE + "store.c", "samples_log2, x, y, sample) * bytes", "samples_log2, x, y, 0) * bytes", "blended4", "OTHER", "one of four samples put aside"),
+    ("pvr-metal/tests/core/pvr_core.c", "pvr_core_tiles_start(p, &p->pass->again);", "pvr_core_tiles_start(p, &p->pass->background);", "many4", "OTHER", "what was put aside is lost"),
+    (CORE + "line.c", "place, part) && part[1] < 1", "place, part)", "lines", "OTHER", "a line that has the pixel it ends in"),
+    (SIM + "image.c", "layer * image->layout.layer", "(layer ^ 1) * image->layout.layer", "sides", "OTHER", "a cube's sides in another order"),
+    ("native-metal/src/encode/pieces.c", "p.at.first_thread[i] = end ? (uint32_t)(whole * size[i]) : 0;", "p.at.first_thread[i] = end ? (uint32_t)whole : 0;", "uneven", "OTHER", "threads at the ends that take themselves for others"),
     (CORE + "depth.c", "return was == 255 ? 255 : (uint8_t)(was + 1);", "return was;", "stencil", "OTHER", "a stencil that does not count"),
     (CORE + "triangle.c", "if (!(w > 0) || !(size > 0)) {", "__builtin_trap();\n	if (!(w > 0) || !(size > 0)) {", "points", "ENDED", "a chip that dies at the first point"),
     (CORE + "compute.c", "job->core->groups++;", "for (;;) { }", "atomics", "LOST", "a chip on which no job ends any more"),
