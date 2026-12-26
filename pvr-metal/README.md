@@ -21,6 +21,7 @@ What there is:
 | Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel or several |
 | Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests |
 | The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, the phone's kernel under it (`driver/kernel/`), a GPU of the process's own memory for tests. Passes of four samples a pixel, which live in the tiles and leave as their average, are off unless `MM_MSAA=1`. Refused by name: other numbers of samples, textures of several samples read by a shader, alpha to coverage. Not run yet: any of it on a phone; the side to the kernel has only met a kernel of the test's own |
+| The questions for the first day with a real chip, answered by the simulated core and by the chip, and compared | `ask/` | 53, all of them answered as they should be by the simulated core but for six it cannot be asked; how to run them on the phone: [docs/pixel10-gpu.md](../docs/pixel10-gpu.md) |
 
 Nothing here has run on a phone.
 
@@ -85,6 +86,11 @@ buffer's address or the name a texture or a sampler has (`gpuResourceID`), and w
 as if the program had bound it. So hazards, residency and the null objects work as for any other binding. Two things follow
 from it: a set the GPU writes, or the program after the draw is encoded, is not seen as it is then, and an array of textures
 without a length, or one longer than there are slots, is refused.
+
+A grid of threads that is not whole threadgroups (`dispatchThreads:threadsPerThreadgroup:`) is up to eight dispatches with groups
+of one size each (`native-metal/src/encode/pieces.h`), without a barrier between them. The kernel function is told where its part
+begins and how big the whole grid is (`PVR_SHARED_GRID`, `..._FIRST_GROUP`, `..._FIRST_INSTANCE`). What `[[threads_per_threadgroup]]`
+and the others say in a smaller group was measured on Apple's GPU. The S9's driver refuses such a grid by name.
 
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and

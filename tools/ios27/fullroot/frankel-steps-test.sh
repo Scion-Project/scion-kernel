@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
-# frankel-steps-test.sh : the Pixel 10's own root steps (46-timebase, 79-pvr-metal, 84-ca-software, 91-wifid, 93-thermald) and macho-pages.py
+# frankel-steps-test.sh : the Pixel 10's own root steps (46-timebase, 78-pvr-ask, 79-pvr-metal, 84-ca-software, 91-wifid, 93-thermald) and macho-pages.py
 # on a synthetic root: no phone, no Apple files, no Xcode (the program that thermald's build would make is a stand-in).
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -15,7 +15,7 @@ cp "$P" "$T/stock.plist"
 job() { "$PY" -c 'import plistlib,sys; print(next((j for j in plistlib.load(open(sys.argv[1],"rb"))["LaunchDaemons"].values() if j["Label"]==sys.argv[2]), None))' "$P" "$1"; }
 
 # the S9's root is not touched by any of them
-for s in 46-timebase 79-pvr-metal 84-ca-software 91-wifid 93-thermald; do DEVICE=starlte bash "$H/steps.d/$s.sh" "$R" >/dev/null; done
+for s in 46-timebase 78-pvr-ask 79-pvr-metal 84-ca-software 91-wifid 93-thermald; do DEVICE=starlte bash "$H/steps.d/$s.sh" "$R" >/dev/null; done
 cmp -s "$P" "$T/stock.plist" && [[ -z $(find "$R/private/var/local" "$R/usr/libexec" -type f) ]] && ok "the S9: nothing changed" || die "a Pixel step changed the S9's root"
 export DEVICE=frankel
 
@@ -36,6 +36,14 @@ try() { ENABLE_PVR_METAL=1 PVR_METAL_FILES=$T/f bash "$H/steps.d/79-pvr-metal.sh
 macho 0 14 "$B/StarbiteMetal"; macho 2 14 "$B/libpvr_metal.dylib"; [[ $(try) == *"'arm64 16384'"* ]] && ok "an arm64 bundle is refused" || die "arm64 taken"
 macho 2 12 "$B/StarbiteMetal"; [[ $(try) == *"'arm64e 4096'"* ]] && ok "a signature for 4 KB pages is refused" || die "4 KB taken"
 printf 'junk junk junk junk junk junk junk' > "$B/StarbiteMetal"; [[ $(try) == *"no good"* ]] && ok "a file that is no Mach-O is refused" || die "junk taken"
+
+# 78-pvr-ask: off by default; one for 16 KB pages only, its job says what it is asked for, once, and nothing goes to a disk; and back
+bash "$H/steps.d/78-pvr-ask.sh" "$R" >/dev/null; [[ ! -e $R/usr/libexec/scion-pvr-ask && $(job org.scion.pvr-ask) == None ]] && ok "no questions without being asked" || die "pvr-ask there"
+ask() { ENABLE_PVR_ASK=1 STRICT=1 PVR_ASK_FILE=$T/pvr-ask bash "$H/steps.d/78-pvr-ask.sh" "$R" "$@" 2>&1; }
+macho 2 12 "$T/pvr-ask"; if ask >"$T/said"; then die "4 KB taken"; elif grep -q "'arm64e 4096'" "$T/said"; then ok "questions signed for 4 KB pages are refused"; else die "$(cat "$T/said")"; fi
+macho 2 14 "$T/pvr-ask"; PVR_ASK_OPTIONS="-f 29 -r" ask >/dev/null; j=$(job org.scion.pvr-ask)
+[[ -x $R/usr/libexec/scion-pvr-ask && $j == *"'-w', '180', '-f', '29', '-r']"* && $j == *"'LaunchOnlyOnce': True"* && $j != *StandardOut* && $j != *KeepAlive* ]] && ok "pvr-ask installed: asked once, from the 29th on" || die "pvr-ask: $j"
+ask undo >/dev/null; [[ ! -e $R/usr/libexec/scion-pvr-ask && $(job org.scion.pvr-ask) == None ]] && ok "pvr-ask undone" || die "pvr-ask not undone"
 
 # 91-wifid: off by default, on only when asked, and back
 bash "$H/steps.d/91-wifid.sh" "$R" >/dev/null; [[ $(job com.apple.wifid) == *wlan* ]] && ok "wifid is left limited" || die "wifid freed without being asked"

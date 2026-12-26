@@ -65,7 +65,7 @@ test_bindings(void)
 	};
 	struct fake fake = { .program = { .shared_words = 32, .n_shared = sizeof(all) / sizeof(all[0]), .shared = fake.shared } };
 	static struct pvr_bindings b;
-	const struct pvr_grid_words grid = { { 1, 2, 3 }, { 4, 5, 6 }, 0xb812345678ull, 2048 };
+	const struct pvr_grid_words grid = { .groups = { 1, 2, 3 }, .size = { 4, 5, 6 }, .group_memory = 0xb812345678ull, .group_bytes = 2048 };
 	static const uint32_t want[32] = { 77, 640, 480, 6, 9, 13, 1, 55, 66, 0x40000, 0xba, 0x200000, 0x3f800000, 0x3f000000, 0, 0xbf800000,
 		1, 2, 3, 4, 5, 6, 0x12345678, 0xb8, 2048 };
 	uint32_t word[33] = { [32] = 0x1234 };

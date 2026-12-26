@@ -2196,94 +2196,7 @@ dump_promises(void)
 	}
 }
 
-/*
- * Every thread of the daemon, where it is and how it got there. Seventeen continuations are attached
- * to promises in a session and exactly one promise is ever finished, which is not a fact about the
- * bag: a promise completes when something runs its continuation, and continuations run on dispatch
- * queues, so a queue that is never serviced stops everything behind it. This says what each thread is
- * doing -- waiting in mach_msg for a reply that never comes, parked in __ulock_wait, or not there at
- * all -- and the run state and suspend count tell "blocked" from "never started", which are
- * different problems with different fixes. Nothing is suspended to read it: a snapshot taken by
- * stopping threads could stop one inside the write() this very line needs.
- */
-static void
-dump_threads(void)
-{
-	thread_act_array_t threads = NULL;
-	mach_msg_type_number_t count = 0;
-	mach_port_t me = mach_task_self();
-
-	if (task_threads(me, &threads, &count) != KERN_SUCCESS) {
-		say("hakios: store: task_threads() refused\n");
-		return;
-	}
-	/*
-	 * ... and where this program itself was loaded, because a thread of appstored sits in
-	 * __os_unfair_lock_lock_slow in every report of a run and the frames below it are in appstored's own
-	 * binary, not in the shared cache: without its load address those frames cannot be named.
-	 */
-	/*
-	 * ... and where every one of our libraries was loaded. A thread of appstored sits in
-	 * __os_unfair_lock_lock_slow under a Swift job in every report of a run, and the frames under it are
-	 * neither in the shared cache nor in appstored itself; whether they are in a library of ours decides
-	 * whether that deadlock is the daemon's or our own.
-	 */
-	say("hakios: store: %u threads (this program at %p)\n", count, _dyld_get_image_header(0));
-	{
-		static bool said;
-
-		if (!said) {
-			said = true;
-			for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-				const char *name = _dyld_get_image_name(i);
-
-				const struct mach_header *header = _dyld_get_image_header(i);
-				const char *last = name != NULL ? strrchr(name, '/') : NULL;
-
-				/*
-				 * Every image, once: the frames under the blocked thread are in none of the
-				 * three obvious ones (the daemon, our two), so the only way to name them is to
-				 * have the whole map. The shared cache is left out -- a2s names those.
-				 */
-				/*
-				 * /usr/lib used to be left out as noise, and that is exactly where the maker of
-				 * the refusal turned out to live: a frame at 0x10090d4fc fell between two
-				 * printed images and could not be named at all. Everything outside the shared
-				 * cache is printed now.
-				 */
-				if (name != NULL && strstr(name, "dyld_shared_cache") == NULL) {
-					say("hakios: store: image %p %s\n", header,
-					    last != NULL ? last + 1 : name);
-				}
-			}
-		}
-	}
-	for (unsigned i = 0; i < count; i++) {
-		arm_thread_state64_t state;
-		mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
-		struct thread_basic_info basic;
-		mach_msg_type_number_t basic_count = THREAD_BASIC_INFO_COUNT;
-		char text[10 * 20 + 1] = "";
-		int run_state = -1, suspend = -1;
-
-		if (thread_info(threads[i], THREAD_BASIC_INFO, (thread_info_t)&basic, &basic_count) == KERN_SUCCESS) {
-			run_state = basic.run_state;
-			suspend = basic.suspend_count;
-		}
-		if (thread_get_state(threads[i], ARM_THREAD_STATE64, (thread_state_t)&state, &state_count) != KERN_SUCCESS) {
-			say("hakios: store: thread %u: no state (run %d)\n", i, run_state);
-			continue;
-		}
-		frames_from((uintptr_t)arm_thread_state64_get_fp(state), text, sizeof(text));
-		say("hakios: store: thread %u: run %d suspend %d pc %#lx lr %#lx from%s\n", i, run_state, suspend,
-		    (uintptr_t)arm_thread_state64_get_pc(state) - slide,
-		    (uintptr_t)arm_thread_state64_get_lr(state) - slide, text);
-	}
-	for (unsigned i = 0; i < count; i++) {
-		mach_port_deallocate(me, threads[i]);
-	}
-	vm_deallocate(me, (vm_address_t)threads, count * sizeof(threads[0]));
-}
+#include "store_threads.h"       /* dump_threads(): every thread of the daemon, where it is and how it got there */
 
 static void
 say_the_fault(int signal_number, siginfo_t *info, void *context_in)
@@ -4254,19 +4167,26 @@ one_report(unsigned seconds)
 		    entered[i] == 0 ? "   <-- NEVER ENTERED: suspect the hook, not the code" : "");
 	}
 	hushed = !all;
-	dump_promises();
-	dump_tasks();
-	dump_bagkeys();
-	dump_errors();
-	dump_threads();
-	dump_tracked_promises();
-	dump_tracked_conts();
-	dump_prereq_types();
+	/*
+	 * Not even made when nobody reads them: they walk the stacks of threads that go on running, and
+	 * amsengagementd died in that after six minutes (26 Dec), for a list that was thrown away.
+	 */
+	if (all) {
+		dump_promises();
+		dump_tasks();
+		dump_bagkeys();
+		dump_errors();
+		dump_threads();
+		dump_tracked_promises();
+		dump_tracked_conts();
+	}
+	dump_prereq_types();            /* has a knob of its own */
 	hushed = false;                 /* what this one does is said: it changes things */
 	force_resolve_prereqs();
 	hushed = !all;
-	/* the long dumps once; the numbers in every report, because only a late one survives the log */
-	if (first) {
+	/* The long dumps once, and only when asked for. objc_copyClassList() sets up every class of every library, and their
+	 * pages of the shared cache become this process's own: 16 MB in amsaccountsd (5 -> 21 of its 22), and jetsam ended it. */
+	if (first && all) {
 		dump_selectors("AMSURLSession", "equest");
 		dump_selectors("JEBrotliDecoder", NULL);
 		dump_selectors("_TtGC9JetEngine7PromiseT__", NULL);

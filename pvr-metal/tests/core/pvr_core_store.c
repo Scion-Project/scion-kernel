@@ -94,7 +94,7 @@ pvr_core_store_all(struct pvr_core_picture *p, const struct pvr_core_store *s, b
 	uint8_t packed[16] = { 0 };
 	const uint32_t bytes = pvr_core_pack(packed, s, (const uint32_t[PVR_CORE_PIXEL_WORDS]){ 0 });
 
-	if (s->word + (s->halves || bytes > 4 ? (bytes + 3) / 4 : 1) > p->pixel_words + 1 || (s->va & (s->rows ? 0xff : 3)) != 0) {
+	if (s->word + (s->halves || bytes > 4 ? (bytes + 3) / 4 : 1) > p->pixel_words + 1 || (s->va & (s->rows ? PVR_ROWS_ALIGN - 1 : 3)) != 0) {
 		pvr_core_stop("a store of words a pixel does not have, or to no such address", s->va);
 	}
 	if (s->rows ? samples != 1 : !pvr_layout_make(&layout, pvr_core_pixel_of(bytes), (struct pvr_size){ 1u << s->x, 1u << s->y, 1 }, false, 1)) {

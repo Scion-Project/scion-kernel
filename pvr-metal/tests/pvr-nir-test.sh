@@ -74,6 +74,8 @@ def link(objects, to, extra):
 def run(test, programs, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
+    # a mistake that never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch them all
+    calm = ["sh", "-c", 'ulimit -t "$0" && exec "$@"', "600" if programs == 400 else "120"] + calm
     return subprocess.run(calm + [test, str(programs)] + sorted(glob.glob(tmp + "/*.bc")), **more).returncode
 
 checked = ["-O1", "-g", "-Werror"] + sanitizers
@@ -333,10 +335,7 @@ def one(n):
     open(source, "w").write(text.replace(was, bad))
     o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0], "-Icompiler/" + AIR])
     link([o] + [x for x in objects if not x.endswith("/" + os.path.basename(path) + ".o")], d + "/test", [])
-    try:
-        r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "PVR_FIRST": "1"})
-    except subprocess.TimeoutExpired:
-        r = 1
+    r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "PVR_FIRST": "1"})
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0] + m[3]]

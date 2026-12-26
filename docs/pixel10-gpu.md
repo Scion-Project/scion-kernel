@@ -71,6 +71,33 @@ Any program that may open the service can map any surface by its number, as with
 has mapped says so behind its submit (`PVR_USER_WRITTEN`, eight at a time). The display does not show the surface before that job is over,
 and another program can ask (`PVR_USER_DRAWN`). `drawing` in the status page is 0 while there is nothing to ask about.
 
+## The first day: `pvr-ask`
+
+Between step 13 and a compositor that draws with the GPU, one program ([`pvr-metal/ask/`](../pvr-metal/ask/)) puts 53 small questions to it through our own
+driver: kernels, textures, triangles and pictures of our own. The same work is done by the simulated core the driver was written against, and where the two differ a
+line says so, with what the chip said and which file is to blame. The order is from what everything needs to what can hang.
+
+- **Build**, on a Mac: `TARGETS=ask SCION_ARCH=arm64e SCION_PAGE_SIZE=16384 tools/ios27/metal2/mk-pvr-metal.sh`; it is `$W/stage/pvr-ask`.
+- **Bring it over**: `ENABLE_PVR_ASK=1 PVR_ASK_FILE=.../pvr-ask` for [`tools/ios27/pixel/build-root.sh`](../tools/ios27/pixel/build-root.sh) (step `78-pvr-ask`): launchd runs it once at each
+  start. Boot with `lga_gpu=13`, after steps 1 to 12 were right one by one, and with software rendering as it is by default. With a root over the cable or in memory
+  ([pixel10-root.md](pixel10-root.md)) Android's storage is only read.
+- **Read it** in the log: every line begins with `pvr-ask: `. A question's line is there before it is put, so the last one is what the phone did not survive.
+- **What it does to the phone**: jobs through the service `HakiosPVR`, and nothing else. It writes to no disk (but for `-p FOLDER`, by hand) and has no way to a
+  clock or a rail; those are what the kernel's steps made them.
+
+| Line behind a question | Meaning |
+|---|---|
+| `as it should be` | chip and model agree |
+| `OTHER: … What it means: …` | the chip answers differently. The lines above have the numbers or the first pixel; the text names what in the driver rests on it |
+| `ENDED: …` | a fault, a hang (30 seconds, the kernel's own limit for a job is 5) or a crash of that question's process. A small job is tried behind it, and if the GPU does that the next question is put |
+| `THE GPU IS LOST` | three small jobs were not done either: the core did not come back. Start the phone again and go on behind it with `PVR_ASK_OPTIONS="-f N"`; the line has the N |
+
+`pvr-ask -l` lists all questions with what follows from each. Two are wrong on purpose, a write to nowhere and a kernel without an end (`-r`): last, when the others are
+right. Then the compositor: `ENABLE_PVR_METAL=1`.
+
+**What stops the rest.** `store`, `where`, `exact` or `clear` wrong: nothing drawn can be right, stop there. `texels` or `levels` wrong: the pictures' layout in memory. `edges`, `weights`
+or `solids` wrong: small differences in pictures, go on. `samples` wrong: leave `MM_MSAA` off, as it is.
+
 ## When it goes wrong
 
 A job that hangs, faults or takes longer than five seconds is taken off by the firmware, which says whose it was. That connection's job is `FAILED`, whoever was
@@ -84,7 +111,8 @@ there is no GPU any more, and nobody waits for ever.
    the CPU's caches; this driver writes them out and takes nothing for granted.
 3. Whether a finished picture is in memory or in the GPU's cache (step 11's line).
 4. Whether the interrupt arrives. Without it the thread looks every millisecond while there is work.
-5. How long real work takes. Nothing in this repository says yet whether the home screen reaches 120 pictures a second.
+5. All that `pvr-ask` asks (above): how the chip rounds, filters, clamps and orders things.
+6. How long real work takes (its question `speed` is a first number). Nothing in this repository says yet whether the home screen reaches 120 pictures a second.
 
 Not done: giving way in the middle of a picture (a long one of one program holds up the others), clock scaling of our own, counters, and the pages of the
 kernel's tables are not counted against the program that caused them.
