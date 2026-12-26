@@ -53,10 +53,10 @@ ask_child(const char *device, unsigned number, int to)
 	struct ask_gpu gpu;
 	size_t sent = 0;
 
-	if (q == NULL) {
+	if (q == NULL && number != ASK_ALIVE) {
 		return 2;
 	}
-	if ((q->needs & ASK_MSAA) != 0) {
+	if (q != NULL && (q->needs & ASK_MSAA) != 0) {
 		setenv("MM_MSAA", "1", 1);
 	}
 	if (strcmp(device, "fake") == 0) {
@@ -64,7 +64,7 @@ ask_child(const char *device, unsigned number, int to)
 		setenv("MM_WATCHDOG_S", "0", 1);
 	}
 	mm_switches_reread();
-	if (!ask_connect(&gpu, device) || !q->put(&gpu, &a)) {
+	if (!ask_connect(&gpu, device) || !(q != NULL ? q->put(&gpu, &a) : ask_stores(&gpu, 1))) {
 		return 1;
 	}
 	while (sent < a.n) {

@@ -35,9 +35,9 @@ compare_number(const struct ask_row *row, uint32_t word)
 
 	memcpy(&real, &word, 4);
 	if (row->kind == ASK_WORDS) {
-		printf("%#" PRIx32, word);
+		ask_say("%#" PRIx32, word);
 	} else {
-		printf("%.9g", (double)real);
+		ask_say("%.9g", (double)real);
 	}
 }
 
@@ -53,16 +53,16 @@ compare_numbers(const struct ask_row *row, const uint32_t *is, const uint32_t *s
 	if (wrong == 0) {
 		return 0;
 	}
-	printf("    %s: %u of %u differ:", row->what, wrong, n);
+	ask_say("    %s: %u of %u differ:", row->what, wrong, n);
 	for (uint32_t i = 0, shown = 0; i < n && shown < COMPARE_SHOWN; i++) {
 		if (!compare_same(row, is[i], should[i])) {
-			printf("%s [%u] ", shown++ != 0 ? "," : "", i);
+			ask_say("%s [%u] ", shown++ != 0 ? "," : "", i);
 			compare_number(row, is[i]);
-			printf(", not ");
+			ask_say(", not ");
 			compare_number(row, should[i]);
 		}
 	}
-	printf("\n");
+	ask_say("\n");
 	return wrong;
 }
 
@@ -77,7 +77,7 @@ compare_picture(const struct ask_question *q, const struct ask_row *row, const s
 
 	compare_texels(t, is, should, &seen);
 	if (seen.wrong != 0) {
-		printf("    %s: %u of %u pixels differ, the furthest at %u, %u: %s, not %s\n", row->what, seen.wrong, seen.parts, (unsigned)(seen.at % t->width),
+		ask_say("    %s: %u of %u pixels differ, the furthest at %u, %u: %s, not %s\n", row->what, seen.wrong, seen.parts, (unsigned)(seen.at % t->width),
 		    (unsigned)(seen.at / t->width), seen.is, seen.should);
 	}
 	if (seen.wrong != 0 && folder != NULL) {
@@ -89,7 +89,7 @@ compare_picture(const struct ask_question *q, const struct ask_row *row, const s
 		}
 		snprintf(path, sizeof(path), "%s/%s-%s.ppm", folder, q->name, what);
 		if (compare_show(path, t, is, should)) {
-			printf("    %s: the chip on the left, the model on the right\n", path);
+			ask_say("    %s: the chip on the left, the model on the right\n", path);
 		}
 	}
 	return seen.wrong;
@@ -133,7 +133,7 @@ ask_compare(const struct ask_question *q, const struct ask_answer *chip, const s
 		const struct ask_row *same = row->known ? row : compare_find_row(model, row);
 
 		if (row->kind == ASK_SAYS) {
-			printf("    %s\n", (const char *)(row + 1));
+			ask_say("    %s\n", (const char *)(row + 1));
 		} else if (same == NULL) {
 			verdict->not_compared++;
 		} else {

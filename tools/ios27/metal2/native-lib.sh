@@ -31,6 +31,15 @@ sign() {
 	codesign -f -s - ${SCION_PAGE_SIZE:+--pagesize "$SCION_PAGE_SIZE"} "$@"
 }
 
+# native_program NAME OBJECTS LIBRARIES...: $W/stage/NAME, a program with the driver in it, signed likewise
+native_program() {
+	name=$1; shift
+	$CC -o "$W/sym/$name" "$@" -framework IOKit -framework CoreFoundation -lc++ -lz -Wl,-dead_strip
+	cp "$W/sym/$name" "$W/stage/$name"
+	xcrun strip -x "$W/stage/$name" && sign "$W/stage/$name"
+	ls -la "$W/stage/$name"
+}
+
 # native_dylib NAME OBJECTS LIBRARIES...: $W/stage/NAME.dylib, ad hoc signed (unstripped in $W/sym)
 native_dylib() {
 	name=$1; shift

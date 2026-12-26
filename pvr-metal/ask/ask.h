@@ -95,19 +95,37 @@ const struct ask_question *ask_numbered(unsigned number);
 /* 0: there is none called so */
 unsigned ask_named(const char *name);
 
+/* -- said -- */
+
+/* as printf(); it goes out line by line, a line at once when it is whole */
+void ask_say(const char *text, ...) __attribute__((format(printf, 1, 2)));
+/* the same lines there too, each with the program's name before it. false: it cannot be opened */
+bool ask_say_also(const char *console);
+
 /* -- in a process of its own -- */
+
+struct ask_put {
+	const char *program;    /* this one, by a path that starts it */
+	const char *device;     /* as for ask_connect() */
+	unsigned number;        /* the question's; ASK_ALIVE: only whether a small job is done */
+	unsigned seconds;       /* and then it is killed */
+	const char *who;        /* before each line that process says on its own; NULL: they are not said */
+};
+#define ASK_ALIVE       0u
 
 struct ask_run {
 	struct ask_answer answer;
 	bool whole;             /* it came to its end */
+	bool stuck;             /* killed, and still there */
 	unsigned ms;
 	char ended[96];         /* how, when it did not */
 };
 
-/* `program`: this one, by a path that starts it. `device`: as for ask_connect() */
-void ask_run(struct ask_run *run, const char *program, const char *device, unsigned number, unsigned seconds);
+void ask_run(struct ask_run *run, const struct ask_put *put);
 /* that process: puts its question, writes the answer to `to`. The status to leave with */
 int ask_child(const char *device, unsigned number, int to);
+/* a small kernel of stores does what it should; `seed`: another one each time */
+bool ask_stores(struct ask_gpu *gpu, uint32_t seed);
 
 /* -- compared -- */
 
@@ -116,7 +134,7 @@ struct ask_verdict {
 	unsigned not_compared;          /* rows the model has no answer to */
 };
 
-/* a line on stdout for each row that differs, or that only the chip has an answer to; pictures into the folder `pictures`, or NULL */
+/* a line for each row that differs, or that only the chip has an answer to; pictures into the folder `pictures`, or NULL */
 void ask_compare(const struct ask_question *q, const struct ask_answer *chip, const struct ask_answer *model, const char *pictures, struct ask_verdict *verdict);
 
 #endif /* PVR_ASK_H */

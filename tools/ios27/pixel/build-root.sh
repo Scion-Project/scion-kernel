@@ -9,7 +9,7 @@
 #   BASE_IMG=IMG             start from an image this script or its forerunner made (a clone: no copy, no 22 GB): only the steps run again,
 #                            each of them changes only what is not as it wants. It may have run: what iOS made in it keeps its owner. Without it: staged new, needs 26 GB
 #   KEEP=1                   leave the work directory. WORK=DIR (default OUT.work)
-#   and the steps' own switches: ENABLE_BT, ENABLE_WIFI, ENABLE_CAMERA, ENABLE_THERMALD, ENABLE_PVR_METAL, ENABLE_SILEO, TIMEBASE_HZ
+#   and the steps' own switches: ENABLE_BT, ENABLE_WIFI, ENABLE_CAMERA, ENABLE_THERMALD, ENABLE_PVR_METAL, ENABLE_PVR_ASK, ENABLE_SILEO, TIMEBASE_HZ
 # Steps left out: fullroot/lists/skip-frankel.list; 30-overlay and 60/61 (package managers) only with their inputs (WITH_OVERLAY=1,
 # ENABLE_SILEO=1). At the end: the offline checks on the finished image, owners on, fsck_hfs, and OUT.inject, the libraries for sweetinject=.
 set -euo pipefail

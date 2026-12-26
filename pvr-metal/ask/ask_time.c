@@ -18,8 +18,8 @@ time_another(const struct ask_gpu *gpu, struct ask_gpu *other)
 	return ask_connect(other, gpu->name);
 }
 
-static bool
-time_store_is_right(struct ask_gpu *gpu, uint32_t seed)
+bool
+ask_stores(struct ask_gpu *gpu, uint32_t seed)
 {
 	enum { N = 1024 };
 	uint32_t in[N];
@@ -51,7 +51,7 @@ put_two(struct ask_gpu *gpu, struct ask_answer *a)
 		return false;
 	}
 	for (uint32_t r = 0; r < rounds; r++) {
-		wrong += !time_store_is_right(r & 1 ? &other : gpu, r);
+		wrong += !ask_stores(r & 1 ? &other : gpu, r);
 	}
 	ask_words_known(a, "jobs that went wrong, in turns from two connections", &wrong, &none, 1);
 	return true;
@@ -158,7 +158,7 @@ time_fails(struct ask_gpu *gpu, struct ask_answer *a, const struct ask_kernel *k
 	is[0] = (uint32_t)mmd_command_buffer_status(commands);
 	mmd_command_buffer_error(commands, why, sizeof(why));
 	ask_says(a, "over after %.0f ms: %s", ask_now_ms() - from, why);
-	is[1] = time_another(gpu, &next) && time_store_is_right(&next, 1);
+	is[1] = time_another(gpu, &next) && ask_stores(&next, 1);
 	ask_words_known(a, "its status (5: failed), and whether the next job works", is, should, 2);
 	return true;
 }
