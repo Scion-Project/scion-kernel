@@ -14,7 +14,7 @@ mutant "a command with no busy flag" 's/^	wave6_wr(b, W6_CMD_BUSY, 1);$/	(void)0
 mutant "a refusal taken for a yes" 's/if (wave6_rd(b, W6_RET_SUCCESS) != 1) {/if (0) {/'
 mutant "the reason not kept" 's/b->why = wave6_rd(b, W6_RET_FAIL_REASON);/b->why = 0;/'
 mutant "the reason kept too long" 's/^	b->why = 0;$/	(void)0;/'
-mutant "a command never taken forgiven" '/a command was not taken/{s/.*/		(void)0;/};s/^	if (!wave6_settle(b, W6_CMD_BUSY)) {$/	if (!wave6_settle(b, W6_CMD_BUSY) \&\& 0) {/'
+mutant "a command never taken forgiven" '/a command was not taken/{s/.*/		(void)0;/;};s/^	if (!wave6_settle(b, W6_CMD_BUSY)) {$/	if (!wave6_settle(b, W6_CMD_BUSY) \&\& 0) {/'
 mutant "the instance in the wrong half" 's/std << 16 | (instance & 0xffff)/instance << 16 | std/'
 mutant "commands to a block asleep" 's/^	if (b->state != W6_AWAKE) {$/	if (b->state == W6_DEAD) {/'
 mutant "commands to a dead block" 's/^	if (b->state != W6_AWAKE) {$/	if (b->state == W6_ASLEEP) {/'

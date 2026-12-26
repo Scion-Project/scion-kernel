@@ -8,10 +8,11 @@ void
 pvr_sim_reset(struct pvr_sim *sim)
 {
 	struct pvr_sim_memory memory = sim->memory;
-	uint32_t most = sim->most, temps = sim->temps;
+	uint32_t most = sim->most, temps = sim->temps, *open = sim->open;
 
 	memset(sim, 0, sizeof(*sim));
 	sim->memory = memory;
+	sim->open = open;
 	sim->most = most;
 	sim->temps = temps;
 }

@@ -60,7 +60,7 @@ driver RAM_ROOT
 	default n
 	help    a root file system that is only read, its writes kept in memory and gone at the next start, for runs that may write
 	help    nothing to the phone's storage: ufs_root=ram:NAME over a partition, or over a computer's image (USB_DISK). With
-	help    rootrw=1; cow_mb=N is the memory the writes may take (1024)
+	help    rootrw=1; cow_mb=N is the memory the writes may take (a quarter)
 
 driver UFS_ENCRYPT_GSA
 	file    bsd/dev/hakios.ufs_encrypt_gsa.c

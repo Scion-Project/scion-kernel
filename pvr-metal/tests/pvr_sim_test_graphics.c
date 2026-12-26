@@ -79,6 +79,21 @@ test_slopes(void)
 	for (unsigned i = 0; i < 4; i++) {
 		CHECK(quad[i].temp[1].value == bits(right[i]) && quad[i].temp[2].value == bits(down[i]));
 	}
+	/* the lower two do not go on, and the first of them has nothing there */
+	for (unsigned loose = 0; loose < 2; loose++) {
+		for (unsigned i = 0; i < 4; i++) {
+			quad[i] = sim;
+			quad[i].loose = loose != 0;
+			quad[i].level = i / 2;
+			if (i != 2) {
+				pvr_sim_give(&quad[i].temp[0], bits(values[i]));
+			}
+		}
+		/* and nobody has them go on again before the end */
+		CHECK(!pvr_sim_run_task(quad, 4, program, program_words));
+		CHECK(strstr(quad[0].wrong, loose != 0 ? "held up elsewhere" : "do not all go on") != NULL);
+	}
+	CHECK(quad[0].temp[1].value == bits(2) && quad[0].temp[2].value == bits(-1) && quad[1].temp[2].value == bits(10));
 	fragment(1, (const uint32_t[1]){ 0 });
 	put(pvr_make_slope(PVR_FLOAT_DDX, temp(1), temp(0)));
 	stops("a slope without the pixels around");

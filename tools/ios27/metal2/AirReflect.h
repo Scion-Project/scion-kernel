@@ -61,6 +61,7 @@ struct Type;
 struct Member {
 	std::string name;
 	uint64_t offset = 0;
+	uint64_t id = 0;              // [[id(n)]] in an argument buffer, counted from the struct's own first; elsewhere 0
 	std::shared_ptr<Type> type;
 };
 struct Type {
@@ -72,7 +73,9 @@ struct Type {
 	std::shared_ptr<Type> element; // Array, Pointer; Texture: the texel type
 	uint64_t count = 0;           // Array: elements
 	std::string textureKind;      // Texture: "texture_2d", "depth_2d", ...
-	std::string access;           // Texture: "sample", "read", "write", "read_write"
+	std::string access;           // Texture: "sample", "read", "write", "read_write"; Pointer: "read", "write", "read_write"
+	uint64_t ids = 0;             // of an argument buffer: how many ids it takes; Array: those of one element
+	bool argumentBuffer = false;  // Struct: its members have ids
 };
 struct Argument {
 	std::string name;
@@ -653,7 +656,7 @@ static inline std::string describe(const Type &t)
 	if (t.kind == Type::Struct) {
 		s += " " + t.typeName + "{";
 		for (size_t i = 0; i < t.members.size(); i++)
-			s += (i ? ", " : "") + t.members[i].name + "@" + std::to_string(t.members[i].offset) + ":" + describe(*t.members[i].type);
+			s += (i ? ", " : "") + t.members[i].name + "@" + std::to_string(t.members[i].offset) + (t.argumentBuffer ? "#" + std::to_string(t.members[i].id) : "") + ":" + describe(*t.members[i].type);
 		s += "}";
 	} else if (t.kind == Type::Array) s += "[" + std::to_string(t.count) + " x " + describe(*t.element) + "]";
 	else if (t.kind == Type::Pointer) s += "*" + describe(*t.element);

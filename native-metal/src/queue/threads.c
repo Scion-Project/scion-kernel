@@ -14,6 +14,7 @@ mo_finish_cb(NmbCommandBuffer *cb, uint64_t status)
       mo_frame_record(q->device, cb);
    if (cb->submitted_passes > 0 || cb->nr_passes > 0)
       mo_perf_tick(q->device, false, true);
+   mo_holds_end(&cb->holds); /* its passes are waited for: a program may keep the command buffer for as long as it likes */
    pthread_mutex_lock(&cb->lock);
    cb->gpu_end = mo_now();
    cb->status = status;

@@ -29,7 +29,7 @@ if text.count(was) != 1:
     sys.exit("typec-port-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "-I $tmp/m$n" "$tmp/m$n/test" "-Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-unused-but-set-variable"
+	build "-I $tmp/m$n" "$tmp/m$n/test" -w
 	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "typec-port-test: NOT CAUGHT: $4" >&2
 		exit 1

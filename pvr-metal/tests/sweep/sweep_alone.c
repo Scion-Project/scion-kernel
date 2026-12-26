@@ -90,6 +90,7 @@ sweep_alone(sweep_work *work, void *with, unsigned seconds, struct sweep_result 
 	} else if (WEXITSTATUS(status) != 0) {
 		result->end = SWEEP_CRASHED;
 		snprintf(result->why, sizeof(result->why), "it left with %d", WEXITSTATUS(status));
+		sweep_last_line(said, result->why, sizeof(result->why));
 	}
 	fclose(said);
 }

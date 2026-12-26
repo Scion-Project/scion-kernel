@@ -33,6 +33,8 @@ struct pvr_fake {
 struct pvr_fake *pvr_fake_new(void);
 /* The process's address for one of the GPU's, or NULL: nothing is there, or not `bytes` of it. A test's "page fault" */
 void *pvr_fake_at(struct pvr_fake *fake, uint64_t gpu, uint64_t bytes);
+/* ... and how many bytes there are from that address to the end of its piece of memory; 0: nothing is there */
+uint64_t pvr_fake_room(struct pvr_fake *fake, uint64_t gpu);
 unsigned pvr_fake_live(struct pvr_fake *fake, enum pvr_user_heap heap);
 
 #endif /* PVR_FAKE_H */

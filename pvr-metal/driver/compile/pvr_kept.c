@@ -69,6 +69,15 @@ pvr_kept_load(struct mm_device *dev, const blake3_hash key, struct pvr_compiled 
 	return there;
 }
 
+/* a shader without tables, or without registers of its own, has nowhere for them either */
+static void
+pvr_kept_add(struct util_dynarray *arrays, const void *part, size_t bytes)
+{
+	if (bytes != 0) {
+		util_dynarray_append_array(arrays, uint8_t, part, bytes);
+	}
+}
+
 void
 pvr_kept_store(struct mm_device *dev, const blake3_hash key, const struct pvr_compiled *made)
 {
@@ -76,9 +85,9 @@ pvr_kept_store(struct mm_device *dev, const blake3_hash key, const struct pvr_co
 	struct util_dynarray arrays;
 
 	util_dynarray_init(&arrays, NULL);
-	util_dynarray_append_array(&arrays, uint8_t, p.words, p.count * 4);
-	util_dynarray_append_array(&arrays, uint8_t, p.shared, p.n_shared * sizeof(p.shared[0]));
-	util_dynarray_append_array(&arrays, uint8_t, p.tables, p.table_bytes);
+	pvr_kept_add(&arrays, p.words, p.count * 4);
+	pvr_kept_add(&arrays, p.shared, p.n_shared * sizeof(p.shared[0]));
+	pvr_kept_add(&arrays, p.tables, p.table_bytes);
 	p.words = NULL;
 	p.shared = NULL;
 	p.tables = NULL;

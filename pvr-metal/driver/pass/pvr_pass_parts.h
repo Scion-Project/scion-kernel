@@ -16,13 +16,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PVR_WROTE_MOST  16u     /* pieces of memory a job wrote; with more than that, any image could be one of them */
+#define PVR_WROTE_MOST  16u     /* pieces of memory a job wrote; what is behind them could be anywhere */
 
 /* what the dispatches of the job that is written now have stored */
 struct pvr_wrote {
 	struct { uint64_t from, to; bool image; } at[PVR_WROTE_MOST];
 	unsigned n;
-	bool more;
+	bool more, more_images;         /* ... than there is room for; one of those as an image */
 };
 
 /* one thing a dispatch reaches */

@@ -24,6 +24,17 @@ nm_unref(unsigned *refs)
    return __atomic_sub_fetch(refs, 1, __ATOMIC_ACQ_REL) == 0;
 }
 
+/* For a holder of none, who has the object from a table that its end takes it out of, under that table's lock: false when
+ * its last reference is gone and it waits for the lock to do so. */
+static inline bool
+nm_ref_live(unsigned *refs)
+{
+   unsigned now = __atomic_load_n(refs, __ATOMIC_RELAXED);
+   while (now && !__atomic_compare_exchange_n(refs, &now, now + 1, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+      ;
+   return now != 0;
+}
+
 static inline unsigned
 nm_refs(const unsigned *refs)
 {

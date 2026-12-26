@@ -517,7 +517,7 @@ p7_rm(const char *dir)
    rmdir(dir);
 }
 
-/* P7: the phones' caches hold every Core Animation pipeline already (P2-P6, MM_CACHE_VERSION 8, all found), made
+/* P7: the phones' caches hold every Core Animation pipeline already (P2-P6, all found), made
  * before the extents. Such an entry, of a function reading through a pointer, is compiled once more and stored with
  * them; from then on it is found and bounded. Made here by the twin (mutation 2 stores no extents): the next device
  * compiles both functions again (nothing found) and bounds them, the one after finds both and bounds them. The
