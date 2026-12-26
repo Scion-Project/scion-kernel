@@ -4294,8 +4294,9 @@ one_report(unsigned seconds)
 	hushed = false;                 /* what this one does is said: it changes things */
 	force_resolve_prereqs();
 	hushed = !all;
-	/* the long dumps once; the numbers in every report, because only a late one survives the log */
-	if (first) {
+	/* The long dumps once, and only when asked for. objc_copyClassList() sets up every class of every library, and their
+	 * pages of the shared cache become this process's own: 16 MB in amsaccountsd (5 -> 21 of its 22), and jetsam ended it. */
+	if (first && all) {
 		dump_selectors("AMSURLSession", "equest");
 		dump_selectors("JEBrotliDecoder", NULL);
 		dump_selectors("_TtGC9JetEngine7PromiseT__", NULL);
