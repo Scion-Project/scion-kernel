@@ -4,6 +4,7 @@
 #define NM_ENCODE_H
 
 #include "objects.h"
+#include "mm_argbuf.h"
 #include "mm_state.h"
 
 struct mmd_xr_use;
@@ -27,7 +28,7 @@ struct NmbEncoder {
    NmbComputePipeline *kernel;
    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
    uint32_t bind_mask[2], bytes_mask[2], vb_mask;
-   uint16_t tex_mask[2], samp_mask[2];
+   uint32_t tex_mask[2], samp_mask[2];
    double viewport[6];
    uint32_t scissor[4];
    uint32_t cull_mode, winding, fill_mode; /* setCullMode:, setFrontFacingWinding:, setTriangleFillMode: */
@@ -51,7 +52,7 @@ struct NmbEncoder {
    void *bytes[2][MM_MAX_BUFFERS];
    size_t bytes_cap[2][MM_MAX_BUFFERS];
    struct mm_image *textures[2][MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[2][MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[2][MM_MAX_SAMPLERS];
 };
 
 struct NmbDepthStencil {
@@ -75,6 +76,22 @@ enum mo_null_kind { MO_NULL_2D, MO_NULL_3D, MO_NULL_CUBE };
 void mo_encoder_destroy(NmbEncoder *e);
 NmbEncoder *mo_encoder_take(NmbCommandBuffer *cb);
 void mo_encoder_return(NmbCommandBuffer *cb, NmbEncoder *e);
+
+struct mm_buffer_binding mo_buffer_bound(NmbBuffer *b, uint64_t offset);
+bool mo_texture_bound(NmbEncoder *e, NmbTexture *t, uint32_t index);
+
+/* -- argument_buffers.c -- */
+
+/* A stage's tables, as a draw or a dispatch hands them on: the encoder's bindings are in them */
+struct mo_bound {
+   struct mm_buffer_binding *buffers;
+   uint32_t *buffer_mask;        /* or NULL: a buffer without a size is none */
+   struct mm_image **textures;
+   struct mm_sampler **samplers;
+   uint32_t *written;            /* a kernel's textures that it may write, or NULL */
+};
+bool mo_argbuf_bind(NmbEncoder *e, unsigned stage, const struct mm_argbuf *argbuf, struct mm_sampler *filler,
+                    const struct mo_bound *to);
 
 /* -- merge.c -- */
 

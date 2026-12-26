@@ -4,6 +4,7 @@
 #define NM_QUEUE_H
 
 #include "device/device.h"
+#include "queue/holds.h"
 
 struct mmd_xr_use;
 struct mmd_blit_op;
@@ -111,6 +112,7 @@ struct NmbCommandBuffer {
     * in this command buffer), a store owed at the commit */
    struct mo_conv_cbt *conv;
    unsigned nr_conv;
+   struct mo_holds holds; /* what its draws took out of argument buffers */
 };
 
 /* A queue's two threads (mo_submit_thread, mo_complete_thread) run the command buffers' handlers: the scheduled ones on

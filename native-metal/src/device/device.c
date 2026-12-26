@@ -30,6 +30,7 @@ mmd_device_open(const char *loader, const char *cache)
    d->perf_t0 = mo_now();
    pthread_mutex_init(&d->stats_lock, NULL);
    pthread_mutex_init(&d->imports_lock, NULL);
+   pthread_mutex_init(&d->named.lock, NULL);
    pthread_mutex_init(&d->life_lock, NULL);
    pthread_mutex_init(&d->res_cache.lock, NULL);
    d->res_cache.limit = MM_RES_CACHE_LIMIT_DEFAULT;
@@ -106,6 +107,7 @@ mo_device_destroy(NmbDevice *d)
    mm_gpu_close(d->gpu);
    pthread_mutex_destroy(&d->stats_lock);
    pthread_mutex_destroy(&d->imports_lock);
+   mo_named_end(&d->named);
    pthread_mutex_destroy(&d->life_lock);
    pthread_mutex_destroy(&d->trim_lock);
    pthread_cond_destroy(&d->trim_cond);
