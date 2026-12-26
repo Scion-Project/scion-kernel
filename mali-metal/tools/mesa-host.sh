@@ -57,7 +57,12 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
 	[ -n "$MESA_TARBALL" ] || rm -f "$T"
 	echo "$want" > "$stamp"
 fi
-ln -sfn "$here/tools/mesa/air" "$M/src/compiler/air"     # this tree's, also when the build was made from another
+# This tree's front end, also when the build was made from another. ninja goes by the files' times, and those of another tree may be
+# older than what was built from the last one: then its list of files stayed (26 December 2026: files another tree had, "not found")
+if [ "$(readlink "$M/src/compiler/air")" != "$here/tools/mesa/air" ]; then
+	ln -sfn "$here/tools/mesa/air" "$M/src/compiler/air"
+	find "$here/tools/mesa/air" -type f -exec touch {} +
+fi
 # The pin's kmod meson.build compiles starbite-drm on darwin (mk-panvk27.sh copies it in): on a Mac host the configure
 # step failed without it ("starbite-drm/starbite_drm.c does not exist"). Linux's build never reads it. Copied when
 # missing, so a tree made before this line gets it too and a present one is not touched (no rebuild).
