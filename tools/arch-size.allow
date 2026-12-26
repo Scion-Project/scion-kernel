@@ -18,7 +18,7 @@ drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
 drivers/display/dpu/exynos/hakios.exynos_dpu.c                   1226  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
-drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h               913
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h               915  # +2 (#1126): the S9+'s panel told by its ID
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1372
 drivers/gpu/mali/hakios.mali.c                            2694  # +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +1 and hakios.mali.cpp +6: a surface's job number checked against the newest job (a fix). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
@@ -42,7 +42,7 @@ drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/host/hakios.ufshc.lga.h                     817
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                1141  # +142 (#904): the Exynos 8895's PCIe PHY and windows (scion-greatlte)
-drivers/wifi/hakios.apple80211.c                           917  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912
+drivers/wifi/hakios.apple80211.c                           927  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912 +10 (#1127): a join's outcome in the event iOS 27 reads.
 drivers/wifi/hakios.wifi.c                                4432
 tools/air/argbufcheck.py                                  1096
 tools/air/intrincheck.py                                  2452
@@ -85,6 +85,7 @@ tools/ios27/appstore/src/inject_storepages.m                3985  # ios-hyper aa
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
+tools/ios27/video/mfc27.c                                  836  # #1128 took it over the ceiling: the block's frames stay in the decoder and a copy is given out (which stay held is mfc27_frames.h); split next
 tools/modem/shannon_test.c                                 1038  # +13: the address taken off again
 tools/pvr_graphics_words.h                                880  # measured words, a table: nothing in it to split
 tools/qmi-test/test_qmi.c                                 1562
