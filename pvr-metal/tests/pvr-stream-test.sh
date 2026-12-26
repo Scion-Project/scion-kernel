@@ -123,6 +123,12 @@ mistake("picture", "s->depth_height < s->height", "false", "... higher than its 
 mistake("picture", "u->depth_width = p->depth.width;", "", "a depth in the picture's order")
 mistake("picture", "u->again = pvr_picture_user(&p->again);", "u->again = pvr_picture_user(&p->background);", "the first start of a tile again")
 # dispatches
+mistake("grid", "own.instances[i] = s->groups[i] * s->size[i];", "own.instances[i] = s->groups[i];", "groups taken for instances")
+mistake("grid", "memcpy(own.groups, s->part->groups, sizeof(own.groups));", "", "a part that takes its own groups for all")
+mistake("grid", "memcpy(own.instances, s->part->instances, sizeof(own.instances));", "", "a part that takes its own instances for all")
+mistake("grid", "s->part != NULL || pvr_kernel_shared", "pvr_kernel_shared", "a part whose size only the core knows")
+mistake("grid", "(s->part != NULL || pvr_kernel_shared(shader->program, PVR_SHARED_GRID) != NULL)", "s->part != NULL", "a grid nobody knows the size of")
+mistake("bindings", "memcpy(word, grid->first_group, sizeof(grid->first_group));", "memcpy(word, grid->first_instance, sizeof(grid->first_group));", "a group's number for an instance's")
 mistake("grid", "words + PVR_CDM_LINK_WORDS > PVR_GRID_PIECE_WORDS", "words > PVR_GRID_PIECE_WORDS + 8", "a list that runs over its piece")
 mistake("grid", "pvr_cdm_link(grid->at, gpu);", "", "a list that ends in the middle")
 mistake("grid", "arguments != 0 ? arguments : gpu + at * 4", "gpu + at * 4", "groups counted by the program that does not know")

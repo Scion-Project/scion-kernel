@@ -193,6 +193,9 @@ pvr_grid_look(const struct pvr_dispatch_state *s, struct pvr_say *say)
 	if (s->arguments != 0 && ((s->arguments & 3) != 0 || s->arguments >> 40 != 0)) {
 		return pvr_no(say, "arguments where there is no memory");
 	}
+	if (s->arguments != 0 && (s->part != NULL || pvr_kernel_shared(shader->program, PVR_SHARED_GRID) != NULL)) {
+		return pvr_no(say, "a grid only the core knows the size of, and a shader that asks for it");
+	}
 	if (shader->scratch != 0 && s->bindings->scratch == 0) {
 		return pvr_no(say, "a shader that needs scratch and was given none");
 	}
@@ -202,6 +205,26 @@ pvr_grid_look(const struct pvr_dispatch_state *s, struct pvr_say *say)
 	return PVR_OK;
 }
 
+/* what the shader is told of the grid */
+static struct pvr_grid_words
+pvr_grid_own(const struct pvr_dispatch_state *s)
+{
+	struct pvr_grid_words own = { .group_memory = s->group_memory, .group_bytes = s->group_bytes };
+
+	memcpy(own.groups, s->groups, sizeof(own.groups));
+	memcpy(own.size, s->size, sizeof(own.size));
+	for (unsigned i = 0; i < 3; i++) {
+		own.instances[i] = s->groups[i] * s->size[i];
+	}
+	if (s->part != NULL) {
+		memcpy(own.groups, s->part->groups, sizeof(own.groups));
+		memcpy(own.instances, s->part->instances, sizeof(own.instances));
+		memcpy(own.first_group, s->part->first_group, sizeof(own.first_group));
+		memcpy(own.first_instance, s->part->first_instance, sizeof(own.first_instance));
+	}
+	return own;
+}
+
 /* the block that fills the shared registers */
 static void
 pvr_grid_shared(struct pvr_grid *grid, const struct pvr_dispatch_state *s)
@@ -209,13 +232,11 @@ pvr_grid_shared(struct pvr_grid *grid, const struct pvr_dispatch_state *s)
 	const struct pvr_kernel *kernel = s->kernel;
 	const struct pvr_program *program = kernel->shader->program;
 	const uint32_t n = program->shared_words;
-	struct pvr_grid_words own = { .group_memory = s->group_memory, .group_bytes = s->group_bytes };
+	const struct pvr_grid_words own = pvr_grid_own(s);
 	uint32_t word[PVR_SHAREDS_MOST], data[PVR_SHARED_DATA_WORDS];
 	struct pvr_load load[PVR_LOADS_MOST];
 	uint64_t gpu;
 
-	memcpy(own.groups, s->groups, sizeof(own.groups));
-	memcpy(own.size, s->size, sizeof(own.size));
 	pvr_shared_words(word, program, kernel->shader->tables, s->bindings, &own);
 	gpu = pvr_room_put(grid->rooms, PVR_ROOM_GENERAL, word, n, PVR_WORDS_ALIGN);
 	pvr_kernel_loads(load, kernel, gpu, s->arguments);

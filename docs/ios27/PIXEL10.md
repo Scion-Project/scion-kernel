@@ -221,7 +221,8 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
   put the cameras' nodes under `/arm-io/isp`; and the kernel inserts it only if the boot image's line says so (`mkimage.sh -j`).
 - **`84-ca-software`**: everything drawn by the CPU, without Liquid Glass. This is the default and the only thing the root draws with until the GPU was seen;
   `ENABLE_PVR_METAL=1` (or `CA_SOFTWARE=0`) brings the glass back.
-- **Options, off**: `ENABLE_PVR_METAL=1` with a bundle built by `tools/ios27/metal/mk-bundle27.sh` (`79-pvr-metal`); `ENABLE_WIFI=1` (`91-wifid`: iOS's `wifid`; the
+- **Options, off**: `ENABLE_PVR_METAL=1` with a bundle built by `tools/ios27/metal/mk-bundle27.sh` (`79-pvr-metal`); `ENABLE_PVR_ASK=1` (`78-pvr-ask`,
+  [the GPU's first day](../pixel10-gpu.md#the-first-day-pvr-ask)); `ENABLE_WIFI=1` (`91-wifid`: iOS's `wifid`; the
   radio needs `lga_wifi=5`); `ENABLE_BT=1` (`92-bt`, [pixel10-bluetooth.md](../pixel10-bluetooth.md)); `ENABLE_SILEO=1`.
 - `flash` refuses for `DEVICE=frankel`: nothing in the repository writes to a Pixel.
 - **Display values**: the panel is 1080 x 2424. The identity is the iPhone 14 Pro's (1179 x 2556 at @3x, Dynamic Island): its device tree
