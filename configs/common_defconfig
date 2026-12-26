@@ -2434,7 +2434,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_VIRTIO_NET_WIFI is not set
 
 #
-# Security stand-ins (5)
+# Security stand-ins (6)
 #
 
 # read by SweetKeyStoreBoard.cpp (kernel)
@@ -2445,6 +2445,9 @@ CONFIG_MODEM_AGAIN=y
 
 # read by NativeKeyStoreEvents.cpp, SweetKeyStoreBoard.cpp (kernel)
 # CONFIG_AKS_REFKEY is not set
+
+# a file the checks of NativeKeyStoreKeybagFile.h refuse only for its size (a creation cut short) is made
+# CONFIG_AKS_PASSCODE_RESET is not set
 
 # read by kern_minimac.c (kernel)
 # CONFIG_PRIVS is not set
@@ -2521,7 +2524,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (395)
+# User space (394)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3327,9 +3330,6 @@ CONFIG_MODEM_AGAIN=y
 
 # read by hakios.exynos_acpm.c, starlte_mif_dark.c (kernel)
 # CONFIG_MIF_DEEP is not set
-
-# a file the checks of NativeKeyStoreKeybagFile.h refuse only for its size (a creation cut short) is made
-# CONFIG_PASSCODE_RESET is not set
 
 # read by passcoded.m (user space)
 # CONFIG_PASSCODE_DEBUG is not set
