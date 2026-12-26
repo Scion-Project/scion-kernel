@@ -45,7 +45,7 @@ struct mmd_xr_use {
 
 struct mo_xr {
    pthread_mutex_t lock;
-   const NmbBuffer *buffer; /* the packed memory: the frontend's buffer over the surface's pages */
+   NmbBuffer *buffer; /* the packed memory: the frontend's buffer over the surface's pages (held until the texture goes) */
    uint8_t *cpu;            /* its first row in the buffer's mapping */
    uint64_t gpu, pitch;     /* its GPU address (the import's cache maintenance) and bytes a row */
    uint32_t bpp;            /* 4 (BGR10_XR, and the colour plane of RGB10A8_2P_XR10) or 8 (BGRA10_XR) */

@@ -4,6 +4,7 @@
 #define NM_MEMORY_H
 
 #include "objects.h"
+#include "support/refs.h"
 
 struct NmbHeap;
 
@@ -19,6 +20,7 @@ struct NmbBuffer {
    NmbDevice *device;
    struct mm_bo bo;
    uint64_t length;
+   unsigned refs; /* the frontend's, one for each texture over it and each command buffer that found it (queue/holds.h) */
    uint64_t purgeable; /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
    struct mo_heap_ref heap;
    bool is_iosurface, cpu_exposed, cpu_dirty;

@@ -11,13 +11,14 @@ struct mo_xr;
 struct NmbTexture {
    NmbDevice *device;
    struct mm_bo bo; /* owned storage (size 0 when on a buffer) */
-   NmbBuffer *on; /* the buffer it is a view of, or NULL */
+   NmbBuffer *on; /* the buffer it is a view of (held until the texture goes), or NULL */
    uint64_t base, row_pitch;
    struct NmbTextureDescriptor desc;
    struct mm_image *image;
    NmbTexture *of;                /* a texture view: the texture it views (held until the view goes) */
    uint64_t purgeable;            /* MTLPurgeableState as last set: 0 means non-volatile (never set) */
-   unsigned refs;                 /* the frontend's reference and one for each view of it and each pass that notes it (support/refs.h) */
+   unsigned refs;                 /* the frontend's reference and one for each view of it each pass that notes it, and
+                                   * each command buffer that found it by its name (support/refs.h) */
    struct mo_heap_ref heap;
    struct mm_image *level_view[16]; /* a render pass attachment's level above 0, made at first use */
    struct mm_image **layer_view;    /* a 2D array's (or cube's) slice of a level as a pass's target: layers x levels */
@@ -40,6 +41,7 @@ struct NmbTexture {
 struct NmbSampler {
    struct mm_sampler *s; /* first: mali-metal/tests looks at it there */
    NmbDevice *device;
+   unsigned refs;
    bool named; /* as a texture's */
 };
 

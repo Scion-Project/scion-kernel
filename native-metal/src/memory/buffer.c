@@ -21,6 +21,7 @@ mmd_buffer_new(NmbDevice *d, uint64_t length, uint64_t options, const void *byte
       return NULL;
    }
    b->device = d;
+   b->refs = 1;
    b->length = length;
    if (bytes)
       memcpy(b->bo.cpu, bytes, length);
@@ -50,6 +51,7 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
       return NULL;
    }
    b->device = d;
+   b->refs = 1;
    b->length = length;
    b->cpu_dirty = true;
    pthread_mutex_lock(&d->imports_lock);
@@ -64,7 +66,7 @@ mmd_buffer_new_no_copy(NmbDevice *d, void *pointer, uint64_t length, uint64_t op
 void
 mmd_buffer_release(NmbBuffer *b)
 {
-   if (!b)
+   if (!b || !nm_unref(&b->refs))
       return;
    NmbDevice *d = b->device;
    if (d)
@@ -122,7 +124,7 @@ uint64_t
 mmd_buffer_gpu_address(const NmbBuffer *b)
 {
    NmbBuffer *m = (NmbBuffer *)b;
-   mo_name_add(&m->device->named, &m->device->named.buffers, &m->named, m->bo.gpu, m->length, m);
+   mo_name_add(&m->device->named, &m->device->named.buffers, &m->named, m->bo.gpu, m->length, m, &m->refs);
    return m->bo.gpu;
 }
 

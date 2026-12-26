@@ -138,6 +138,8 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    }
    t->device = d;
    t->on = on;
+   if (on)
+      nm_ref(&on->refs);
    t->base = base;
    t->row_pitch = row_pitch;
    t->refs = 1;
@@ -255,9 +257,11 @@ mmd_texture_release(NmbTexture *t)
       mmd_texture_release(t->keep);
    if (t->stencil)
       mmd_texture_release(t->stencil);
-   mo_xr_free(t->xr);
    mm_image_destroy(t->image);
    mm_image_destroy(t->afbc_old);
+   if (!t->of) /* (a view's is the texture's) */
+      mmd_buffer_release(t->on);
+   mo_xr_free(t->xr); /* behind the buffer: it may lie over pages that go here */
    mo_heap_drop(&t->heap);
    if (t->bo.size)
       mo_bo_put(t->device, &t->bo);
@@ -269,7 +273,7 @@ uint64_t
 mm_texture_resource_id(NmbTexture *t)
 {
    if (t)
-      mo_name_add(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, 1, t);
+      mo_name_add(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, 1, t, &t->refs);
    return (uintptr_t)t;
 }
 

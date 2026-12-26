@@ -488,7 +488,7 @@ static void recycleStandaloneTexture(NmbTexture *handle,const NmbTextureDescript
 - (id<MTLResource>)rootResource {return _parent?(id<MTLResource>)_parent:(_buffer?(id<MTLResource>)_buffer:nil);}
 - (uint64_t)gpuAddress {return _buffer?[_buffer gpuAddress]+_offset:0;}
 - (uint64_t)gpuHandle {return NBTextureName(self.handle);}
-- (MTLResourceID)gpuResourceID {return sweetResourceID(NBTextureName(self.handle));}
+- (MTLResourceID)gpuResourceID {if(NBFollowsArgumentBuffers())_noRecycle=YES;return sweetResourceID(NBTextureName(self.handle));} // its name goes with it
 - (NSUInteger)resourceIndex {return 0;}
 - (NSUInteger)uniqueIdentifier {return (NSUInteger)(uintptr_t)self;}
 - (NSUInteger)rotation {return _turn;}

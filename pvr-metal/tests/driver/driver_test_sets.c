@@ -7,10 +7,12 @@
 #include "../pvr_fake_memory.h"
 #include "../pvr_stream_test.h"
 
+#include "memory/named.h"
 #include "mm_objects.h"
 #include "mmd_abi.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,6 +23,7 @@
 #define SETS_AT         64u             /* where in its buffer the set begins, and each number in its own */
 #define SETS_FLOATS     125u            /* RGBA32Float */
 #define SETS_BGRA       80u
+#define SETS_FINDS      20000u
 
 /* what the kernel's struct is, as Metal lays it out */
 struct sets_set {
@@ -223,6 +226,131 @@ test_kernel_sets(struct sets *s)
 	mmd_compute_pipeline_release(pipeline);
 }
 
+/* A program may let go of what a set names as soon as the draw is encoded, and make something else of the same size at once: the shader
+ * still sees what was there. After the job nobody holds it, though the program keeps the command buffer */
+static void
+test_kernel_sets_held(struct sets *s)
+{
+	static const uint8_t other[SETS_HEIGHT * SETS_WIDTH * 16];
+	const struct NmbTextureDescriptor desc = { .type = 2, .format = SETS_FLOATS, .width = SETS_WIDTH, .height = SETS_HEIGHT, .levels = 1, .samples = 1, .usage = 1 };
+	const struct NmbSamplerDescriptor nearest = { .normalized = 1, .lod_max = 1000 };
+	const uint64_t row = SETS_WIDTH * 16, bytes = SETS_HEIGHT * row;
+	NmbComputePipeline *pipeline = sets_kernel(s, "pvr_sets_cs");
+	struct sets_set *set = sets_written(s);
+	NmbTexture *own = sets_texture(s, 3, SETS_WIDTH), *over, *next[2];
+	NmbBuffer *under = mmd_buffer_new(s->device, bytes, 0, s->texels[1]), *numbers = mmd_buffer_new(s->device, 4096, 0, mmd_buffer_contents(s->numbers));
+	NmbBuffer *behind[2];
+	NmbSampler *sampler = mmd_sampler_new(s->device, &nearest);
+	NmbCommandBuffer *cb = mmd_command_buffer_new(s->queue);
+	NmbEncoder *e = mmd_compute_encoder_new(cb);
+	struct mm_bo_cache_stats before, held, after;
+
+	CHECK(under != NULL && numbers != NULL && sampler != NULL);
+	over = mmd_texture_new_on_buffer(under, &desc, 0, row, false);
+	test_check(over != NULL, mmd_last_error(), 0);
+	set->looks[0] = mm_texture_resource_id(own);
+	set->looks[1] = mm_texture_resource_id(over);
+	set->sampler = mm_sampler_resource_id(sampler);
+	set->numbers = mmd_buffer_gpu_address(numbers) + SETS_AT;
+	/* two dispatches, so that everything is found twice */
+	test_check(mmd_compute_set_pipeline(e, pipeline) && mmd_encoder_set_buffer(e, 0, s->out, 0, 0) && mmd_encoder_set_buffer(e, 0, s->set, SETS_AT, 1) &&
+	    sets_dispatch(s, e) && sets_dispatch(s, e) && mmd_encoder_end(e), "a kernel whose set goes", 0);
+	mm_objects_res_cache_stats(s->device, &before);
+	mmd_texture_release(own);
+	mmd_texture_release(over);
+	mmd_buffer_release(under);
+	mmd_buffer_release(numbers);
+	mmd_sampler_release(sampler);
+	mm_objects_res_cache_stats(s->device, &held);
+	test_check(held.bytes == before.bytes, "memory of a set that a job still needs", held.bytes);
+	for (unsigned i = 0; i < 2; i++) {
+		const uint64_t all[6] = { 0, 0, 0, SETS_WIDTH, SETS_HEIGHT, 1 };
+
+		next[i] = mmd_texture_new(s->device, &desc);
+		behind[i] = mmd_buffer_new(s->device, i == 0 ? bytes : 4096, 0, other);
+		CHECK(next[i] != NULL && behind[i] != NULL && mmd_texture_replace(next[i], all, 0, 0, other, row, 0, bytes));
+	}
+	mm_objects_res_cache_stats(s->device, &before);
+	test_check(mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 10000) == 0, "a job whose set is gone", 0);
+	sets_look(s, (const int[3]){ 3, 1, 2 }, true, "what a set named");
+	mm_objects_res_cache_stats(s->device, &after);
+	test_check(after.bytes >= before.bytes + 2 * bytes + 4096, "memory of a set nobody needs any more", after.bytes - before.bytes);
+	mmd_command_buffer_release(cb);
+	for (unsigned i = 0; i < 2; i++) {
+		mmd_texture_release(next[i]);
+		mmd_buffer_release(behind[i]);
+	}
+	mmd_compute_pipeline_release(pipeline);
+}
+
+/* what a name leads to: to nothing once the last reference is gone, though its end has not come by yet to take the name out */
+static void
+test_names(void)
+{
+	struct mo_named all = { .lock = PTHREAD_MUTEX_INITIALIZER };
+	unsigned refs[3] = { 1, 1, 1 };
+	bool named[3] = { false };
+	uint64_t at = 0;
+
+	for (unsigned i = 0; i < 3; i++) {
+		mo_name_add(&all, &all.buffers, &named[i], 0x1000u * (3 - i), 0x1000, &refs[i], &refs[i]);
+	}
+	test_check(mo_name_find(&all, &all.buffers, 0x2010, &at) == &refs[1] && at == 0x10 && refs[1] == 2, "what is found is held", refs[1]);
+	refs[1] = 0;
+	test_check(mo_name_find(&all, &all.buffers, 0x2010, &at) == NULL && refs[1] == 0, "something at its end is not found", refs[1]);
+	refs[1] = 1;
+	mo_name_drop(&all, &all.buffers, &named[1], 0x2000, &refs[1]);
+	test_check(mo_name_find(&all, &all.buffers, 0x2010, &at) == NULL && refs[1] == 1, "a name that is gone", refs[1]);
+	test_check(mo_name_find(&all, &all.buffers, 0x1fff, &at) == &refs[2] && mo_name_find(&all, &all.buffers, 0x3000, &at) == &refs[0], "its neighbours", 0);
+	mo_named_end(&all);
+}
+
+/* One thread makes buffers, writes their names into a set and lets go of them, while another looks for what the set names */
+struct sets_other {
+	struct sets *s;
+	uint64_t *name;
+	bool over;
+};
+
+static void *
+sets_come_and_go(void *with)
+{
+	struct sets_other *other = with;
+
+	while (!__atomic_load_n(&other->over, __ATOMIC_RELAXED)) {
+		NmbBuffer *buffer = mmd_buffer_new(other->s->device, 4096, 0, NULL);
+
+		CHECK(buffer != NULL);
+		__atomic_store_n(other->name, mmd_buffer_gpu_address(buffer), __ATOMIC_RELAXED);
+		mmd_buffer_release(buffer);
+	}
+	return NULL;
+}
+
+static void
+test_kernel_sets_threads(struct sets *s)
+{
+	NmbComputePipeline *pipeline = sets_kernel(s, "pvr_sets_cs");
+	struct sets_other other = { s, &sets_written(s)->numbers, false };
+	pthread_t thread;
+
+	CHECK(pthread_create(&thread, NULL, sets_come_and_go, &other) == 0);
+	for (unsigned i = 0; i < SETS_FINDS / 64; i++) {
+		NmbCommandBuffer *cb = mmd_command_buffer_new(s->queue);
+		NmbEncoder *e = mmd_compute_encoder_new(cb);
+		bool well = mmd_compute_set_pipeline(e, pipeline) && mmd_encoder_set_buffer(e, 0, s->out, 0, 0) && mmd_encoder_set_buffer(e, 0, s->set, SETS_AT, 1);
+
+		for (unsigned k = 0; k < 64; k++) {
+			well = well && sets_dispatch(s, e);
+		}
+		test_check(well && mmd_encoder_end(e), "a set while another thread ends what it names", i);
+		mmd_command_buffer_release(cb);
+	}
+	__atomic_store_n(&other.over, true, __ATOMIC_RELAXED);
+	CHECK(pthread_join(thread, NULL) == 0);
+	mmd_compute_pipeline_release(pipeline);
+}
+
 /* a texture that is not there is not written past the end of a table */
 static void
 test_last_texture(struct sets *s)
@@ -301,8 +429,11 @@ test_argument_buffers(void)
 {
 	static struct sets s;
 
+	test_names();
 	sets_open(&s);
 	test_kernel_sets(&s);
+	test_kernel_sets_held(&s);
+	test_kernel_sets_threads(&s);
 	test_last_texture(&s);
 	test_picture_sets(&s);
 	sets_close(&s);
