@@ -19,8 +19,12 @@ All with `rd=ufsroot0 rootrw=1`. `mkimage.sh -R usb`, `-R ram:NAME` and `-R own:
 
 [`drivers/storage/overlay/`](../drivers/storage/overlay/) (`CONFIG_HAKIOS_RAM_ROOT`), `/dev/overlay0`. A read takes each 16 KB piece from
 memory if it was ever written, and from below if not; a write goes to memory, with the rest of its piece read from below first.
-`cow_mb=N` is how much memory that may take: 1024 MB, and never more than a third of the machine's. After that a write to a new place fails,
-is said in the log, and is counted; what is already there can still be written. `sysctl kern.hakios.overlay` says how much is used.
+`cow_mb=N` is how much memory that may take: a quarter of the machine's by default, and never more than a third. HFS+ asks for the room
+that is left (`DKIOCGETROOM`), so iOS sees a disk with that much free, and a full one gives a new file ENOSPC. An eighth is kept back for the
+journal and the catalogue. Without that question (an older fork) a write to a new place fails at the limit, the journal's too, and the
+volume takes no more changes. `sysctl kern.hakios.overlay` says how much is used.
+What the file system frees (deleted files, HFS+'s trim) is memory for new writes, once all four 4 KB blocks of a piece are free. So the
+limit counts what iOS has on the disk at a time, not all it ever wrote; the memory itself stays with the overlay.
 There is no way from this code to the disk below: it is given a function that reads, and none that writes.
 
 ## The image over the cable

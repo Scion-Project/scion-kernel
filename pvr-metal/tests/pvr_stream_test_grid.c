@@ -218,6 +218,68 @@ test_refused(void)
 	CHECK(result == PVR_OK && pvr_kernel_make(&made, &placed, &parts, &rooms, say) == PVR_NO);
 }
 
+/* a shader that asks for everything there is to know about its place, as a grid and as a part of one */
+static const enum pvr_shared_kind place_kinds[] = {
+	PVR_SHARED_GROUP_SIZE, PVR_SHARED_GROUPS, PVR_SHARED_GRID, PVR_SHARED_FIRST_GROUP, PVR_SHARED_FIRST_INSTANCE,
+};
+#define PLACE_KINDS     (sizeof(place_kinds) / sizeof(place_kinds[0]))
+
+static void
+place_look(const struct seen_dispatch *seen, uint32_t n, void *with)
+{
+	static const uint32_t want[2][PLACE_KINDS][3] = {
+		{ { 8, 4, 2 }, { 5, 6, 7 }, { 40, 24, 14 }, { 0, 0, 0 }, { 0, 0, 0 } },
+		{ { 8, 4, 2 }, { 11, 12, 13 }, { 85, 46, 25 }, { 1, 2, 3 }, { 21, 22, 23 } },
+	};
+
+	CHECK(n < 2);
+	CHECK(seen->groups[0] == 5 && seen->groups[1] == 6 && seen->groups[2] == 7);
+	CHECK(memcmp(seen->shared.word, want[n], sizeof(want[n])) == 0);
+	++*(uint32_t *)with;
+}
+
+static void
+test_parts(void)
+{
+	static struct pvr_bindings b;
+	const struct pvr_part part = { .groups = { 11, 12, 13 }, .instances = { 85, 46, 25 }, .first_group = { 1, 2, 3 }, .first_instance = { 21, 22, 23 } };
+	struct pvr_say say_ = { 0 }, *say = &say_;
+	struct pvr_dispatch_state s;
+	struct pvr_shader placed;
+	struct pvr_kernel asks;
+	struct pvr_user_job job;
+	struct fake fake;
+	enum pvr_result result;
+	uint32_t looked = 0, fences;
+
+	fake_make(&fake, 3, 0);
+	fake.program.shared_words = 3 * PLACE_KINDS;
+	for (uint32_t i = 0; i < PLACE_KINDS; i++) {
+		fake.program.shared[fake.program.n_shared++] = (struct pvr_shared){ .kind = place_kinds[i], .at = 3 * i, .words = 3 };
+	}
+	WITH_ROOM(&rooms, result, pvr_shader_place(&placed, &fake.program, &rooms, say));
+	CHECK(result == PVR_OK);
+	WITH_ROOM(&rooms, result, pvr_kernel_make(&asks, &placed, &parts, &rooms, say));
+	CHECK(result == PVR_OK);
+	s = (struct pvr_dispatch_state){ .kernel = &asks, .bindings = &b, .groups = { 5, 6, 7 }, .size = { 8, 4, 2 } };
+	pvr_grid_begin(&grid, &rooms, &parts);
+	WITH_ROOM(&rooms, result, pvr_grid_dispatch(&grid, &s, say));
+	CHECK(result == PVR_OK);
+	s.part = &part;
+	WITH_ROOM(&rooms, result, pvr_grid_dispatch(&grid, &s, say));
+	CHECK(result == PVR_OK);
+	/* how big the grid is only the core reads then */
+	s.arguments = 0xb800000000ull;
+	CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_NO);
+	s.part = NULL;
+	CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_NO);
+	s.part = &part;
+	s.kernel = &kernel[0];
+	CHECK(pvr_grid_dispatch(&grid, &s, say) == PVR_NO);
+	WITH_ROOM(&rooms, result, pvr_grid_end(&grid, &job, say));
+	CHECK(result == PVR_OK && walk_grid(job.grid.list, &parts, place_look, &looked, &fences) == 2 && looked == 2);
+}
+
 /* what the kernel is told of the shaders: 128 instances of a group are in one task, and nobody in it waits for another */
 static void
 test_told(void)
@@ -254,5 +316,6 @@ test_grids(void)
 	test_many(DISPATCHES);
 	test_told();
 	test_refused();
+	test_parts();
 	free(asked);
 }

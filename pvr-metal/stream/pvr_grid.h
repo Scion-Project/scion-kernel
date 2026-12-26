@@ -41,12 +41,19 @@ struct pvr_grid {
 };
 void pvr_grid_begin(struct pvr_grid *grid, struct pvr_rooms *rooms, const struct pvr_grid_parts *parts);
 
+/* the grid a dispatch is a part of, and where in it the part begins */
+struct pvr_part {
+	uint32_t groups[3], instances[3];
+	uint32_t first_group[3], first_instance[3];
+};
+
 struct pvr_dispatch_state {
 	const struct pvr_kernel *kernel;
 	const struct pvr_bindings *bindings;
 	uint32_t groups[3];
 	uint64_t arguments;                     /* not 0: ->groups is there. The core reads that ahead: the same job cannot write it */
-	uint32_t size[3];                       /* instances in a group: what the shader was compiled for */
+	uint32_t size[3];                       /* instances in a group */
+	const struct pvr_part *part;            /* NULL: it is the whole grid */
 	/* For shaders with program->group_bytes, PVR_CDM_GROUPS times `group_bytes` of memory. That is as much as the shader
 	 * wants, or more; two dispatches with the same memory and no barrier between them have to have the same */
 	uint64_t group_memory;

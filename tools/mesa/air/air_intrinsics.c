@@ -1007,7 +1007,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
          if (!v || !air_store_ptr(c, d, v, 4))
             return false;
       }
-      return true;
+      return !c->locals->in_memory || air_local_copy(c, dst->ptr, src->ptr, bytes);
    }
    if (!strncmp(name, "llvm.memset.", 12)) {
       struct air_val *dst = air_get(c, in->operands[1]);

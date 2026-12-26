@@ -9,8 +9,10 @@
  *   ufs_root=loop:NAME  the same as usb, but the requests are answered in this kernel from the partition NAME: the protocol tried
  *                       where there is no USB port (QEMU)
  *
- * With rootrw=1. cow_mb=N: how much memory the writes may take (1024 by default, and never more than a third of the machine's); after
- * that a write to a new place fails, is said, and counted in kern.hakios.overlay.
+ * With rootrw=1. cow_mb=N: how much memory the writes may take (a quarter of the machine's by default, and never more than a third).
+ * What the file system frees (DKIOCUNMAP: deleted files) is memory for new writes, so the limit is one of what iOS has on the disk at a
+ * time, not of all it ever wrote. The file system asks for the room there is (DKIOCGETROOM), so iOS sees a disk of this size and a full
+ * one gives ENOSPC. Past that a write to a new place fails, is said, and counted in kern.hakios.overlay.
  */
 #include <kern/clock.h>
 #include <kern/kalloc.h>
@@ -39,6 +41,9 @@
 #include "hakios.overlay_dev.h"
 #include "hakios.usb_disk_dev.h"
 
+#ifndef DKIOCGETROOM            /* the xnu fork's sys/disk_private.h: what sweet_hfs asks its disk */
+#define DKIOCGETROOM            _IOR('d', 240, uint64_t)
+#endif
 #define OVL_NATIVE              4096u
 #define OVL_MAX_TRANSFER        (1u << 20)
 #define OVL_SPARE               16u             /* slabs kept ready: a write may be what the memory it needs is waiting for */
@@ -51,6 +56,7 @@ static char ovl_name[40];
 static uint8_t *ovl_spare[OVL_SPARE];
 static uint32_t ovl_spares;
 static uint64_t ovl_failed;             /* reads of the disk below that failed */
+static uint64_t ovl_freed;              /* pieces the file system gave back */
 static bool ovl_full_said;
 
 static LCK_GRP_DECLARE(ovl_grp, "hakios.overlay");
@@ -185,8 +191,19 @@ out:
 	buf_biodone(bp);
 }
 
+/* what the file system no longer needs; its extents are in kernel memory */
+static void
+ovl_unmap(const dk_unmap_t *u)
+{
+	for (uint32_t i = 0; i < u->extentsCount; i++) {
+		lck_rw_lock_exclusive(&ovl_lock);       /* (one at a time: a mount's list is long) */
+		ovl_freed += overlay_unmap(&ovl, u->extents[i].offset, u->extents[i].length);
+		lck_rw_unlock_exclusive(&ovl_lock);
+	}
+}
+
 static int
-ovl_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc_t p)
+ovl_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, proc_t p)
 {
 	uint32_t v;
 
@@ -218,7 +235,16 @@ ovl_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __un
 		*(uint64_t *)data = OVL_MAX_TRANSFER / ovl_bsize;
 		return 0;
 	case DKIOCGETFEATURES:
-		*(uint32_t *)data = DK_FEATURE_FORCE_UNIT_ACCESS;
+		*(uint32_t *)data = DK_FEATURE_FORCE_UNIT_ACCESS | DK_FEATURE_UNMAP;
+		return 0;
+	case DKIOCGETROOM:              /* (read without the lock: a number that moves anyway) */
+		*(uint64_t *)data = overlay_room(&ovl);
+		return 0;
+	case DKIOCUNMAP:
+		if (p != kernproc) {
+			return ENOTTY;          /* a program's extents would be at an address of its own */
+		}
+		ovl_unmap((const dk_unmap_t *)(void *)data);
 		return 0;
 	case DKIOCSYNCHRONIZECACHE:
 	case DKIOCSYNCHRONIZE:
@@ -250,13 +276,14 @@ static int
 ovl_sysctl SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg1, arg2, oidp)
-	char s[192];
+	char s[256];
 
 	if (!ovl_ready) {
 		return SYSCTL_OUT(req, "none", sizeof("none"));
 	}
-	snprintf(s, sizeof(s), "%s: %llu MB, %llu KB of it written and in memory (%u MB taken of %u), %llu writes refused, %llu reads failed", ovl_name,
-	    ovl.size >> 20, (uint64_t)ovl.used * (OVL_PIECE >> 10), ovl.slabs, ovl.slabs_max, ovl.refused, ovl_failed);
+	snprintf(s, sizeof(s), "%s: %llu MB, %llu KB of it written and in memory (%u MB taken of %u), %llu writes refused, %llu reads failed, %llu KB given back",
+	    ovl_name, ovl.size >> 20, (uint64_t)ovl.used * (OVL_PIECE >> 10), ovl.slabs, ovl.slabs_max, ovl.refused, ovl_failed,
+	    ovl_freed * (OVL_PIECE >> 10));
 	return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
 SYSCTL_PROC(_kern_hakios, OID_AUTO, overlay, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, ovl_sysctl, "A",
@@ -278,7 +305,7 @@ static int
 ovl_start(const struct ovl_disk *disk)
 {
 	uint64_t third = max_mem / 3 >> 20;
-	uint32_t mb = 1024, pieces = overlay_pieces(disk->size);
+	uint32_t mb = (uint32_t)(max_mem / 4 >> 20), pieces = overlay_pieces(disk->size);
 	uint32_t *map;
 	uint8_t **slab;
 	thread_t t;
@@ -286,6 +313,7 @@ ovl_start(const struct ovl_disk *disk)
 	(void)PE_parse_boot_argn("cow_mb", &mb, sizeof(mb));
 	mb = mb < 64 ? 64 : mb;
 	mb = mb > third ? (uint32_t)third : mb;
+	mb = mb > OVL_NUMBER / OVL_SLAB_PIECES ? OVL_NUMBER / OVL_SLAB_PIECES : mb;
 	if (pieces == 0 || disk->size % OVL_NATIVE != 0) {
 		printf("overlay: %s: %llu bytes are not a disk's size\n", ovl_name, disk->size);
 		return EINVAL;
@@ -297,6 +325,7 @@ ovl_start(const struct ovl_disk *disk)
 	}
 	overlay_init(&ovl, disk->size, map, slab, mb);  /* (a slab is one megabyte) */
 	_Static_assert(OVL_SLAB == 1u << 20, "cow_mb= counts slabs");
+	_Static_assert(OVL_QUARTER == 4096, "a file system's block");
 	ovl.below = ovl_below;
 	ovl.ctx = __DECONST(void *, disk);
 	ovl.slab_new = ovl_slab_new;

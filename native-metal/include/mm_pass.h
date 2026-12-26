@@ -143,6 +143,15 @@ void mm_pass_report_queued(const struct mm_pass *, FILE *f, uint64_t vtc_jc, uin
 void mm_pass_report(const struct mm_pass *, FILE *f, uint64_t vtc_jc, uint64_t frag_jc);
 /* The tests: the next unfinished pass is reported again. */
 void mm_hang_report_rearm(void);
+/* A dispatch that is a part of a bigger grid, whose groups are not all alike (native-metal/src/encode/pieces.h). What a
+ * kernel asks about places and the grid is the whole grid's; its groups, and how big they are, are the part's. */
+struct mm_grid_piece {
+   uint32_t first_group[3], first_thread[3]; /* where the part begins */
+   uint32_t all_groups[3], all_threads[3];   /* the whole grid */
+   bool follows; /* the dispatch before is a part of the same grid: nothing has to wait between them */
+};
+/* whether mm_pass_dispatch takes them; if not, ->piece is never set */
+bool mm_dispatch_takes_pieces(void);
 struct mm_dispatch {
    const struct mm_kernel *kernel;
    uint32_t groups[3];          /* threadgroups in the grid */
@@ -156,6 +165,7 @@ struct mm_dispatch {
    struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
    uint32_t vs_texture_count, vs_sampler_count;
    uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
+   const struct mm_grid_piece *piece; /* NULL: it is the whole grid */
 };
 /* A compute pass: dispatches only, in one vertex/tiler chain of COMPUTE jobs, each after the one before (Metal's serial
  * dispatch). mm_pass_end gives that chain and no fragment chain. */

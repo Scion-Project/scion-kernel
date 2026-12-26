@@ -209,197 +209,6 @@ type_has_pointer(const struct air_type *t, unsigned depth)
    }
 }
 
-static unsigned
-new_slot(struct air_ctx *c, const struct air_type *type, const struct air_value *init)
-{
-   c->slots = reralloc(c->mem_ctx, c->slots, struct air_slot, c->num_slots + 1);
-   c->slots[c->num_slots] = (struct air_slot) { .type = type, .init = init };
-   return c->num_slots++;
-}
-
-/* The value at byte offset 0 of a slot, for a load that wants `want`.
- *
- * Offset 0 of a struct or an array is offset 0 of its first element, and again
- * of that element's first element, so descending is the whole of the
- * arithmetic -- but only while the caller is asking for something that is not
- * itself the aggregate. A load of the aggregate gets the aggregate.
- */
-static struct air_val *
-slot_at_zero(struct air_val *v, const struct air_type *want)
-{
-   bool want_agg = want && (want->kind == AIR_TYPE_STRUCT ||
-                            want->kind == AIR_TYPE_ARRAY);
-   while (!want_agg && v && v->kind == AIR_VAL_AGG && v->num_elems)
-      v = v->elems[0];
-   return v;
-}
-
-/* A pointer that IS a slot's base: class SLOT and offset zero. A slot holds a
- * tree of values and not bytes, so an offset into one is not something to
- * resolve -- `gep_into` may well have produced one (a getelementptr past the
- * first member), and the honest answer to that is the refusal at the load.
- */
-static bool
-slot_base(struct air_ctx *c, const struct air_val *v, unsigned *index)
-{
-   if (!v || v->kind != AIR_VAL_PTR || v->ptr.class != AIR_PTR_SLOT)
-      return false;
-   if (v->ptr.offset &&
-       (!nir_src_is_const(nir_src_for_ssa(v->ptr.offset)) ||
-        nir_src_as_uint(nir_src_for_ssa(v->ptr.offset)) != 0))
-      return false;
-   if (v->ptr.binding >= c->num_slots)
-      return false;
-   *index = v->ptr.binding;
-   return true;
-}
-
-static struct air_val *air_val_agg(struct air_ctx *c, unsigned n);
-
-/* A pointer into a slot at a byte offset the translator knows: class SLOT, a
- * binding in range, and an offset that is constant or absent.
- */
-static bool
-slot_at_const(struct air_ctx *c, const struct air_val *v, unsigned *index,
-              uint64_t *off)
-{
-   if (!v || v->kind != AIR_VAL_PTR || v->ptr.class != AIR_PTR_SLOT)
-      return false;
-   if (v->ptr.binding >= c->num_slots)
-      return false;
-   if (v->ptr.offset) {
-      if (!nir_src_is_const(nir_src_for_ssa(v->ptr.offset)))
-         return false;
-      *off = nir_src_as_uint(nir_src_for_ssa(v->ptr.offset));
-   } else {
-      *off = 0;
-   }
-   *index = v->ptr.binding;
-   return true;
-}
-
-/* THE CELL OF A SLOT'S TREE THAT A BYTE OFFSET AND A TYPE NAME TOGETHER.
- *
- * A slot holds a whole air_val because a pointer in this frontend is a
- * resolution and not bytes (air_private.h, AIR_PTR_SLOT), and until now only
- * offset zero could reach one: a `getelementptr` past the first member
- * produced a byte offset, and a tree of values has no bytes for it to mean.
- * That is still true of a byte offset ALONE, and it is why this takes a type
- * as well. Offset 4 of `{ {ptr}, {ptr}, ptr, <2 x float> }` is the second
- * member, the second member's first member, and nothing else -- but only
- * because the store says it is storing a pointer. The same offset with
- * `<2 x float>` would land nowhere and this returns NULL.
- *
- * So the rule is: descend while the type at hand is not the type asked for,
- * taking at each level the one member or element whose byte range contains the
- * remaining offset, and refuse unless the descent ends exactly on the asked
- * type at offset zero. Types are interned per module, so `==` is the whole
- * comparison. A partial overlap -- half of a pointer, two members at once --
- * never matches and is refused by name at the caller, which is the behaviour
- * this replaces and not a behaviour it adds.
- *
- * What the four `disparity_refinement_*` of CIPortraitBlurStitchableV3 look
- * like, which is what this exists for: CoreImage hands a stitched function a
- * `coreimage::Sampler` flattened into four arguments, and the function's first
- * act is to `alloca` the struct back and store each argument into its field.
- * Three of those fields are a texture, a sampler and a constant buffer -- the
- * things a slot exists to hold -- and the fourth is a float2, which a slot can
- * hold too and could not reach.
- *
- * Levels that nothing has written yet are made here rather than refused, for
- * the reason agg_slot gives: an aggregate whose every field is NONE *is* the
- * undef of that type, so building one changes no value.
- */
-/* the type an alloca gives is made by the reader and not the module's own `ptr` */
-static bool
-same_cell_type(const struct air_type *a, const struct air_type *b)
-{
-   return a == b || (a && b && a->kind == AIR_TYPE_POINTER && b->kind == AIR_TYPE_POINTER && a->addrspace == b->addrspace);
-}
-
-static struct air_val **
-slot_cell(struct air_ctx *c, unsigned s, uint64_t off, const struct air_type *want)
-{
-   struct air_val **cell = &c->slots[s].val;
-   const struct air_type *t = c->slots[s].type;
-
-   /* A struct nested 32 deep is not a thing Metal's compiler emits; the bound
-    * is here so that a cyclic or malformed type cannot spin.
-    */
-   for (unsigned depth = 0; depth < 32; depth++) {
-      if (t && same_cell_type(t, want) && off == 0)
-         return cell;
-      if (!t)
-         return NULL;
-
-      unsigned index, count;
-      const struct air_type *et;
-      if (t->kind == AIR_TYPE_STRUCT) {
-         count = t->num_members;
-         index = count;
-         uint64_t base = 0;
-         for (unsigned i = 0; i < count; i++) {
-            uint64_t mo = air_struct_member_offset(c->m, t, i);
-            uint64_t ms = air_type_alloc_size(c->m, t->members[i]);
-            if (off >= mo && off < mo + ms) {
-               index = i;
-               base = mo;
-               break;
-            }
-         }
-         if (index == count)
-            return NULL;
-         et = t->members[index];
-         off -= base;
-      } else if (t->kind == AIR_TYPE_ARRAY) {
-         uint64_t es = air_type_alloc_size(c->m, t->elem);
-         if (!es || off / es >= t->count)
-            return NULL;
-         count = t->count > UINT_MAX ? UINT_MAX : (unsigned)t->count;
-         index = (unsigned)(off / es);
-         et = t->elem;
-         off -= (uint64_t)index * es;
-      } else {
-         return NULL;      /* a scalar, a vector or a pointer: no further in */
-      }
-
-      if (!*cell)
-         *cell = air_val_agg(c, count);
-      if (!*cell || (*cell)->kind != AIR_VAL_AGG || index >= (*cell)->num_elems)
-         return NULL;
-      cell = &(*cell)->elems[index];
-      t = et;
-   }
-   return NULL;
-}
-
-
-/* What a slot has at an offset only known when the shader runs: one of an array of textures the application gave by value (the App
- * Store's chicletFragment has sixteen). Every place the type fits is looked at, and the one the offset names chosen. NULL: there
- * is none, or it is no such pointer. */
-#define SLOT_CHOICES_MOST 64
-
-static struct air_val *
-slot_at_choice(struct air_ctx *c, const struct air_val *p, const struct air_type *want)
-{
-   struct air_val *v = NULL;
-   if (p->kind != AIR_VAL_PTR || p->ptr.class != AIR_PTR_SLOT || p->ptr.binding >= c->num_slots || !p->ptr.offset ||
-       nir_src_is_const(nir_src_for_ssa(p->ptr.offset)))
-      return NULL;
-   const uint64_t step = air_type_alloc_size(c->m, want), end = air_type_alloc_size(c->m, c->slots[p->ptr.binding].type);
-   if (!step || end / step > SLOT_CHOICES_MOST)
-      return NULL;
-   for (uint64_t at = 0; at < end; at += step) {
-      struct air_val **cell = slot_cell(c, p->ptr.binding, at, want);
-      if (!cell || !*cell || (*cell)->kind == AIR_VAL_NONE)
-         continue;
-      v = v ? air_choose(c, nir_ieq_imm(&c->b, p->ptr.offset, at), *cell, v) : *cell;
-      if (!v)
-         return NULL;
-   }
-   return v;
-}
-
 /* -- values ------------------------------------------------------------- */
 
 struct air_val *
@@ -446,7 +255,7 @@ same_ptr(const struct air_ptr *a, const struct air_ptr *b)
           nir_src_as_uint(nir_src_for_ssa(b->offset));
 }
 
-static struct air_val *
+struct air_val *
 air_val_agg(struct air_ctx *c, unsigned n)
 {
    struct air_val *v = rzalloc(c->mem_ctx, struct air_val);
@@ -1237,8 +1046,9 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
    case AIR_SV_THREADS_PER_TG: return nir_load_workgroup_size(&c->b);
    case AIR_SV_TGS_PER_GRID: return nir_load_num_workgroups(&c->b);
    case AIR_SV_THREAD_INDEX_TG: return nir_load_local_invocation_index(&c->b);
-   case AIR_SV_THREADS_PER_GRID:
-      return nir_imul(&c->b, nir_load_num_workgroups(&c->b), nir_load_workgroup_size(&c->b));
+   /* not groups times their size: the last ones may be smaller (Metal's non-uniform threadgroups). A driver without
+    * those has it made into that product (nir_lower_compute_system_values) */
+   case AIR_SV_THREADS_PER_GRID: return nir_load_global_size(&c->b, 32);
    case AIR_SV_SIMD_LANE: return nir_load_subgroup_invocation(&c->b);
    case AIR_SV_SIMD_INDEX: return nir_load_subgroup_id(&c->b);
    case AIR_SV_SIMD_WIDTH: return nir_load_subgroup_size(&c->b);
@@ -2017,7 +1827,7 @@ translate_handles(struct air_ctx *c, const struct air_md *node, unsigned param, 
       air_add_resource(c, kind, index + i, 0, read, write, param, node);
       v->elems[i] = air_val_ptr(c, p);
    }
-   const unsigned slot = new_slot(c, all, NULL);
+   const unsigned slot = air_slot_new(c, all, NULL);
    c->slots[slot].val = v;
    return air_val_ptr(c, (struct air_ptr) { .class = AIR_PTR_SLOT, .binding = slot });
 }
@@ -2132,7 +1942,7 @@ translate_global_bindings(struct air_ctx *c)
          }
          c->global_bindings = reralloc(c->mem_ctx, c->global_bindings, struct air_global_binding, c->num_global_bindings + 1);
          c->global_bindings[c->num_global_bindings].global = g;
-         c->global_bindings[c->num_global_bindings++].slot = new_slot(c, g->value_type, NULL);
+         c->global_bindings[c->num_global_bindings++].slot = air_slot_new(c, g->value_type, NULL);
          c->slots[c->num_slots - 1].val = bound;
       }
    }
@@ -2689,7 +2499,7 @@ gep_into(struct air_ctx *c, struct air_val *base, const struct air_inst *in,
    /* index 0 steps over objects of the source type. A constant one folds, for
     * the reason the element index below gives: `getelementptr inbounds i8, ptr
     * %local, i64 4` is the shape a byte offset into a local arrives in, and a
-    * slot can only resolve an offset it can read (slot_cell).
+    * slot can only resolve an offset it can read (air_slot_cell).
     */
    uint64_t stride = air_type_alloc_size(c->m, t);
    uint64_t first_const;
@@ -2724,7 +2534,7 @@ gep_into(struct air_ctx *c, struct air_val *base, const struct air_inst *in,
                                                  : MAX2(air_type_bit_size(t->elem) / 8, 1);
          /* A CONSTANT INDEX IS A CONSTANT OFFSET, and saying so here is not an
           * optimisation: a slot resolves a byte offset into one of its members
-          * only when that offset is decidable while translating (slot_cell), and
+          * only when that offset is decidable while translating (air_slot_cell), and
           * `getelementptr inbounds i8, ptr %local, i64 4` -- which is how a byte
           * offset into a struct reaches one -- used to arrive as an SSA value
           * because nir_builder does not fold. The arithmetic is the same one
@@ -2822,6 +2632,14 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
          return air_error(c, "instruction: a cast to a pointer of something that is not one");
       air_set(c, &in->base, air_retype_pointer(c, v, dt->elem));
       return true;
+   }
+
+   /* and one made of a pointer is that pointer still: it can be put into a local and made a pointer again, not reckoned with */
+   if (in->sub == AIR_CAST_PTRTOINT) {
+      struct air_val *v = air_get(c, in->operands[0]);
+      if (v)
+         air_set(c, &in->base, v);
+      return v != NULL;
    }
 
    nir_def *x = air_get_ssa(c, in->operands[0]);
@@ -3158,6 +2976,24 @@ narrow_int_gate(struct air_ctx *c, const struct air_inst *in)
 static const char stores_into_a_copy[] =
    "instruction: a store into a local that holds a pointer and belongs to the function that called this one";
 
+/* is there a value that is another than the one now written? */
+static bool
+writes_over(const struct air_val *was, const struct air_val *v)
+{
+   return was && was->kind != AIR_VAL_NONE &&
+          !(was->kind == AIR_VAL_PTR && v->kind == AIR_VAL_PTR && same_ptr(&was->ptr, &v->ptr));
+}
+
+/* pointers, or things with some in them, in a local kept in memory (air_locals.c)? The numbers go as they always do, but for those
+ * as wide as a pointer, which may be one (`ptrtoint`) */
+static bool
+local_in_memory(const struct air_ctx *c, const struct air_val *p, const struct air_type *type)
+{
+   return c->locals->in_memory && p->kind == AIR_VAL_PTR && p->ptr.class == AIR_PTR_SCRATCH &&
+          (type->kind == AIR_TYPE_POINTER || type->kind == AIR_TYPE_STRUCT || type->kind == AIR_TYPE_ARRAY ||
+           (type->kind == AIR_TYPE_INT && type->bits == 64));
+}
+
 /* A store of SV, a value of type STYPE, through P, the pointer PTR_OP names:
  * the body of AIR_OP_STORE, shared with the intrinsics that write through an
  * out-pointer (air.*sincos). SRC is the stored operand when there is one. */
@@ -3168,31 +3004,33 @@ store_value(struct air_ctx *c, const struct air_value *ptr_op, struct air_val *p
 {
    unsigned sslot;
    uint64_t soff;
-   if (slot_base(c, p, &sslot) &&
+   if (air_slot_base(c, p, &sslot) &&
        stype == c->slots[sslot].type) {
       if (c->slots[sslot].init)
          return air_error(c, "instruction: a store into a read-only global, which is "
                              "where its own initialiser lives");
       if (c->slots[sslot].is_copy)
          return air_error(c, "%s", stores_into_a_copy);
+      air_slot_written(c, &c->slots[sslot], writes_over(c->slots[sslot].val, sv));
       c->slots[sslot].val = sv;
       return true;
    }
    /* A store into one MEMBER of a slot. The type stored and the byte offset
     * name the member between them, and neither does on its own
-    * (slot_cell). This is what the four `disparity_refinement_*` stop at:
+    * (air_slot_cell). This is what the four `disparity_refinement_*` stop at:
     * CoreImage's stitched functions rebuild a `coreimage::Sampler` in a
     * local out of the four arguments it was flattened into.
     */
-   if (slot_at_const(c, p, &sslot, &soff)) {
+   if (air_slot_at_const(c, p, &sslot, &soff)) {
       if (c->slots[sslot].init)
          return air_error(c, "instruction: a store into a read-only global, which is "
                              "where its own initialiser lives");
       if (c->slots[sslot].is_copy)
          return air_error(c, "%s", stores_into_a_copy);
-      struct air_val **cell = slot_cell(c, sslot, soff,
+      struct air_val **cell = air_slot_cell(c, sslot, soff,
                                         stype);
       if (cell) {
+         air_slot_written(c, &c->slots[sslot], writes_over(*cell, sv));
          *cell = sv;
          return true;
       }
@@ -3205,6 +3043,8 @@ store_value(struct air_ctx *c, const struct air_value *ptr_op, struct air_val *p
       return air_error(c, "instruction: a store at an offset computed at run time "
                           "into a local that holds a pointer, so which member it "
                           "names is not decidable here");
+   if (local_in_memory(c, p, stype))
+      return air_local_store(c, p->ptr, sv, stype, align);
    if (air_is_pointer(sv))
       return air_error(c, "instruction: a store of a pointer into memory, which this "
                           "frontend has no address to write");
@@ -3536,10 +3376,12 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
        * array would need an index, and an index into a tree of values is the
        * thing this deliberately does not do.
        */
-      if (count == 1 && type_has_pointer(in->aux_type, 8)) {
+      const bool holds_pointer = type_has_pointer(in->aux_type, 8);
+      c->locals->met |= holds_pointer;
+      if (count == 1 && holds_pointer && !c->locals->in_memory) {
          struct air_ptr sp = {
             .class = AIR_PTR_SLOT,
-            .binding = new_slot(c, in->aux_type, NULL),
+            .binding = air_slot_new(c, in->aux_type, NULL),
             .pointee = in->aux_type,
          };
          air_set(c, &in->base, air_val_ptr(c, sp));
@@ -3575,8 +3417,8 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
       if (!p)
          return false;
       unsigned slot;
-      if (slot_base(c, p, &slot)) {
-         struct air_val *v = slot_at_zero(c->slots[slot].val, in->base.type);
+      if (air_slot_base(c, p, &slot)) {
+         struct air_val *v = air_slot_at_zero(c->slots[slot].val, in->base.type);
          if (!v)
             return air_error(c, "instruction: a load from a local that holds a "
                                 "pointer and has not been written");
@@ -3584,14 +3426,14 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
          return true;
       }
       /* Not the slot's base: a member of it, if the offset and the loaded type
-       * name one between them (slot_cell). Tried AFTER slot_base and not
+       * name one between them (air_slot_cell). Tried AFTER air_slot_base and not
        * instead of it, so that nothing that translated before this existed can
-       * take a different path: offset zero with a type slot_at_zero's looser
+       * take a different path: offset zero with a type air_slot_at_zero's looser
        * descent accepts still goes the way it went.
        */
       uint64_t soff;
-      if (slot_at_const(c, p, &slot, &soff)) {
-         struct air_val **cell = slot_cell(c, slot, soff, in->base.type);
+      if (air_slot_at_const(c, p, &slot, &soff)) {
+         struct air_val **cell = air_slot_cell(c, slot, soff, in->base.type);
          if (cell && *cell) {
             air_set(c, &in->base, *cell);
             return true;
@@ -3600,7 +3442,7 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
             return air_error(c, "instruction: a load from a member of a local that "
                                 "holds a pointer and has not been written");
       }
-      struct air_val *chosen = slot_at_choice(c, p, in->base.type);
+      struct air_val *chosen = air_slot_at_choice(c, p, in->base.type);
       if (chosen) {
          air_set(c, &in->base, chosen);
          return true;
@@ -3628,6 +3470,12 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
             return false;
          air_set(c, &in->base, res);
          return true;
+      }
+      if (local_in_memory(c, p, in->base.type)) {
+         struct air_val *v = air_local_load(c, p->ptr, in->base.type, in->align);
+         if (v)
+            air_set(c, &in->base, v);
+         return v != NULL;
       }
       nir_def *res = air_load_ptr(c, p->ptr, in->base.type, in->align);
       if (!res)
@@ -4225,7 +4073,7 @@ rebind_slot_contents(struct air_ctx *c, struct air_val *v, nir_def **got,
          struct air_val *inner = rebind_slot_contents(c, c->slots[from].val, got, ngot, k);
          if (!inner && c->slots[from].val)
             return NULL;
-         p.binding = new_slot(c, c->slots[from].type, c->slots[from].init);
+         p.binding = air_slot_new(c, c->slots[from].type, c->slots[from].init);
          p.offset = NULL;
          if (!p.pointee)
             p.pointee = c->slots[from].type;
@@ -6496,7 +6344,7 @@ plan_globals(struct air_ctx *c)
           * initialiser rather than quietly overwriting one.
           */
          pl->class = AIR_PTR_SLOT;
-         pl->binding = new_slot(c, g->value_type, g->init);
+         pl->binding = air_slot_new(c, g->value_type, g->init);
       } else if (g->is_const && g->init && !type_has_pointer(g->value_type, 8) &&
                  air_type_alloc_size(c->m, g->value_type) > 0) {
          /* A READ-ONLY GLOBAL WITH ITS DATA -- a table, `constant float4 at[6]
@@ -6778,16 +6626,17 @@ keep_info(void *mem_ctx, struct air_shader_info *info)
 }
 
 nir_shader *
-air_to_nir(void *mem_ctx, const void *bitcode, size_t size, const char *entry_point,
-           const struct air_to_nir_options *options,
-           const nir_shader_compiler_options *nir_options,
-           struct air_shader_info *info, const char **error)
+air_translate_module(void *mem_ctx, const void *bitcode, size_t size, const char *entry_point,
+                     const struct air_to_nir_options *options,
+                     const nir_shader_compiler_options *nir_options,
+                     struct air_shader_info *info, const char **error, struct air_locals *locals)
 {
    void *ctx = ralloc_context(mem_ctx);
    struct air_shader_info local_info = { 0 };
    struct air_ctx c = {
       .mem_ctx = ctx,
       .options = options,
+      .locals = locals,
       .info = info ? info : &local_info,
       /* -1 and not 0: slot 0 is a real texture index, so a zeroed field would
        * read as "the null texture already lives at index 0" */

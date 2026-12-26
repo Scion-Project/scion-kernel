@@ -36,7 +36,9 @@ uint32_t pvr_handle(uint64_t gpu);
 
 /* what only a dispatch has */
 struct pvr_grid_words {
-	uint32_t groups[3], size[3];
+	uint32_t groups[3], size[3];            /* groups: of the whole grid */
+	uint32_t instances[3];                  /* ... too */
+	uint32_t first_group[3], first_instance[3];
 	uint64_t group_memory;
 	uint32_t group_bytes;
 };

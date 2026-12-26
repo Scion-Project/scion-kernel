@@ -224,6 +224,7 @@ CAM_UPSTREAM	arg	cam_upstream	User space	u	camera_device.c
 CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c	
 CAMTL	arg	camtl	User space	u	hakios_metal_shown.c,inject.c	
 CC_FADE	arg	cc_fade	User space	u	inject_sb.c	
+CLUTCH_PENDING_FLOOR	arg	clutch_pending_floor	CPU, memory and boot	k	(patch)	
 COHTEST	arg	cohtest	User space	k	hakios.exynos_m3.c	is the big cluster in the same coherency domain as the A55s once it is started? (off by default)
 COHTEST_DELAY	arg	cohtest_delay	User space	k	hakios.exynos_m3.c	
 CONSOLE_QUIET	arg	console_quiet	User space	k	1003-avf-console-quiet.patch	
@@ -882,6 +883,7 @@ SWEETFBCROP	arg	sweetfbcrop	User space	k	SweetFramebuffer.cpp
 SWEETFBDUMP	arg	sweetfbdump	User space	k	SweetFramebuffer.cpp	once, at the first full-screen present after N s of uptime, the layer at 1/6 scale as 12-bit colour (3 hex digits a pixel, R G B nibbles), 69
 SWEETFBSTATS	arg	sweetfbstats	User space	k	SweetFramebuffer.cpp	what is on screen, without eyes on the panel
 SWEETFG	arg	sweetfg	CPU, memory and boot	k	(patch)	
+SWEETGPUWAIT	arg	sweetgpuwait	CPU, memory and boot	k	(patch)	
 SWEETHALT	arg	sweethalt	CPU, memory and boot	k	(patch),starlte_reboot.c	
 SWEETHIDSYS	arg	sweethidsys	User space	k	SweetHIDSystem.cpp	
 SWEETHIDTEST	arg	sweethidtest	User space	k	SweetHID.cpp	

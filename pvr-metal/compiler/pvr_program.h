@@ -22,6 +22,9 @@ enum pvr_shared_kind {
 	PVR_SHARED_TABLES,              /* ... of the shader's own: the program brings what is in it, two registers */
 	PVR_SHARED_BUFFER_BYTES,        /* the size of a buffer */
 	PVR_SHARED_GROUPS,              /* how many groups there are, three registers */
+	PVR_SHARED_GRID,                /* how many instances there are, all groups together, three registers */
+	PVR_SHARED_FIRST_GROUP,         /* what the number of a group in this list is counted from, three registers */
+	PVR_SHARED_FIRST_INSTANCE,      /* ... and that of its first instance, three registers */
 	PVR_SHARED_GROUP_SIZE,          /* how many instances a group has in each direction, three registers */
 	PVR_SHARED_GROUP_MEMORY,        /* the address of the groups' own memory, two registers: PVR_GROUP_ID, PVR_GROUP_OWN */
 	PVR_SHARED_GROUP_BYTES,         /* ... how much of it a group has */
