@@ -105,6 +105,7 @@ enum {
    CST_CODE_CE_GEP_WITH_INRANGE_INDEX = 24,
    CST_CODE_CE_UNOP = 25,
    CST_CODE_POISON = 26,
+   CST_CODE_CE_GEP = 32,  /* what LLVM 19 and later write; the fields of 24, with other flags behind the first */
 };
 
 /* function records */
@@ -558,16 +559,15 @@ read_constants_block(struct reader *r)
          break;
       case CST_CODE_CE_GEP_OLD:
       case CST_CODE_CE_INBOUNDS_GEP:
-      case CST_CODE_CE_GEP_WITH_INRANGE_INDEX: {
+      case CST_CODE_CE_GEP_WITH_INRANGE_INDEX:
+      case CST_CODE_CE_GEP: {
+         const bool flags = e.id == CST_CODE_CE_GEP_WITH_INRANGE_INDEX || e.id == CST_CODE_CE_GEP;
          unsigned i = 0;
          c = new_constant(r, cur, AIR_CONST_EXPR);
          c->expr_op = AIR_OP_GEP;
-         if (e.id == CST_CODE_CE_GEP_WITH_INRANGE_INDEX || (e.num_ops & 1))
+         if (flags || (e.num_ops & 1))
             c->src_type = type_by_id(r, e.ops[i++]);
-         if (e.id == CST_CODE_CE_GEP_WITH_INRANGE_INDEX)
-            c->inbounds = e.ops[i++] & 1;
-         else
-            c->inbounds = e.id == CST_CODE_CE_INBOUNDS_GEP;
+         c->inbounds = flags ? e.ops[i++] & 1 : e.id == CST_CODE_CE_INBOUNDS_GEP;
          if ((e.num_ops - i) & 1)
             return fail(r, "CE_GEP with an odd operand list");
          expr_operands(r, c, (e.num_ops - i) / 2);
