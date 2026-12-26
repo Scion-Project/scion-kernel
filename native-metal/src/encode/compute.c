@@ -3,6 +3,7 @@
 #include "pipeline/pipeline.h"
 #include "queue/queue.h"
 #include "encode/encode.h"
+#include "encode/pieces.h"
 
 /* A compute encoder is a pass of its own: its dispatches in one chain of COMPUTE jobs, submitted and waited for as a
  * render pass is, between the passes before and after it. */
@@ -62,9 +63,26 @@ mmd_compute_set_threadgroup_memory(NmbEncoder *e, uint32_t length, uint32_t inde
    return true;
 }
 
+/* a grid that is not whole threadgroups (pieces.h); d has all but the groups */
+static bool
+dispatch_pieces(NmbEncoder *e, struct mm_dispatch *d, const uint64_t size[3], const uint64_t per_group[3])
+{
+   struct mo_piece piece[MO_PIECES_MOST];
+   const unsigned n = mo_pieces(piece, size, per_group);
+   for (unsigned i = 0; i < n; i++) {
+      memcpy(d->groups, piece[i].groups, sizeof(d->groups));
+      memcpy(d->group_size, piece[i].size, sizeof(d->group_size));
+      d->piece = &piece[i].at;
+      if (!mm_pass_dispatch(e->pass, d))
+         return false;
+   }
+   return true;
+}
+
 /* dispatchThreadgroups: (threads false: size is the grid in threadgroups) and dispatchThreads: (true: in threads).
- * A grid of threads that is not whole threadgroups needs non-uniform threadgroups, which Metal has from Apple4; this
- * device claims Apple2, so that is refused by name rather than rounded up into threads the kernel would not expect. */
+ * A grid of threads that is not whole threadgroups needs non-uniform threadgroups: it goes to the GPU in pieces
+ * (pieces.h), or, where the driver below cannot take those, is refused by name rather than rounded up into threads the
+ * kernel would not expect. */
 bool
 mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_group[3], bool threads)
 {
@@ -78,6 +96,7 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    }
    struct mm_dispatch d = {.kernel = e->kernel->k, .threadgroup_length = e->threadgroup_length};
    uint64_t threads_in_group = 1;
+   bool uneven = false;
    for (unsigned i = 0; i < 3; i++) {
       if (!per_group[i] || per_group[i] > MM_THREADS_PER_GROUP) {
          MMD_REFUSE(MM_DRIVER ": a threadgroup of %llux%llux%llu threads", (unsigned long long)per_group[0],
@@ -87,16 +106,17 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
       threads_in_group *= per_group[i];
       uint64_t groups = size[i];
       if (threads) {
-         if (size[i] % per_group[i]) {
+         if (size[i] % per_group[i] && !mm_dispatch_takes_pieces()) {
             MMD_REFUSE(MM_DRIVER ": not supported: dispatchThreads: of %llux%llux%llu in threadgroups of "
-                       "%llux%llux%llu (non-uniform threadgroups: Apple4 and later)", (unsigned long long)size[0],
+                       "%llux%llux%llu (non-uniform threadgroups)", (unsigned long long)size[0],
                        (unsigned long long)size[1], (unsigned long long)size[2], (unsigned long long)per_group[0],
                        (unsigned long long)per_group[1], (unsigned long long)per_group[2]);
             return false;
          }
-         groups = size[i] / per_group[i];
+         uneven |= size[i] % per_group[i] != 0;
+         groups = size[i] / per_group[i] + (size[i] % per_group[i] != 0);
       }
-      if (groups > UINT32_MAX) {
+      if (groups > UINT32_MAX || (threads && size[i] > UINT32_MAX)) {
          MMD_REFUSE(MM_DRIVER ": a grid of %llu threadgroups along %c", (unsigned long long)groups, "xyz"[i]);
          return false;
       }
@@ -128,7 +148,7 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
    if (!mo_argbuf_bind(e, 0, mm_kernel_argbuf(e->kernel->k), e->kernel->samplers.filler, &to))
       return false;
    mm_set_call("compute_dispatch");
-   if (!mm_pass_dispatch(e->pass, &d))
+   if (uneven ? !dispatch_pieces(e, &d, size, per_group) : !mm_pass_dispatch(e->pass, &d))
       return false;
    mm_set_call(NULL);
    return true;

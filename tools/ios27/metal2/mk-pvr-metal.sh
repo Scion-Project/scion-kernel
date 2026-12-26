@@ -8,10 +8,13 @@
 # a bundle.
 #   DEVELOPER_DIR=<Xcode 16.4> [W=...] [SCION_ARCH=arm64e SCION_PAGE_SIZE=16384] tools/ios27/metal2/mk-pvr-metal.sh
 #   SYNTAX_ONLY=1 ... : check every file and stop
+#   TARGETS="dylib ask" ...: also $W/stage/pvr-ask, the questions for the first day with the chip (pvr-metal/ask; what to do with it
+#                         is in docs/pixel10-gpu.md). It needs llvm-as (LLVM_AS, or Homebrew's)
 set -e
 W=${W:-$PWD/build/metal27}; SB=${SB:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$SB"
 : "${DEVELOPER_DIR:?set DEVELOPER_DIR to an Xcode}"; export DEVELOPER_DIR
 ARCH=${SCION_ARCH:-arm64}
+TARGETS=${TARGETS:-dylib}
 CC="xcrun --sdk iphoneos clang -arch $ARCH -mios-version-min=16.0"
 MB=$W/build/mesa/nir-$ARCH
 PM=$SB/pvr-metal
@@ -30,13 +33,24 @@ for d in "$PM"/driver/*/ "$PM/stream/" "$PM/state/" "$PM/compiler/" "$PM"/compil
 	FLAGS="$FLAGS -I$d"
 done
 objs=""
-# (compiler/sim, which runs shaders on a host, is only the tests')
+# (compiler/sim, which runs shaders on a processor, is only the tests' and pvr-ask's)
 for f in "$PM"/driver/*/*.c "$PM"/stream/*.c "$PM"/state/*.c "$PM"/compiler/isa/*.c "$PM"/compiler/ir/*.c "$PM"/compiler/back/*.c \
 	"$PM"/compiler/nir/*.c "$PM"/compiler/graphics/*.c "$NM"/src/*/*.c; do
 	# shellcheck disable=SC2086
 	compile "$f" "$O/$(basename "$f" .c).o" $FLAGS -Werror $MESA_CFLAGS
 done
 native_front_end "$O/gen" "-I$PM/driver/include"
+driver=$objs
+case " $TARGETS " in *" ask "*)
+	objs=""
+	LLVM_AS=${LLVM_AS:-/opt/homebrew/opt/llvm/bin/llvm-as} python3 "$PM/ask/library.py" "$PM/ask/ask.ll" "$O/gen"
+	for f in "$PM"/ask/*.c "$PM"/compiler/sim/*.c "$PM"/tests/core/*.c "$PM"/tests/compare/compare_case.c "$PM"/tests/compare/compare_look.c \
+		"$PM"/tests/pvr_fake_memory.c "$PM"/tests/pvr_stream_walk.c; do
+		# shellcheck disable=SC2086
+		compile "$f" "$O/$(basename "$f" .c).o" $FLAGS "-I$PM/tests" "-I$PM/tests/core" "-I$PM/tests/compare" -Werror $MESA_CFLAGS
+	done
+	ask=$objs ;;
+esac
 if [ -n "${SYNTAX_ONLY:-}" ]; then
 	echo "mk-pvr-metal: every file compiles for iOS $ARCH (syntax only)"
 	rm -rf "$O"
@@ -47,6 +61,12 @@ libs=""
 for l in compiler/nir/libnir.a compiler/libcompiler.a util/libmesa_util.a util/blake3/libblake3.a c11/impl/libmesa_util_c11.a; do
 	[ ! -f "$MB/src/$l" ] || libs="$libs $MB/src/$l"
 done
-# shellcheck disable=SC2086
-native_dylib libpvr_metal $objs $libs
+for t in $TARGETS; do
+	# shellcheck disable=SC2086
+	case $t in
+		dylib) native_dylib libpvr_metal $driver $libs ;;
+		ask) native_program pvr-ask $driver $ask $libs ;;
+		*) echo "mk-pvr-metal: no target $t" >&2; exit 2 ;;
+	esac
+done
 rm -rf "$O"

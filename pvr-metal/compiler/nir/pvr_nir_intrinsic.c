@@ -111,8 +111,6 @@ pvr_nir_from_shared(struct pvr_nir *c, nir_def *def, enum pvr_shared_kind kind, 
 static bool
 pvr_nir_group(struct pvr_nir *c, nir_intrinsic_instr *in)
 {
-	struct pvr_register words[3];
-
 	switch (in->intrinsic) {
 	case nir_intrinsic_load_local_invocation_id:
 		pvr_nir_local_id(c, &in->def);
@@ -120,12 +118,14 @@ pvr_nir_group(struct pvr_nir *c, nir_intrinsic_instr *in)
 	case nir_intrinsic_load_num_workgroups:
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUPS, 0);
 		return true;
+	case nir_intrinsic_load_push_constant:          /* pvr_nir_lower_grid's, and nobody else's */
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GRID, 0);
+		return true;
 	case nir_intrinsic_load_base_workgroup_id:
-		/* Metal's groups start at 0 */
-		for (unsigned i = 0; i < in->def.num_components; i++) {
-			words[i] = PVR_ZERO;
-		}
-		pvr_nir_same(c, &in->def, words);
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_FIRST_GROUP, 0);
+		return true;
+	case nir_intrinsic_load_base_global_invocation_id:
+		pvr_nir_from_shared(c, &in->def, PVR_SHARED_FIRST_INSTANCE, 0);
 		return true;
 	case nir_intrinsic_load_workgroup_size:
 		pvr_nir_from_shared(c, &in->def, PVR_SHARED_GROUP_SIZE, 0);

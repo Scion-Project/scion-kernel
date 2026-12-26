@@ -42,8 +42,12 @@ enum pvr_pack {
 	PVR_PACK_32 = 0x2d,
 };
 
+/* bytes: how iOS lays out what others see, and the least that is asked of here. The core's own words for it count bytes, and
+ * nothing is known that asks for more: https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/imagination, csbgen/rogue/pbestate.xml */
+#define PVR_ROWS_ALIGN          64u
+
 struct pvr_store {
-	uint64_t va;                    /* a multiple of 256 for an image in rows, of 4 for one in the core's order: its small levels are packed */
+	uint64_t va;                    /* a multiple of PVR_ROWS_ALIGN for an image in rows, of 4 for one in the core's order: its small levels are packed */
 	enum pvr_pack pack;
 	bool normalised;                /* 0 to 1 becomes 0 to the most there is */
 	bool halves;                    /* the pixel is kept as half floats; bytes and words as they are, else */

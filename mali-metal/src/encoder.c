@@ -3251,6 +3251,13 @@ mm_wls_props(const struct mm_gpu *gpu)
 
 unsigned mm_image_mutation;
 
+/* A kernel is told its place by the job alone, and a job's grid starts at 0 */
+bool
+mm_dispatch_takes_pieces(void)
+{
+   return false;
+}
+
 bool
 mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
 {

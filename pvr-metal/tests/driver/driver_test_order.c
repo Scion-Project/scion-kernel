@@ -45,6 +45,30 @@ order_use(const struct mm_pass *pass, uint64_t gpu)
 	return NULL;
 }
 
+/* the parts of one grid wait for what was before the grid, and not for each other */
+static void
+test_pieces_together(struct scene *s)
+{
+	struct mm_pass *pass = mm_compute_begin(s->gpu.device);
+	const uint32_t constant = 77;
+	struct mm_dispatch d = order_dispatch(s, &constant);
+	struct mm_grid_piece piece = { .all_groups = { 4, 2, 1 }, .all_threads = { 50, 2, 1 } };
+	struct order_seen o = { 0 };
+	uint32_t fences;
+
+	d.piece = &piece;
+	test_check(mm_dispatch_takes_pieces() && mm_pass_dispatch(pass, &d), "a grid's first part", 0);
+	piece.follows = true;
+	piece.first_group[0] = 3;
+	test_check(mm_pass_dispatch(pass, &d), "a grid's second part", 0);
+	piece.follows = false;
+	test_check(mm_pass_dispatch(pass, &d), "the next grid", 0);
+	scene_submit(s, pass);
+	walk_grid(scene_job(s)->grid.list, &s->gpu.device->parts, order_look, &o, &fences);
+	test_check(o.n == 3 && o.seen[0].fences == 0 && o.seen[1].fences == 0 && o.seen[2].fences > 0, "parts side by side", o.n);
+	mm_pass_destroy_done(pass, true);
+}
+
 static void
 test_dispatches(struct scene *s)
 {
@@ -78,6 +102,7 @@ test_dispatches(struct scene *s)
 	range = order_use(pass, s->bo[SCENE_OUT].gpu);
 	test_check(range != NULL && range->written && range->size == 4096, "a buffer a kernel writes", 0);
 	mm_pass_destroy_done(pass, true);
+	test_pieces_together(s);
 	pass = mm_compute_begin(s->gpu.device);
 	test_check(scene_submit(s, pass) == 0, "a compute pass without dispatches", 0);
 	mm_pass_destroy_done(pass, true);

@@ -30,9 +30,10 @@ for k in tri_vs tint_vs tri_fs tint_fs mrt_fs tg_cs sample_cs texw_cs; do
 done
 mkdir "$tmp/ll"
 python3 pvr-metal/tests/air/sets.py "$tmp/ll"
+python3 pvr-metal/tests/air/grid.py "$tmp/ll"
 python3 pvr-metal/tests/air/links.py "$tmp/ll"
 python3 pvr-metal/tests/air/four.py "$tmp/ll"
-for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs four_vs four_fs four_number_fs four_mask_fs four_inside_fs; do
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs four_vs four_fs four_number_fs four_mask_fs four_inside_fs grid_cs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
@@ -119,6 +120,12 @@ mistake("compile/pvr_builtin.c", "builtin->solid[0], builtin->solid[1], builtin-
 mistake("pipeline/pvr_render_object.c", "if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {", "if (false) {", "half a pipeline of the driver's own")
 mistake("compile/pvr_builtin.c", "_mesa_blake3_update(b, builtin->conv, sizeof(*builtin->conv));", "", "one conversion taken for another")
 # images
+mistake("stream/pvr_picture.c", "PVR_ROWS_ALIGN - 1", "255", "a surface that starts on 64 bytes and is not drawn to", "pvr-metal/")
+mistake("image/pvr_image_new.c", ".stride = row / bytes }", ".stride = s->width }", "rows read as if they were as long as the picture is wide")
+mistake("pass/pvr_pass_targets.c", ".width = pvr_pass_side(desc, false)", ".width = desc->width", "a pass that has to say how wide it is")
+mistake("pass/pvr_pass_targets.c", "least == 0 ? side[down] : MIN2(least, side[down])", "MAX2(least, side[down])", "a pass as large as its largest attachment")
+mistake("pass/pvr_pass_targets.c", ".stride = image->row / pvr_pixel_info(image->seen.pixel)->bytes }", ".stride = (image->seen.width + 1) & ~1u }", "rows drawn as long as the picture is wide")
+mistake("tests/core/pvr_core_store.c", "PVR_ROWS_ALIGN - 1 : 3", "0xff : 3", "a core that wants 256 bytes of a surface", "pvr-metal/")
 mistake("image/pvr_texels.c", "return (at - bits) & bits;", "return (at + 1) & bits;", "the next texel along one side")
 mistake("image/pvr_texels.c", "uint64_t z = first & bits.z;", "uint64_t z = 0;", "a box that does not start at the first slice")
 mistake("image/pvr_texels.c", "uint64_t y = first & bits.y;", "uint64_t y = 0;", "a box that does not start at the first row")
@@ -265,6 +272,18 @@ shared("queue/threads.c", "mo_holds_end(&cb->holds);", "", "what a set names kep
 shared("queue/holds.c", "         let_go(object);\n         return true;\n", "         return true;\n", "what is found twice kept for ever")
 shared("texture/texture.c", "      nm_ref(&on->refs);\n", "      (void)on;\n", "a texture in a set whose buffer is gone")
 shared("memory/named.c", "         memmove(&n->all[at], &n->all[at + 1], (n->count - at - 1) * sizeof(n->all[0]));\n         n->count--;\n", "", "the name of what is gone")
+# grids whose last threadgroups are smaller
+shared("encode/pieces.c", "p.at.first_thread[i] = end ? (uint32_t)(whole * size[i]) : 0;", "p.at.first_thread[i] = end ? (uint32_t)whole : 0;", "threads of a smaller group told of another place")
+shared("encode/pieces.c", "(uint32_t)(whole + (rest != 0))", "(uint32_t)whole", "smaller groups that are not counted")
+shared("encode/pieces.c", "over < 8", "over < 7", "the group at the corner left out")
+shared("encode/pieces.c", ".at.follows = n != 0", ".at.follows = true", "a grid that does not wait for the one before")
+shared("encode/compute.c", "d->piece = &piece[i].at;", "", "parts of a grid that each take themselves for all of it")
+mistake("pass/pvr_pass_compute.c", "if (d->piece != NULL && d->piece->follows) {", "if (false) {", "parts of a grid that wait for each other")
+mistake("pass/pvr_pass_compute.c", "part->first_group, piece->first_group,", "part->first_group, piece->all_groups,", "a part's groups counted from the wrong one")
+mistake("nir/pvr_nir_lower.c", "first = nir_load_base_workgroup_id(b, 32);", "first = nir_imm_ivec3(b, 0, 0, 0);", "groups counted from 0 in each part", "pvr-metal/compiler/")
+mistake("nir/pvr_nir_lower.c", "first = nir_load_base_global_invocation_id(b, 32);", "first = nir_imm_ivec3(b, 0, 0, 0);", "threads counted from 0 in each part", "pvr-metal/compiler/")
+mistake("nir/pvr_nir_lower.c", "in->intrinsic != nir_intrinsic_load_global_size", "true", "a grid's size the analysis has never heard of", "pvr-metal/compiler/")
+mistake("nir/pvr_nir_intrinsic.c", "&in->def, PVR_SHARED_GRID, 0", "&in->def, PVR_SHARED_GROUPS, 0", "groups taken for the grid's threads", "pvr-metal/compiler/")
 mistake("compile/pvr_compile.c", "buffers > MM_MAX_BUFFERS || textures > MM_MAX_TEXTURES || samplers > MM_MAX_SAMPLERS", "false", "a texture behind the last there can be")
 # several samples a pixel, and pictures put aside: from the shader to the end of a tile
 def under_it(name, was, bad, what):

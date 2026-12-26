@@ -132,6 +132,9 @@ run_shared(const struct run *run, const struct pvr_shared *s, unsigned word)
 	case PVR_SHARED_BUFFER_BYTES: return RUN_BYTES;
 	case PVR_SHARED_GROUPS: return run->groups[word];
 	case PVR_SHARED_GROUP_SIZE: return run->local[word];
+	case PVR_SHARED_GRID: return run->groups[word] * run->local[word];
+	case PVR_SHARED_FIRST_GROUP:            /* a whole grid; parts of one are the driver's test's (driver_test_grids.c) */
+	case PVR_SHARED_FIRST_INSTANCE: return 0;
 	case PVR_SHARED_SCRATCH_STRIDE: return RUN_SCRATCH_STRIDE;
 	case PVR_SHARED_TEXTURE: return RUN_IMAGE_HANDLE(s->index);
 	case PVR_SHARED_TEXTURE_SIZE: return run_size(run, s->index % RUN_TEXTURES, word);

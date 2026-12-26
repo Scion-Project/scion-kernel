@@ -8,6 +8,7 @@
 
 #include <stdatomic.h>
 #include <time.h>
+#include <unistd.h>
 
 #define METAL_WIDTH     256u
 #define METAL_HEIGHT    128u
@@ -396,6 +397,10 @@ test_events(struct metal *m)
 	    mmd_shared_event_value(event) == 2, "both are over", (long)mmd_shared_event_value(event));
 	/* the last command buffer is the kernel's: it was submitted behind the picture it reads */
 	test_check(m->fake->job[(m->fake->jobs - 1) % PVR_FAKE_JOBS].queue == PVR_USER_COMPUTE, "in the order of the event", 0);
+	/* an event's handler runs on a thread of its own, which nobody waits for: on a busy machine that is after all of this */
+	for (unsigned ms = 0; atomic_load(&told.value) == 0 && ms < 10000; ms++) {
+		usleep(1000);
+	}
 	mmd_command_buffer_release(waits);
 	mmd_command_buffer_release(signals);
 	mmd_queue_release(second);
@@ -446,6 +451,51 @@ test_many_frames(struct metal *m)
 	test_check(m->fake->stats.creates - made <= 2, "frames that ask for no memory", (long)(m->fake->stats.creates - made));
 }
 
+/* iOS lays out an IOSurface in rows of 64 bytes, and Core Animation asks whether we take that. One 100 pixels wide, behind 64 bytes of something else, is
+ * drawn to and then sampled */
+static void
+test_rows_of_64(struct metal *m)
+{
+	static const char *const asked[5] = { "iosurfaceReadOnlyTextureAlignmentBytes", "iosurfaceTextureAlignmentBytes", "linearTextureAlignmentBytes",
+		"deviceLinearTextureAlignmentBytes", "deviceLinearReadOnlyTextureAlignmentBytes" };
+	const struct NmbSurfacePlane plane = { .offset = 64, .bytes_per_row = 448, .surface = 77 };
+	const struct NmbTextureDescriptor desc = { .type = 2, .format = METAL_BGRA, .width = 100, .height = 100, .levels = 1, .samples = 1, .usage = 5 };
+	NmbTexture *narrow = mmd_texture_new_iosurface(m->pages, &desc, &plane);
+	NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
+	uint64_t answer = 0;
+
+	for (unsigned i = 0; i < 5; i++) {
+		test_check(mmd_device_answer(m->device, asked[i], 0, &answer) && answer == 64, asked[i], (long)answer);
+	}
+	test_check(mmd_device_answer(m->device, "minimumLinearTextureAlignmentForPixelFormat:", METAL_BGRA, &answer) && answer == 64, "the public question",
+	    (long)answer);
+	test_check(narrow != NULL && metal_pass(m, cb, narrow, NULL, 100, 100, m->icon, 1) && metal_pass(m, cb, m->offscreen, NULL, 128, 128, narrow, 1) &&
+	    mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 10000) == 0 && mmd_command_buffer_status(cb) == 4, "a surface with rows of 448 bytes", 0);
+	mmd_command_buffer_release(cb);
+	mmd_texture_release(narrow);
+}
+
+/* most apps leave renderTargetWidth and renderTargetHeight at 0: the pass is as its smallest attachment, a level of a texture too */
+static void
+test_no_size(struct metal *m)
+{
+	const uint64_t levels[2] = { 2, 1 }, slices[2] = { 0, 1 };
+	const struct pvr_user_pass *pass;
+
+	for (unsigned i = 0; i < 4; i++) {
+		static const uint32_t width[4] = { METAL_WIDTH, METAL_WIDTH, 32, 100 }, height[4] = { METAL_HEIGHT, METAL_HEIGHT, 32, METAL_HEIGHT };
+		NmbTexture *level = mmd_texture_new_view(m->blurred, METAL_BGRA, 2, levels, slices, false), *target = i == 2 ? level : m->drawable;
+		NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
+
+		test_check(level != NULL && metal_pass(m, cb, target, i == 1 ? m->glow : NULL, i == 3 ? 100 : 0, 0, m->icon, 1) && mmd_command_buffer_commit(cb) &&
+		    mmd_command_buffer_wait(cb, 10000) == 0 && mmd_command_buffer_status(cb) == 4, "a pass that does not say how large it is", i);
+		pass = &m->fake->job[(m->fake->jobs - 1) % PVR_FAKE_JOBS].pass;
+		test_check(pass->width == width[i] && pass->height == height[i], "as large as its smallest attachment", (long)(pass->width * 10000 + pass->height));
+		mmd_command_buffer_release(cb);
+		mmd_texture_release(level);
+	}
+}
+
 static double
 metal_now(void)
 {
@@ -484,6 +534,8 @@ test_metal(void)
 	test_events(&m);
 	test_failed_job(&m);
 	test_four_samples(&m);
+	test_rows_of_64(&m);
+	test_no_size(&m);
 	test_many_frames(&m);
 	if (getenv("PVR_TIME") != NULL) {
 		metal_time(&m);

@@ -102,6 +102,43 @@ pvr_nir_zeros_in_front(nir_builder *b, nir_alu_instr *alu, void *data)
 	return true;
 }
 
+/* The core counts the groups of one list from 0, and all groups in it are as big as each other. A grid with smaller ones at its end is
+ * several lists, each told where it begins */
+static bool
+pvr_nir_lower_place(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	nir_def *place, *first;
+
+	(void)data;
+	b->cursor = nir_after_instr(&in->instr);
+	if (in->intrinsic == nir_intrinsic_load_workgroup_id) {
+		place = &in->def;
+		first = nir_load_base_workgroup_id(b, 32);
+	} else if (in->intrinsic == nir_intrinsic_load_global_invocation_id) {
+		place = nir_iadd(b, nir_imul(b, nir_load_workgroup_id(b), nir_load_workgroup_size(b)), nir_load_local_invocation_id(b));
+		first = nir_load_base_global_invocation_id(b, 32);
+	} else {
+		return false;
+	}
+	place = nir_iadd(b, place, first);
+	nir_def_rewrite_uses_after(&in->def, place);
+	return true;
+}
+
+/* How many threads the grid has: a number the command list gives, which NIR has a name for whose sameness for all threads its analysis
+ * knows (pvr_nir_meet.c asks it, and it stops the program at the other name). */
+static bool
+pvr_nir_lower_grid(nir_builder *b, nir_intrinsic_instr *in, void *data)
+{
+	(void)data;
+	if (in->intrinsic != nir_intrinsic_load_global_size) {
+		return false;
+	}
+	b->cursor = nir_before_instr(&in->instr);
+	nir_def_replace(&in->def, nir_load_push_constant(b, in->def.num_components, 32, nir_imm_int(b, 0), .base = 0, .range = 12));
+	return true;
+}
+
 /* words where the address allows it, else halves and bytes one at a time */
 static nir_mem_access_size_align
 pvr_nir_access(nir_intrinsic_op op, uint8_t bytes, uint8_t bit_size, uint32_t align_mul, uint32_t align_offset, bool offset_is_const,
@@ -162,6 +199,7 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_returns);
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
 	NIR_PASS(_, nir, pvr_nir_keep_halves);
+	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_nir_lower_grid, nir_metadata_control_flow, NULL);
 	wrong = pvr_nir_lower_meetings(nir);
 	NIR_PASS(_, nir, pvr_nir_lower_numbers);
 	pvr_nir_lower_textures(nir);
@@ -171,6 +209,7 @@ pvr_nir_lower(nir_shader *nir)
 	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
 	pvr_nir_lower_arrays(nir);
 	NIR_PASS(_, nir, nir_lower_system_values);
+	NIR_PASS(_, nir, nir_shader_intrinsics_pass, pvr_nir_lower_place, nir_metadata_control_flow, NULL);
 	NIR_PASS(_, nir, nir_lower_compute_system_values, NULL);
 	NIR_PASS(_, nir, pvr_nir_lower_align);
 	NIR_PASS(_, nir, nir_lower_mem_access_bit_sizes, &access);

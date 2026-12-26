@@ -16,7 +16,10 @@
 #define MM_GPU_CORES            1               /* the SoC has one, of several shader clusters */
 
 #define MM_MAX_BUFFER_LENGTH    (1ull << 30)    /* half of what a shader can count to in its 32 bits of offset */
-#define MM_LINEAR_ALIGN         256             /* bytes: where a target drawn in rows begins (its rows need no more than an even number of pixels) */
+/* bytes: where an image in rows begins, and what its rows are a multiple of. The core itself wants 16 bytes, and an even number of pixels a row to draw to
+ * (csbgen/rogue/texstate.xml, pbestate.xml). iOS lays its IOSurfaces out in rows of 64: a layer whose rows are no multiple of what is said here, Core
+ * Animation leaves out without a word */
+#define MM_LINEAR_ALIGN         64
 #define MM_IMAGES_IN_ROWS       0               /* only textures of one level are; the rest is as state/pvr_layout.h has it */
 #define MM_MAX_TEXTURE_SIDE     16384
 #define MM_THREADS_PER_GROUP    1024            /* PVR_CDM_GROUP_MOST of hakios.pvr_cdm.h */
