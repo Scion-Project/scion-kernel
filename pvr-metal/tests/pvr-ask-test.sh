@@ -48,7 +48,7 @@ if once:
     sys.exit()
 SIM, CORE = "pvr-metal/compiler/sim/pvr_sim_", "pvr-metal/tests/core/pvr_core_"
 chips = [
-    (SIM + "float.c", "r = fmaf(s[0], s[1], s[2]);", "r = (float)(s[0] * s[1]) + s[2];", "exact", "OTHER", "a product rounded before the sum"),
+    (SIM + "float.c", "r = fmaf(s[0], s[1], s[2]);", "{ volatile float product = s[0] * s[1]; r = product + s[2]; }", "exact", "OTHER", "a product rounded before the sum"),
     (SIM + "half.c", "(sign | 0x7c00)", "(sign | 0x7bff)", "halves", "OTHER", "the biggest half for what is too big"),
     (SIM + "texture.c", "*part = linear ? at - floorf(at) : 0.0f;", "*part = linear ? floorf((at - floorf(at)) * 16) / 16 : 0.0f;", "weights", "OTHER", "16 steps between texels"),
     (SIM + "texture.c", "around < side ? around : 2 * side - 1 - around", "around < side ? around : around - side", "edges", "OTHER", "repeated and not mirrored"),
