@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT-0
 # 97-hevc-enc.sh ROOT [undo] : a software HEVC ('hvc1') encoder for iOS 27's VideoToolbox, so that HEIC pictures can be
-# written on the S9 (docs/ios27/HEVC-ENCODE.md): without one, every HEIC write fails ("no encoder", -12782 from CMPhoto):
+# written on the S9 and the Pixel 10 (docs/ios27/HEVC-ENCODE.md): without one, every HEIC write fails ("no encoder", -12782 from CMPhoto):
 # PosterBoard's wallpaper snapshots (black backgrounds in the wallpaper previews), chronod's widget icons. The encoder is
 # kvazaar (BSD-3-Clause, fetched at a pinned commit) behind tools/ios27/hevcenc/hevcenc27.c, built here with the builder's
 # Xcode (tools/ios27/hevcenc/build.sh) as /usr/lib/hevcenc27.dylib and recorded for insertion into videocodecd (where iOS
@@ -20,6 +20,7 @@
 set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd)/feature.sh"
 feature_setup 97-hevc-enc HEVC_ENC
+ARCH=${SCION_ARCH:-arm64}	# the Pixel 10: arm64e, and signed for 16 KB pages (build-full-root.sh sets both)
 LIB=/usr/lib/hevcenc27.dylib
 PROBE=/usr/local/bin/heicprobe
 JOB=/usr/local/share/scion/heicprobe.plist
@@ -31,9 +32,9 @@ feature_inputs() {
 }
 
 feature_apply() {
-	feature_build sh "$FEATURE_SK/tools/ios27/hevcenc/build.sh" "$FEATURE_OUT" >/dev/null
+	feature_build env SCION_ARCH="$ARCH" SCION_PAGE_SIZE="${SCION_PAGE_SIZE:-}" sh "$FEATURE_SK/tools/ios27/hevcenc/build.sh" "$FEATURE_OUT" >/dev/null
 	for f in hevcenc27.dylib heicprobe; do
-		[[ $(lipo -archs "$FEATURE_OUT/$f") == arm64 ]] || feature_die "$f is not plain arm64"
+		[[ $(lipo -archs "$FEATURE_OUT/$f") == "$ARCH" ]] || feature_die "$f is not $ARCH alone"
 	done
 	feature_put "$FEATURE_OUT/hevcenc27.dylib" "$R$LIB" 0755
 	feature_put "$FEATURE_OUT/heicprobe" "$R$PROBE" 0755

@@ -251,7 +251,7 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 | `86-coreimage-sw-context` | `48-cache-words` changes the word it is for |
 | `90-sensors` | its library is arm64 and turns the S9's axes. The Pixel's driver speaks to iOS's HID services itself (`shub_hid=`) |
 | `91-wifi`, `92-audio-bt`, `93-modem` | the S9's firmware files and chips. The Pixel's firmware is read off the phone's own `/vendor` |
-| `95-video`, `97-hevc-enc` | the S9's codec; the Pixel's decodes nothing yet |
+| `95-video` | the S9's codec; the Pixel's decodes nothing yet |
 | `98-gnss` | the S9's receiver |
 
 ### A root that was already started
