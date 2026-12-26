@@ -184,17 +184,84 @@ send_dns(void)
 /* ---- stage 6: the data context ---- */
 
 
+/*
+ * cp_iaa=2: the LTE attach profile set in low power mode, right before normal mode is asked for, as Android's RIL sets the
+ * initial attach's access point name before the radio is on: the first attach then carries it. With cp_iaa=1 the profile
+ * comes after the registration, and the CP detaches and attaches again by itself about 10 s later.
+ */
+void
+attach_profile_early(void)
+{
+	uint8_t d[200];
+
+	if (shannon_iaa != 2 || cp.apn[0] == 0 || cp.iaa_sent) {
+		return;
+	}
+	bzero(d, sizeof(d));
+	d[0] = 1;
+	d[1] = 1;
+	d[2] = 2;
+	strlcpy((char *)d + 3, cp.apn, 101);
+	d[192] = 2;
+	say("cp: STAGE 5: the LTE attach profile (0x0D14, 194 bytes) before normal mode (cp_iaa=2): the first attach carries it\n");
+	(void)fmt_send(0x0d, 0x14, 0x03, d, 194);
+	cp.iaa_sent = true;     /* (stage 6 still waits for the packet service's attach, which is then at once) */
+}
+
 /* one step of the data stage, called while the phone is registered: NULL while it goes on, else why it is over */
 const char *
 data_stage(void)
 {
 	uint64_t now = now_ms();
-	uint8_t d[127];
+	uint8_t d[200];
 
 	bzero(d, sizeof(d));
 	switch (cp.data_step) {
 	case 0:
-		if (now - cp.registered_ms < 5000) {
+		if (now - cp.registered_ms < 1000) {
+			return NULL;
+		}
+		if (shannon_gq == 1 && !cp.gq_sent) {
+			/* cp_gq=1: what the CP holds, asked before anything is set: its contexts, its packet service state */
+			cp.gq_sent = true;
+			say("cp: STAGE 6: asking the CP for its contexts (GET 0x0D04) and its packet service state (GET 0x0D03)\n");
+			(void)fmt_send(0x0d, 0x04, 0x02, d, 0);
+			(void)fmt_send(0x0d, 0x03, 0x02, d, 0);
+			cp.data_step = 7;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_iaa == 1 && !cp.iaa_sent) {
+			/* cp_iaa=1: the LTE attach profile: mode 1, profile 1, IPv4, the APN, the roaming type IPv4 */
+			d[0] = 1;
+			d[1] = 1;
+			d[2] = 2;
+			strlcpy((char *)d + 3, cp.apn, 101);
+			d[192] = 2;
+			cp.iaa_sent = true;
+			cp.data_result = -1;
+			say("cp: STAGE 6: the LTE attach profile (0x0D14, 194 bytes) with the builder's access point name (cp_iaa=1)\n");
+			if (!fmt_send(0x0d, 0x14, 0x03, d, 194)) {
+				return "the attach profile could not be sent";
+			}
+			cp.data_seq = cp.mseq;
+			cp.data_step = 9;
+			cp.data_ms = now;
+			return NULL;
+		}
+		if (shannon_iaa >= 1 && !cp.psw_done) {
+			/* the CP attaches with the profile by itself (domain 1 to state 2): waited for, up to 30 s, then its
+			 * contexts asked for */
+			if (cp.ps_reg != 2 && cp.ps_reg != 6 && now - cp.data_ms < 30000) {
+				return NULL;
+			}
+			cp.psw_done = true;
+			say("cp: STAGE 6: the packet service's registration state %u, %llu ms after the attach profile's answer; "
+			    "the contexts asked for again\n", cp.ps_reg, now - cp.data_ms);
+			(void)fmt_send(0x0d, 0x04, 0x02, d, 0);
+			(void)fmt_send(0x0d, 0x03, 0x02, d, 0);
+			cp.data_step = 7;
+			cp.data_ms = now;
 			return NULL;
 		}
 		/* the context defined: enable, the context's number, type 2, the access point's name in 124 bytes */
@@ -220,17 +287,45 @@ data_stage(void)
 			say("cp: STAGE 6: THE CP REFUSED THE DEFINITION (result %#x): nothing else is tried\n", cp.data_result);
 			return "the CP refused the data context's definition";
 		}
-		/* accepted: the context activated: enable, the context's number, no user name, no password */
+		/*
+		 * accepted: the context activated: enable, the context's number, no user name, no password. cp_act=2: the
+		 * S9's own RIL sends 105 bytes: the action (1 activate, 0 deactivate), the cid, a 4-byte flags word (bit 0 a user name,
+		 * bit 1 a password, bit 4 an authentication type), the user name 32, the password 32, 32 bytes, the
+		 * authentication type, 2 bytes; without them 1, the cid, the rest 0. cp_act=0: 101 bytes.
+		 */
 		d[0] = 1;
 		d[1] = DATA_CID;
-		say("cp: STAGE 6: the definition is accepted; asking for the context's activation\n");
+		say("cp: STAGE 6: the definition is accepted; asking for the context's activation (cp_act=%u: %u bytes)\n",
+		    shannon_act_layout, shannon_act_layout == 2 ? 105u : 101u);
 		cp.data_result = -1;
-		if (!fmt_send(0x0d, 0x04, 0x03, d, 101)) {
+		if (!fmt_send(0x0d, 0x04, 0x03, d, shannon_act_layout == 2 ? 105 : 101)) {
 			return "the activation could not be sent";
 		}
 		cp.data_seq = cp.mseq;
 		cp.data_step = 2;
 		cp.data_ms = now;
+		return NULL;
+	case 9:
+		/* the attach profile's answer, then half a second */
+		if (cp.data_result < 0 && now - cp.data_ms < 10000) {
+			return NULL;
+		}
+		if (cp.data_result != -2) {
+			say("cp: STAGE 6: the attach profile's result %#x%s\n", cp.data_result < 0 ? 0u : (uint32_t)cp.data_result,
+			    cp.data_result < 0 ? " (no answer in 10 s)" : "");
+			cp.data_result = -2;
+			cp.data_ms = now;
+		}
+		if (now - cp.data_ms < 500) {
+			return NULL;
+		}
+		cp.data_step = 0;
+		return NULL;
+	case 7:
+		if (now - cp.data_ms < 500) {           /* the GET answers come in milliseconds */
+			return NULL;
+		}
+		cp.data_step = 0;
 		return NULL;
 	case 2:
 		if (cp.data_result < 0) {
@@ -249,6 +344,15 @@ data_stage(void)
 			/* cp_if=1: the context stays; its packets go through pdp_ip0 until asked to stop */
 			static uint64_t next_try, next_say;
 
+			if (pdp.user_off) {
+				/* switched off in Settings: the address and the route off pdp_ip0, so the stack uses Wi-Fi or nothing */
+				if (pdp.addressed && now >= next_try) {
+					next_try = now + 5000;
+					hakios_cell_pdp_detach(&pdp);
+				}
+				hakios_cell_pdp_drain(&pdp);    /* (drops what still waited) */
+				return NULL;
+			}
 			if ((pdp.ifp == NULL || !pdp.addressed || (cp.route_on && !pdp.routed && now - cp.data_ms < 60000)) &&
 			    now - cp.data_ms >= 1000 && now >= next_try) {
 				next_try = now + 5000;
@@ -289,7 +393,7 @@ data_stage(void)
 		    "from the CP): asking for its deactivation\n", (now - cp.data_ms) / 1000, cp.data_notes, cp.data_configs,
 		    cp.data_packets, cp.data_bytes);
 		cp.data_result = -1;
-		if (!fmt_send(0x0d, 0x04, 0x03, d, 101)) {
+		if (!fmt_send(0x0d, 0x04, 0x03, d, shannon_act_layout == 2 ? 105 : 101)) {
 			return "the deactivation could not be sent";
 		}
 		cp.data_seq = cp.mseq;

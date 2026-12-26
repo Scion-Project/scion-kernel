@@ -23,7 +23,12 @@
 #define SHANNON_SYM_STR(x)      SHANNON_SYM_STR2(x)
 #define SHANNON_SYM(name)       __asm__(SHANNON_SYM_STR(__USER_LABEL_PREFIX__) "hakios_shannon_" #name)
 
-#define DATA_CID                1               /* the one data context this driver ever defines */
+extern uint32_t shannon_iaa SHANNON_SYM(iaa);  /* hakios.shannon.c: cp_iaa= (0 by default) */
+extern uint32_t shannon_gq SHANNON_SYM(gq);  /* hakios.shannon.c: cp_gq= (0 by default) */
+extern uint32_t shannon_act_layout SHANNON_SYM(act_layout);  /* hakios.shannon.c: cp_act= (0 by default; 2: the S9's own layout) */
+extern uint32_t shannon_data_cid SHANNON_SYM(data_cid);     /* hakios.shannon.c: cp_cid= (1 by default) */
+
+#define DATA_CID                ((uint8_t)shannon_data_cid)    /* the one data context this driver ever defines */
 
 struct ring {
 	uint16_t len, size;
@@ -56,14 +61,15 @@ struct shannon_state {
 	bool sim_asked;
 	/* stage 6 */
 	char apn[64];                   /* cp_apn: letters, digits, '.' and '-' only */
-	uint32_t data_step;             /* 0 not begun, 1 defined (asked), 2 activation asked, 3 active (watched), 4 deactivation asked, 5 over */
+	uint32_t data_step;             /* 0 not begun, 1 defined (asked), 2 activation asked, 3 active (watched), 4 deactivation asked, 5 over, 7 questions asked, 9 the attach profile asked */
 	uint64_t data_ms;
 	int data_result;                /* the general response's result word to the request waited for, -1 none yet */
 	uint8_t data_seq;               /* that request's sequence */
 	uint32_t data_notes, data_configs, data_packets, data_bytes;
 	/* stage 7: the context's addresses are here for the run only and are never logged */
 	uint8_t ip4[4], dns4[4], ping4[4];
-	bool have4, ping_given;
+	bool have4, ping_given, gq_sent, iaa_sent, psw_done;
+	uint8_t ps_reg;                 /* the last registration state of domain 1 (the packet service: seen 2 once the attach profile is set) */
 	uint16_t zc_alloc, zc_pre;      /* the zero-copy ring: the next slot to offer, the next to take: ours, never read back */
 	uint16_t dns_port, dns_id;
 	uint64_t ping_sent_ms, ping_ms, dns_sent_ms, dns_ms;
@@ -161,6 +167,7 @@ void cp_stop(const char *why) SHANNON_SYM(cp_stop);
 /* hakios.shannon_load.c */
 bool read_toc(void) SHANNON_SYM(read_toc);
 bool load_and_check(void) SHANNON_SYM(load_and_check);
+bool load_pre_checked(void) SHANNON_SYM(load_pre_checked);
 
 /* hakios.shannon_boot.c */
 bool boot_ask(uint32_t question, uint32_t expected) SHANNON_SYM(boot_ask);
@@ -189,5 +196,6 @@ void cell_view(struct cell_view *v) SHANNON_SYM(cell_view);
 /* hakios.shannon_data.c */
 void data_received(uint8_t ch, const uint8_t *p, uint32_t n) SHANNON_SYM(data_received);
 const char *data_stage(void) SHANNON_SYM(data_stage);
+void attach_profile_early(void) SHANNON_SYM(attach_profile_early);     /* cp_iaa=2: the profile before normal mode */
 
 #endif /* HAKIOS_SHANNON_INTERNAL_H */

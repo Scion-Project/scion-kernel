@@ -28,7 +28,7 @@
 bool
 fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16_t n)
 {
-	uint8_t frame[160];
+	uint8_t frame[256];
 	uint32_t frame_n;
 
 	if (!cp.link || n > sizeof(frame) - 11) {       /* (cp.link is set before INIT_END is sent) */
@@ -155,6 +155,11 @@ fmt_received(const uint8_t *m, uint32_t n)
 		}
 	} else if (group == 0x0d) {
 		cp.data_notes++;
+		if (shannon_gq == 1) {
+			/* cp_gq=1: the first bytes only, never far enough to reach an address or a name */
+			say("cp:   GPRS %#x type %#x (%u bytes): %02x %02x %02x %02x\n", index, type, n - 7, n > 7 ? m[7] : 0,
+			    n > 8 ? m[8] : 0, n > 9 ? m[9] : 0, n > 10 ? m[10] : 0);
+		}
 	} else if (group == 0x01 && index == 0x07 && n >= 7 + 1) {
 		/* the phone state: 1 low power (the radio off), 2 normal */
 		cp.phone_state = m[7];
@@ -185,24 +190,35 @@ fmt_received(const uint8_t *m, uint32_t n)
 		say("cp: THE SIM FILE READ WAS ANSWERED (EF_AD): status words %02x %02x, %u bytes of data; the network code's "
 		    "digits: %u\n", m[7], m[8], got, got >= 4 && n >= 7 + 3 + 4 ? m[13] & 0xfu : 0);
 	} else if (group == 0x08 && index == 0x05 && n >= 7 + 3) {
-		/* the registration state: technology, domain, state (1 none, 2 home, 3 searching, 4 emergency only, 5 unknown,
-		 * 6 roaming). The cell's numbers after them are not logged. */
-		say("cp:   REGISTRATION: technology %u, domain %u, state %u (%s)\n", m[7], m[8], m[9], m[9] == 1 ? "none" :
-		    m[9] == 2 ? "HOME" : m[9] == 3 ? "SEARCHING" : m[9] == 4 ? "EMERGENCY ONLY" : m[9] == 6 ? "ROAMING" : "?");
-		if (m[9] != (uint8_t)cp.reg_state) {
+		/*
+		 * the registration state: technology, domain, state: 1 none, 2 home, 3 searching, 4 denied, 5 unknown, 6 roaming; then
+		 * the network's reject cause. The phone's own RIL takes 7 for "unknown" (limited service). On Play (260-06, LTE)
+		 * the circuit domain stays at 7 while the packet service's domain 1 reaches 2 and data works, so 7 and 8 are
+		 * counted as 2 and 6 here: stage 6 has to run for domain 1 to get there. The cell's numbers after them are not logged.
+		 */
+		uint8_t raw = m[9], st = raw == 7 ? 2 : raw == 8 ? 6 : raw;
+
+		say("cp:   REGISTRATION: technology %u, domain %u, state %u (%s), reject cause %u (%u bytes)\n", m[7], m[8], raw,
+		    raw == 1 ? "none" : raw == 2 ? "HOME" : raw == 3 ? "SEARCHING" : raw == 4 ? "DENIED" : raw == 5 ? "unknown" :
+		    raw == 6 ? "ROAMING" : raw == 7 ? "UNKNOWN to the RIL: limited service (counted as HOME here)" :
+		    raw == 8 ? "none" : raw == 9 ? "DENIED" : raw == 10 ? "unknown" : "?", n > 10 ? m[10] : 0, n - 7);
+		if (st != (uint8_t)cp.reg_state) {
 			cp.reg_changes++;
 		}
-		if ((m[9] == 2 || m[9] == 6) != (cp.reg_state == 2 || cp.reg_state == 6)) {
-			cp.lost_ms = (m[9] == 2 || m[9] == 6) ? 0 : now_ms();
+		if ((st == 2 || st == 6) != (cp.reg_state == 2 || cp.reg_state == 6)) {
+			cp.lost_ms = (st == 2 || st == 6) ? 0 : now_ms();
 		}
-		cp.reg_state = m[9];
+		cp.reg_state = st;
+		if (m[8] == 1) {
+			cp.ps_reg = raw;
+		}
 		cp.tech = m[7];
 		cp.gen++;
-		if ((m[9] == 2 || m[9] == 6) && cp.registered_ms == 0 && cp.normal_asked) {
+		if ((st == 2 || st == 6) && cp.registered_ms == 0 && cp.normal_asked) {
 			cp.registered_ms = now_ms();
 			say("cp:   REGISTERED %llu ms after normal mode was asked for\n", cp.registered_ms - cp.normal_ms);
 		}
-		if (m[9] != 1 && !cp.normal_asked) {
+		if (st != 1 && !cp.normal_asked) {
 			say("cp:   a registration state other than \"none\" without normal mode asked for: the CP is stopped now\n");
 			cp.stop = true;
 		}
