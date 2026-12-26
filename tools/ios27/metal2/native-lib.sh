@@ -16,7 +16,10 @@ compile() {
 # not have it), with Mesa's own warning set rather than -Werror, and the refusing stubs gen-stubs.py wrote to GEN
 native_front_end() {
 	gen=$1; shift
-	for f in air_atomics air_groups air_bitcode air_fc air_layout air_metallib air_module air_more air_pack air_print air_stitch air_lower_nir air_to_nir air_intrinsics; do
+	# one list of them for every build: meson.build's
+	front=$(grep -o "'air_[a-z_]*\.c'" "$AIR/meson.build" | tr -d "'" | sed 's/\.c$//')
+	[ -n "$front" ] || { echo "native-lib.sh: no files of the AIR front end in $AIR/meson.build" >&2; return 1; }
+	for f in $front; do
 		# shellcheck disable=SC2086
 		compile "$AIR/$f.c" "$O/$f.o" -std=c11 -O2 -g -Wall -Wno-override-init -Wno-unused-function -Wno-unknown-warning-option "-I$AIR" $MESA_CFLAGS
 	done
