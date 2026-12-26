@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _POSIX_C_SOURCE 200809L /* strtok_r, which glibc keeps from -std=c11 */
 #include "mm_journal.h"
 
 #include <stdio.h>
