@@ -762,8 +762,19 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 		set_property(info, "subscriptions", context);
 		set_property(info, "subscriptionsInUse", context);
 		set_property(info, "subscriptionsValid", context);
+		/*
+		 * CTXPCContexts' list is of CTXPCContextInfo, not of the class above: 16.5 refuses the whole reply over another
+		 * class (NSCocoaErrorDomain 4101 at the client), and vmd, given nothing to keep, asks again for ever (90% of a
+		 * core once the Phone application had been opened). The account is a made-up name, as the uuid is: no ICCID.
+		 */
+		id described = ((id (*)(id, SEL, id, id, long))objc_msgSend)([objc_getClass("CTXPCContextInfo") alloc],
+		    sel_registerName("initWithUUID:andAccountID:andSlot:"), [context valueForKey:@"uuid"],
+		    @"5C10D000-CE11-4A7A-9000-5C1000000003", 1L);
+
+		set_property(described, "labelID", @"5C10D000-CE11-4A7A-9000-5C1000000003");
+		set_property(described, "label", @"Główny");
 		all = [objc_getClass("CTXPCContexts") new];
-		set_property(all, "subscriptions", context);
+		set_property(all, "subscriptions", described);
 		set_property(all, "dataPreferred", [context valueForKey:@"uuid"]);
 		set_property(all, "voicePreferred", [context valueForKey:@"uuid"]);
 		say("tel_sim: one subscription described: slot 1, the data's and the voice's");
