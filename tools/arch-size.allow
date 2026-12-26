@@ -18,7 +18,7 @@ drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
 drivers/display/dpu/exynos/hakios.exynos_dpu.c                   1226  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
-drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h               913
+drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h               915  # +2 (#1126): the S9+'s panel told by its ID
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1372
 drivers/gpu/mali/hakios.mali.c                            2694  # +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +5: the on/off switch and its debug stop read apart (mali=on, mali_stop=N). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page) ;   +1 and hakios.mali.cpp +6: a surface's job number checked against the newest job (a fix). +43: the S8's Mali-G71 (#901). +250 (#888): cooblg's Note9 Mali work (job interrupt, flush reduction, idle-off, status page)
@@ -42,7 +42,7 @@ drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/host/hakios.ufshc.lga.h                     817
 drivers/virtio/hakios.virtio.c                            1032
 drivers/wifi/brcmfmac/hakios.exynos_pcie.c                1141  # +142 (#904): the Exynos 8895's PCIe PHY and windows (scion-greatlte)
-drivers/wifi/hakios.apple80211.c                           917  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912
+drivers/wifi/hakios.apple80211.c                           927  # +11: hakios_dev_strict for the set requests; 12 Dec: the events, their noise and the request names in hakios.apple80211_lqm.h (a codec); was 912 +10 (#1127): a join's outcome in the event iOS 27 reads.
 drivers/wifi/hakios.wifi.c                                4432
 tools/air/argbufcheck.py                                  1096
 tools/air/intrincheck.py                                  2452
@@ -60,7 +60,7 @@ tools/ios27/ca-gpu/hakios/eagl.c                          4335
 tools/ios27/fullroot/pipeline/cache/aot/fp16_stub.py      1424
 tools/ios27/mesa-ios/starbite-drm/starbite_drm.c           985
 tools/ios27/metal2/NativeBridgeMetalFrontend.mm           3454  # +4 (#836): the four install calls of DrawNote.h, FetchProbe.h (two) and YCbCrProbe.h, each guarded by its env toggle. +5 (13 Dec, #730): SWEET_MTL2_MSAA2 (SampleCountTwo.h): its include and flag, the device query and its install. +634 (11 Dec, #582): the 15 frontend patches folded in from tools/ios27/metal/patches; the bundle already built them, the check did not see them. +2 (#716): the one install line of KernelLibraries.h and its import. +1: the include of CallbackPool.h (its three uses are on lines already there). +25: SWEET_MTL2_SURFACE_SWEEP's sites (the sweep at a lookup, the counters where surfaces are retained and released, residency-set and command-buffer counts); its body is in SurfaceImportSweep.h, SurfaceStats.h and SurfaceHolders.h. Split next +7 (#735): a colour attachment's resolveTexture/Level/Slice handed to the nmb ABI (MM_MSAA). +31 (#764, raised once so the gate-tested binary stays identical): Metal's texture swizzle on the texture and view paths (nmd_texture_swizzle); split tracked in #768. +18 (#829): the journal's K line, one per compute pipeline, so a phone's specialized kernels can be journaled for the warm cache.
-tools/ios27/metal2/bridge/NativeMetalObjects.rs           2490  # +3: nmbx_pass_descriptor_bytes, the frontend's check that the bridge was built from its header. +31: the frame-rate switches, +12: the shader-cache split switch (9 Dec) +4 (#735): the ABI struct's resolve_texture/level/slice fields, layout only.
+tools/ios27/metal2/bridge/NativeMetalObjects.rs           2492  # +3: nmbx_pass_descriptor_bytes, the frontend's check that the bridge was built from its header. +31: the frame-rate switches, +12: the shader-cache split switch (9 Dec) +4 (#735): the ABI struct's resolve_texture/level/slice fields, layout only. +2 (#1086): the surface's ID in the ABI struct, layout only.
 tools/mesa/air/air_intrinsics.c                           2205  # -474: the SIMD-group and quad functions moved to air_groups.c. -122: the atomics moved to air_atomics.c. +19 (#847): air.fmedian3 and median3 as max(min(a,b), min(max(a,b),c)). +7 (#778, #779): abs_diff's signed form with its note (+3), a texture read whose level or sample is a vector refused by name (+4). +42: the Mesa 26.2.6 port (#474), the intrinsics whose signatures changed +17 (#740): air.*sincos stores the cosine through its pointer.
 tools/mesa/air/air_metal.c                                7072
 tools/mesa/air/air_metal.h                                1313
@@ -85,6 +85,7 @@ tools/ios27/appstore/src/inject_storepages.m                3985  # ios-hyper aa
 tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #381 (verbatim upstream port)
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
+tools/ios27/video/mfc27.c                                  836  # #1128 took it over the ceiling: the block's frames stay in the decoder and a copy is given out (which stay held is mfc27_frames.h); split next
 tools/modem/shannon_test.c                                 1038  # +13: the address taken off again
 tools/pvr_graphics_words.h                                880  # measured words, a table: nothing in it to split
 tools/qmi-test/test_qmi.c                                 1562
@@ -100,9 +101,9 @@ userland/src/gnsstool.c                                   1104
 userland/src/gps_app.m                                    1073
 userland/src/hakiosmetal_air.m                            6337
 userland/src/init.c                                       1858  # +7 (#738): explicit filevol read-write root mount, kept read-only for every other source
-userland/src/inject.c                                     2018
+userland/src/inject.c                                     2029  # +11 (#893): the S8's touch screen service tried again (+5), Darwin userland 16.7.16 beside 16.5 (+6)
 userland/src/inject_media.c                                1084
-userland/src/inject_sb.c                                  4150  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410)
+userland/src/inject_sb.c                                  4184  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410) +34 (#893): the S8's display kept awake (+29), Darwin userland 16.7.16 beside 16.5 (+5)
 userland/src/metal_drv_test.m                             7737
 userland/src/metal_stubdev.m                               877
 userland/src/metalvk/NativeBridgeMetalFrontend.mm         2664

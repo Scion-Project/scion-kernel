@@ -11,7 +11,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the kernel's headers those files name: all of them tools/lga_thermal_kernel.h
 for h in IOKit/IOPlatformExpert.h kern/clock.h kern/processor.h kern/startup.h kern/thread.h kern/thread_call.h libkern/libkern.h \
-    mach/processor.h mach/processor_info.h \
+    mach/mach_types.h mach/processor.h mach/processor_info.h \
     machine/machine_routines.h pexpert/pexpert.h sys/errno.h sys/hakios.input.h sys/hakios.log.h sys/hakios.xnu.h sys/reboot.h \
     sys/sysctl.h sys/systm.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
@@ -21,7 +21,7 @@ echo '#include_next <sys/errno.h>' >> "$tmp/kernel/sys/errno.h"
 echo 'int hakios_battery_temperature(void);' >> "$tmp/kernel/sys/hakios.input.h"
 mkdir "$tmp/right"
 cp drivers/power/thermal/lga/*.[ch] drivers/power/thermal/hakios.thermal_provider.[ch] drivers/power/thermal/hakios.thermal_ladder.h \
-    drivers/power/thermal/hakios.thermal_reading.h drivers/power/thermal/hakios.thermal_say.h "$tmp/right/"
+    drivers/power/thermal/hakios.thermal_reading.h drivers/power/thermal/hakios.thermal_say.h drivers/core/hakios.xnu_cores.h "$tmp/right/"
 plain() {       # plain <directory of the files> <more>: the test of its plain C
 	cc -O1 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-parameter $2 -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I drivers/soc/lga/cpm \
 	    tools/lga_thermal_test.c -lm -o "$1/plain"
