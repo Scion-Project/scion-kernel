@@ -19,6 +19,8 @@ for h in kern/clock.h kern/startup.h kern/thread.h kern/thread_call.h libkern/li
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_bt_kernel.h"' > "$tmp/kernel/$h"
 done
+# (macOS's <errno.h> is its <sys/errno.h>, which the line above hid)
+printf '#include_next <sys/errno.h>\n#include "lga_bt_kernel.h"\n' > "$tmp/kernel/sys/errno.h"
 cp drivers/bluetooth/lga/*.h drivers/bluetooth/lga/*.c drivers/bluetooth/bcm/hakios.bcm_bt.c drivers/bluetooth/bcm/hakios.bcm_bt_scan.c "$tmp/"
 mkdir "$tmp/right"
 mv "$tmp"/hakios.* "$tmp/right/"
@@ -43,7 +45,7 @@ if text.count(was) != 1:
     sys.exit("lga-bt-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test" "-Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function"
+	build "$tmp/m$n" "$tmp/m$n/test" -w
 	if timeout 120 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-bt-test: NOT CAUGHT: $4" >&2
 		exit 1

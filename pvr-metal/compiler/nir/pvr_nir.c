@@ -43,7 +43,10 @@ pvr_nir_make_program(nir_shader *nir, const struct pvr_fragment_state *fragment,
 	struct pvr_nir c = { .nir = nir, .program = program, .fragment = fragment };
 	nir_function_impl *impl;
 
-	pvr_nir_lower(nir);
+	program->wrong = pvr_nir_lower(nir);
+	if (program->wrong != NULL) {
+		return false;
+	}
 	impl = nir_shader_get_entrypoint(nir);
 	pvr_ir_start(&c.ir);
 	c.ir.scratch_bytes = ALIGN_POT(nir->scratch_size, 4);

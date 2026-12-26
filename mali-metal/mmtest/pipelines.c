@@ -54,6 +54,7 @@
 #include "mmd_abi.h"
 #include "../tests/mm_test.h"
 #include "isolate.h"
+#include "mm_journal.h"
 
 enum mm_isolate_result mm_compute_pipeline_isolated(NmbDevice *dev, NmbFunction *fn, char *why, size_t size);
 
@@ -121,183 +122,6 @@ read_file(const char *path, size_t *size)
       *size = (size_t)n;
    }
    return buf;
-}
-
-/* ---- the journal's R line ------------------------------------------------------------------------------------- */
-
-#define MAX_CONSTANTS 64
-
-struct fn_spec {
-   char name[160];
-   struct NmbConstant c[MAX_CONSTANTS];
-   char cname[MAX_CONSTANTS][96];
-   uint8_t bytes[MAX_CONSTANTS][64];
-   unsigned count;
-};
-
-/* "NAME k1:type:hex k2:type:hex ..." (a constant by index is "#N:type:hex"); NAME "-": no function */
-static bool
-parse_function(char *seg, struct fn_spec *fs)
-{
-   char *save = NULL, *tok = strtok_r(seg, " ", &save);
-   if (!tok)
-      return false;
-   snprintf(fs->name, sizeof(fs->name), "%s", tok);
-   fs->count = 0;
-   while ((tok = strtok_r(NULL, " ", &save))) {
-      char *type = strrchr(tok, ':');
-      if (!type || type == tok)
-         return false;
-      *type = 0;
-      char *hex = type + 1;
-      type = strrchr(tok, ':');
-      if (!type)
-         return false;
-      *type++ = 0;
-      if (fs->count == MAX_CONSTANTS)
-         return false;
-      const unsigned i = fs->count++;
-      struct NmbConstant *c = &fs->c[i];
-      memset(c, 0, sizeof(*c));
-      c->type = strtoull(type, NULL, 10);
-      if (tok[0] == '#') {
-         c->index = strtoull(tok + 1, NULL, 10);
-      } else {
-         snprintf(fs->cname[i], sizeof(fs->cname[i]), "%s", tok);
-         c->name = fs->cname[i];
-      }
-      const size_t n = strlen(hex) / 2;
-      if (n > sizeof(fs->bytes[i]))
-         return false;
-      for (size_t b = 0; b < n; b++) {
-         unsigned v;
-         if (sscanf(hex + 2 * b, "%2x", &v) != 1)
-            return false;
-         fs->bytes[i][b] = (uint8_t)v;
-      }
-      c->bytes = fs->bytes[i];
-      c->length = n;
-   }
-   return true;
-}
-
-struct r_line {
-   struct NmbRenderPipelineDescriptor d;
-   struct fn_spec v, f;
-   int journal_ok;
-   char label[96];
-};
-
-static uint64_t
-field(const char *line, const char *key)
-{
-   const char *p = strstr(line, key);
-   return p ? strtoull(p + strlen(key), NULL, 10) : 0;
-}
-
-/* One R line into a descriptor and its two functions. The line is edited in place. */
-static bool
-parse_r(char *line, struct r_line *r)
-{
-   memset(r, 0, sizeof(*r));
-   char *segs[8];
-   unsigned n = 0;
-   for (char *p = line; n < 8;) {
-      segs[n++] = p;
-      char *bar = strstr(p, " | ");
-      if (!bar)
-         break;
-      *bar = 0;
-      p = bar + 3;
-   }
-   if (n < 3 || strncmp(segs[1], "v ", 2) || strncmp(segs[2], "f ", 2))
-      return false;
-   char *head = segs[0];
-   r->journal_ok = (int)field(head, " ok=");
-   r->d.samples = field(head, " samples=");
-   r->d.topology = field(head, " topo=");
-   r->d.depth_format = field(head, " ds=");
-   const char *slash = strstr(head, " ds=");
-   slash = slash ? strchr(slash, '/') : NULL;
-   r->d.stencil_format = slash ? strtoull(slash + 1, NULL, 10) : 0;
-   r->d.rasterization = 1;
-   const char *label = strstr(head, " label=");
-   if (label)
-      sscanf(label + 7, "%95s", r->label);
-   for (char *p = label ? strstr(label, " c") : NULL; p; p = strstr(p + 1, " c")) {
-      unsigned i;
-      unsigned long long v[9];
-      if (sscanf(p, " c%u=%llu:%llu:%llu:%llu:%llu:%llu:%llu:%llu:%llu", &i, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
-                 &v[6], &v[7], &v[8]) == 10 && i < 8)
-         r->d.colors[i] = (struct NmbColorAttachment){v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]};
-   }
-   for (char *p = label ? strstr(label, " a") : NULL; p; p = strstr(p + 1, " a")) {
-      unsigned i;
-      unsigned long long v[6];
-      if (sscanf(p, " a%u=%llu:%llu:%llu:%llu:%llu:%llu", &i, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 7 && i < 31 &&
-          v[2] < 31) {
-         r->d.attributes[i] = (struct NmbVertexAttribute){v[0], v[1], v[2]};
-         r->d.layouts[v[2]] = (struct NmbVertexLayout){v[3], v[4], v[5]};
-         r->d.vertex_inputs = 1;
-      }
-   }
-   return parse_function(segs[1] + 2, &r->v) && parse_function(segs[2] + 2, &r->f);
-}
-
-/* The journal's S lines: "name=BASE->ALIAS" -- a function the process specialized (newFunctionWithName:
- * constantValues:) under a name of its own (QuartzCore's VfxXh is fixed_vert_lph_spc with its constants; the R lines
- * carry the constants and name the alias). The alias is what an R line says; the library has BASE. */
-/* Grown as the journal needs: a fixed table of 256 dropped every alias after the 256th, so each pipeline naming one was
- * refused here ("a render pipeline without a vertex and a fragment function") and never reached the warm cache --
- * Core Animation's Liquid Glass surfaces alone specialize several hundred (Control Centre's ~16 glass pipelines were
- * among the dropped ones: ccfreeze-1217, the first open compiled them on the phone's render thread, ~1 s each). */
-struct alias {
-   char alias[96], base[96];
-};
-static struct alias *aliases;
-static unsigned nr_aliases, cap_aliases;
-
-static void
-read_aliases(const char *text)
-{
-   for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
-      if (strncmp(p, "S ", 2))
-         continue;
-      const char *name = strstr(p, " name=");
-      const char *eol = strchr(p, '\n');
-      if (!name || (eol && name > eol))
-         continue;
-      char base[96], alias[96];
-      if (sscanf(name + 6, "%95[^- \n]->%95[^ \n]", base, alias) != 2)
-         continue;
-      bool known = false;
-      for (unsigned i = 0; i < nr_aliases && !known; i++)
-         known = !strcmp(aliases[i].alias, alias);
-      if (known)
-         continue;
-      if (nr_aliases == cap_aliases) {
-         const unsigned cap = cap_aliases ? 2 * cap_aliases : 256;
-         struct alias *grown = realloc(aliases, cap * sizeof(*aliases));
-         if (!grown) {
-            fprintf(stderr, "mm-pipelines: out of memory for %u specialized names\n", cap);
-            exit(2);
-         }
-         aliases = grown;
-         cap_aliases = cap;
-      }
-      snprintf(aliases[nr_aliases].alias, sizeof(aliases[0].alias), "%s", alias);
-      snprintf(aliases[nr_aliases].base, sizeof(aliases[0].base), "%s", base);
-      nr_aliases++;
-   }
-}
-
-static const char *
-base_name(const char *name)
-{
-   for (unsigned i = 0; i < nr_aliases; i++)
-      if (!strcmp(aliases[i].alias, name))
-         return aliases[i].base;
-   return name;
 }
 
 /* ---- the libraries ------------------------------------------------------------------------------------------ */
@@ -426,11 +250,11 @@ open_libraries(NmbDevice *dev, const char *arg)
 }
 
 static NmbFunction *
-make_function(const struct fn_spec *fs)
+make_function(const struct mm_journal_function *fs)
 {
    if (!strcmp(fs->name, "-"))
       return NULL;
-   const char *name = base_name(fs->name);
+   const char *name = mm_journal_name(fs->name);
    NmbLibrary *lib = libs[0].lib; /* none has it: the first library's refusal says so */
    for (unsigned i = 0; i < nr_libs; i++) {
       if (library_has(&libs[i], name)) {
@@ -1042,8 +866,8 @@ replay_kernel(NmbDevice *dev, char *line)
    kj.seen = realloc(kj.seen, (kj.unique + 1) * sizeof(*kj.seen));
    kj.seen[kj.unique++] = strndup(k, len);
    char *seg = strndup(k, len);
-   struct fn_spec *fs = calloc(1, sizeof(*fs));
-   if (!fs || !parse_function(seg, fs)) {
+   struct mm_journal_function *fs = calloc(1, sizeof(*fs));
+   if (!fs || !mm_journal_function(seg, fs)) {
       kj.bad++;
       free(fs);
       free(seg);
@@ -1076,7 +900,7 @@ replay_journal(NmbDevice *dev, char *text)
    double total = 0, longest = 0;
    char **seen = NULL;
    unsigned nr_seen = 0;
-   read_aliases(text);
+   mm_journal_read_names(text);
    NmbQueue *q = mmd_queue_new(dev);
    const bool draws = getenv("MM_PIPELINES_DRAW") && *getenv("MM_PIPELINES_DRAW") == '1';
    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
@@ -1102,8 +926,8 @@ replay_journal(NmbDevice *dev, char *text)
       seen = realloc(seen, (nr_seen + 1) * sizeof(*seen));
       seen[nr_seen++] = strndup(key, keylen);
       unique++;
-      struct r_line *r = calloc(1, sizeof(*r));
-      if (!r || !parse_r(line, r)) {
+      struct mm_journal_render *r = calloc(1, sizeof(*r));
+      if (!r || !mm_journal_render(line, r)) {
          bad++;
          free(r);
          continue;
@@ -1159,7 +983,7 @@ replay_journal(NmbDevice *dev, char *text)
       printf("mm-pipelines: %u texture shapes: %u made, %u not (failed or refused); mipmaps generated for %u, "
              "refused for %u\n", tex.lines, tex.made, tex.failed, tex.mipmapped, tex.mip_refused);
    printf("mm-pipelines: %u R lines, %u distinct pipelines: %u built, %u refused, %u failed, %u unreadable lines "
-          "(%u specialized names from S lines)\n", lines, unique, built, refused, failed, bad, nr_aliases);
+          "(%u specialized names from S lines)\n", lines, unique, built, refused, failed, bad, mm_journal_names());
    if (kj.lines)
       printf("mm-pipelines: %u K lines, %u distinct compute pipelines: %u built, %u refused, %u failed, %u unreadable "
              "lines\n", kj.lines, kj.unique, kj.made, kj.refused, kj.failed, kj.bad);

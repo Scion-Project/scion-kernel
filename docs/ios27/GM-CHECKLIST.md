@@ -43,7 +43,7 @@ Phones: phone 1 = 2ab4dd7d2a037ece, phone 2 = 23edfb2021027ece (both SM-G960F, T
 | Hang watchdog (`sweetwd`), warm restart (`sweetwarm`), console root shell (`devsh`), traces (`cam_trace`, `sbprof`, frame timeline) | **off by design** | diagnostics or test-only; `devsh` is a root shell for whoever holds the cable |
 | microSD (`sdcard=`, #422), charger guard `max77705_chg=` (#421) | **not in the iOS 27 image** | iOS 16.5 kernel drivers; the iOS 27 kernel has its own guard (`sweetchg=2`, on since 24 Nov); microSD write support stays off |
 | `keystore_real`, `panel_sleep`, `sleep_cores`, web clips | **not in the iOS 27 image** | iOS 16.5 line |
-| Hardware video (`ENABLE_VIDEO_MFC=1`) | **off** | VIDEO.md: H.264 and HEVC ran on a phone (20 Dec); shown frames are not given back yet, and the boot line has no room for the library's entry |
+| Hardware video (`ENABLE_VIDEO_MFC=1`) | **off** | VIDEO.md: H.264 and HEVC ran on a phone (20 Dec); shown frames were not given back; since 25 Dec they are copied, which no phone of ours has run, and the boot line has no room for the library's entry |
 
 ## 3. Known bugs
 

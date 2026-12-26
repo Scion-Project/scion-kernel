@@ -131,6 +131,7 @@ check "80-metal-ca: the Pixel 10's bundle: libpvr_metal.dylib and no PanVK" '[[ 
 
 # 83-metal-everywhere.sh: on by default, every process on mali-metal and the bridge as every one's fallback; =0 off
 E=$H/steps.d/83-metal-everywhere.sh
+mkdir "$T/steps.d"; cp "$H/mtl2-env.required" "$T/"     # the broken copies below read it from beside their folder, as the step does
 cat > "$T/listed.c" <<'EOC'
 #include "mtl2_clients.h"
 int main(int argc, char **argv) { (void)argc; return mtl2_clients_listed(argv[1], argv[2]) ? 0 : 1; }
@@ -145,12 +146,14 @@ check "83 default: ON, every process gets a device, natively" 'listed mtl2-clien
 check "83 on: the bridge is every process's fallback" 'listed mtl2-bridge backboardd && listed mtl2-bridge MobileSafari && listed mtl2-bridge SpringBoard'
 check "83 on: the proof: backboardd 600 15, every other process 1 2" '[[ "$(cat "$L/mtl2-native-proven")" == "backboardd 600 15
 * 1 2" ]]'
-check "83 on: the heap and feature switches in mtl2-env, the other lines kept" '[[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
+required=$(grep -v '^#\|^$' "$(dirname "$E")/../mtl2-env.required")     # what every root carries, after the step's own five
+check "83 on: the heap and feature switches in mtl2-env and what every root carries, the other lines kept" '[[ -n "$required" ]] && [[ "$(cat "$L/mtl2-env")" == "SWEET_MTL2_DEXR=1
 MM_LAZY_HEAP=1
 MM_IDLE_HEAP=1
 MM_MSAA=1
 MM_DEPTH=1
-MM_VISIBLE=1" ]]'
+MM_VISIBLE=1
+$required" ]]'
 check "83 on: cameracaptured stays on mali-metal (mtl2-native-stay), no other process does" 'listed mtl2-native-stay cameracaptured && ! listed mtl2-native-stay backboardd && ! listed mtl2-native-stay SpringBoard'
 before=$(cat "$L/mtl2-clients" "$L/mtl2-native" "$L/mtl2-bridge" "$L/mtl2-env" "$L/mtl2-native-stay")
 METAL_EVERYWHERE=1 bash "$E" "$T/r" >/dev/null 2>&1
@@ -165,8 +168,8 @@ METAL_NATIVE_RECOVER="backboardd WidgetRenderer*" bash "$E" "$T/r" >/dev/null 2>
 check "83 on: METAL_NATIVE_RECOVER names the list" '[[ "$(cat "$L/mtl2-native-recover")" == "backboardd WidgetRenderer*" ]]'
 METAL_NATIVE_RECOVER= bash "$E" "$T/r" >/dev/null 2>&1
 check "83 on: METAL_NATIVE_RECOVER empty: no mtl2-native-recover" '[[ ! -e $L/mtl2-native-recover ]]'
-grep -v '^if \[\[ -n \$RECOVER \]\]' "$E" > "$T/twin7.sh"; bash "$T/twin7.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: without the recover line backboardd's first GPU fault marks it (the 14 Dec bridge)" '! cmp -s "$E" "$T/twin7.sh" && [[ ! -e $L/mtl2-native-recover ]]'
+grep -v '^if \[\[ -n \$RECOVER \]\]' "$E" > "$T/steps.d/twin7.sh"; bash "$T/steps.d/twin7.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the recover line backboardd's first GPU fault marks it (the 14 Dec bridge)" '! cmp -s "$E" "$T/steps.d/twin7.sh" && [[ ! -e $L/mtl2-native-recover ]]'
 bash "$E" "$T/r" >/dev/null 2>&1
 echo "MobileSafari 5 5" > "$L/mtl2-native-proven"
 METAL_DENY="Camera *Poster*" METAL_NATIVE_DENY="SpringBoard" METAL_BRIDGE=backboardd METAL_BRIDGE_CLIENTS="SpringBoard" bash "$E" "$T/r" >/dev/null 2>&1
@@ -178,23 +181,23 @@ out=$(METAL_EVERYWHERE=0 bash "$E" "$T/r" 2>&1)
 check "83 off again: mtl2-bridge, mtl2-native-stay and mtl2-native-recover removed" '[[ ! -e $L/mtl2-bridge && ! -e $L/mtl2-native-stay && ! -e $L/mtl2-native-recover ]]'
 # twins: the step without its mtl2-bridge line, and without its switch, are told apart from it
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-grep -v '^same "\$BR" ' "$E" > "$T/twin1.sh"; bash "$T/twin1.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: without the mtl2-bridge line no process is held off the bridge" '! cmp -s "$E" "$T/twin1.sh" && ! listed mtl2-bridge backboardd && [[ ! -e $L/mtl2-bridge ]]'
+grep -v '^same "\$BR" ' "$E" > "$T/steps.d/twin1.sh"; bash "$T/steps.d/twin1.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the mtl2-bridge line no process is held off the bridge" '! cmp -s "$E" "$T/steps.d/twin1.sh" && ! listed mtl2-bridge backboardd && [[ ! -e $L/mtl2-bridge ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-grep -v '^if \[\[ -n \$STAY \]\]' "$E" > "$T/twin6.sh"; bash "$T/twin6.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: without the stay line cameracaptured is marked by its refusals (the N8 crash loop)" '! cmp -s "$E" "$T/twin6.sh" && [[ ! -e $L/mtl2-native-stay ]]'
+grep -v '^if \[\[ -n \$STAY \]\]' "$E" > "$T/steps.d/twin6.sh"; bash "$T/steps.d/twin6.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the stay line cameracaptured is marked by its refusals (the N8 crash loop)" '! cmp -s "$E" "$T/steps.d/twin6.sh" && [[ ! -e $L/mtl2-native-stay ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-grep -v "^touch \"\$L/mtl2-native-proven\"" "$E" > "$T/twin3.sh"; bash "$T/twin3.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: without the proof line an app closed from the switcher would go to the bridge" '! cmp -s "$E" "$T/twin3.sh" && ! grep -qs "^\* " $L/mtl2-native-proven'
+grep -v "^touch \"\$L/mtl2-native-proven\"" "$E" > "$T/steps.d/twin3.sh"; bash "$T/steps.d/twin3.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the proof line an app closed from the switcher would go to the bridge" '! cmp -s "$E" "$T/steps.d/twin3.sh" && ! grep -qs "^\* " $L/mtl2-native-proven'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-sed 's/METAL_EVERYWHERE:-1/METAL_EVERYWHERE:-0/' "$E" > "$T/twin4.sh"; bash "$T/twin4.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: with the default off, the default run leaves backboardd alone" '! cmp -s "$E" "$T/twin4.sh" && [[ "$(cat "$L/mtl2-clients")" == backboardd ]]'
+sed 's/METAL_EVERYWHERE:-1/METAL_EVERYWHERE:-0/' "$E" > "$T/steps.d/twin4.sh"; bash "$T/steps.d/twin4.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: with the default off, the default run leaves backboardd alone" '! cmp -s "$E" "$T/steps.d/twin4.sh" && [[ "$(cat "$L/mtl2-clients")" == backboardd ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-sed 's/^ON=.*/ON=1/' "$E" > "$T/twin2.sh"; METAL_EVERYWHERE=0 bash "$T/twin2.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: with the switch stuck on, =0 does change the lists" '! cmp -s "$E" "$T/twin2.sh" && [[ "$(cat "$L/mtl2-clients")" != backboardd ]]'
+sed 's/^ON=.*/ON=1/' "$E" > "$T/steps.d/twin2.sh"; METAL_EVERYWHERE=0 bash "$T/steps.d/twin2.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: with the switch stuck on, =0 does change the lists" '! cmp -s "$E" "$T/steps.d/twin2.sh" && [[ "$(cat "$L/mtl2-clients")" != backboardd ]]'
 root; WARM_MALI_METAL=none bash "$S" "$T/r" >/dev/null 2>&1; echo backboardd > "$L/mtl2-clients"
-sed 's/MM_IDLE_HEAP=1\\nMM_MSAA=1\\nMM_DEPTH=1\\nMM_VISIBLE=1\\n/MM_IDLE_HEAP=1\\n/' "$E" > "$T/twin5.sh"; bash "$T/twin5.sh" "$T/r" >/dev/null 2>&1
-check "83 twin: without the feature switches a pipeline with MSAA, depth or a written texture would be refused" '! cmp -s "$E" "$T/twin5.sh" && ! grep -q "^MM_VISIBLE=1" "$L/mtl2-env" && grep -q "^MM_LAZY_HEAP=1" "$L/mtl2-env"'
+sed 's/MM_IDLE_HEAP=1\\nMM_MSAA=1\\nMM_DEPTH=1\\nMM_VISIBLE=1\\n/MM_IDLE_HEAP=1\\n/' "$E" > "$T/steps.d/twin5.sh"; bash "$T/steps.d/twin5.sh" "$T/r" >/dev/null 2>&1
+check "83 twin: without the feature switches a pipeline with MSAA, depth or a written texture would be refused" '! cmp -s "$E" "$T/steps.d/twin5.sh" && ! grep -q "^MM_VISIBLE=1" "$L/mtl2-env" && grep -q "^MM_LAZY_HEAP=1" "$L/mtl2-env"'
 root; mkdir -p "$L"; echo backboardd > "$L/mtl2-clients"
 out=$(bash "$E" "$T/r" 2>&1)
 check "83 on without the native driver: nothing changed, said loudly" '[[ "$(cat "$L/mtl2-clients")" == backboardd && ! -e $L/mtl2-bridge && ! -e $L/mtl2-native ]] && echo "$out" | grep -q "NOTHING CHANGED"'

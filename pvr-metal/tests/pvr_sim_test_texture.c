@@ -333,6 +333,61 @@ test_cubes(void)
 	}
 }
 
+/* beyond the edge of a cube is the side behind it, beyond its corner the three around it; and slopes go over an edge */
+static void
+test_cube_edges(void)
+{
+	/* a texel is 10 * side + x + 2 y: +z is 40, the left of +x (its right neighbour) 0, +y above both 20 */
+	static const struct { float way[3], is; } looks[] = {
+		{ { 1, 0.5f, 1 }, (41 + 0) / 2.0f }, { { 1, -0.5f, 1 }, (43 + 2) / 2.0f }, { { -0.5f, 1, 1 }, (40 + 22) / 2.0f },
+		{ { -1, 0.5f, 1 }, (40 + 11) / 2.0f }, { { 0.5f, -1, 1 }, (43 + 31) / 2.0f }, { { 1, 0.5f, -1 }, (50 + 1) / 2.0f },
+		{ { 1, 1, 1 }, (41 + 0 + 23) / 3.0f }, { { 0.5f, 0.5f, 1 }, 41 },
+	};
+	struct pvr_image image = flat(PVR_PIXEL_R32_FLOAT, 2, 2);
+	struct pvr_sampler s = linear(PVR_ADDRESS_CLAMP);
+	struct pvr_instruction in = look(PVR_TEXTURE_SAMPLE, 3, true);
+	static const uint32_t nothing[1][3];
+	static struct pvr_sim quad[4];
+	struct pvr_layout l;
+
+	image.type = PVR_IMAGE_CUBE;
+	CHECK(pvr_layout_make(&l, image.pixel, (struct pvr_size){ 2, 2, 1 }, false, 1));
+	for (uint32_t i = 0; i < 24; i++) {
+		memcpy(texels + i / 4u * l.layer + pvr_layout_texel(&l, 0, i & 1u, i >> 1 & 1u, 0), &(float){ (float)(10u * (i / 4u) + i % 4u) }, 4);
+	}
+	for (unsigned i = 0; i < sizeof(looks) / sizeof(looks[0]); i++) {
+		with(&image, &s, 4, (const uint32_t[]){ f(looks[i].way[0]), f(looks[i].way[1]), f(looks[i].way[2]), f(0.0f) });
+		looked(in);
+		GOES();
+		NEAR(0, looks[i].is);
+	}
+	/* four pixels across the edge between +z and +x, close to each other: level 0 for all, and not the smallest there is */
+	image.levels = image.level_count = 2;
+	CHECK(pvr_layout_make(&l, image.pixel, (struct pvr_size){ 2, 2, 1 }, false, 2));
+	for (uint32_t i = 0; i < 30; i++) {
+		uint32_t at = i < 24 ? i / 4u * l.layer + pvr_layout_texel(&l, 0, i & 1u, i >> 1 & 1u, 0) :
+		    (i - 24u) * l.layer + pvr_layout_texel(&l, 1, 0, 0, 0);
+
+		memcpy(texels + at, &(float){ i < 24 ? 1.0f : 100.0f }, 4);
+	}
+	in.field[PVR_LOD_HOW] = PVR_LOD_OWN;
+	in.field[PVR_LOD_EACH] = 0;
+	in.field[PVR_OF_FRAGMENT] = 1;
+	with(&image, &s, 3, (const uint32_t[]){ 0, f(0.5f), 0 });
+	sim.coefficient = nothing;
+	looked(in);
+	for (unsigned i = 0; i < 4; i++) {
+		quad[i] = sim;
+		pvr_sim_give(&quad[i].temp[0], f(i % 2 != 0 ? 1.0f : 0.9f));
+		pvr_sim_give(&quad[i].temp[2], f(i % 2 != 0 ? 0.9f : 1.0f));
+	}
+	sim.coefficient = NULL;
+	CHECK(pvr_sim_run_task(quad, 4, program, program_words));
+	for (unsigned i = 0; i < 4; i++) {
+		CHECK(fabsf(pvr_sim_as_float(quad[i].temp[16].value) - 1.0f) < 1e-5f);
+	}
+}
+
 static void
 store(uint32_t axes, bool waits)
 {
@@ -425,6 +480,7 @@ test_textures(void)
 	test_gathers();
 	test_fetches();
 	test_cubes();
+	test_cube_edges();
 	test_stores();
 	test_waits();
 }

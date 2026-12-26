@@ -9,7 +9,10 @@
  * The event (the fork's SweetHIDSensors.cpp, shub_hid=0x10): Apple's vendor page 0xFF00, usage 0x04, event type 12.
  * Valid: 0..SHUB_HID_LUX_MAX lux. Sent on the first valid sample, then on a change of more than 5 % or more than 2 lux
  * (so above 40 lux any change of 3 lux, and out of darkness any light), or once a second: iOS 16.5's
- * userland/src/inject.c did the same (CoreBrightness follows the events and asks for the last one).
+ * userland/src/inject.c did the same (CoreBrightness follows the events and asks for the last one). A hub that gives no
+ * sample while the light is steady leaves CoreBrightness half way to its level, so the last reading is given again once a
+ * second, for SHUB_HID_ALS_AGAIN_US at most (found by danstronics on a Galaxy S9+; docs/star2lte-absorb.md): a light that
+ * has not changed is no made-up reading, one from an hour ago would be.
  *
  * SPDX-License-Identifier: MIT-0
  */
@@ -25,6 +28,7 @@
 #define SHUB_HID_CCT_MIN                1000    /* K; outside this the colour temperature is not reported (0) */
 #define SHUB_HID_CCT_MAX                20000
 #define SHUB_HID_ALS_EVERY_US           1000000u
+#define SHUB_HID_ALS_AGAIN_US           60000000u /* how long after the hub's last reading it may be given again */
 
 /* the hub's sample: v[0] lux, v[1] the colour temperature */
 static inline void
@@ -77,6 +81,34 @@ shub_hid_als_sent(struct shub_hid_als *a, uint32_t lux, uint64_t now_us)
 	a->have = true;
 	a->lux = lux;
 	a->at_us = now_us;
+}
+
+/* a hub that is quiet while the light is steady: when its last reading is given again */
+struct shub_hid_als_quiet {
+	bool have;              /* the hub's last reading was one */
+	uint64_t read_us;       /* when it came */
+	uint64_t given_us;      /* when it, or it again, was given */
+};
+
+/* the hub's own reading at `now_us`: `valid` as shub_hid_lux() says */
+static inline void
+shub_hid_als_read(struct shub_hid_als_quiet *q, bool valid, uint64_t now_us)
+{
+	q->have = valid;
+	q->read_us = q->given_us = now_us;
+}
+
+/* whether the last reading is given again at `now_us` (true: it is, and is counted) */
+static inline bool
+shub_hid_als_again(struct shub_hid_als_quiet *q, uint64_t now_us)
+{
+	/* (another sensor's sample may be stamped a little before the light's: not yet) */
+	if (!q->have || now_us < q->given_us || now_us - q->given_us < SHUB_HID_ALS_EVERY_US ||
+	    now_us - q->read_us > SHUB_HID_ALS_AGAIN_US) {
+		return false;
+	}
+	q->given_us = now_us;
+	return true;
 }
 
 #endif /* HAKIOS_SSP_LIGHT_H */

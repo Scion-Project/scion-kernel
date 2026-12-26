@@ -143,8 +143,10 @@ pvr_nir_texture_fits(struct pvr_nir *c, nir_tex_instr *tex, unsigned axes)
 		case nir_tex_src_bias:
 		case nir_tex_src_ddx:
 		case nir_tex_src_ddy:
-		case nir_tex_src_backend1: break;
-		default: return pvr_ir_stop(&c->ir, "a texture that is chosen at run time, or a way to look at one that is not known");
+		case nir_tex_src_backend1:
+		case nir_tex_src_texture_handle:
+		case nir_tex_src_sampler_handle: break;
+		default: return pvr_ir_stop(&c->ir, "a way to look at a texture that is not known");
 		}
 	}
 	if ((tex->op == nir_texop_tex || tex->op == nir_texop_txb) && c->nir->info.stage == MESA_SHADER_FRAGMENT) {
@@ -167,6 +169,15 @@ pvr_nir_texture_gathered(struct pvr_nir *c, nir_def *def, struct pvr_register fr
 	pvr_nir_same(c, def, words);
 }
 
+/* a handle: the driver's word for the one with this number, or what the shader has chosen (pvr_nir_lower_chosen.c) */
+static struct pvr_register
+pvr_nir_texture_handle(struct pvr_nir *c, nir_tex_instr *tex, nir_tex_src_type said, enum pvr_shared_kind kind, uint32_t index)
+{
+	const nir_def *chosen = nir_get_tex_src(tex, said);
+
+	return chosen != NULL ? pvr_nir_word(c, chosen, 0) : pvr_ir_shared(&c->ir, kind, index, 1);
+}
+
 bool
 pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 {
@@ -179,8 +190,9 @@ pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 		return false;
 	}
 	sampler = pvr_nir_texture_fetches(tex) ? pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER_FETCH, 0, 1) :
-	    pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER, tex->sampler_index, 1);
-	in = pvr_make_texture(op, PVR_NOWHERE, PVR_NOWHERE, pvr_ir_shared(&c->ir, PVR_SHARED_TEXTURE, tex->texture_index, 1), sampler);
+	    pvr_nir_texture_handle(c, tex, nir_tex_src_sampler_handle, PVR_SHARED_SAMPLER, tex->sampler_index);
+	in = pvr_make_texture(op, PVR_NOWHERE, PVR_NOWHERE,
+	    pvr_nir_texture_handle(c, tex, nir_tex_src_texture_handle, PVR_SHARED_TEXTURE, tex->texture_index), sampler);
 	to = pvr_nir_texture_source(c, tex, axes, &in);
 	in.field[PVR_SRC_BANK] = to.bank;
 	in.field[PVR_SRC] = to.index;

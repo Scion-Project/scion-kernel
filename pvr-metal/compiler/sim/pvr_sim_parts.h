@@ -10,6 +10,8 @@
 
 /* the first thing that is wrong is the one that is told */
 bool pvr_sim_stop(struct pvr_sim *sim, const char *why);
+/* the same for what a shader and not the compiler has done: true if it may (->open) */
+bool pvr_sim_open(struct pvr_sim *sim, const char *why);
 
 /* pvr_sim_registers.c: the bank and the number are what the instruction's fields say. false: stopped */
 bool pvr_sim_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t *out);

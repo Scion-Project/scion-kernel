@@ -72,6 +72,20 @@ built-in boot-args (fork commit c1cfa83) keep `sweetreboot`, so a panic resets i
 that has never booted has none (the root build's output), so the first Wi-Fi boot of a fresh root has DHCP wait some
 minutes once, as on 13 November. `64-wifi-nettest.sh` is a test root's job and is never run by the root build.
 
+## The outcome of a join
+
+iOS 27's IO80211.framework reads a join's outcome from the data of Apple80211's event 9 (ASSOC_DONE) and does not look at
+the event's length. 16.5 asked with ASSOCIATE_RESULT (21) instead, so our event was empty. On 27 an empty event leaves the
+framework the 0xaa bytes of its own buffer. The join then counts as failed though the network is up: wifid does not keep it
+among the known networks and does not join it by itself after a reboot.
+
+The event now carries 0x21c bytes: the status at 0x214 (the numbers of ASSOCIATE_RESULT) and 1 at 0x218 (the status is
+here). All else is zero. The kernel counts it as 580 bytes, over one mbuf, so it needs Scion-Project/xnu #114 as the RSSI
+event does. Found and tested by danstronics on one Galaxy S9+; not run by us.
+
+To check on a phone: join a network in Settings, then look for `apple80211: the station says: a join is over, 0` on the console,
+restart, and see that the phone joins by itself.
+
 ## The status bar's bars
 
 What iOS 27 (24B156) does, read from IO80211.framework, wifid and SpringBoard (behaviour only, no code):

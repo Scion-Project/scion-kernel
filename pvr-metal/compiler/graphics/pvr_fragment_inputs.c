@@ -234,7 +234,29 @@ pvr_fragment_place_input(nir_builder *b, nir_intrinsic_instr *in, void *data)
 	return true;
 }
 
-/* slopes of halves are worked out of whole floats */
+static bool
+pvr_fragment_rounds(nir_op op)
+{
+	return op == nir_op_f2f16 || op == nir_op_f2fmp || op == nir_op_f2f16_rtne;
+}
+
+/* a value of halves as whole floats: before it was rounded, where that is at hand. A place in a texture has some 11 bits as a
+ * half, its slope then 6 or so, and the soft edge that Core Animation makes of it (one over the slope) would show steps */
+static nir_def *
+pvr_fragment_whole(nir_builder *b, nir_def *of)
+{
+	nir_def *part[NIR_MAX_VEC_COMPONENTS];
+
+	for (unsigned i = 0; i < of->num_components; i++) {
+		const nir_scalar half = nir_scalar_resolved(of, i);
+		const bool rounded = nir_scalar_is_alu(half) && pvr_fragment_rounds(nir_scalar_alu_op(half));
+		const nir_scalar from = rounded ? nir_scalar_chase_alu_src(half, 0) : half;
+
+		part[i] = nir_f2fN(b, nir_channel(b, from.def, from.comp), 32);
+	}
+	return nir_vec(b, part, of->num_components);
+}
+
 static bool
 pvr_fragment_slope(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
@@ -254,7 +276,7 @@ pvr_fragment_slope(nir_builder *b, nir_intrinsic_instr *in, void *data)
 	if (of->bit_size == 32) {
 		return false;
 	}
-	of = nir_f2f32(b, of);
+	of = pvr_fragment_whole(b, of);
 	is = in->intrinsic == nir_intrinsic_ddx || in->intrinsic == nir_intrinsic_ddx_fine || in->intrinsic == nir_intrinsic_ddx_coarse ?
 	    nir_ddx(b, of) : nir_ddy(b, of);
 	nir_def_replace(&in->def, nir_f2fN(b, is, in->def.bit_size));
