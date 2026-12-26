@@ -101,11 +101,26 @@ int64_t xpc_int64_get_value(xpc_object_t);
 extern const struct _xpc_type_s _xpc_type_bool, _xpc_type_int64;
 #define XPC_TYPE_BOOL (&_xpc_type_bool)
 #define XPC_TYPE_INT64 (&_xpc_type_int64)
+/* (the texts' requests: telephonyd_sms below) */
+extern const struct _xpc_type_s _xpc_type_uint64, _xpc_type_data;
+#define XPC_TYPE_UINT64 (&_xpc_type_uint64)
+#define XPC_TYPE_DATA (&_xpc_type_data)
+uint64_t xpc_uint64_get_value(xpc_object_t);
+const void *xpc_dictionary_get_data(xpc_object_t, const char *, size_t *);
+void xpc_dictionary_set_data(xpc_object_t, const char *, const void *, size_t);
+void xpc_dictionary_set_string(xpc_object_t, const char *, const char *);
+void xpc_dictionary_set_int64(xpc_object_t, const char *, int64_t);
+void xpc_dictionary_set_value(xpc_object_t, const char *, xpc_object_t);
+xpc_object_t xpc_array_create(xpc_object_t *, size_t);
+void xpc_array_set_int64(xpc_object_t, size_t, int64_t);
+#define XPC_ARRAY_APPEND ((size_t)-1)
 
 /* libobjc's, as the runtime has it: a protocol method's types with the class names and the blocks' own signatures */
 const char *_protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
 /* libproc's */
 int proc_name(int pid, void *buffer, uint32_t size);
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 static void
 say(const char *fmt, ...)
@@ -519,9 +534,15 @@ data_switch_restore(void)
 	}
 }
 
+static void serve_sms(const char *request, xpc_object_t message, xpc_object_t reply);
+
 static void
 serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 {
+	if (strncmp(request, "kSms", 4) == 0) {
+		serve_sms(request, message, reply);
+		return;
+	}
 	bool get = strcmp(request, "kPacketGetProperty") == 0;
 	bool set = strcmp(request, "kPacketSetProperty") == 0 || strcmp(request, "kPacketSetPropertyWithReply") == 0;
 
@@ -1127,6 +1148,556 @@ tell_clients(const char *what, SEL selector, id first, id second, int arguments)
 
 static struct answer answer_for(NSString *name, TelephonyMethod *method, const struct modem *modem);
 
+/*
+ * ---- SMS: Messages' texts --------------------------------------------------------------------------------
+ *
+ * Darwin userland 16.5 (20F66), from CoreTelephony and SMS.imservice (imagent):
+ *  sending: -[SMSServiceSession send...] -> -[CTMessageCenter sendSMS:withMoreToFollow:trackingID:]: on
+ *    com.apple.commcenter.xpc {kRequest kSmsSendMessage, kSmsMessageID, kSmsMessageType, kSmsMessageBody,
+ *    kSmsMoreMessages, kSmsSubInstance, kSmsType}, the reply {kSmsMessageResult (bool), kSmsMessageID}. The body is
+ *    +[CTMMSEncoder encodeSms:]'s: a WSP integer (0), then four C strings: the recipient, the text (UTF-8), the
+ *    service centre, "". How it went is told on the other service, to the clients' exported side:
+ *    postSMSMessageSent:success:messageID:err1:err2: (context, BOOL, q, q, q).
+ *  receiving: smsMessageReceived:msgID: (context, the number) to the clients; SMSServiceSession then asks
+ *    kSmsRetrieveMessage {kSmsMessageID} -> {kSmsMessageBody, kSmsMessageType 1 (2: MMS), kSmsSubInstance,
+ *    kSmsReplyEnabled}, the body as +[CTMMSEncoder decodeSmsFromData:data:] reads it: a WSP integer (seconds since
+ *    1970), C strings: the sender, the text, the service centre, a UUID, and a WSP integer (replace: 0); then
+ *    kSmsAcknowledgeMessage {kSmsMessageID} once it has kept it.
+ * The modem's side is the kernel's (drivers/modem/shannon, the S9's): kern.hakios.cellular_sms_send takes the whole
+ * body of 04 01 EXEC {format 2 = 3GPP, more, domain 2, length, SMSC, TPDU}, one at a time, and says "sent noted:hex";
+ * kern.hakios.cellular_sms_inbox gives the texts that came, the kernel having answered the network for them.
+ * Neither a number nor a word of a text is logged here: lengths and counts only.
+ */
+#include "phone/sms_pdu.h"
+
+#define SMS_SMSC_FILE   "/private/var/db/hakios-dev/smsc"        /* the service centre, hex as GET 04 0a gives it */
+#define SMS_SEQ_FILE    "/private/var/db/com.hakios.telephonyd.sms-seq"  /* "boot seq": the last text taken from the kernel */
+
+static dispatch_queue_t sms_queue;
+static NSMutableArray<NSDictionary *> *sms_jobs;                 /* to send: @{ id, number, text } */
+static NSMutableDictionary<NSNumber *, NSData *> *sms_incoming;  /* came: id -> the body, until acknowledged */
+static NSMutableDictionary<NSString *, NSMutableDictionary *> *sms_partial;  /* "from/together" -> the parts so far */
+static uint32_t sms_next_id = 1, sms_seq;
+static long sms_boot;
+static NSString *sms_given_smsc;        /* the service centre the last sender gave (usually none) */
+
+static struct {
+	bool busy, write;
+	uint32_t id, part, parts, noted;
+	uint8_t together;
+	time_t deadline;
+	char number[24];
+	char text[SMS_PARTS * SMS_TEXT];
+} sms_out;
+
+static bool
+sms_status(uint32_t *sent, uint32_t *noted, char *note, size_t size)
+{
+	char s[64];
+	size_t n = sizeof(s) - 1;
+	const char *colon;
+
+	if (sysctlbyname("kern.hakios.cellular_sms_send", s, &n, NULL, 0) != 0) {
+		return false;
+	}
+	s[n < sizeof(s) ? n : sizeof(s) - 1] = 0;
+	if (sscanf(s, "%u %u", sent, noted) != 2) {
+		return false;
+	}
+	colon = strchr(s, ':');
+	strlcpy(note, colon != NULL ? colon + 1 : "", size);
+	return true;
+}
+
+/* a WSP integer (OMA WAP-230 8.4.2.3): short (one byte, 0x80 | value) below 128, else long (its length, big-endian) */
+static void
+wsp_integer(NSMutableData *d, uint32_t v)
+{
+	uint8_t b[5];
+
+	if (v < 0x80) {
+		b[0] = (uint8_t)(0x80 | v);
+		[d appendBytes:b length:1];
+		return;
+	}
+	b[0] = 4;
+	b[1] = (uint8_t)(v >> 24);
+	b[2] = (uint8_t)(v >> 16);
+	b[3] = (uint8_t)(v >> 8);
+	b[4] = (uint8_t)v;
+	[d appendBytes:b length:5];
+}
+
+static void
+c_string(NSMutableData *d, const char *s)
+{
+	[d appendBytes:s length:strlen(s) + 1];
+}
+
+/* the service centre as the modem wants it: its length, the type, the digits (BCD); 0 when none is known */
+static size_t
+sms_smsc(const char *given, uint8_t out[12])
+{
+	char hex[32] = "";
+	FILE *f;
+	size_t n = 0;
+
+	if (given != NULL && given[0] != 0) {
+		bool plus = given[0] == '+';
+		const char *d = given + plus;
+		size_t k = strlen(d);
+
+		if (k >= 1 && k <= 20 && strspn(d, "0123456789") == k) {
+			memset(out, 0, 12);
+			out[0] = (uint8_t)(1 + (k + 1) / 2);
+			out[1] = plus ? 0x91 : 0x81;
+			for (size_t i = 0; i < k; i++) {
+				out[2 + i / 2] |= (uint8_t)((d[i] - '0') << (i % 2 != 0 ? 4 : 0));
+			}
+			if (k % 2 != 0) {
+				out[2 + k / 2] |= 0xf0;
+			}
+			return (size_t)out[0] + 1;
+		}
+	}
+	f = fopen(SMS_SMSC_FILE, "r");
+	if (f == NULL) {
+		return 0;
+	}
+	if (fgets(hex, sizeof(hex), f) == NULL) {
+		hex[0] = 0;
+	}
+	fclose(f);
+	for (const char *p = hex; n < 12 && p[0] != 0 && p[1] != 0; p += 2) {
+		unsigned v;
+
+		if (sscanf(p, "%2x", &v) != 1) {
+			break;
+		}
+		out[n++] = (uint8_t)v;
+	}
+	return n >= 2 && out[0] == n - 1 ? n : 0;
+}
+
+static id
+sms_context(void)
+{
+	struct modem modem;
+
+	modem_read(&modem);
+	return have_subscription(&modem) ? answer_for(@"getCurrentDataSubscriptionContext:",
+	    methods[@"getCurrentDataSubscriptionContext:"], &modem).object : nil;
+}
+
+static NSArray<NSXPCConnection *> *
+all_clients(void)
+{
+	@synchronized(clients) {
+		return clients.allObjects;
+	}
+}
+
+static void
+sms_sent(bool ok, const char *why)
+{
+	id context = sms_context();
+	NSArray<NSXPCConnection *> *all = all_clients();
+
+	for (NSXPCConnection *c in all) {
+		((void (*)(id, SEL, id, BOOL, long long, long long, long long))objc_msgSend)([c remoteObjectProxyWithErrorHandler:
+		    ^(NSError *e) {
+			(void)e;
+		}], sel_registerName("postSMSMessageSent:success:messageID:err1:err2:"), context, ok, (long long)sms_out.id,
+		    ok ? 0 : 1, 0);
+	}
+	say("SMS OUT: text %u %s (%s), told %lu clients", sms_out.id, ok ? "sent" : "NOT sent", why,
+	    (unsigned long)all.count);
+	sms_out.busy = false;
+	memset(sms_out.text, 0, sizeof(sms_out.text));
+	memset(sms_out.number, 0, sizeof(sms_out.number));
+}
+
+static void
+sms_send_tick(void)
+{
+	uint32_t sent = 0, noted = 0;
+	char note[48];
+
+	if (!sms_out.busy) {
+		NSDictionary *job = sms_jobs.firstObject;
+		static uint8_t together;
+
+		if (job == nil) {
+			return;
+		}
+		[sms_jobs removeObjectAtIndex:0];
+		sms_out.busy = true;
+		sms_out.write = true;
+		sms_out.id = [job[@"id"] unsignedIntValue];
+		strlcpy(sms_out.number, [job[@"number"] UTF8String], sizeof(sms_out.number));
+		strlcpy(sms_out.text, [job[@"text"] UTF8String], sizeof(sms_out.text));
+		sms_out.part = 1;
+		sms_out.parts = sms_parts(sms_out.text);
+		sms_out.together = ++together;
+		if (sms_out.parts == 0) {
+			sms_sent(false, "the text cannot be made into parts");
+			return;
+		}
+	}
+	if (!sms_status(&sent, &noted, note, sizeof(note))) {
+		sms_sent(false, "the kernel has no kern.hakios.cellular_sms_send");
+		return;
+	}
+	if (sms_out.write) {
+		uint8_t smsc[12], tpdu[SMS_TPDU], body[4 + 12 + SMS_TPDU];
+		size_t ns = sms_smsc(sms_given_smsc.UTF8String, smsc);
+		uint32_t nt = sms_write(sms_out.number, sms_out.text, sms_out.part, sms_out.together, false, tpdu);
+
+		if (ns == 0) {
+			sms_sent(false, "no service centre known (" SMS_SMSC_FILE ")");
+			return;
+		}
+		if (nt == 0) {
+			sms_sent(false, "the number or the text cannot be sent");
+			return;
+		}
+		body[0] = 0x02;                                         /* 3GPP */
+		body[1] = sms_out.part < sms_out.parts ? 1 : 0;         /* more to follow */
+		body[2] = 0x02;                                         /* ConvertDomainToIPC(0) */
+		body[3] = (uint8_t)(ns + nt);
+		memcpy(body + 4, smsc, ns);
+		memcpy(body + 4 + ns, tpdu, nt);
+		if (sysctlbyname("kern.hakios.cellular_sms_send", NULL, NULL, body, 4 + ns + nt) != 0) {
+			if (errno != EBUSY) {
+				sms_sent(false, strerror(errno));
+			}
+			memset(body, 0, sizeof(body));
+			return;                                         /* EBUSY: the one before is not out yet; again soon */
+		}
+		memset(body, 0, sizeof(body));
+		memset(tpdu, 0, sizeof(tpdu));
+		sms_out.write = false;
+		sms_out.noted = noted;
+		sms_out.deadline = time(NULL) + 45;
+		say("SMS OUT: text %u part %u of %u (%u bytes) handed to the kernel", sms_out.id, sms_out.part, sms_out.parts,
+		    (unsigned)(4 + ns + nt));
+		return;
+	}
+	if (noted != sms_out.noted) {
+		/* the CP's 04 01 notification: its first bytes are the result, not the text */
+		say("SMS OUT: text %u part %u: the modem's word %s", sms_out.id, sms_out.part, note);
+		if (sms_out.part >= sms_out.parts) {
+			sms_sent(true, "the modem told");
+		} else {
+			sms_out.part++;
+			sms_out.write = true;
+		}
+		return;
+	}
+	if (time(NULL) > sms_out.deadline) {
+		sms_sent(false, "no word from the modem in 45 s");
+	}
+}
+
+static void
+sms_seq_save(void)
+{
+	FILE *f = fopen(SMS_SEQ_FILE, "w");
+
+	if (f != NULL) {
+		fprintf(f, "%ld %u\n", sms_boot, sms_seq);
+		fclose(f);
+	}
+}
+
+static void
+sms_deliver(const char *from, NSString *text, int64_t when)
+{
+	uint32_t which = sms_next_id++;
+	NSMutableData *body = [NSMutableData data];
+	id context = sms_context();
+	NSArray<NSXPCConnection *> *all = all_clients();
+
+	wsp_integer(body, (uint32_t)(when > 0 ? when : time(NULL)));
+	c_string(body, from);
+	c_string(body, text.UTF8String);
+	c_string(body, "");
+	c_string(body, NSUUID.UUID.UUIDString.UTF8String);
+	wsp_integer(body, 0);
+	sms_incoming[@(which)] = body;
+	for (NSXPCConnection *c in all) {
+		((void (*)(id, SEL, id, long))objc_msgSend)([c remoteObjectProxyWithErrorHandler:^(NSError *e) {
+			(void)e;
+		}], sel_registerName("smsMessageReceived:msgID:"), context, (long)which);
+	}
+	say("SMS IN: text %u (%lu bytes) told to %lu clients", which, (unsigned long)text.length, (unsigned long)all.count);
+}
+
+static void
+sms_take(const uint8_t *pdu, uint32_t n)
+{
+	struct sms_in *in = calloc(1, sizeof(*in));
+
+	if (in == NULL) {
+		return;
+	}
+	sms_read(pdu, n, in);
+	if (in->kind != SMS_A_TEXT) {
+		say("SMS IN: not a text to show (kind %d): left", in->kind);
+	} else if (in->parts <= 1) {
+		sms_deliver(in->from, @(in->text) ?: @"", in->time);
+	} else {
+		NSString *key = [NSString stringWithFormat:@"%s/%u/%u", in->from, in->together, in->parts];
+		NSMutableDictionary *p = sms_partial[key];
+
+		if (p == nil) {
+			p = [NSMutableDictionary dictionaryWithDictionary:@{ @"first": @(time(NULL)), @"time": @(in->time) }];
+			sms_partial[key] = p;
+		}
+		p[@(in->part)] = @(in->text) ?: @"";
+		say("SMS IN: part %u of %u", in->part, in->parts);
+		if (p.count == (NSUInteger)in->parts + 2) {
+			NSMutableString *all = [NSMutableString string];
+
+			for (uint32_t i = 1; i <= in->parts; i++) {
+				[all appendString:p[@(i)] ?: @""];
+			}
+			sms_deliver(in->from, all, [p[@"time"] longLongValue]);
+			[sms_partial removeObjectForKey:key];
+		}
+	}
+	/* parts that never got their others: given as they are after 10 minutes */
+	for (NSString *key in sms_partial.allKeys) {
+		NSMutableDictionary *p = sms_partial[key];
+
+		if (time(NULL) - [p[@"first"] longValue] > 600) {
+			NSArray *parts = [[p.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:
+			    @"SELF != 'first' AND SELF != 'time'"]] sortedArrayUsingSelector:@selector(compare:)];
+			NSMutableString *all = [NSMutableString string];
+
+			for (id k in parts) {
+				[all appendString:p[k]];
+			}
+			sms_deliver([[key componentsSeparatedByString:@"/"][0] UTF8String], all, [p[@"time"] longLongValue]);
+			[sms_partial removeObjectForKey:key];
+		}
+	}
+	memset(in, 0, sizeof(*in));
+	free(in);
+}
+
+static void
+sms_inbox_tick(void)
+{
+	for (int i = 0; i < 8; i++) {
+		char s[2 * 184 + 40];
+		size_t n = sizeof(s) - 1;
+		uint32_t after = sms_seq, seq = 0, cut = 0, len = 0, k = 0;
+		uint8_t pdu[184];
+		const char *colon;
+
+		if (sysctlbyname("kern.hakios.cellular_sms_inbox", s, &n, &after, sizeof(after)) != 0) {
+			return;
+		}
+		s[n < sizeof(s) ? n : sizeof(s) - 1] = 0;
+		if (s[0] == 0 || sscanf(s, "%u %u %u", &seq, &cut, &len) != 3 || (colon = strchr(s, ':')) == NULL) {
+			return;
+		}
+		for (const char *p = colon + 1; k < sizeof(pdu) && p[0] != 0 && p[1] != 0; p += 2) {
+			unsigned v;
+
+			if (sscanf(p, "%2x", &v) != 1) {
+				break;
+			}
+			pdu[k++] = (uint8_t)v;
+		}
+		memset(s, 0, sizeof(s));
+		sms_seq = seq;
+		sms_seq_save();
+		if (cut != 0) {
+			say("SMS IN: kernel text %u came cut (%u bytes): read as it is", seq, len);
+		}
+		sms_take(pdu, k);
+		memset(pdu, 0, sizeof(pdu));
+	}
+}
+
+static void
+sms_start(void)
+{
+	static dispatch_source_t timer;
+	struct timeval boot = { 0, 0 };
+	size_t size = sizeof(boot);
+	FILE *f;
+
+	sms_jobs = [NSMutableArray array];
+	sms_incoming = [NSMutableDictionary dictionary];
+	sms_partial = [NSMutableDictionary dictionary];
+	(void)sysctlbyname("kern.boottime", &boot, &size, NULL, 0);
+	sms_boot = (long)boot.tv_sec;
+	/* the texts already given since this boot are not given again when telephonyd is started again */
+	f = fopen(SMS_SEQ_FILE, "r");
+	if (f != NULL) {
+		long b = 0;
+		unsigned q = 0;
+
+		if (fscanf(f, "%ld %u", &b, &q) == 2 && labs(b - sms_boot) < 3) {
+			sms_seq = q;
+		}
+		fclose(f);
+	}
+	if (access("/private/var/db/hakios-dev/sms-replay", F_OK) == 0) {
+		sms_seq = 0;            /* (a test: the kernel's texts given again; "sh rm sms-replay" ends it) */
+	}
+	sms_next_id = (uint32_t)(time(NULL) & 0xfffff) * 16 + 1;   /* not the ids of a run before */
+	sms_queue = dispatch_queue_create("com.hakios.telephonyd.sms", DISPATCH_QUEUE_SERIAL);
+	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, sms_queue);
+	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 8);
+	dispatch_source_set_event_handler(timer, ^{
+		static unsigned ticks;
+
+		@autoreleasepool {
+			sms_send_tick();
+			if (ticks++ % 4 == 0) {
+				sms_inbox_tick();
+			}
+		}
+	});
+	dispatch_resume(timer);
+	say("SMS: on (texts taken from the kernel after its %u)", sms_seq);
+}
+
+static int64_t
+xpc_number(xpc_object_t message, const char *key, int64_t otherwise)
+{
+	xpc_object_t v = xpc_dictionary_get_value(message, key);
+
+	if (v != NULL && xpc_get_type(v) == XPC_TYPE_INT64) {
+		return xpc_int64_get_value(v);
+	}
+	if (v != NULL && xpc_get_type(v) == XPC_TYPE_UINT64) {
+		return (int64_t)xpc_uint64_get_value(v);
+	}
+	if (v != NULL && xpc_get_type(v) == XPC_TYPE_BOOL) {
+		return xpc_bool_get_value(v);
+	}
+	return otherwise;
+}
+
+/* the recipient as sms_write takes it: '+' and digits ("00" abroad is '+'); "" when it is not a number */
+static void
+sms_number(const char *s, char out[24])
+{
+	size_t k = 0;
+
+	out[0] = 0;
+	for (; *s != 0 && k < 23; s++) {
+		if (*s == '+' && k == 0) {
+			out[k++] = '+';
+		} else if (*s >= '0' && *s <= '9') {
+			out[k++] = *s;
+		}
+	}
+	out[k] = 0;
+	if (out[0] == '0' && out[1] == '0') {
+		memmove(out + 1, out + 2, k - 1);
+		out[0] = '+';
+	}
+}
+
+static void
+serve_sms(const char *request, xpc_object_t message, xpc_object_t reply)
+{
+	if (strcmp(request, "kSmsSendMessage") == 0) {
+		size_t n = 0;
+		const uint8_t *b = xpc_dictionary_get_data(message, "kSmsMessageBody", &n);
+		int64_t type = xpc_number(message, "kSmsMessageType", -1);
+		uint32_t id = (uint32_t)xpc_number(message, "kSmsMessageID", 0);
+		const char *s[4] = { "", "", "", "" };
+		char number[24];
+		size_t at = 0;
+		bool ok = false;
+
+		if (b != NULL && n > 1 && b[n - 1] == 0) {
+			at = (b[0] & 0x80) != 0 ? 1 : b[0] <= 30 ? 1 + (size_t)b[0] : n;
+			for (int i = 0; i < 4 && at < n; i++) {
+				s[i] = (const char *)b + at;
+				at += strlen(s[i]) + 1;
+			}
+		}
+		sms_number(s[0], number);
+		ok = number[0] != 0 && s[1][0] != 0 && sms_parts(s[1]) != 0;
+		if (id == 0) {
+			id = sms_next_id++;
+		}
+		say("SMS OUT: text %u asked (type %lld, %zu bytes, %u parts): %s", id, type, n, ok ? sms_parts(s[1]) : 0,
+		    ok ? "queued" : "refused: no number or no text");
+		if (ok) {
+			NSDictionary *job = @{ @"id": @(id), @"number": @(number), @"text": @(s[1]) ?: @"" };
+			NSString *smsc = s[2][0] != 0 ? @(s[2]) : nil;
+
+			dispatch_async(sms_queue, ^{
+				sms_given_smsc = smsc;
+				[sms_jobs addObject:job];
+			});
+		}
+		memset(number, 0, sizeof(number));
+		xpc_dictionary_set_bool(reply, "kSmsMessageResult", ok);
+		xpc_dictionary_set_int64(reply, "kSmsMessageID", id);
+	} else if (strcmp(request, "kSmsRetrieveMessage") == 0) {
+		NSNumber *id = @((uint32_t)xpc_number(message, "kSmsMessageID", 0));
+		__block NSData *body;
+
+		dispatch_sync(sms_queue, ^{
+			body = sms_incoming[id];
+		});
+		say("SMS IN: text %u asked for: %s", id.unsignedIntValue, body != nil ? "given" : "not known");
+		if (body != nil) {
+			xpc_dictionary_set_data(reply, "kSmsMessageBody", body.bytes, body.length);
+			xpc_dictionary_set_int64(reply, "kSmsMessageType", 1);
+			xpc_dictionary_set_int64(reply, "kSmsSubInstance", 1);     /* kOne, as the subscription's context */
+			xpc_dictionary_set_bool(reply, "kSmsReplyEnabled", true);
+			/* the country, for the numbers (CTMessage's countryCode; Messages' handling wants one) */
+			struct modem modem;
+
+			modem_read(&modem);
+			if (strncmp(modem.plmn, "260", 3) == 0 || modem.plmn[0] == 0) {
+				xpc_dictionary_set_string(reply, "kSmsMobileCountryCode", "pl");
+			}
+		}
+	} else if (strcmp(request, "kSmsAcknowledgeMessage") == 0) {
+		NSNumber *id = @((uint32_t)xpc_number(message, "kSmsMessageID", 0));
+		__block bool had;
+
+		dispatch_sync(sms_queue, ^{
+			had = sms_incoming[id] != nil;
+			[sms_incoming removeObjectForKey:id];
+		});
+		say("SMS IN: text %u acknowledged (%s)", id.unsignedIntValue, had ? "dropped here" : "not known");
+		xpc_dictionary_set_bool(reply, "kSmsMessageWasAcknowledged", had);
+		xpc_dictionary_set_bool(reply, "kSmsSuccess", had);
+	} else if (strcmp(request, "kSmsGetRecievedMessageIds") == 0 || strcmp(request, "kSmsGetIncomingMessageCount") == 0) {
+		__block NSArray<NSNumber *> *ids;
+		xpc_object_t sms = xpc_array_create(NULL, 0), mms = xpc_array_create(NULL, 0);
+
+		dispatch_sync(sms_queue, ^{
+			ids = [sms_incoming.allKeys sortedArrayUsingSelector:@selector(compare:)];
+		});
+		for (NSNumber *i in ids) {
+			xpc_array_set_int64(sms, XPC_ARRAY_APPEND, i.longLongValue);
+		}
+		xpc_dictionary_set_value(reply, "kSmsRecievedSmsMessageIds", sms);
+		xpc_dictionary_set_value(reply, "kSmsRecievedMmsMessageIds", mms);
+		xpc_dictionary_set_int64(reply, "kSmsIncomingMessageCount", (int64_t)ids.count);
+		xpc_release(sms);
+		xpc_release(mms);
+	} else if (strcmp(request, "kSmsIsMmsConfigured") == 0) {
+		xpc_dictionary_set_bool(reply, "kSmsMmsIsConfigured", false);
+	} else if (strcmp(request, "kSmsIsPhoneNumberRegistrationSupported") == 0) {
+		xpc_dictionary_set_bool(reply, "kSmsPhoneNumberRegistrationIsSupported", false);
+	}
+}
+
 static void
 watch_modem(void)
 {
@@ -1409,6 +1980,7 @@ main(int argc, char **argv)
 		learn_protocol(protocol);
 		data_switch_restore();
 		start_watching();
+		sms_start();
 		dump_classes();
 		dump_usage_classes();
 		/* kCTServerConnectionDualSimCapability* by number (CoreTelephony's, not in the SDK's stubs) */

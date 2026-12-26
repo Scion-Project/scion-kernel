@@ -395,6 +395,73 @@ fmt_received(const uint8_t *m, uint32_t n)
 			say("cp:   SND_CLOCK_CTRL %#x from the CP: answered (IpcTxSndSetClockCtrl 1) %s\n", m[7],
 			    q_put(0x09, 0x09, 0x01, &on, 1) ? "queued" : "NOT queued (busy)");
 		}
+	} else if (group == 0x04) {
+		/* The SMS group (what is known of it: hakios.shannon_internal.h). The bytes are a person's number and
+		 * text, so they stay out of the console log unless cp_sms=1. */
+		char hx[3 * 40 + 1];
+		uint32_t k = n - 7, o = 0, shown = shannon_sms != 0 ? k : 0;
+
+		if (shown > (uint32_t) (sizeof(hx) / 3)) {
+			shown = (uint32_t) (sizeof(hx) / 3);
+		}
+		hx[0] = 0;
+		for (uint32_t j = 0; j < shown; j++) {
+			o += (uint32_t) snprintf(hx + o, sizeof(hx) - o, "%02x ", m[7 + j]);
+		}
+		if (shannon_sms == 0) {
+			o += (uint32_t) snprintf(hx + o, sizeof(hx) - o, "(cp_sms=1 would show them)");
+		}
+		say("cp:   SMS %#x type %u: %s(%u of %u bytes)\n", index, type, hx, shown, k);
+		if (len > 7 && len - 7 > k) {
+			/* the length word is the whole message, the frame's bytes from the eighth on (an answer of two bytes says 9, the
+			 * SIM's answer of five says 12). So it says more than this frame carried when a message is longer than a ring's
+			 * buffer, whose rest cp.more[] keeps and only the file ring reads; a long SMS is likely, so this is said */
+			say("cp:   SMS %#x says %u bytes and this frame carries %u: the rest is not read\n", index, len - 7, k);
+		}
+		cp.sms_seen++;
+		cp.sms_index = index;
+		cp.sms_type = type;
+		cp.sms_len = k > (uint32_t) sizeof(cp.sms_pdu) ? (uint32_t) sizeof(cp.sms_pdu) : k;
+		memcpy(cp.sms_pdu, m + 7, cp.sms_len);
+		if (index == 0x07 && type == 3 && !cp.sms_ready_answered && !cp.sms_ready_want) {
+			/* asked of the drain, not sent here: q_put() has one slot, and the console's "cp" may hold it */
+			cp.sms_ready_want = true;
+		}
+		if (index == 0x01 && type == 3) {
+			/* the CP's word on a text sent (IpcRxSendMsg): kept for telephonyd, no number in it */
+			cp.sms_out_note_n = k < sizeof(cp.sms_out_note) ? k : (uint32_t) sizeof(cp.sms_out_note);
+			memcpy(cp.sms_out_note, m + 7, cp.sms_out_note_n);
+			cp.sms_out_noted++;
+			say("cp:   SMS OUT: the CP's word on a text sent (%u so far, %u bytes)\n", cp.sms_out_noted, k);
+		}
+		if (index == 0x02 && type == 3 && k >= 6 && m[7] != 2) {
+			/* msg_type 1 is the CDMA branch of IpcRxIncomingMsg (no SMSC, another answer): only said */
+			say("cp:   SMS IN: a message of msg_type %u, not 3GPP (2): not kept, not answered\n", m[7]);
+		}
+		if (index == 0x02 && type == 3 && k >= 6 && m[7] == 2) {
+			/* a text came (hakios.shannon_internal.h, sms_box): kept for telephonyd, answered by the drain. Only its
+			 * length is said: the bytes are a person's number and text */
+			uint32_t seq = cp.sms_in + 1, have = k - 6, want = m[12];
+			struct shannon_sms *s = &cp.sms_box[seq % (uint32_t) (sizeof(cp.sms_box) / sizeof(cp.sms_box[0]))];
+
+			if (s->seq != 0 && !s->acked) {
+				say("cp:   SMS IN: text %u is overwritten before its delivery report went\n", s->seq);
+			}
+			__atomic_store_n(&s->seq, 0, __ATOMIC_RELEASE);
+			s->tpid = m[11];
+			s->cut = want > have;
+			s->len = (uint16_t) (want < have ? want : have);
+			if (s->len > sizeof(s->pdu)) {
+				s->len = (uint16_t) sizeof(s->pdu);
+				s->cut = true;
+			}
+			memcpy(s->pdu, m + 13, s->len);
+			s->acked = false;
+			cp.sms_in = seq;
+			__atomic_store_n(&s->seq, seq, __ATOMIC_RELEASE);
+			say("cp:   SMS IN: text %u, %u bytes%s: its delivery report waits for the drain\n", seq, s->len,
+			    s->cut ? " (NOT whole: the frame carried less than the message said)" : "");
+		}
 	}
 	/* everything else: the header above and the length only (a message may carry an identity) */
 }
@@ -438,6 +505,45 @@ fmt_queue_drain(void)
 		cp.list_want = false;
 		cp.list_ms = now;
 		(void)fmt_send(0x02, 0x06, 0x02, NULL, 0);
+	}
+	/* the CP's SMS entity said it is ready: answer it ONCE (this CP notified 07 again after the console's
+	 * answer, and the other Shannon's RIL reading counted 621 notifications a minute when every one was answered) */
+	if (cp.sms_ready_want) {
+		cp.sms_ready_want = false;
+		cp.sms_ready_answered = q_put(0x04, 0x07, 0x03, NULL, 0);
+		say("cp:   the CP's SMS entity is ready: the one answer of nothing to its notification 07 %s\n",
+		    cp.sms_ready_answered ? "is queued" : "is NOT queued: the slot is taken, so it will not be asked again");
+	}
+	/* the delivery reports of the texts that came: sent from here, the loop's own thread, so not through q_put()'s
+	 * single slot (IpcTxDeliveryReport: EXEC {msg_type 2 = 3GPP, u16 cause 0 = received, tpid, 0}; for msg_type 2 the
+	 * RIL sends cause 0 when its result argument is 1, "received") */
+	for (uint32_t i = 0; i < (uint32_t) (sizeof(cp.sms_box) / sizeof(cp.sms_box[0])); i++) {
+		struct shannon_sms *s = &cp.sms_box[i];
+
+		if (cp.link && s->seq != 0 && !s->acked) {
+			const uint8_t r[5] = { 0x02, 0x00, 0x00, s->tpid, 0x00 };
+
+			if (fmt_send(0x04, 0x06, 0x01, r, sizeof(r))) {
+				s->acked = true;
+				cp.sms_acks++;
+				say("cp:   SMS IN: text %u answered (delivery report, %u sent so far)\n", s->seq, cp.sms_acks);
+			}
+		}
+	}
+	/* a text from telephonyd (kern.hakios.cellular_sms_send): its own slot, so the console's "cp" cannot hold it up */
+	{
+		uint32_t o = __atomic_load_n(&cp.sms_out_n, __ATOMIC_ACQUIRE);
+
+		if (o != 0 && cp.link) {
+			bool ok = fmt_send(0x04, 0x01, 0x01, cp.sms_out, (uint16_t)o);
+
+			if (ok) {
+				cp.sms_out_sent++;
+			}
+			say("cp:   SMS OUT: a text of %u bytes %s (%u sent so far)\n", o, ok ? "handed to the CP" : "NOT sent (no link)",
+			    cp.sms_out_sent);
+			__atomic_store_n(&cp.sms_out_n, 0, __ATOMIC_RELEASE);
+		}
 	}
 	if (n == 0) {
 		return;

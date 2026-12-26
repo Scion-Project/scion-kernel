@@ -25,6 +25,7 @@
 
 extern uint32_t shannon_iaa SHANNON_SYM(iaa);  /* hakios.shannon.c: cp_iaa= (0 by default) */
 extern uint32_t shannon_vdp SHANNON_SYM(vdp);  /* hakios.shannon.c: cp_vdp= (0: not sent; else 0x0A2D's two bytes, low first) */
+extern uint32_t shannon_sms SHANNON_SYM(sms);  /* hakios.shannon.c: cp_sms= (0 by default: the group's bytes are not shown) */
 void fmt_queue_drain(void) SHANNON_SYM(fmt_queue_drain);       /* hakios.shannon_fmt.c: the console's message sent */
 extern uint32_t shannon_ps SHANNON_SYM(ps);  /* hakios.shannon.c: cp_ps= (0 by default) */
 extern uint32_t shannon_gq SHANNON_SYM(gq);  /* hakios.shannon.c: cp_gq= (0 by default) */
@@ -81,6 +82,49 @@ struct shannon_state {
 	uint64_t init_end_ms, phone_start_ms;
 	uint64_t lpm_sent_ms;           /* when "low power mode" was asked */
 	int phone_state;                /* the CP's last "phone state" notification: 1 low power, 2 normal; -1 none yet */
+	/* The CP's SMS group (0x04), read on this CP with the console's "cp tx" (26.12): it notifies 07 when its
+	 * SMS entity is ready, a SET of nothing to it is answered result 0x8000, a GET of 08 answers one byte and of
+	 * 0a twelve, and a notification of 02 of 37 bytes came twice with nothing asked of it. The other Shannon's
+	 * RIL reading (devices/x1slte/carried/docs/devices/x1slte/cellular/download-plan.md:453) says 02 is a message:
+	 * {msg_type, type, u16 sim_index, tpid, len} then the PDU, the SMSC first, and that 07 is to be answered ONCE
+	 * (every answer makes the CP notify again). So 07 asks fmt_queue_drain() for the one answer (q_put's single
+	 * slot is shared with the USB console's "cp", and the receive path must not take it). cp_sms=1 only stops the
+	 * bytes from being shown on the console, where anyone with the cable sits: kern.hakios.cellular_sms keeps the
+	 * last message either way, root only, because a message is a person's number and text. Nothing is decoded:
+	 * the PDU decoder waits unused in userland/src/phone/sms_pdu.c, and telephonyd.m has no SMS answer at all
+	 * (docs/STATUS.md's "Calls and SMS | missing"), so a message here is still not a notification to anyone. */
+	bool sms_ready_want;                /* the CP's 07 came: the answer waits for fmt_queue_drain() */
+	bool sms_ready_answered;            /* the answer has gone: a second one makes the CP notify again */
+	uint32_t sms_seen;                  /* the group's messages seen since the CP came up */
+	uint8_t sms_index, sms_type;        /* the last one's */
+	uint32_t sms_len;                   /* its bytes, kept below */
+	uint8_t sms_pdu[128];
+	/* Texts that came (04 02 notifications of a 3GPP message, libsec-ril IpcProtocol41::IpcRxIncomingMsg: m[7]
+	 * msg_type 2 (1 is its CDMA branch; 26.12: two 02s of 36 and 37 bytes went by a check of 1), m[8] type, m[9..10] the SIM index, m[11] tpid, m[12] the PDU's length, the PDU from m[13] with the
+	 * service centre's address first). Each is kept here until userland (telephonyd) has read it by its number, and
+	 * answered at once with a delivery report (04 06 EXEC {msg_type, u16 cause 0, tpid, 0}, IpcTxDeliveryReport):
+	 * unanswered, the network sends it again (two 37-byte 02s came on 26.12 with nothing answered). A text is
+	 * answered when it is in this box, not when a person has seen it: a box overrun loses the oldest one. */
+	struct shannon_sms {
+		volatile uint32_t seq;          /* 1.. since the CP came up (cp.sms_in at the time); 0: empty or being written */
+		uint8_t tpid;
+		bool cut;                       /* the frame carried less than the message said: the PDU is not whole */
+		bool acked;                     /* its delivery report has gone */
+		uint16_t len;                   /* the PDU's bytes kept */
+		uint8_t pdu[184];               /* the service centre's address (12 at most) and the TPDU (164 at most) */
+	} sms_box[8];
+	uint32_t sms_in;                    /* texts taken in since the CP came up: the newest one's number */
+	uint32_t sms_acks;                  /* delivery reports sent */
+	/* A text to send, from telephonyd (kern.hakios.cellular_sms_send): the body of 04 01 EXEC as libsec-ril's
+	 * IpcTxSendSms makes it, {format 2 = 3GPP, more 0/1, domain (ConvertDomainToIPC(0) = 2), length, SMSC, TPDU}.
+	 * 26.12, console: with SMSC 00 the CP answered 0x8001; with the SIM's SMSC (GET 04 0a) 0x8000, then a 04 01
+	 * notification of 5 bytes, and the text arrived. One waits at a time; the drain sends it. */
+	uint8_t sms_out[200];
+	volatile uint32_t sms_out_n;        /* 0: nothing waits */
+	uint32_t sms_out_sent;              /* texts handed to the CP */
+	uint32_t sms_out_noted;             /* 04 01 notifications (the CP's word on a text sent) */
+	uint8_t sms_out_note[8];            /* the last one's first bytes */
+	uint32_t sms_out_note_n;
 	struct ring ul[NRINGS], dl[NRINGS];
 	uint8_t mseq;
 	uint32_t frames[NRINGS], rfs_requests, fmt_messages, phone_starts;

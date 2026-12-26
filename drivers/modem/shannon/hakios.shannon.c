@@ -202,6 +202,7 @@ uint32_t shannon_gq;                    /* cp_gq= */
 uint32_t shannon_ps;                    /* cp_ps= */
 uint32_t shannon_iaa;                   /* cp_iaa= */
 uint32_t shannon_vdp;                   /* cp_vdp= */
+uint32_t shannon_sms;                   /* cp_sms= (0: the group's bytes are not shown on the console) */
 
 struct shannon_state cp;
 
@@ -743,6 +744,7 @@ hakios_shannon_init(void)
 	PE_parse_boot_argn("cp_ps", &shannon_ps, sizeof(shannon_ps));
 	PE_parse_boot_argn("cp_iaa", &shannon_iaa, sizeof(shannon_iaa));
 	PE_parse_boot_argn("cp_vdp", &shannon_vdp, sizeof(shannon_vdp));
+	PE_parse_boot_argn("cp_sms", &shannon_sms, sizeof(shannon_sms));
 	pdp.budget_kb = cp.if_kb;
 	hakios_cell_info_from(cell_view);
 	PE_parse_boot_argn("cp_vss", &cp.vss_on, sizeof(cp.vss_on));
