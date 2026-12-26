@@ -16,3 +16,7 @@ Every hakios header a copied driver includes is copied too :: run by the VPS so 
 The drivers are kept by subsystem, every one is in drivers/map :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it (23 Dec: main had eight headers in no list and nobody saw it); seconds, it passes on macOS too
 The device and SoC repositories hold together, every phone's defconfig :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it (#1072 left the Pixel 10 with a defconfig make refused, and only the kernel's build was looked at); under two minutes, it passes on macOS too
 Dual boot on the Pixel 10 (tools/lga-split) :: 75 mistakes against a made-up phone, many small programs each: four minutes on the VPS, about fifteen on macOS (estimated); the test itself passes on macOS too
+Scripts that start with #! are executable in git :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it (60 scripts had lost the bit by 25 Dec and only the Macs, red for other reasons, said so); seconds
+Provenance - every binary and blob explained :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it; seconds
+No new extern in a .c file :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it; seconds
+The architecture's rules - no new file over 800 lines :: run by the VPS so scion-ci/check-linux, the check every PR waits on, covers it (#1126, #1127 and #1128 passed there and turned it red on the Macs, 25 Dec); seconds
