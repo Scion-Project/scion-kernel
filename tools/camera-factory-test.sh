@@ -16,8 +16,8 @@ F="-O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recov
 cc $F -I "$tmp/good" -c "$tmp/good/camera_isp.c" -o "$tmp/isp.o"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_sensor.c" -o "$tmp/sensor.o"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_loops.c" -o "$tmp/loops.o"
-build() {       # build <folder> <output>
-	cc $F -I "$1" tools/camera_factory_test.c "$1/camera_factory.c" "$tmp/isp.o" "$tmp/sensor.o" "$tmp/loops.o" -lm -o "$2"
+build() {       # build <folder> <output> <more>
+	cc $F $3 -I "$1" tools/camera_factory_test.c "$1/camera_factory.c" "$tmp/isp.o" "$tmp/sensor.o" "$tmp/loops.o" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test"
@@ -35,7 +35,7 @@ if text.count(was) != 1:
     sys.exit("camera-factory-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/bad" "$tmp/bad/test"
+	build "$tmp/bad" "$tmp/bad/test" -w
 	if "$tmp/bad/test" >/dev/null 2>&1; then
 		echo "camera-factory-test: NOT CAUGHT: $3" >&2
 		exit 1

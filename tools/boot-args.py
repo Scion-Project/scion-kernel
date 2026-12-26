@@ -316,8 +316,13 @@ def describe(name, files, texts):
     return ""
 
 
+# two arguments whose names differ only in a dash would share a symbol, and a configuration could not say which of them it means:
+# the one that came later has a name of its own
+OWN_SYMBOL = {"passcode-reset": "AKS_PASSCODE_RESET"}      # the keybag's of aks-keybag=1; passcode_reset is MiniAppleKeyStore.cpp's
+
+
 def sym_name(arg):
-    return re.sub(r"[^A-Z0-9]", "_", arg.upper())
+    return OWN_SYMBOL.get(arg) or re.sub(r"[^A-Z0-9]", "_", arg.upper())
 
 
 def symbol_rows(found, texts, curated):
@@ -331,6 +336,9 @@ def symbol_rows(found, texts, curated):
         kind = "hex" if HEX_NAME.search(arg) else "arg"
         rows.append((sym_name(arg), kind, arg, group_of(d["kernel"] | d["loader"] | d["user"]), layers(d), ",".join(files),
                      describe(arg, d["kernel"] | d["loader"] | d["user"], texts)))
+    shared = [n for n, times in collections.Counter(r[0] for r in rows).items() if times > 1]
+    if shared:
+        raise SystemExit("boot-args: more than one argument for CONFIG_%s: give one a name in OWN_SYMBOL" % ", CONFIG_".join(shared))
     return rows
 
 

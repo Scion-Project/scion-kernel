@@ -113,7 +113,7 @@ HEAD_CHECK_EVERY = 60                   # seconds between checks that a PR's hea
 DRAFT_LABEL = "ci-mini"                 # a draft PR with this label is run even where skip_drafts is set
 STEP_TIMEOUT = 20 * 60
 STEP_TIMEOUT_LONG = 75 * 60             # steps that may build the pinned Mesa
-LONG_STEPS = ("mali-metal-test.sh", "mali-metal-tables-test.sh", "bifrost-check.sh")
+LONG_STEPS = ("mali-metal-test.sh", "mali-metal-tables-test.sh", "bifrost-check.sh", "pvr-nir-test.sh", "pvr-driver-test.sh")
 
 
 def log(*a):
