@@ -8,7 +8,8 @@
 
 static const float numbers[] = { 0, -0.0f, 0.75f, -0.75f, 1.5f, 2, 3, -1, -2, -3, 100.9f, 127.5f, 128, -128.5f, -129, 254.9f, 256, 300, 32767, 32768,
 	-32768, -32769, 40000, 65504, 65535, 65536, -65504, 1e9f, -1e9f, INFINITY, -INFINITY, NAN };
-static const float exponents[] = { 0, 1, 2, 3, 4, 5, -1, -2, -3, 0.5f, 2.2f, -0.5f };
+static const float exponents[] = { 0, 1, 2, 3, 4, 5, -1, -2, -3, 0.5f, 0.25f, -0.5f, 1.5f, 3.2f, -1.1f, 2.2f, 0.4545f, 2.4f, -0.75f,
+	-2.5f, 0.125f };
 
 static struct run run;
 
@@ -54,6 +55,20 @@ numbers_fit(unsigned from)
 	}
 }
 
+/* the exponents of no whole numbers for which a constant one forgets the sign, as Apple's compiler has it */
+static bool
+numbers_unsigned(float exponent)
+{
+	static const float they[] = { 2.2f, 0.4545f, 2.4f, -0.75f, -2.5f, 0.125f };
+
+	for (unsigned i = 0; i < ARRAY_SIZE(they); i++) {
+		if (exponent == they[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* known: the shader has the exponent, as nearly all have */
 static void
 numbers_power(float exponent, bool known)
@@ -74,7 +89,7 @@ numbers_power(float exponent, bool known)
 	}
 	/* 0 has no logarithm, and what it is to the power of 0 is nobody's business */
 	for (unsigned n = 2; n < 11; n++) {
-		const float want = powf(numbers[n], exponent);
+		const float want = powf(known && numbers_unsigned(exponent) ? fabsf(numbers[n]) : numbers[n], exponent);
 		float got;
 
 		memcpy(&got, run.buffer[1] + 4 * n, 4);

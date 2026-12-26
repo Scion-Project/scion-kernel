@@ -994,17 +994,15 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
       uint64_t bytes;
       if (!air_const_uint(in->operands[3], &bytes))
          return air_error(c, "intrinsic: memcpy of a run-time length");
-      /* in 4-byte pieces, which is what every memcpy in the corpus is a
-       * multiple of (they copy float vectors out of constant buffers)
-       */
-      if (bytes % 4)
-         return air_error(c, "intrinsic: memcpy of %u bytes", (unsigned)bytes);
-      for (uint64_t off = 0; off < bytes; off += 4) {
+      /* In words. A length that is no whole number of them says that what is copied is not placed at words either (PridePoster's
+       * updateParticles copies structs of 14 bytes, each right behind the last), so its pieces are as small as it asks for. */
+      const unsigned log2 = bytes % 2 ? 0 : bytes % 4 ? 1 : 2;
+      const struct air_type number = { .kind = AIR_TYPE_INT, .bits = 8u << log2 };
+      for (uint64_t off = 0; off < bytes; off += 1u << log2) {
          struct air_ptr s = air_ptr_add(c, src->ptr, nir_imm_int(&c->b, off));
          struct air_ptr d = air_ptr_add(c, dst->ptr, nir_imm_int(&c->b, off));
-         static const struct air_type u32 = { .kind = AIR_TYPE_INT, .bits = 32 };
-         nir_def *v = air_load_ptr(c, s, &u32, 4);
-         if (!v || !air_store_ptr(c, d, v, 4))
+         nir_def *v = air_load_ptr(c, s, &number, 1u << log2);
+         if (!v || !air_store_ptr(c, d, v, 1u << log2))
             return false;
       }
       return !c->locals->in_memory || air_local_copy(c, dst->ptr, src->ptr, bytes);
@@ -1034,10 +1032,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
        * store of whatever bit size the value has.
        *
        * Three stores and not a byte loop, because the length is a constant and
-       * a byte loop would emit eighteen of them. `llvm.memcpy` keeps its
-       * multiple-of-four refusal: a tail there needs a LOAD of the same odd
-       * width as well, nothing in the image asks for one, and a lowering with
-       * no customer is a lowering with no test.
+       * a byte loop would emit eighteen of them.
        */
       uint64_t off = 0;
       for (; off + 4 <= bytes; off += 4) {
@@ -1503,7 +1498,9 @@ tex_coord_and_layer(struct air_ctx *c, const struct air_inst *in,
    if (!is_float)
       coord = nir_u2u32(&c->b, coord);
 
-   if (t->is_array) {
+   if (t->dim == GLSL_SAMPLER_DIM_CUBE && !is_float) {
+      coord = air_cube_texel(c, in, n, arg, coord, t->is_array);
+   } else if (t->is_array) {
       if (in->num_operands <= *arg) {
          air_error(c, "intrinsic: air.%s without the array index its signature has",
                    n->part[0]);
@@ -1528,7 +1525,7 @@ tex_coord_and_layer(struct air_ctx *c, const struct air_inst *in,
       coord = nir_vec(&c->b, comps, nc + 1);
    }
 
-   if (coord->num_components != ncoord) {
+   if (coord && coord->num_components != ncoord) {
       air_error(c, "intrinsic: air.%s with a %u-component coordinate, wanting %u",
                 n->part[0], coord->num_components, ncoord);
       return NULL;
@@ -1690,7 +1687,8 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       arg++;
    }
 
-   unsigned ncoord = coord_components_of(&t);
+   /* a texel of a cube: x, y and which side of all its cubes, for an array of them too (air_cube_texel) */
+   unsigned ncoord = t.dim == GLSL_SAMPLER_DIM_CUBE && (!strcmp(t.op, "read") || !strcmp(t.op, "write")) ? 3 : coord_components_of(&t);
    nir_alu_type dest_type = tex_dest_type(c, in->base.type, n);
    unsigned dest_bits = nir_alu_type_get_type_size(dest_type);
 
@@ -1774,7 +1772,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
    /* ...and the form with a sampler has an integer texel offset after the coordinate (then the level or sample, then
     * the access). Every call in iOS 27.2's QuartzCore passes zero; any other offset is refused by name rather than
     * guessed at. */
-   if (read_with_sampler && !t.is_ms) {
+   if (read_with_sampler && !t.is_ms && !t.no_offset) {
       if (in->num_operands <= arg)
          return air_error(c, "intrinsic: air.%s (a read with a sampler and no offset)", n->part[0]);
       nir_def *off = air_get_ssa(c, in->operands[arg++]);

@@ -110,6 +110,7 @@ def more():
     short("air.get_simdgroup_size.i16")
     short("air.get_local_size.i16", "i16 0")
     whole("air.get_thread_index_in_simdgroup.i32")
+    short("air.get_simdgroup_index_in_threadgroup.i16")
     mask = k.do("trunc i32 %s to i16" % k.load("%in", "3"))
     whole("air.quad_shuffle_xor.i32", "i32 " + a, "i16 " + mask)
     for way in ("inclusive", "exclusive"):
@@ -299,12 +300,13 @@ def returned():
 
 
 def module_bindings():
-    """mm_tint_fs of mali-metal/shaders with its texture, its sampler and its buffer outside the function, as Metal's posters have theirs"""
+    """mm_tint_fs of mali-metal/shaders with its texture, its sampler and its buffer outside the function, as Metal's posters have theirs.
+    The number of the viewport is added to its red: there is one, the first"""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../mali-metal/shaders/mm_tint_fs.ll")) as f:
         text = f.read()
     kinds = {"t": ("ptr addrspace(1)", 7), "s": ("ptr addrspace(2)", 8), "tint": ("ptr addrspace(2)", 9)}
     head, body = text.split(") local_unnamed_addr {\n")
-    head = head[:head.index(", ptr addrspace(1) %t, ")]
+    head = head[:head.index(", ptr addrspace(1) %t, ")] + ", i32 %viewport"
     before, loads, named, notes = "", "", [], ""
     for i, (name, (kind, note)) in enumerate(kinds.items()):
         before += '%%"struct.%s" = type { %s }\n@%s = internal unnamed_addr addrspace(2) externally_initialized constant %%"struct.%s" undef, align 8\n' % (
@@ -313,7 +315,13 @@ def module_bindings():
         named.append("!%d" % (20 + i))
         notes += '!%d = !{!"air.global_binding", ptr addrspace(2) @%s, !%d}\n' % (20 + i, name, note)
         body = re.sub(r"^!%d = !{i32 \d+," % note, "!%d = !{i32 -1," % note, body, flags=re.M)
-    body = body.replace("!5 = !{!6, !7, !8, !9}", "!5 = !{!6}")
+    body = body.replace("!5 = !{!6, !7, !8, !9}", '!5 = !{!6, !30}\n!30 = !{i32 1, !"air.viewport_array_index", !"air.arg_type_name", !"uint", !"air.arg_name", !"viewport"}')
+    body = body.replace("  ret <4 x float> %o\n", """  %n = uitofp i32 %viewport to float
+  %red = extractelement <4 x float> %o, i32 0
+  %more = fadd float %red, %n
+  %all = insertelement <4 x float> %o, float %more, i32 0
+  ret <4 x float> %all
+""")
     at = head.index("\ndeclare ")
     return head[:at] + "\n" + before + head[at:] + ") local_unnamed_addr {\n" + loads + body + "!air.global_bindings = !{%s}\n" % ", ".join(named) + notes
 

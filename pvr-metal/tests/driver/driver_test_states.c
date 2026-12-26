@@ -82,6 +82,32 @@ test_level_states(struct test_gpu *t)
 	mm_image_destroy(all);
 }
 
+/* and behind a cube's own state those of its sides, for texels that are asked for by number (PVR_IMAGE_SIDES) */
+static void
+test_cube_states(struct test_gpu *t)
+{
+	struct mm_image *cube = mm_image_new_cube(t->device, 70, 32, 6, 0x5000000000ull);
+	const uint32_t *words = cube != NULL ? pvr_fake_at(t->fake, PVR_HEAP_STATES_BASE + ((uint64_t)cube->words.handle << 4), 7 * PVR_IMAGE_WORDS * 4u) : NULL;
+	struct pvr_image sides;
+
+	if (words == NULL) {
+		test_check(false, "a cube's states", 0);
+		return;
+	}
+	sides = cube->seen;
+	sides.type = PVR_IMAGE_2D;
+	sides.array = true;
+	sides.layers = 6;
+	for (unsigned level = 0; level < 6; level++) {
+		uint32_t want[PVR_IMAGE_WORDS];
+
+		sides.first_level = level;
+		sides.level_count = 6 - level;
+		test_check(pvr_image_state(&sides, want) && memcmp(words + (1 + level) * 4u * PVR_IMAGE_HANDLES, want, sizeof(want)) == 0, "the state of a cube's sides", level);
+	}
+	mm_image_destroy(cube);
+}
+
 static void
 test_blending(void)
 {
@@ -141,6 +167,7 @@ test_states(void)
 
 	test_samplers(&t);
 	test_level_states(&t);
+	test_cube_states(&t);
 	test_blending();
 	test_depth();
 	test_formats(&t);

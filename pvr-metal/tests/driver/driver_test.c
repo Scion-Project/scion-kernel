@@ -108,6 +108,7 @@ main(int argc, char **argv)
 	test_metal();
 	test_argument_buffers();
 	test_grids_of_threads();
+	test_many_links();
 	printf("pvr-driver-test: %lu checks, %lu wrong\n", test_checks, test_wrong);
 	return test_wrong != 0;
 }

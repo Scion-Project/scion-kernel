@@ -337,7 +337,7 @@ narrow_mask(unsigned n)
  * register whose upper bits MEAN something has no NIR width and promoting it
  * would be wrong rather than inconvenient.
  */
-static unsigned
+unsigned
 air_narrow_bits(struct air_ctx *c, const struct air_type *t)
 {
    unsigned n = narrow_int_bits(t);
@@ -475,6 +475,12 @@ air_get(struct air_ctx *c, const struct air_value *v)
       if (val)
          air_set(c, v, val);
       return val;
+   }
+   if (v->kind == AIR_VALUE_FUNCTION) {
+      for (unsigned i = 0; i < c->m->num_functions; i++) {
+         if (&c->m->functions[i]->base == v)
+            return air_val_ptr(c, (struct air_ptr) { .class = AIR_PTR_FUNCTION, .binding = i, .function = v });
+      }
    }
    air_error(c, "instruction: a %s value used before it is defined%s%s",
              v->kind == AIR_VALUE_GLOBAL ? "global" :
@@ -982,7 +988,7 @@ enum air_sysval {
    AIR_SV_THREADS_PER_TG, AIR_SV_TGS_PER_GRID, AIR_SV_THREAD_INDEX_TG,
    AIR_SV_THREADS_PER_GRID, AIR_SV_SIMD_LANE, AIR_SV_SIMD_INDEX, AIR_SV_SIMD_WIDTH,
    AIR_SV_SIMDS_PER_TG, AIR_SV_QUAD_LANE, AIR_SV_QUAD_INDEX, AIR_SV_QUAD_WIDTH,
-   AIR_SV_QUADS_PER_TG, AIR_SV_AMPLIFICATION_ID, AIR_SV_AMPLIFICATION_COUNT,
+   AIR_SV_QUADS_PER_TG, AIR_SV_AMPLIFICATION_ID, AIR_SV_AMPLIFICATION_COUNT, AIR_SV_VIEWPORT,
 };
 
 static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
@@ -1024,6 +1030,8 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
     * NativeMetal (BSD-2-Clause-Patent, 89b22a0). */
    { "air.amplification_id", AIR_SV_AMPLIFICATION_ID },
    { "air.amplification_count", AIR_SV_AMPLIFICATION_COUNT },
+   /* a fragment's: the encoders take one viewport, so it is the first */
+   { "air.viewport_array_index", AIR_SV_VIEWPORT },
 };
 
 static nir_def *
@@ -1081,6 +1089,7 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
    /* a vertex or fragment function's: refused in a kernel, which has no such input in Metal */
    case AIR_SV_AMPLIFICATION_ID:
    case AIR_SV_AMPLIFICATION_COUNT:
+   case AIR_SV_VIEWPORT:
       if (c->nir->info.stage == MESA_SHADER_COMPUTE)
          return NULL;
       return nir_imm_int(&c->b, sv == AIR_SV_AMPLIFICATION_COUNT);
@@ -2626,7 +2635,8 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
    const struct air_type *st = in->operands[0]->type;
 
    /* (an integer that is a pointer here is a member of an argument buffer loaded as one: air_argbuf_load) */
-   if ((in->sub == AIR_CAST_BITCAST || in->sub == AIR_CAST_INTTOPTR) && dt->kind == AIR_TYPE_POINTER) {
+   if ((in->sub == AIR_CAST_BITCAST || in->sub == AIR_CAST_INTTOPTR || in->sub == AIR_CAST_ADDRSPACECAST) &&
+       dt->kind == AIR_TYPE_POINTER) {
       struct air_val *v = air_get(c, in->operands[0]);
       if (!v || !air_is_pointer(v))
          return air_error(c, "instruction: a cast to a pointer of something that is not one");
@@ -3501,9 +3511,11 @@ translate_instruction(struct air_ctx *c, const struct air_inst *in)
    }
    case AIR_OP_CALL: {
       const struct air_value *callee = in->operands[0];
-      if (callee->kind != AIR_VALUE_FUNCTION || !callee->name)
-         return air_error(c, "instruction: a call through a pointer");
-      return air_translate_call(c, in, callee->name);
+      if (callee->kind != AIR_VALUE_FUNCTION) {
+         struct air_val *v = air_get(c, callee);
+         return v && air_call_pointer(c, in, v);
+      }
+      return air_call_function(c, in, callee);
    }
    case AIR_OP_RET:
    case AIR_OP_BR:
@@ -3600,47 +3612,24 @@ store_output(struct air_ctx *c, nir_variable *var, nir_def *d)
 }
 
 /* a value handed to a call or back from one, as numbers (type_leaves) */
-#define AIR_MAX_ARG_LEAVES 64
+#define AIR_MAX_ARG_LEAVES 128
 
 static bool type_leaves(struct air_ctx *c, const struct air_type *t, const struct air_type **out, unsigned *n);
 static bool val_leaves(struct air_ctx *c, const struct air_type *t, struct air_val *v, nir_def **out, unsigned *n);
 
-static bool
-type_is_padding(const struct air_type *t)
-{
-   return t->kind == AIR_TYPE_ARRAY && t->elem->kind == AIR_TYPE_INT && t->elem->bits == 8;
-}
-
-/* Does a member of a returned struct come back as numbers? One with a pointer in it does not (ret_ptrs in air_private.h),
- * nor do the `[8 x i8]` with which Metal's compiler fills up its structs: nobody writes or reads them. */
-static bool
-ret_member_has_numbers(const struct air_type *t)
-{
-   return !air_type_holds_pointer(t) && !type_is_padding(t);
-}
-
-/* the numbers a function returns: one, or a struct's, whose members may be arrays and structs themselves (a matrix is an
- * array of columns) */
+/* The numbers a function returns: one, or a struct's, whose members may be arrays and structs themselves (a matrix is an
+ * array of columns). The `[8 x i8]` with which Metal's compiler fills up its structs are numbers as well: a function that
+ * loads and returns a whole struct (VectorKit's strokes) writes them. A member with a pointer in it is not among them
+ * (ret_ptrs in air_private.h). */
 static bool
 ret_type_leaves(struct air_ctx *c, const struct air_type *t, const struct air_type **out, unsigned *n)
 {
    if (t->kind != AIR_TYPE_STRUCT)
       return type_leaves(c, t, out, n);
    for (unsigned i = 0; i < t->num_members; i++)
-      if (ret_member_has_numbers(t->members[i]) && !type_leaves(c, t->members[i], out, n))
+      if (!air_type_holds_pointer(t->members[i]) && !type_leaves(c, t->members[i], out, n))
          return false;
    return true;
-}
-
-static bool
-val_is_written(const struct air_val *v)
-{
-   if (!v || v->kind != AIR_VAL_AGG)
-      return v != NULL;
-   for (unsigned i = 0; i < v->num_elems; i++)
-      if (val_is_written(v->elems[i]))
-         return true;
-   return false;
 }
 
 /* ... and those of the value a `ret` has; what is a pointer there is left for the call site in ret_ptrs */
@@ -3655,13 +3644,9 @@ ret_val_leaves(struct air_ctx *c, struct air_val *v, nir_def **out, unsigned *n)
       return air_error(c, "instruction: a returned struct that was never built, "
                           "from a function called in the module");
    for (unsigned i = 0; i < v->num_elems; i++) {
-      if (ret_member_has_numbers(t->members[i])) {
+      if (!air_type_holds_pointer(t->members[i])) {
          if (!val_leaves(c, t->members[i], v->elems[i], out, n))
             return false;
-      } else if (type_is_padding(t->members[i])) {
-         if (val_is_written(v->elems[i]))
-            return air_error(c, "instruction: field %u of a returned struct is an array of "
-                                "bytes, from a function called in the module", i);
       } else if (v->elems[i] && c->ret_ptrs && val_holds_ptr(v->elems[i])) {
          if (c->ret_ptrs_set && !ret_ptr_same(c->ret_ptrs[i], v->elems[i]))
             return air_error(c, "instruction: field %u of a returned struct is a "
@@ -4739,7 +4724,7 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
    if (has_ret && rt->kind == AIR_TYPE_STRUCT) {
       struct air_val *agg = air_val_agg(c, rt->num_members);
       for (unsigned i = 0; i < rt->num_members; i++) {
-         if (ret_member_has_numbers(rt->members[i])) {
+         if (!air_type_holds_pointer(rt->members[i])) {
             agg->elems[i] = val_from_leaves(c, rt->members[i], got, &taken);
          } else if (ret_ptrs && ret_ptrs[i]) {
             /* a pointer the callee returned: its resolution, rebuilt here
@@ -5444,12 +5429,12 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
          continue;
       if (undef_operand(in->operands[k]))
          continue;
-      struct hash_entry *e = _mesa_hash_table_search(c->values, in->operands[k]);
-      if (!e) {
+      const bool constant = in->operands[k]->kind == AIR_VALUE_CONSTANT;
+      if (!constant && !_mesa_hash_table_search(c->values, in->operands[k])) {
          carried = true;   /* over a loop edge: stored, and checked, when the edge is */
          continue;
       }
-      struct air_val *v = e->data;
+      struct air_val *v = air_get(c, in->operands[k]);
       if (!v || v->kind != AIR_VAL_PTR)
          return air_error(c, "instruction: a phi of pointers one of whose operands is "
                              "%s", v && v->kind == AIR_VAL_PTR_SELECT
@@ -5493,72 +5478,6 @@ resolve_pointer_phi(struct air_ctx *c, const struct air_inst *in, const bool *li
    return true;
 }
 
-/* A phi of a STRUCT or an ARRAY (RenderBox's filter_blur_fragment and resolve_sample_fragment: a struct of colour
- * accumulators carried round a loop). An aggregate is a tree of values in this translator, never one NIR value, so
- * the phi is a tree of registers: one per member that is a number (a scalar or a vector), each loaded where the phi
- * stands and stored at the end of every predecessor, as a phi of a number is. A member that is a pointer has no
- * bits to put in a register and is refused, as a phi of pointers between places would be. */
-#define AGG_PHI_MAX_LEAVES 256
-
-static struct air_val *
-agg_phi_regs(struct air_ctx *c, nir_builder *entry, const struct air_type *t, unsigned *leaves)
-{
-   if (t->kind == AIR_TYPE_STRUCT || t->kind == AIR_TYPE_ARRAY) {
-      const unsigned n = t->kind == AIR_TYPE_STRUCT ? t->num_members : (unsigned)t->count;
-      if (t->kind == AIR_TYPE_ARRAY && t->count > AGG_PHI_MAX_LEAVES)
-         return air_error(c, "instruction: a phi of an array of %llu elements", (unsigned long long)t->count), NULL;
-      struct air_val *v = air_val_agg(c, n);
-      for (unsigned i = 0; i < n; i++) {
-         v->elems[i] = agg_phi_regs(c, entry, t->kind == AIR_TYPE_STRUCT ? t->members[i] : t->elem, leaves);
-         if (!v->elems[i])
-            return NULL;
-      }
-      return v;
-   }
-   const struct air_type *s = t->kind == AIR_TYPE_VECTOR ? t->elem : t;
-   if (!s || (s->kind != AIR_TYPE_INT && s->kind != AIR_TYPE_FLOAT && s->kind != AIR_TYPE_HALF &&
-              s->kind != AIR_TYPE_DOUBLE))
-      return air_error(c, "instruction: a phi of a struct with a member that is not a number (type kind %u), "
-                          "which no register can carry", (unsigned)s->kind),
-             NULL;
-   if (++*leaves > AGG_PHI_MAX_LEAVES)
-      return air_error(c, "instruction: a phi of a struct of more than %u numbers", AGG_PHI_MAX_LEAVES), NULL;
-   return air_val_ssa(c, nir_decl_reg(entry, air_nir_components(t), air_narrow_bits(c, t), 0));
-}
-
-static struct air_val *
-agg_phi_load(struct air_ctx *c, const struct air_val *regs)
-{
-   if (regs->kind != AIR_VAL_AGG)
-      return air_val_ssa(c, nir_load_reg(&c->b, regs->def));
-   struct air_val *v = air_val_agg(c, regs->num_elems);
-   for (unsigned i = 0; i < regs->num_elems; i++)
-      v->elems[i] = agg_phi_load(c, regs->elems[i]);
-   return v;
-}
-
-/* one edge's operand into the registers; a member the operand leaves undef is not stored */
-static bool
-agg_phi_store(struct air_ctx *c, const struct air_val *regs, const struct air_val *v)
-{
-   if (!v || v->kind == AIR_VAL_NONE)
-      return true;
-   if (regs->kind == AIR_VAL_AGG) {
-      if (v->kind != AIR_VAL_AGG || v->num_elems != regs->num_elems)
-         return air_error(c, "instruction: a phi of a struct whose operand is not a struct of its shape");
-      for (unsigned i = 0; i < regs->num_elems; i++)
-         if (!agg_phi_store(c, regs->elems[i], v->elems[i]))
-            return false;
-      return true;
-   }
-   const nir_intrinsic_instr *decl = nir_reg_get_decl(regs->def);
-   const unsigned comps = nir_intrinsic_num_components(decl), bits = nir_intrinsic_bit_size(decl);
-   if (v->kind != AIR_VAL_SSA || v->def->num_components != comps || v->def->bit_size != bits)
-      return air_error(c, "instruction: a phi of a struct whose member arrives as something other than its number");
-   nir_store_reg(&c->b, v->def, regs->def);
-   return true;
-}
-
 static bool
 translate_body(struct air_ctx *c)
 {
@@ -5590,7 +5509,7 @@ translate_body(struct air_ctx *c)
          if (in->base.type->kind == AIR_TYPE_STRUCT ||
              in->base.type->kind == AIR_TYPE_ARRAY) {
             unsigned leaves = 0;
-            struct air_val *regs = agg_phi_regs(c, &entry, in->base.type, &leaves);
+            struct air_val *regs = air_regs_new(c, &entry, in->base.type, &leaves);
             if (!regs)
                return false;
             _mesa_hash_table_insert(c->phi_regs, in, regs);
@@ -5678,7 +5597,7 @@ translate_body(struct air_ctx *c)
          }
          struct hash_entry *e = _mesa_hash_table_search(c->phi_regs, in);
          if (in->base.type->kind == AIR_TYPE_STRUCT || in->base.type->kind == AIR_TYPE_ARRAY) {
-            air_set(c, &in->base, agg_phi_load(c, e->data));
+            air_set(c, &in->base, air_regs_load(c, e->data));
             continue;
          }
          air_set(c, &in->base,
@@ -5886,7 +5805,7 @@ translate_body(struct air_ctx *c)
             if (in->base.type->kind == AIR_TYPE_STRUCT || in->base.type->kind == AIR_TYPE_ARRAY) {
                if (!undef_operand(in->operands[k])) {
                   struct air_val *ov = air_get(c, in->operands[k]);
-                  if (!ov || !agg_phi_store(c, re->data, ov))
+                  if (!ov || !air_regs_store(c, re->data, ov))
                      return false;
                }
                *(nir_cursor *)ce->data = c->b.cursor;

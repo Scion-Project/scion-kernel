@@ -31,7 +31,8 @@ done
 mkdir "$tmp/ll"
 python3 pvr-metal/tests/air/sets.py "$tmp/ll"
 python3 pvr-metal/tests/air/grid.py "$tmp/ll"
-for k in sets_cs set_tint_fs last_texture_cs past_texture_cs grid_cs; do
+python3 pvr-metal/tests/air/links.py "$tmp/ll"
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs grid_cs links_vs links_fs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
@@ -133,7 +134,8 @@ mistake("image/pvr_image_facts.c", "(box->width + w - 1) / w", "box->width / w",
 mistake("image/pvr_image_view.c", "image->base + image->first_layer * image->layout.layer;", "image->base;", "a view of a layer that shows the first one")
 mistake("image/pvr_image_view.c", "from[asks - MTL_SWIZZLE_RED]", "i", "a swizzle that is not looked at")
 mistake("image/pvr_image_view.c", "\timage->seen.first_level += first_level;\n", "", "a view that starts at the first level")
-mistake("image/pvr_image_view.c", "\t\tfrom.first_level += level;\n", "", "a state of level 0 for every level")
+mistake("image/pvr_image_view.c", "pvr_image_state_of(&image->seen, n, word[n])", "pvr_image_state_of(&image->seen, 0, word[n])", "a state of level 0 for every level")
+mistake("image/pvr_image_view.c", "memcpy(state->slot.words, word, states * sizeof(word[0]));", "memcpy(state->slot.words, word, image->seen.level_count * sizeof(word[0]));", "the last state of a cube's sides missing")
 mistake("image/pvr_image_view.c", "\t\tpvr_slot_give(&image->device->states, &state->slot);\n", "", "states of images that are gone")
 mistake("image/pvr_image_new.c", "s->type == PVR_IMAGE_CUBE ? s->layers * PVR_CUBE_SIDES : s->layers", "s->layers", "a cube with one side")
 mistake("image/pvr_image_new.c", "row != 0 ? PVR_IMAGE_LINEAR : s->type", "s->type", "an image in rows that is told as another")
