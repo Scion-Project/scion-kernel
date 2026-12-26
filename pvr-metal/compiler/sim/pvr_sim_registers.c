@@ -12,6 +12,16 @@ pvr_sim_stop(struct pvr_sim *sim, const char *why)
 	return false;
 }
 
+bool
+pvr_sim_open(struct pvr_sim *sim, const char *why)
+{
+	if (sim->open == NULL) {
+		return pvr_sim_stop(sim, why);
+	}
+	++*sim->open;
+	return true;
+}
+
 void
 pvr_sim_give(struct pvr_sim_register *reg, uint32_t value)
 {
@@ -74,7 +84,8 @@ pvr_sim_get_bits(struct pvr_sim *sim, uint32_t bank, uint32_t index, uint32_t ne
 		return pvr_sim_stop(sim, "there is no such register to read");
 	}
 	if (!reg->there) {
-		return pvr_sim_stop(sim, "a register is read that nothing was written to");
+		*out = 0;
+		return pvr_sim_open(sim, "a register is read that nothing was written to");
 	}
 	/* an arithmetic instruction hands its chain and the locals this instance wrote to the next by itself */
 	if (reg->made > sim->through[reg->unit] &&

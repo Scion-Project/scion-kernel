@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_groups.c and air_fc.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_groups.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -387,6 +387,11 @@ struct air_name {
 
 /* air_atomics.c: air.atomic.{global,local}.* */
 bool air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
+void air_lower_float_atomics(nir_shader *nir);
+
+/* air_samplers.c: a sampler the shader declares itself (a `__air_sampler_state` global): a resource past the API's samplers,
+ * and, with PL, the global's plan */
+bool air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char *name, struct air_global_plan *pl);
 
 /* air_groups.c: air.simd_* and air.quad_*. handled: the name is one of them */
 /* the rarer ones (air_more.c) and pixels in one word (air_pack.c) */

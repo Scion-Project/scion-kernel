@@ -85,6 +85,7 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    const char *where = n->part[1];
    const char *op = n->part[2];
    bool is_signed = n->num >= 5 ? !strcmp(n->part[3], "s") : true;
+   bool is_float = n->part[n->num - 1][0] == 'f';   /* atomic_float: .add.f32, which has no sign part */
 
    struct air_val *pv = air_get(c, in->operands[1]);
    if (!pv)
@@ -138,7 +139,10 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    }
 
    nir_atomic_op aop;
-   if (!strcmp(op, "add") || !strcmp(op, "sub")) aop = nir_atomic_op_iadd;
+   if (is_float && (!strcmp(op, "add") || !strcmp(op, "sub"))) aop = nir_atomic_op_fadd;
+   else if (is_float && !strcmp(op, "min")) aop = nir_atomic_op_fmin;
+   else if (is_float && !strcmp(op, "max")) aop = nir_atomic_op_fmax;
+   else if (!strcmp(op, "add") || !strcmp(op, "sub")) aop = nir_atomic_op_iadd;
    else if (!strcmp(op, "min")) aop = is_signed ? nir_atomic_op_imin : nir_atomic_op_umin;
    else if (!strcmp(op, "max")) aop = is_signed ? nir_atomic_op_imax : nir_atomic_op_umax;
    else if (!strcmp(op, "and")) aop = nir_atomic_op_iand;
@@ -151,7 +155,7 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    if (!v)
       return false;
    if (!strcmp(op, "sub"))
-      v = nir_ineg(&c->b, v);
+      v = is_float ? nir_fneg(&c->b, v) : nir_ineg(&c->b, v);
    nir_def *r;
    if (shared) {
       r = nir_shared_atomic(&c->b, v->bit_size, off, v, .atomic_op = aop);
@@ -164,4 +168,25 @@ air_atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_nam
    if (in->base.type && in->base.type->kind != AIR_TYPE_VOID)
       air_set(c, &in->base, air_val_ssa(c, r));
    return true;
+}
+
+static bool
+is_not_of_floats(const nir_instr *instr, UNUSED const void *data)
+{
+   switch (nir_intrinsic_atomic_op(nir_instr_as_intrinsic(instr))) {
+   case nir_atomic_op_fadd:
+   case nir_atomic_op_fmin:
+   case nir_atomic_op_fmax:
+      return false;
+   default:
+      return true;
+   }
+}
+
+/* Neither the Mali nor the PowerVR adds floats in memory: they are added here and put back with a compare-exchange, until
+ * nobody was faster. A loop, so it comes after the control flow is structured. */
+void
+air_lower_float_atomics(nir_shader *nir)
+{
+   NIR_PASS(_, nir, nir_lower_atomics, is_not_of_floats);
 }

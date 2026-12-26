@@ -207,7 +207,7 @@ look_state(const struct seen *s, const struct asked *a)
 	const uint32_t sides = s->state[0] >> 3 & 1, stencil = s->state[0] >> 4 & 1, *tail = &s->state[4 + sides + stencil];
 	const uint32_t shape = a->d.primitive == PVR_POINTS ? 4 : a->d.primitive <= PVR_LINE_STRIP ? 1 : 0;
 	/* measured for each kind of fragment shader (tools/pvr_graphics_words.h) */
-	const uint32_t seen = f->gives_depth || (f->stores && !f->early) ? 5 : f->kills ? (e->keeps_depth ? 2 : 1) :
+	const uint32_t seen = f->gives_depth || (f->stores && !f->early) ? 5 : f->kills ? (e->keeps_depth || e->stencil ? 2 : 1) :
 	    f->reads_pixel || f->through || f->stores ? 1 : 0;
 	const bool none = a->pipe == 10 || a->scissor[2] == 0;
 
@@ -443,6 +443,30 @@ test_each_sample(void)
 	*f = was;
 }
 
+/* a record says of a shader that its triangles may not be merged when it decides anything of its fragments: that they are there,
+ * their samples, or only how deep they are (RenderBox's *_depth functions) */
+static void
+test_decides(void)
+{
+	struct pvr_fragment_program *f = &fragments[0].program.fragment;
+	const struct pvr_pipeline_state state = { .vertex = &vertex[0], .fragment = &fragment[0] };
+	const struct pvr_fragment_program was = *f;
+
+	for (unsigned i = 0; i < 8; i++) {
+		struct pvr_pipeline made;
+		enum pvr_result result;
+
+		f->kills = (i & 1) != 0;
+		f->gives_samples = (i & 2) != 0;
+		f->gives_depth = (i & 4) != 0;
+		f->gives_result = i != 0;
+		WITH_ROOM(&rooms, result, pvr_pipeline_make(&made, &state, &rooms, say));
+		CHECK(result == PVR_OK);
+		CHECK((memory_in(PVR_ROOM_RECORDS, made.record * PVR_RECORD_BYTES, PVR_RECORD_WORDS)[2] & 0x300) == (i != 0 ? 0x200 : 0x100));
+	}
+	*f = was;
+}
+
 void
 test_draws(void)
 {
@@ -456,6 +480,7 @@ test_draws(void)
 	CHECK(list.vertex_shared == 480 && list.vertex_scratch == 704 && list.fragment_scratch == 3008);
 	test_short();
 	test_each_sample();
+	test_decides();
 	test_refused();
 	free(asked);
 }

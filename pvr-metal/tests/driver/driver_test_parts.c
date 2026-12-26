@@ -98,7 +98,7 @@ test_split(struct scene *s)
 	mm_image_destroy(over);
 }
 
-/* more than is written down: then every image could be one of them, and no buffer is */
+/* more than is written down: then every image could be one of them, and a buffer when one of them was an image */
 static void
 test_too_many(struct scene *s)
 {
@@ -121,6 +121,8 @@ test_too_many(struct scene *s)
 		pvr_wrote_add(&wrote, &(struct pvr_reach){ 0x100000 + i * 0x1000, 0x1000, false, true });
 	}
 	test_check(pvr_wrote_stale(&wrote, &image) && !pvr_wrote_stale(&wrote, &buffer) && !pvr_wrote_stale(&wrote, &none), "too much to write down", wrote.n);
+	pvr_wrote_add(&wrote, &(struct pvr_reach){ 0x800000, 0x1000, true, true });
+	test_check(pvr_wrote_stale(&wrote, &buffer) && !pvr_wrote_stale(&wrote, &none), "an image too much to write down", wrote.n);
 }
 
 /* an early part that failed is a pass that failed, and one the kernel does not take stops those behind it */

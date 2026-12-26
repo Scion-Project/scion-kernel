@@ -5,10 +5,20 @@
 
 #include "nir.h"
 
-void pvr_nir_lower(nir_shader *nir);
+/* what is wrong with it, or NULL */
+const char *pvr_nir_lower(nir_shader *nir);
 
 /* SIMD-groups (pvr_nir_subgroup.c); load_subgroup_invocation is an instance's number in its task behind it */
 bool pvr_nir_lower_simd(nir_shader *nir);
+
+/* loads and stores that promise an evener address than they have (pvr_nir_align.c) */
+bool pvr_nir_lower_align(nir_shader *nir);
+
+/* numbers that do not fit, and powers of what is below 0 (pvr_nir_numbers.c). Before anything makes these simpler */
+bool pvr_nir_lower_numbers(nir_shader *nir);
+
+/* where a group meets, all of it come (pvr_nir_meet.c). What is wrong, or NULL */
+const char *pvr_nir_lower_meetings(nir_shader *nir);
 
 /*
  * Textures and images (pvr_nir_lower_texture.c). Behind it an image_size of four components is PVR_SHARED_TEXTURE_SIZE, an
@@ -17,6 +27,8 @@ bool pvr_nir_lower_simd(nir_shader *nir);
 #define PVR_TEXTURE_SHARED      1u
 void pvr_nir_lower_textures(nir_shader *nir);
 
+/* no simplification takes a half for the float it was made from (pvr_nir_half.c) */
+bool pvr_nir_keep_halves(nir_shader *nir);
 /* conversions between halves or bytes and the other kind of number, through words (pvr_nir_lower_convert.c) */
 bool pvr_nir_lower_convert(nir_shader *nir);
 
