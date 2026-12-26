@@ -19,6 +19,8 @@ for h in hakios.kern.h libkern/libkern.h vm/memory_types.h kern/clock.h kern/kal
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "lga_aoc_kernel.h"' > "$tmp/kernel/$h"
 done
+# (macOS's <errno.h> is its <sys/errno.h>, which the line above hid)
+printf '#include_next <sys/errno.h>\n#include "lga_aoc_kernel.h"\n' > "$tmp/kernel/sys/errno.h"
 mkdir "$tmp/right"
 cp drivers/soc/lga/aoc/*.h drivers/soc/lga/aoc/*.c "$tmp/right/"
 # build <directory of the files> <output> <sanitizers> <more> <the only file that changed, if it is none that others name>
@@ -37,13 +39,15 @@ build() {
 	cc -fsanitize=$3 -pthread $list -o "$2"
 }
 cp -r "$tmp/right" "$tmp/threads"
-build "$tmp/threads" "$tmp/test-threads" thread "-Wno-tsan -DTIME_SCALE=4" ""
+build "$tmp/threads" "$tmp/test-threads" thread "-Wno-unknown-warning-option -Wno-tsan -DTIME_SCALE=4" ""
 build "$tmp/right" "$tmp/test" address,undefined "" ""
 "$tmp/test"
 # (the thread sanitizer cannot live with every random layout of memory Linux makes: this one is not random)
 # (the made-up firmware is another computer: its accesses to the shared memory are not this one's threads)
 printf 'race:put32\nrace:all_zero\n' > "$tmp/not-ours"
-TSAN_OPTIONS="suppressions=$tmp/not-ours" setarch -R "$tmp/test-threads" > "$tmp/threads.log" 2>&1 || { cat "$tmp/threads.log" >&2; exit 1; }
+# (setarch: the thread sanitizer cannot start under the address randomisation of some Linux kernels; macOS has no such trouble)
+calm=; [ "$(uname)" != Linux ] || calm="setarch -R"
+TSAN_OPTIONS="suppressions=$tmp/not-ours" $calm "$tmp/test-threads" > "$tmp/threads.log" 2>&1 || { cat "$tmp/threads.log" >&2; exit 1; }
 echo "lga-aoc-test: the same under the thread sanitizer"
 
 n=0
@@ -60,7 +64,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	case $2 in *.c) only=$2 ;; *) only= ;; esac
-	build "$m" "$m/test" address,undefined "-Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function -Wno-type-limits" "$only" || return 1
+	build "$m" "$m/test" address,undefined -w "$only" || return 1
 	if AOC_FIRST=1 timeout 200 "$m/test" >/dev/null 2>&1; then
 		echo "lga-aoc-test: NOT CAUGHT: $5" >&2
 		return 1

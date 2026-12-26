@@ -31,7 +31,7 @@ if text.count(was) != 1:
     sys.exit("android-super-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "-Wno-unused-parameter -Wno-unused-variable -I $tmp/m$n" "$tmp/m$n/test"
+	build "-w -I $tmp/m$n" "$tmp/m$n/test"
 	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "android-super-test: NOT CAUGHT: $4" >&2
 		exit 1

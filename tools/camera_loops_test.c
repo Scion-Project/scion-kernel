@@ -79,7 +79,12 @@ main(void)
 }
 #else
 
-#define USUAL           0x828f05480a8afa8cu     /* camera_isp.c at c7b7ab38 */
+/* camera_isp.c at c7b7ab38, built with -DBEFORE on each: logf, expf and pow round their last bit another way on macOS */
+#ifdef __APPLE__
+#define USUAL           0xf0c4ffd0a7c89bccu
+#else
+#define USUAL           0x828f05480a8afa8cu
+#endif
 
 static int failures, checks;
 

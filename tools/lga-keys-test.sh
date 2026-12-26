@@ -11,8 +11,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/ok"
 cp drivers/input/hakios.lga_keys.h drivers/input/hakios.key_state.h drivers/soc/lga/gpio/hakios.lga_pad.h "$tmp/ok/"
-build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_keys_test.c -o "$2"
+build() {       # build <include dir> <output> <more>
+	cc -O1 -g -Wall -Wextra -Werror $3 -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/lga_keys_test.c -o "$2"
 }
 build "$tmp/ok" "$tmp/lga_keys_test"
 "$tmp/lga_keys_test"
@@ -30,7 +30,7 @@ if text.count(was) != 1:
     sys.exit("lga-keys-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
+	build "$tmp/m$n" "$tmp/m$n/test" -w
 	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-keys-test: NOT CAUGHT: $3" >&2
 		exit 1

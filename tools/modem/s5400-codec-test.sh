@@ -11,8 +11,8 @@ set -e
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <part> <directory with the headers> <output>
-	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all -I "$2" \
+build() {       # build <part> <directory with the headers> <output> <more>
+	cc -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter $4 -fsanitize=address,undefined -fno-sanitize-recover=all -I "$2" \
 	    "tools/modem/s5400/$1.c" -o "$3"
 }
 mkdir "$tmp/right"
@@ -37,7 +37,7 @@ if text.count(was) != 1:
     sys.exit("s5400-codec-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$1" "$tmp/m" "$tmp/m/test"
+	build "$1" "$tmp/m" "$tmp/m/test" -w
 	if timeout 60 "$tmp/m/test" >/dev/null 2>&1; then
 		echo "s5400-codec-test: NOT CAUGHT: $5" >&2
 		exit 1

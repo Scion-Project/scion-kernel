@@ -11,8 +11,8 @@ set -e
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <include dir> <output>
-	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/ft3683u_test.c -o "$2"
+build() {       # build <include dir> <output> <more>
+	cc -O1 -g -Wall -Wextra -Werror $3 -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" tools/ft3683u_test.c -o "$2"
 }
 build drivers/input/touch "$tmp/ft3683u_test"
 "$tmp/ft3683u_test"
@@ -30,7 +30,7 @@ if text.count(was) != 1:
     sys.exit("ft3683u-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
+	build "$tmp/m$n" "$tmp/m$n/test" -w
 	if "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "ft3683u-test: NOT CAUGHT: $4" >&2
 		exit 1
