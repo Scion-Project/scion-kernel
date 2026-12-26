@@ -121,6 +121,7 @@ const char *_protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
 int proc_name(int pid, void *buffer, uint32_t size);
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static NSString *iso_for_mcc(const char *mcc);
 
 static void
 say(const char *fmt, ...)
@@ -884,9 +885,8 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 		    [name rangeOfString:@"ProviderName"].location != NSNotFound ||
 		    [name rangeOfString:@"CarrierName"].location != NSNotFound) && operator_name[0] != 0) {
 			value = @(operator_name);
-		} else if ([name rangeOfString:@"CountryCode" options:NSCaseInsensitiveSearch].location != NSNotFound &&
-		    strcmp(mcc, "260") == 0) {
-			value = @"pl";
+		} else if ([name rangeOfString:@"CountryCode" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+			value = iso_for_mcc(mcc);
 		}
 		if (value != nil) {
 			static NSMutableArray *kept;    /* (the answer is unretained: kept alive here) */
@@ -1007,6 +1007,58 @@ net_rat(int ipc)
 		return @"kCTRegistrationRATSelectionUMTS";
 	}
 	return @"kCTRegistrationRATSelectionUnknown";
+}
+
+/*
+ * The ISO country code ("pl") of a mobile country code ("260"), as CommCenter's kRegistrationISOForMCC gives it:
+ * from the system's own country bundles (/System/Library/CountryBundles/iPhone/NAME.bundle/carrier.plist names the
+ * MCCs it covers and the country in English), the name turned into its code by NSLocale. nil when not known.
+ */
+static NSString *
+iso_for_mcc(const char *mcc)
+{
+	static NSMutableDictionary<NSString *, NSString *> *known;
+	NSString *key = @(mcc ?: ""), *iso = nil, *name = nil;
+	NSString *dir = @"/System/Library/CountryBundles/iPhone";
+
+	if (key.length != 3) {
+		return nil;
+	}
+	@synchronized([NSProcessInfo processInfo]) {
+		if (known == nil) {
+			known = [NSMutableDictionary dictionary];
+		}
+		if (known[key] != nil) {
+			return known[key].length != 0 ? known[key] : nil;
+		}
+		for (NSString *bundle in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:NULL]) {
+			NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:
+			    [NSString stringWithFormat:@"%@/%@/carrier.plist", dir, bundle]];
+			NSArray *ids = c[@"SupportedCountryIds"];
+
+			if ([ids isKindOfClass:NSArray.class] && [ids containsObject:key]) {
+				name = c[@"CountryName"] ?: [bundle stringByDeletingPathExtension];
+				break;
+			}
+		}
+		if (name != nil) {
+			NSLocale *en = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+			NSString *want = [[name stringByReplacingOccurrencesOfString:@" " withString:@""] lowercaseString];
+
+			for (NSString *code in NSLocale.ISOCountryCodes) {
+				NSString *n = [[[en localizedStringForCountryCode:code] stringByReplacingOccurrencesOfString:@" "
+				    withString:@""] lowercaseString];
+
+				if ([n isEqualToString:want]) {
+					iso = code.lowercaseString;
+					break;
+				}
+			}
+		}
+		known[key] = iso ?: @"";
+		say("country of MCC %s: %s", mcc, iso != nil ? iso.UTF8String : "not known");
+	}
+	return iso;
 }
 
 static int
@@ -1177,7 +1229,7 @@ static NSMutableArray<NSDictionary *> *sms_jobs;                 /* to send: @{ 
 static NSMutableDictionary<NSNumber *, NSData *> *sms_incoming;  /* came: id -> the body, until acknowledged */
 static NSMutableDictionary<NSString *, NSMutableDictionary *> *sms_partial;  /* "from/together" -> the parts so far */
 static uint32_t sms_next_id = 1, sms_seq;
-static long sms_boot;
+static char sms_boot[48];               /* kern.bootsessionuuid */
 static NSString *sms_given_smsc;        /* the service centre the last sender gave (usually none) */
 
 static struct {
@@ -1399,7 +1451,7 @@ sms_seq_save(void)
 	FILE *f = fopen(SMS_SEQ_FILE, "w");
 
 	if (f != NULL) {
-		fprintf(f, "%ld %u\n", sms_boot, sms_seq);
+		fprintf(f, "%s %u\n", sms_boot, sms_seq);
 		fclose(f);
 	}
 }
@@ -1520,28 +1572,34 @@ static void
 sms_start(void)
 {
 	static dispatch_source_t timer;
-	struct timeval boot = { 0, 0 };
-	size_t size = sizeof(boot);
 	FILE *f;
 
 	sms_jobs = [NSMutableArray array];
 	sms_incoming = [NSMutableDictionary dictionary];
 	sms_partial = [NSMutableDictionary dictionary];
-	(void)sysctlbyname("kern.boottime", &boot, &size, NULL, 0);
-	sms_boot = (long)boot.tv_sec;
+	/* this boot's own name (kern.boottime moves when the clock is set from the network, so it is not used) */
+	if (sysctl_read_string("kern.bootsessionuuid", sms_boot, sizeof(sms_boot)) != 0 || sms_boot[0] == 0) {
+		strlcpy(sms_boot, "unknown", sizeof(sms_boot));
+	}
 	/* the texts already given since this boot are not given again when telephonyd is started again */
 	f = fopen(SMS_SEQ_FILE, "r");
 	if (f != NULL) {
-		long b = 0;
+		char b[48] = "";
 		unsigned q = 0;
 
-		if (fscanf(f, "%ld %u", &b, &q) == 2 && labs(b - sms_boot) < 3) {
+		if (fscanf(f, "%47s %u", b, &q) == 2 && strcmp(b, sms_boot) == 0 && strcmp(b, "unknown") != 0) {
 			sms_seq = q;
+		} else if (b[0] >= '0' && b[0] <= '9' && strspn(b, "0123456789") == strlen(b)) {
+			/* the file's first form, "boottime seq" (26.12): this boot's when it is within ten minutes */
+			struct timeval boot = { 0, 0 };
+			size_t size = sizeof(boot);
+
+			(void)sysctlbyname("kern.boottime", &boot, &size, NULL, 0);
+			if (labs(atol(b) - (long)boot.tv_sec) < 600) {
+				sms_seq = q;
+			}
 		}
 		fclose(f);
-	}
-	if (access("/private/var/db/hakios-dev/sms-replay", F_OK) == 0) {
-		sms_seq = 0;            /* (a test: the kernel's texts given again; "sh rm sms-replay" ends it) */
 	}
 	sms_next_id = (uint32_t)(time(NULL) & 0xfffff) * 16 + 1;   /* not the ids of a run before */
 	sms_queue = dispatch_queue_create("com.hakios.telephonyd.sms", DISPATCH_QUEUE_SERIAL);
@@ -1653,10 +1711,14 @@ serve_sms(const char *request, xpc_object_t message, xpc_object_t reply)
 			xpc_dictionary_set_bool(reply, "kSmsReplyEnabled", true);
 			/* the country, for the numbers (CTMessage's countryCode; Messages' handling wants one) */
 			struct modem modem;
+			char mcc[4] = "";
 
 			modem_read(&modem);
-			if (strncmp(modem.plmn, "260", 3) == 0 || modem.plmn[0] == 0) {
-				xpc_dictionary_set_string(reply, "kSmsMobileCountryCode", "pl");
+			strlcpy(mcc, modem.plmn, sizeof(mcc));
+			NSString *iso = iso_for_mcc(mcc);
+
+			if (iso != nil) {
+				xpc_dictionary_set_string(reply, "kSmsMobileCountryCode", iso.UTF8String);
 			}
 		}
 	} else if (strcmp(request, "kSmsAcknowledgeMessage") == 0) {
