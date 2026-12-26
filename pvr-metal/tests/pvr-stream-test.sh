@@ -24,7 +24,8 @@ def compiled(source, to, extra):
     return out
 def linked(objects, to):
     subprocess.run(["cc", *flags, *objects, "-lm", "-o", to], check=True)
-    return subprocess.run([to], capture_output=True, text=True, timeout=120)
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    return subprocess.run(["sh", "-c", 'ulimit -t 60 && exec "$0"', to], capture_output=True, text=True)
 
 os.mkdir(tmp + "/o")
 objects = dict(zip(stream + others, pool.map(lambda s: compiled(s, tmp + "/o", ["-Ipvr-metal/stream", "-Werror"]), stream + others)))
@@ -167,8 +168,6 @@ def caught(number, path, text):
     try:
         ran = linked([o for s, o in objects.items() if s != path] + [compiled(source, mine, ["-Ipvr-metal/stream", "-w"])], mine + "/test")
         return ran.returncode != 0
-    except subprocess.TimeoutExpired:
-        return True
     finally:
         shutil.rmtree(mine)
 missed = 0

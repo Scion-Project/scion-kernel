@@ -80,7 +80,8 @@ def run(d, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
     os.mkdir(d + "/cache")
-    return subprocess.run([*calm, d + "/test", tmp + "/air", d + "/cache"], timeout=300, **more).returncode
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    return subprocess.run(["sh", "-c", 'ulimit -t 300 && exec "$@"', "sh", *calm, d + "/test", tmp + "/air", d + "/cache"], timeout=1800, **more).returncode
 
 checked = ["-O1", "-g"] + sanitizers
 os.mkdir(tmp + "/c")
@@ -317,7 +318,7 @@ def one(n):
     try:
         r = run(d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        r = 1
+        return "waits for ever, which is no answer: " + what
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]

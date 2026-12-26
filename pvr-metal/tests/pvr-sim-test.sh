@@ -112,10 +112,8 @@ def one(n):
     open(d + "/" + path, "w").write(text.replace(was, bad))
     subprocess.run(["sh", "-c", 'cc -std=c11 -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=all -I "$0/isa" -I "$0/sim" -I state -I tests '
         'tests/pvr_sim_test*.c "$0"/isa/*.c "$0"/sim/*.c state/*.c -lm -o "$0/test"', d], check=True)
-    try:
-        r = subprocess.run([d + "/test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode
-    except subprocess.TimeoutExpired:
-        r = 1
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    r = subprocess.run(["sh", "-c", 'ulimit -t 60 && exec "$0"', d + "/test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
