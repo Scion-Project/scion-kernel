@@ -46,8 +46,12 @@ WHOLE = ('usr/libexec/', 'usr/sbin/', 'usr/bin/', 'usr/lib/', 'usr/share/', 'sbi
 SKIP_SYSTEM_LIBRARY = ('LinguisticData', 'PreinstalledAssetsV2', 'NanoTimeKit', 'Audio',
                        'Assistant', 'AccessibilityBundles',
                        'VideoProcessors', 'ScreenReader', 'Photos', 'Carrier Bundles', 'NanoPreferenceBundles',
-                       'ImagingNetworks', 'ProductDocuments', 'AppPlaceholders', 'UserNotifications',
+                       'ImagingNetworks', 'ProductDocuments', 'AppPlaceholders',
                        'Caches')
+# UserNotifications was in this list until 26 December 2026 and is not any more: without it no
+# notification of any kind appeared on the phone (Clock's timer, which posts through
+# com.apple.mobiletimer.bundle, showed nothing on the lock screen; with the bundles in the image it
+# did, on the S9 the same day). All 67 of them come along, 13.6 MB (docs/system-selection.md).
 FRAMEWORKS = ('System/Library/Frameworks/', 'System/Library/PrivateFrameworks/')
 SMALL = 4 << 20
 # never from frameworks: machine-learning models, shader libraries, sound and video, big tables.
