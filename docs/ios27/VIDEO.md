@@ -8,8 +8,8 @@ H.264 a seventh (13 Dec). Encode: H.264 for the camera's films, from a contribut
 
 Off by default: no root has the decoder library unless it was built with `ENABLE_VIDEO_MFC=1`, and without it the
 kernel maps, reads and writes nothing of the block. iOS 27 then decodes and encodes all video in software, as before.
-It stays off by default for one open fault: frames that were put on the screen are not given back ("A film in a
-player", below).
+It stays off by default until a phone of ours has run the answer to one fault: frames that were put on the screen were
+not given back ("A film in a player", below).
 
 The Pixel 10's codec is another block: [VIDEO-LGA.md](VIDEO-LGA.md). Both are written to one interface,
 `drivers/media/codec/hakios.vcodec.h`.
@@ -197,7 +197,7 @@ VideoToolbox goes on to its next candidate, the software decoder, when:
   layer (HEVC with alpha, MV-HEVC), a session
   that does not fit the window (4K), frames that would take more than 128 MB of XNU's memory;
 - the firmware reads the header differently from the reader (size, crop), or asks for buffers that make no sense;
-- a frame of the session's pixel-buffer pool is not one the block can write to: not made with the property, its memory
+- no frame is to be had that the block can write to: not made with the property (the switch is off), its memory
   not in one piece below 4 GB, its rows not the firmware's length. The last is a real limit today: the block's rows
   are the width rounded up to 16 and the fork's IOSurface rows are rounded up to 64, so widths such as 720, 480 and 854
   go to software (1920, 1280, 1088, 640 and 320 do not).
@@ -587,23 +587,38 @@ library says `a frame of the pool will not do ...: software` at each pass and th
 designed. Why WebKit's frames will not do is open. (The page's one reload on opening is the WebContent fault the
 port already has, not video.)
 
-**Open, and the reason the switch is off by default: frames that were shown are not given back.** After about 40 s of
+**The reason the switch is off by default: frames that were shown were not given back.** After about 40 s of
 that looping film (some 15 sessions), no frame could be made for the block any more: `mfc27test direct` on
 `t720.mp4` and `t1080.mp4` said `a frame made for the block will not do: why 2`, and went on saying so with Safari,
 WebKit's processes, `mediaplaybackd` and `videocodecd` all killed. Killing `backboardd` gave them back at once (60
 right, 0 WRONG again). So the surfaces of frames an app has put on the screen stay held on the render server's side
-(by it or by what it imports them into) after their film is gone; with the switch on those are surfaces made with the
+(by it or by what it imports them into) after their film is gone; with the switch on those were surfaces made with the
 block's property, each on a piece of the frames' pool, and 16 pieces do not last. Until that is found: playback goes
 on in software (it did, with no fault), and the block comes back at the next boot or respring. The tests above did
 not meet it because none of them puts a frame on the screen. The same holding would apply to ordinary video frames
 without the switch, as memory that is not returned; not measured.
+
+**The answer since 25 December 2026 (not run on a phone of ours): the block's frames stay in `videocodecd`.** The session
+has a pool of its own for them. What the client gets is a copy, in an ordinary surface of VideoToolbox's pool
+(`tools/ios27/video/mfc27_frames.h`), so what the display server keeps is no piece below 4 GB. The way is danstronics',
+who runs it on one Galaxy S9+ ([star2lte-absorb.md](../star2lte-absorb.md)). Three things follow:
+
+- The copy costs processor time: 3.1 MB a picture at 1080p, 187 MB a second at 60 pictures. To be measured (test D).
+- A client's own pool need no longer have the block's property, so Safari's films should reach the block too.
+- 20 pictures stay held after they were given out, 6 before. With 6 a client with a longer queue saw a later picture
+  too early (YouTube's short films on the S9+, one picture in three). 20 pictures at 1080p are 62 MB of ordinary memory;
+  above 1080p fewer are held, 64 MB in all but at least 6.
+
+`tools/mfc-frames-test.sh` (CI) checks the holding and the copy on a host. On a phone: the looping film above for ten
+minutes, then `mfc27test direct t1080.mp4`, which must still say 60 right; and a page of YouTube's short films, watched
+for pictures out of order.
 
 ## What is not known until a phone runs it
 
 HEVC, the lazy start and the one switch ran on 20 Dec 2026 (the record above). Still open:
 
 - Whether `videocodecd` is where every client's decode lands on this root (a client that decodes in its own process
-  does not have the library, and decodes in software). WebKit's frames do not have the property today: software.
+  does not have the library, and decodes in software).
 - A damaged HEVC stream (`corrupt.mp4`), two clients at once, and five minutes of load, on a phone.
 - A film with sound in a player, and whether frames that were put on the screen come back ("A film in a player").
 
@@ -612,7 +627,7 @@ HEVC, the lazy start and the one switch ran on 20 Dec 2026 (the record above). S
 - Encode (above). 10-bit HEVC. 4K. Fields. `hev1`. More than one hardware session at a time. VP9 and the older
   codecs (nothing on iOS would send them here). AV1 (not in the hardware).
 - Protected (DRM) playback: not attempted, and not planned.
-- Frames that were shown given back ("A film in a player"): open, and why the switch is off by default.
+- A phone's run of the copied frames ("A film in a player"): until then the switch is off by default.
 - Switching the block off again when no client has it: the domain stays on from the first open to the next boot.
 - The interrupt (SPI 356): answers are polled.
 - The SysMMUs as a fence ("Whose memory the block writes").
