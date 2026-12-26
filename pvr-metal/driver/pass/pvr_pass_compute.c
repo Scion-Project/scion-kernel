@@ -6,6 +6,8 @@
 #include "hakios.pvr_cdm.h"
 #include "mm_log.h"
 
+#include <string.h>
+
 /* The memory a kernel's groups have for themselves: as much for each as the shader wants, and what the dispatch brings
  * behind that. The barrier lets the next dispatch use the same */
 static bool
@@ -109,9 +111,32 @@ pvr_dispatch_part(struct mm_pass *pass)
 
 /* -- the dispatch -- */
 
+bool
+mm_dispatch_takes_pieces(void)
+{
+	return true;
+}
+
+static const struct pvr_part *
+pvr_dispatch_piece(struct pvr_part *part, const struct mm_grid_piece *piece)
+{
+	if (piece == NULL) {
+		return NULL;
+	}
+	memcpy(part->groups, piece->all_groups, sizeof(part->groups));
+	memcpy(part->instances, piece->all_threads, sizeof(part->instances));
+	memcpy(part->first_group, piece->first_group, sizeof(part->first_group));
+	memcpy(part->first_instance, piece->first_thread, sizeof(part->first_instance));
+	return part;
+}
+
 static bool
 pvr_dispatch_behind(struct mm_pass *pass, const struct mm_dispatch *d)
 {
+	/* threadgroups of one grid may run in any order, and what one stores the others are not promised to see */
+	if (d->piece != NULL && d->piece->follows) {
+		return true;
+	}
 	return pvr_dispatch_is_stale(&pass->wrote, d) ? pvr_dispatch_part(pass) : pvr_dispatch_barrier(pass);
 }
 
@@ -133,6 +158,7 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
 	const struct pvr_given given = { d->buffers, pvr_dispatch_mask(d), d->textures, d->samplers, d->texture_count, d->sampler_count, d->written };
 	struct pvr_dispatch_state state = { .kernel = &d->kernel->kernel, .bindings = &pass->bindings,
 		.groups = { d->groups[0], d->groups[1], d->groups[2] }, .size = { d->group_size[0], d->group_size[1], d->group_size[2] } };
+	struct pvr_part part;
 	struct pvr_say say = { 0 };
 	enum pvr_result result;
 	bool changed = false;
@@ -147,6 +173,7 @@ mm_pass_dispatch(struct mm_pass *pass, const struct mm_dispatch *d)
 	if (!pvr_pass_bind(pass, &to, &d->kernel->wants, &given, true, &changed) || !pvr_dispatch_group(pass, d, &state) || !pvr_dispatch_behind(pass, d)) {
 		return false;
 	}
+	state.part = pvr_dispatch_piece(&part, d->piece);
 	do {
 		result = pvr_grid_dispatch(&pass->grid, &state, &say);
 	} while (pvr_pass_again(pass, &result, &say, "a dispatch"));
