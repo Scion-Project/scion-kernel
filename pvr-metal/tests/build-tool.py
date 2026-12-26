@@ -37,7 +37,7 @@ def main(tool, mesa, to, *options):
 
     def compiled(source):
         o = os.path.join(to, source.replace("/", "_") + ".o")
-        careful = ["-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Wno-missing-field-initializers", "-Werror"]
+        careful = ["-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Wno-missing-field-initializers", "-Wno-type-limits", "-Werror"]
         done = subprocess.run(["cc", "-std=gnu11", *options, *flags, *(careful if "pvr-metal/tests/" in source else ["-w"]), "-c", source, "-o", o])
         return o if done.returncode == 0 else None
     with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count()))) as pool:

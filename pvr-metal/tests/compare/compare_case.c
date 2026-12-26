@@ -66,8 +66,12 @@ compare_put(FILE *f, uint32_t kind, uint32_t stage, uint32_t index, const void *
 	const struct compare_piece piece = { kind, stage, index, n + more_n };
 
 	fwrite(&piece, sizeof(piece), 1, f);
-	fwrite(bytes, 1, n, f);
-	fwrite(more, 1, more_n, f);
+	if (n != 0) {
+		fwrite(bytes, 1, n, f);
+	}
+	if (more_n != 0) {
+		fwrite(more, 1, more_n, f);
+	}
 	fwrite(nothing, 1, compare_padded(n + more_n) - (n + more_n), f);
 }
 
