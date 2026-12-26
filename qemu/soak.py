@@ -28,8 +28,8 @@ APPS = {name: (COLUMNS[i % 4], ROWS[i // 4]) for i, name in enumerate(GRID)}
 APPS.update({name: (x, 0.930) for name, x in zip(DOCK, COLUMNS)})
 PAGE2 = 'Weather Stocks FindMy Home Podcasts Books Fitness Watch Contacts Files Preview Utilities Reminders iTunesStore Translate Freeform Journal Tips'
 APPS2 = {name: (COLUMNS[i % 4], 0.12 + 0.1175 * (i // 4)) for i, name in enumerate(PAGE2.split())}
-# the places in an open folder
-FOLDER = tuple((x, y) for y in (0.40, 0.52, 0.64) for x in (0.26, 0.50, 0.74))
+# the places in an open folder (the middle of the icons: a touch between an icon and its name is lost now and then)
+FOLDER = tuple((x, y) for y in (0.36, 0.483, 0.605) for x in (0.26, 0.50, 0.74))
 # rows of a list (Settings), and how many screens of it are gone through
 LIST, PAGES = tuple(0.16 + 0.085 * i for i in range(9)), 5
 
