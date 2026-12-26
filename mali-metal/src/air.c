@@ -32,12 +32,14 @@
 #include "util/u_dynarray.h"
 
 /* Bump when what a cache entry holds, or how a binary is made from AIR, changes (a new Mesa pin or patch too). */
-#define MM_CACHE_VERSION 8 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
+#define MM_CACHE_VERSION 10 /* 2: pan_shader_info.ubo_mask is the constant buffers read (M2); 3: constant data;
                             * 4: a fragment function's key holds its targets' formats (framebuffer fetch);
                             * 5: noperspective from the linked fragment function; 6: render functions' device
                             * buffers (the trailer's table and buffer words); 7: fragment functions reserve FAU
                             * words 0-3 (the blend colour); 8: texture size queries through the driver's table
-                            * (the trailer's texture word) */
+                            * (the trailer's texture word); 9: floats are added in memory as floats, not as whole
+                            * numbers, and a shader's own samplers of the same state share a slot; 10: a function that
+                            * returns a matrix returns all of it */
 
 /* P5: what a function can read of each constant buffer, by Metal index: its `air.buffer_size` (a `constant T &`), 0
  * where Apple's metadata gives none (a pointer the function indexes, an argument buffer's member) or two resources

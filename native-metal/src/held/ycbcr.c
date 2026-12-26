@@ -307,6 +307,7 @@ mo_texture_new_ycc(NmbBuffer *b, const struct NmbTextureDescriptor *desc, const 
       xr->to_half[i] = mo_half_from_float((float)((double)i / den));
    pthread_mutex_init(&xr->lock, NULL);
    xr->buffer = b;
+   nm_ref(&b->refs);
    xr->is_ycc = true;
    xr->ycc = y;
    xr->sp = *sp;

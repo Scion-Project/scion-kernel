@@ -2,19 +2,19 @@
 /* Arithmetic from NIR: which part takes an operation, and floating point. */
 #include "pvr_nir_select.h"
 
-/* fneg and fabs in front of an operand are part of the operand */
-static struct pvr_nir_float
-pvr_nir_float_src(struct pvr_nir *c, const nir_alu_instr *alu, unsigned n, bool can_turn)
+/* fneg and fabs in front of an operand are part of the operand, and so is that it is a half */
+struct pvr_nir_float
+pvr_nir_float_src(struct pvr_nir *c, const nir_alu_instr *alu, unsigned n)
 {
-	struct pvr_nir_float s = { .reg = PVR_ZERO };
+	struct pvr_nir_float s = { .reg = PVR_ZERO, .format = PVR_FORMAT_FLOAT };
+	const nir_alu_instr *half;
 	const nir_def *def = alu->src[n].src.ssa;
 	unsigned component = alu->src[n].swizzle[0];
 
 	while (nir_def_is_alu(def)) {
 		const nir_alu_instr *from = nir_def_as_alu((nir_def *)def);
 
-		if (def->bit_size != 32 || (from->op != nir_op_fneg && from->op != nir_op_fabs) || pvr_nir_can_change(from->src[0].src.ssa) ||
-		    (from->op == nir_op_fneg && !can_turn && !s.abs)) {
+		if (def->bit_size != 32 || (from->op != nir_op_fneg && from->op != nir_op_fabs) || pvr_nir_can_change(from->src[0].src.ssa)) {
 			break;
 		}
 		if (from->op == nir_op_fabs) {
@@ -25,81 +25,115 @@ pvr_nir_float_src(struct pvr_nir *c, const nir_alu_instr *alu, unsigned n, bool 
 		def = from->src[0].src.ssa;
 		component = from->src[0].swizzle[component];
 	}
+	half = pvr_nir_from_half(def);
+	if (half != NULL) {
+		s.format = PVR_FORMAT_HALF;
+		component = half->src[0].swizzle[component];
+		def = half->src[0].src.ssa;
+	}
 	s.reg = pvr_nir_word(c, def, component);
 	return s;
 }
 
-static void
-pvr_nir_float_put(struct pvr_nir *c, struct pvr_instruction in, struct pvr_nir_float s0, struct pvr_nir_float s1, struct pvr_nir_float s2)
+struct pvr_instruction
+pvr_nir_float_with(struct pvr_instruction in, struct pvr_nir_float s0, struct pvr_nir_float s1, struct pvr_nir_float s2)
 {
 	in.field[PVR_S0_ABS] = s0.abs;
 	in.field[PVR_S0_NEG] = s0.neg;
 	in.field[PVR_S1_ABS] = s1.abs;
 	in.field[PVR_S2_ABS] = s2.abs;
 	in.field[PVR_S2_NEG] = s2.neg;
-	pvr_ir_put(&c->ir, in);
+	in.field[PVR_S0_FMT] = s0.format;
+	in.field[PVR_S1_FMT] = s1.format;
+	in.field[PVR_S2_FMT] = s2.format;
+	return in;
 }
 
-static void
-pvr_nir_math(struct pvr_nir *c, const nir_alu_instr *alu, enum pvr_math_fn fn, struct pvr_register to)
+/* the instruction for one of the floating-point part; its result is for the caller to say. False: none of its own */
+static bool
+pvr_nir_float_make(struct pvr_nir *c, const nir_alu_instr *alu, struct pvr_instruction *out)
 {
-	pvr_ir_put(&c->ir, pvr_make_math(fn, to, pvr_nir_alu_src(c, alu, 0)));
-}
-
-bool
-pvr_nir_alu_float(struct pvr_nir *c, nir_alu_instr *alu, struct pvr_register to)
-{
-	const struct pvr_nir_float none = { .reg = PVR_ZERO };
+	const struct pvr_nir_float none = { .reg = PVR_ZERO, .format = PVR_FORMAT_FLOAT };
 	struct pvr_nir_float a, b, d;
-	struct pvr_instruction in;
 
 	switch (alu->op) {
 	case nir_op_fadd:
-		a = pvr_nir_float_src(c, alu, 0, true);
-		b = pvr_nir_float_src(c, alu, 1, true);
-		pvr_nir_float_put(c, pvr_make_float(PVR_FLOAT_ADD, to, a.reg, PVR_ZERO, b.reg), a, none, b);
+		a = pvr_nir_float_src(c, alu, 0);
+		b = pvr_nir_float_src(c, alu, 1);
+		*out = pvr_nir_float_with(pvr_make_float(PVR_FLOAT_ADD, PVR_NOWHERE, a.reg, PVR_ZERO, b.reg), a, none, b);
 		return true;
 	case nir_op_fmul:
 	case nir_op_ffma:
 		/* the second factor cannot be turned round, but then the first one can */
-		a = pvr_nir_float_src(c, alu, 0, true);
-		b = pvr_nir_float_src(c, alu, 1, true);
+		a = pvr_nir_float_src(c, alu, 0);
+		b = pvr_nir_float_src(c, alu, 1);
 		a.neg ^= b.neg;
-		d = alu->op == nir_op_ffma ? pvr_nir_float_src(c, alu, 2, true) : none;
-		pvr_nir_float_put(c, pvr_make_float(alu->op == nir_op_ffma ? PVR_FLOAT_MAD : PVR_FLOAT_MUL, to, a.reg, b.reg, d.reg), a, b, d);
+		d = alu->op == nir_op_ffma ? pvr_nir_float_src(c, alu, 2) : none;
+		*out = pvr_nir_float_with(pvr_make_float(alu->op == nir_op_ffma ? PVR_FLOAT_MAD : PVR_FLOAT_MUL, PVR_NOWHERE, a.reg, b.reg, d.reg), a, b, d);
 		return true;
 	case nir_op_fmin:
 	case nir_op_fmax:
-		a = pvr_nir_float_src(c, alu, 0, true);
-		b = pvr_nir_float_src(c, alu, 1, true);
-		in = alu->op == nir_op_fmin ? pvr_make_float_least(to, a.reg, b.reg) : pvr_make_float_most(to, a.reg, b.reg);
-		pvr_nir_float_put(c, in, a, none, b);
+		a = pvr_nir_float_src(c, alu, 0);
+		b = pvr_nir_float_src(c, alu, 1);
+		*out = alu->op == nir_op_fmin ? pvr_make_float_least(PVR_NOWHERE, a.reg, b.reg) : pvr_make_float_most(PVR_NOWHERE, a.reg, b.reg);
+		*out = pvr_nir_float_with(*out, a, none, b);
 		return true;
 	case nir_op_fneg:
 	case nir_op_fabs:
 	case nir_op_fsat:
 	case nir_op_ffloor:
-		a = pvr_nir_float_src(c, alu, 0, true);
-		in = pvr_make_move(to, a.reg);
-		in.field[PVR_SAT] = alu->op == nir_op_fsat;
-		in.field[PVR_S2_FLOOR] = alu->op == nir_op_ffloor;
+		a = pvr_nir_float_src(c, alu, 0);
+		*out = pvr_make_move(PVR_NOWHERE, a.reg);
+		out->field[PVR_SAT] = alu->op == nir_op_fsat;
+		out->field[PVR_S2_FLOOR] = alu->op == nir_op_ffloor;
 		a.neg = alu->op == nir_op_fneg ? !a.neg : a.neg && alu->op != nir_op_fabs;
 		a.abs |= alu->op == nir_op_fabs;
-		pvr_nir_float_put(c, in, none, none, a);
+		*out = pvr_nir_float_with(*out, none, none, a);
 		return true;
 	case nir_op_ffract:
-		a = pvr_nir_float_src(c, alu, 0, true);
-		pvr_nir_float_put(c, pvr_make_float(PVR_FLOAT_FRACT, to, a.reg, PVR_ZERO, PVR_ZERO), a, none, none);
+		a = pvr_nir_float_src(c, alu, 0);
+		*out = pvr_nir_float_with(pvr_make_float(PVR_FLOAT_FRACT, PVR_NOWHERE, a.reg, PVR_ZERO, PVR_ZERO), a, none, none);
 		return true;
-	case nir_op_frcp: pvr_nir_math(c, alu, PVR_MATH_RCP, to); return true;
-	case nir_op_frsq: pvr_nir_math(c, alu, PVR_MATH_RSQRT, to); return true;
-	case nir_op_flog2: pvr_nir_math(c, alu, PVR_MATH_LOG2, to); return true;
-	case nir_op_fexp2: pvr_nir_math(c, alu, PVR_MATH_EXP2, to); return true;
-	case nir_op_fsin: pvr_nir_math(c, alu, PVR_MATH_SIN, to); return true;
-	case nir_op_fcos: pvr_nir_math(c, alu, PVR_MATH_COS, to); return true;
 	default:
 		return false;
 	}
+}
+
+/* what becomes a half right away is put there as one */
+bool
+pvr_nir_alu_float(struct pvr_nir *c, nir_alu_instr *alu)
+{
+	nir_alu_instr *half = pvr_nir_for_half(alu);
+	struct pvr_instruction in;
+	struct pvr_register to;
+
+	if (alu->def.bit_size != 32 || !pvr_nir_float_make(c, alu, &in)) {
+		return false;
+	}
+	to = pvr_nir_make(c, half != NULL ? &half->def : &alu->def);
+	in.field[PVR_DST_BANK] = to.bank;
+	in.field[PVR_DST] = to.index;
+	in.field[PVR_DST_FMT] = half != NULL ? PVR_FORMAT_HALF : PVR_FORMAT_FLOAT;
+	pvr_ir_put(&c->ir, in);
+	return true;
+}
+
+static bool
+pvr_nir_alu_math(struct pvr_nir *c, const nir_alu_instr *alu, struct pvr_register to)
+{
+	enum pvr_math_fn fn;
+
+	switch (alu->op) {
+	case nir_op_frcp: fn = PVR_MATH_RCP; break;
+	case nir_op_frsq: fn = PVR_MATH_RSQRT; break;
+	case nir_op_flog2: fn = PVR_MATH_LOG2; break;
+	case nir_op_fexp2: fn = PVR_MATH_EXP2; break;
+	case nir_op_fsin: fn = PVR_MATH_SIN; break;
+	case nir_op_fcos: fn = PVR_MATH_COS; break;
+	default: return false;
+	}
+	pvr_ir_put(&c->ir, pvr_make_math(fn, to, pvr_nir_alu_src(c, alu, 0)));
+	return true;
 }
 
 /* operations that only say where something is: no instruction, unless it could be written over before it is read */
@@ -172,8 +206,11 @@ pvr_nir_alu(struct pvr_nir *c, nir_alu_instr *alu)
 	if (alu->def.num_components != 1 || alu->def.bit_size == 64) {
 		return pvr_ir_stop(&c->ir, "arithmetic on more than one register");
 	}
+	if (c->at[alu->def.index] != NULL || pvr_nir_alu_float(c, alu)) {       /* the first: a half that is there already */
+		return true;
+	}
 	to = pvr_nir_make(c, &alu->def);
-	if (pvr_nir_alu_float(c, alu, to) || pvr_nir_alu_integer(c, alu, to) || pvr_nir_alu_bits(c, alu, to) ||
+	if (pvr_nir_alu_math(c, alu, to) || pvr_nir_alu_integer(c, alu, to) || pvr_nir_alu_bits(c, alu, to) ||
 	    pvr_nir_alu_convert(c, alu, to) || pvr_nir_alu_compare(c, alu, to)) {
 		return true;
 	}

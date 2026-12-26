@@ -20,6 +20,12 @@ extern "C" {
 struct NmbTexture;
 bool mm_texture_swizzle(struct NmbTexture *, uint64_t swizzle);
 
+/* gpuResourceID of a texture and of a sampler, beside the ABI too: what a program writes into an argument buffer. From
+ * then on the driver finds the object by it (native-metal/src/memory/named.h). */
+struct NmbSampler;
+uint64_t mm_texture_resource_id(struct NmbTexture *);
+uint64_t mm_sampler_resource_id(struct NmbSampler *);
+
 /* Queues (native-metal/src/queue). The watchdog: a wait for a command buffer to be scheduled or completed, from any thread but its
  * queue's own, that sees the queue make no progress for MM_WATCHDOG_S seconds (5; 0 never) logs the queue's threads,
  * marks the process (the refusal hook) and _exit(70)s (MTL2_NATIVE_FAILED_EXIT=0: logs and waits on). Tests set the

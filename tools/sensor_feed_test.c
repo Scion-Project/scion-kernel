@@ -135,7 +135,7 @@ program_reads(unsigned samples, int short_by)
 	struct uio u = { (uint8_t *)got, (user_ssize_t)bytes, true };
 	int error = dev->d_read(0, &u, 0);
 	unsigned n = (unsigned)((bytes - (size_t)u.left) / sizeof(got[0]));
-	printf("read of %u less %d: error %d, %u samples, %ld left\n", samples, short_by, error, n, u.left);
+	printf("read of %u less %d: error %d, %u samples, %ld left\n", samples, short_by, error, n, (long)u.left);
 	for (unsigned i = 0; i < n; i++) {
 		if (i < 3 || i + 2 > n) {
 			show("read", &got[i]);
@@ -150,7 +150,7 @@ program_writes(const void *bytes, size_t n)
 	memcpy(copy, bytes, n);
 	struct uio u = { copy, (user_ssize_t)n, false };
 	int error = dev->d_write(0, &u, 0);
-	printf("write of %zu: error %d, %ld left; to carry out %llx\n", n, error, u.left, (unsigned long long)rate_pending);
+	printf("write of %zu: error %d, %ld left; to carry out %llx\n", n, error, (long)u.left, (unsigned long long)rate_pending);
 }
 
 static void

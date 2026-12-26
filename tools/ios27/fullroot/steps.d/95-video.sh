@@ -10,7 +10,7 @@
 # with it, and no boot-line argument has to agree with the root. (mfc=0 on a line turns the kernel's side off for that
 # boot, and the library then registers nothing; mfc=1 turns it on without the library, for the test tool alone. A
 # kernel from before 20 Dec 2026 needs lowmem=1 mfc=5 on the line instead.)
-#   ENABLE_VIDEO_MFC=1 on; OFF by default: frames that were shown are not given back yet (docs/ios27/VIDEO.md).
+#   ENABLE_VIDEO_MFC=1 on; OFF by default: the copied frames have not run on a phone of ours (docs/ios27/VIDEO.md).
 #   undo: the library, its record and the tools taken off the root.
 # Idempotent. The library, the tools and the one switch ran on phone 2 on 20 Dec 2026 (H.264 and HEVC); this step itself (a root built with it) has not.
 set -euo pipefail

@@ -20,6 +20,7 @@
 //      ["air.indirect_argument", !{ an argument as above }]
 #pragma once
 #include "AirReflect.h"
+#include <algorithm>
 
 namespace airreflect {
 
@@ -139,15 +140,28 @@ struct StageMeaning : Meaning {
 			i += 5;
 			auto one = std::make_shared<Type>();
 			one->size = size;
-			if (str(op(info, i), key) && key == "air.indirect_argument") {   // of an argument buffer: a resource
-				if (!resourceType(op(info, i + 1), type, *one, depth + 1)) return false;
+			const MD *indirect = nullptr;            // of an argument buffer: its id, alone for a struct, else in a node with the rest
+			if (str(op(info, i), key) && key == "air.indirect_argument") {
+				indirect = op(info, i + 1);
 				i += 2;
-			} else if (nested) {
+				if (!integer(nested ? indirect : after(indirect, "air.location_index"), mem.id)) return m.fail("struct " + name + ": " + mem.name + " has no id");
+				t.argumentBuffer = true;
+			}
+			if (nested) {
 				if (!structType(nested, type, *one, depth + 1)) return false;
+			} else if (indirect && !has(indirect, "air.indirect_constant")) {
+				uint64_t several = 0;
+				if (!resourceType(indirect, type, *one, depth + 1)) return false;
+				if (type.compare(0, 6, "array<") == 0) {        // array<texture2d<float>, 3>: `size` is that of the whole
+					if (!integer(after(indirect, "air.location_index", 1), several) || !several) return m.fail("struct " + name + ": " + mem.name + " has no length");
+					count = several;
+					one->size = size /= several;
+				}
 			} else if (!plainType(type, *one)) {
 				one->kind = Type::Void;      // a type this does not know: named, and MTLDataTypeNone, never a guess
 				one->typeName = type;
 			}
+			if (indirect && !nested) one->ids = 1;
 			if (count) {
 				mem.type = std::make_shared<Type>();
 				mem.type->kind = Type::Array;
@@ -155,9 +169,11 @@ struct StageMeaning : Meaning {
 				mem.type->count = count;
 				mem.type->size = size;           // (of one element, which is the stride)
 				mem.type->element = one;
+				mem.type->ids = one->ids;
 			} else {
 				mem.type = one;
 			}
+			t.ids = std::max(t.ids, mem.id + (count ? count : 1) * one->ids);
 			t.members.push_back(mem);
 		}
 		return true;
@@ -183,6 +199,7 @@ struct StageMeaning : Meaning {
 			if (!pointee(a, *t.element, depth)) return false;
 			t.kind = Type::Pointer;
 			t.dataType = DTPointer;
+			t.access = has(a, "air.read_write") ? "read_write" : has(a, "air.write") ? "write" : "read";
 		} else if (has(a, "air.texture")) {
 			if (!textureType(spelled, t)) return m.fail("texture type " + spelled + " is not known");
 		} else if (has(a, "air.sampler")) {

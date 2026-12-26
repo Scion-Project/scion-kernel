@@ -41,8 +41,7 @@ void MiniIOMobileFramebufferShow(const uint8_t * pixels, uint32_t width, uint32_
 #include "hakios.pvr_surface.h"
 
 #if __has_include("SweetSurface.h")     /* the iOS 27 fork: small daemons that draw get more memory before they are killed */
-extern "C" void sweet_memstat_gpu_client(struct proc * p);      /* bsd/kern/kern_memorystatus.c */
-extern "C" void * get_bsdtask_info(task_t task);
+#include "hakios.gpu_client_limits.h"
 static void
 pvr_client_limits(task_t task)
 {

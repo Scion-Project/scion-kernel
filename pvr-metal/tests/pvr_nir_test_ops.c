@@ -54,7 +54,7 @@ static const struct operation ops[] = {
 	{ nir_op_ishl, 32, ANY }, { nir_op_ushr, 32, ANY }, { nir_op_ishr, 32, ANY }, { nir_op_ishl, 16, ANY }, { nir_op_ishr, 16, ANY },
 	{ nir_op_ushr, 8, ANY }, { nir_op_ishl, 64, ANY }, { nir_op_ushr, 64, ANY }, { nir_op_ishr, 64, ANY },
 	{ nir_op_ubitfield_extract, 32, PLACES }, { nir_op_ibitfield_extract, 32, PLACES }, { nir_op_bitfield_insert, 32, PLACES },
-	{ nir_op_bitfield_reverse, 32, ANY }, { nir_op_bit_count, 32, ANY }, { nir_op_ufind_msb, 32, ANY }, { nir_op_ifind_msb, 32, ANY },
+	{ nir_op_bitfield_reverse, 32, ANY }, { nir_op_bit_count, 32, ANY }, { nir_op_ufind_msb, 32, ANY }, { nir_op_uclz, 32, ANY }, { nir_op_ifind_msb, 32, ANY },
 	{ nir_op_find_lsb, 32, ANY }, { nir_op_uadd_carry, 32, ANY }, { nir_op_usub_borrow, 32, ANY }, { nir_op_uadd_sat, 32, ANY },
 	{ nir_op_iadd_sat, 32, ANY }, { nir_op_usub_sat, 32, ANY }, { nir_op_urol, 32, ANY }, { nir_op_uror, 32, ANY },
 	{ nir_op_u2u8, 32, ANY }, { nir_op_u2u16, 32, ANY }, { nir_op_u2u32, 8, ANY }, { nir_op_u2u32, 16, ANY }, { nir_op_u2u64, 32, ANY },

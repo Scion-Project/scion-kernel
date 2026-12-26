@@ -4,12 +4,21 @@
 //   -s FILE   also writes the library to FILE (what air-stages/module.ll was written from)
 #import <Metal/Metal.h>
 #include <atomic>
-#include <unistd.h>
 #import "../StageReflection.h"
+#include "device-library.h"
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+static void typeWords(NSMutableString *out, MTLType *t);
+// what a member of a struct or an element of an array is a reference to; the class of both answers these selectors by its own names
+static void referenceWords(NSMutableString *out, MTLTextureReferenceType *texture, MTLPointerType *pointer)
+{
+	if (texture) [out appendFormat:@" texel %lu type %lu access %lu", (unsigned long)texture.textureDataType, (unsigned long)texture.textureType, (unsigned long)texture.access];
+	if (!pointer) return;
+	[out appendFormat:@" to %lu size %lu access %lu set %d", (unsigned long)pointer.elementType, (unsigned long)pointer.dataSize, (unsigned long)pointer.access, pointer.elementIsArgumentBuffer];
+	if (pointer.elementStructType) { [out appendString:@"<"]; typeWords(out, pointer.elementStructType); [out appendString:@">"]; }
+}
 static void typeWords(NSMutableString *out, MTLType *t)
 {
 	if (!t) { [out appendString:@"nil"]; return; }
@@ -17,18 +26,19 @@ static void typeWords(NSMutableString *out, MTLType *t)
 	if (t.dataType == MTLDataTypeStruct) {
 		[out appendString:@"{"];
 		for (MTLStructMember *m in ((MTLStructType *)t).members) {
-			[out appendFormat:@"%@@%lu:%lu", m.name, (unsigned long)m.offset, (unsigned long)m.dataType];
+			[out appendFormat:@"%@@%lu:%lu#%lu", m.name, (unsigned long)m.offset, (unsigned long)m.dataType, (unsigned long)m.argumentIndex];
 			MTLType *inner = m.structType ?: (MTLType *)m.arrayType;
 			if (inner) { [out appendString:@"<"]; typeWords(out, inner); [out appendString:@">"]; }
-			if (m.textureReferenceType) [out appendFormat:@" texel %lu type %lu", (unsigned long)m.textureReferenceType.textureDataType, (unsigned long)m.textureReferenceType.textureType];
-			if (m.pointerType) [out appendFormat:@" to %lu size %lu", (unsigned long)m.pointerType.elementType, (unsigned long)m.pointerType.dataSize];
+			referenceWords(out, m.textureReferenceType, m.pointerType);
 			[out appendString:@", "];
 		}
 		[out appendString:@"}"];
 	} else if (t.dataType == MTLDataTypeArray) {
 		MTLArrayType *a = (MTLArrayType *)t;
-		[out appendFormat:@"[%lu x %lu stride %lu ", (unsigned long)a.arrayLength, (unsigned long)a.elementType, (unsigned long)a.stride];
+		[out appendFormat:@"[%lu x %lu stride %lu ids %lu ", (unsigned long)a.arrayLength, (unsigned long)a.elementType, (unsigned long)a.stride, (unsigned long)a.argumentIndexStride];
 		if (a.elementStructType) typeWords(out, a.elementStructType);
+		if (a.elementArrayType) typeWords(out, a.elementArrayType);
+		referenceWords(out, a.elementTextureReferenceType, a.elementPointerType);
 		[out appendString:@"]"];
 	}
 }
@@ -69,35 +79,18 @@ static void compareAttributes(const char *what, NSArray *theirs, NSArray *ours)
 		      b.name.UTF8String, (unsigned long)b.attributeIndex, (unsigned long)b.attributeType);
 	}
 }
-// a function of the device's, with the record KernelLibraries.h keeps of ours
-static id<MTLFunction> noted(id<MTLLibrary> library, NBKSource *source, NSString *name)
-{
-	id<MTLFunction> f = [library newFunctionWithName:name];
-	NBKFunctionInfo *info = [NBKFunctionInfo new];
-	info.source = source;
-	info.name = name;
-	objc_setAssociatedObject(f, &gNBKInfoKey, info, OBJC_ASSOCIATION_RETAIN);
-	return f;
-}
-
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		id<MTLDevice> device = MTLCreateSystemDefaultDevice();
 		if (!device) { printf("stage-reflection-test: no Metal device: skipped\n"); return 0; }
 		NSError *error = nil;
-		MTLCompileOptions *compile = [MTLCompileOptions new];
-		compile.languageVersion = MTLLanguageVersion3_0;
-		id<MTLLibrary> library = [device newLibraryWithSource:[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil] options:compile error:&error];
-		if (!library) { printf("FAIL the device does not compile %s: %s\n", argv[1], error.localizedDescription.UTF8String); return 1; }
-		NSURL *url = argc > 3 ? [NSURL fileURLWithPath:@(argv[3])] : [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingFormat:@"sb-stages.%d.metallib", getpid()]];
-		if (!((BOOL(*)(id, SEL, id, NSError **))objc_msgSend)(library, NSSelectorFromString(@"serializeToURL:error:"), url, &error)) { printf("stage-reflection-test: the library's bytes are not to be had here: skipped\n"); return 0; }
 		NBKSource *source = [NBKSource new];
-		source.data = [NSData dataWithContentsOfURL:url];
-		if (argc <= 3) unlink(url.fileSystemRepresentation);
+		id<MTLLibrary> library = compiled(device, @(argv[1]), argc > 3 ? @(argv[3]) : nil, source);
+		if (!library) return source.data ? 0 : 1;
 		const MTLPipelineOption all = MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo;
 
-		for (NSString *name in @[@"buffers", @"textures", @"set"]) {
+		for (NSString *name in @[@"buffers", @"textures", @"set", @"sets"]) {
 			id<MTLFunction> f = noted(library, source, name);
 			MTLComputePipelineReflection *real = nil;
 			CHECK([device newComputePipelineStateWithFunction:f options:all reflection:&real error:&error], "%s: %s", name.UTF8String, error.localizedDescription.UTF8String);
@@ -131,7 +124,7 @@ int main(int argc, char **argv)
 		}
 		CHECK(!NBReflectCompute([NSObject new], all), "a function whose library is not known has a reflection");
 		if (failures) { printf("stage-reflection-test: %d FAILED\n", failures); return 1; }
-		printf("stage-reflection-test: 3 kernels and a render pipeline: every binding and attribute as the device's own (%s)\n", device.name.UTF8String);
+		printf("stage-reflection-test: 4 kernels and a render pipeline: every binding and attribute as the device's own (%s)\n", device.name.UTF8String);
 	}
 	return 0;
 }

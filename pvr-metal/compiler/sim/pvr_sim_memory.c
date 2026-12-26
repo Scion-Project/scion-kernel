@@ -91,10 +91,11 @@ pvr_sim_narrow(struct pvr_sim *sim, const uint32_t *f, uint64_t address, uint32_
 		return pvr_sim_stop(sim, "a load or store of a half that lies in two");
 	}
 	if (f[PVR_OP] == PVR_MEMORY_LOAD) {
-		if (!sim->memory.read(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes)) {
-			return pvr_sim_stop(sim, "a load from memory that is not there");
+		if (sim->memory.read(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes)) {
+			word = bytes == 1 ? byte : half;
+		} else if (!pvr_sim_open(sim, "a load from memory that is not there")) {
+			return false;
 		}
-		word = bytes == 1 ? byte : half;
 		return pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST], word | (0xa5c396e1u & ~mask), PVR_SIM_MEMORY);
 	}
 	if (f[PVR_OP] != PVR_MEMORY_STORE) {
@@ -105,8 +106,9 @@ pvr_sim_narrow(struct pvr_sim *sim, const uint32_t *f, uint64_t address, uint32_
 	}
 	byte = (uint8_t)word;
 	half = (uint16_t)word;
-	if (!sim->memory.write(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes)) {
-		return pvr_sim_stop(sim, "a store to memory that is not there");
+	if (!sim->memory.write(sim->memory.owner, address, bytes == 1 ? (void *)&byte : (void *)&half, bytes) &&
+	    !pvr_sim_open(sim, "a store to memory that is not there")) {
+		return false;
 	}
 	sim->stored = sim->count;
 	return true;
@@ -158,8 +160,9 @@ pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
 		uint64_t at = address + (uint64_t)(i / (bytes / 4)) * stride + (uint64_t)(i % (bytes / 4)) * 4u;
 
 		if (f[PVR_OP] == PVR_MEMORY_LOAD) {
-			if (!sim->memory.read(sim->memory.owner, at, &word, 4)) {
-				return pvr_sim_stop(sim, "a load from memory that is not there");
+			word = 0;
+			if (!sim->memory.read(sim->memory.owner, at, &word, 4) && !pvr_sim_open(sim, "a load from memory that is not there")) {
+				return false;
 			}
 			if (!pvr_sim_put(sim, f[PVR_DST_BANK], f[PVR_DST] + i, word, PVR_SIM_MEMORY)) {
 				return false;
@@ -168,8 +171,8 @@ pvr_sim_memory(struct pvr_sim *sim, const struct pvr_instruction *in)
 			if (!pvr_sim_get(sim, f[PVR_DATA_BANK], f[PVR_DATA] + i, &word)) {
 				return false;
 			}
-			if (!sim->memory.write(sim->memory.owner, at, &word, 4)) {
-				return pvr_sim_stop(sim, "a store to memory that is not there");
+			if (!sim->memory.write(sim->memory.owner, at, &word, 4) && !pvr_sim_open(sim, "a store to memory that is not there")) {
+				return false;
 			}
 			sim->stored = sim->count;
 		} else {

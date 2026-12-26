@@ -138,6 +138,8 @@ mo_texture_make(NmbDevice *d, const struct NmbTextureDescriptor *desc, NmbBuffer
    }
    t->device = d;
    t->on = on;
+   if (on)
+      nm_ref(&on->refs);
    t->base = base;
    t->row_pitch = row_pitch;
    t->refs = 1;
@@ -241,6 +243,7 @@ mmd_texture_release(NmbTexture *t)
 {
    if (!t || !nm_unref(&t->refs))
       return;
+   mo_name_drop(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, t);
    for (unsigned l = 0; l < sizeof(t->level_view) / sizeof(t->level_view[0]); l++)
       mm_image_destroy(t->level_view[l]);
    if (t->layer_view) {
@@ -254,13 +257,24 @@ mmd_texture_release(NmbTexture *t)
       mmd_texture_release(t->keep);
    if (t->stencil)
       mmd_texture_release(t->stencil);
-   mo_xr_free(t->xr);
    mm_image_destroy(t->image);
    mm_image_destroy(t->afbc_old);
+   if (!t->of) /* (a view's is the texture's) */
+      mmd_buffer_release(t->on);
+   mo_xr_free(t->xr); /* behind the buffer: it may lie over pages that go here */
    mo_heap_drop(&t->heap);
    if (t->bo.size)
       mo_bo_put(t->device, &t->bo);
    free(t);
+}
+
+/* gpuResourceID: what a program writes into an argument buffer, and a draw finds the texture by */
+uint64_t
+mm_texture_resource_id(NmbTexture *t)
+{
+   if (t)
+      mo_name_add(&t->device->named, &t->device->named.textures, &t->named, (uintptr_t)t, 1, t, &t->refs);
+   return (uintptr_t)t;
 }
 
 void

@@ -12,7 +12,7 @@
 using namespace airreflect;
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static const char *const names[] = {"vs", "fs", "buffers", "textures", "set", "fv"};
+static const char *const names[] = {"vs", "fs", "buffers", "textures", "set", "sets", "fv"};
 
 // the module with one of its metadata strings replaced by another of the same length
 static std::vector<unsigned char> with(const std::string &from, const std::string &to)
@@ -59,6 +59,19 @@ int main(int, char **argv)
 		CHECK(reflectStage(fx_stages, sizeof fx_stages, "vs", s, error) && s.arguments[0].type.members[2].type->size == 16 &&
 		      s.arguments[0].type.members[4].type->size == 32, "the strides of U: %s", error.c_str());
 	}
+	{       // how many ids an argument buffer's struct takes, and one element of its arrays, which describe() does not print either
+		Stage s;
+		std::string error;
+		const bool ok = reflectStage(fx_stages, sizeof fx_stages, "sets", s, error);
+		CHECK(ok, "sets: %s", error.c_str());
+		const Type set = ok ? s.arguments[0].type : Type();
+		auto ids = [&](size_t i) { return ok ? set.members[i].type->ids : 0; };
+		CHECK(set.argumentBuffer && set.ids == 32 && ids(2) == 1 && ids(4) == 2 && ids(7) == 2 && ids(8) == 2 && ids(9) == 1, "ids: %u, of the arrays %u %u %u %u",
+		      (unsigned)set.ids, (unsigned)ids(2), (unsigned)ids(7), (unsigned)ids(8), (unsigned)ids(9));
+		CHECK(ok && set.members[2].type->size == 8 && set.members[12].type->size == 8 && set.members[7].type->size == 32, "strides in an argument buffer");
+		CHECK(ok && set.members[0].type->access == "read_write" && set.members[6].type->access == "read" && !set.members[0].type->element->argumentBuffer &&
+		      set.members[10].type->element->argumentBuffer, "what its pointers lead to");
+	}
 	Stage none;
 	std::string error;
 	CHECK(!reflectStage(fx_stages, sizeof fx_stages, "absent", none, error) && error == "no vertex, fragment or kernel function absent", "absent: %s", error.c_str());
@@ -87,6 +100,6 @@ int main(int, char **argv)
 			}
 	}
 	if (failures) { printf("air-stages-test: %d FAILED\n", failures); return 1; }
-	printf("air-stages-test: 6 functions read as a device reports them, 6 refusals, every prefix and damaged byte (%u still read)\n", read);
+	printf("air-stages-test: 7 functions read as a device reports them, 6 refusals, every prefix and damaged byte (%u still read)\n", read);
 	return 0;
 }

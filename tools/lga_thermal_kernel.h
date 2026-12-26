@@ -33,6 +33,7 @@ void test_copy(char *to, const char *from, size_t cap);
 void test_append(char *to, const char *from, size_t cap);
 
 typedef int wait_result_t, kern_return_t;
+typedef void (*thread_continue_t)(void *, wait_result_t);
 typedef struct thread *thread_t;
 typedef void *thread_call_t, *thread_call_param_t;
 #define KERN_SUCCESS    0

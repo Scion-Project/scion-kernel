@@ -11,7 +11,6 @@
 
 typedef uintptr_t vm_offset_t;
 typedef int integer_t;
-typedef void (*thread_continue_t)(void *, wait_result_t);
 vm_offset_t ml_io_map(vm_offset_t pa, size_t size);
 uint32_t test_rd(uint32_t off);
 void test_wr(uint32_t off, uint32_t v);

@@ -67,8 +67,8 @@ struct mm_draw_zs {
 /* A buffer a function reads as `constant` (Metal's buffer argument table, one per stage): a uniform buffer to Bifrost.
  * gpu 0 (setBytes:) or an address off 16 bytes copies cpu's bytes into the pass; otherwise the buffer is read in place. */
 #define MM_MAX_BUFFERS 31
-/* Fragment textures and samplers a draw binds, by Metal index (CoreAnimation's functions sample at most a few) */
-#define MM_MAX_TEXTURES 16
+/* ... and its sampler table (its textures': MM_MAX_TEXTURES of mm_driver.h) */
+#define MM_MAX_SAMPLERS 16
 struct mm_buffer_binding {
    uint64_t gpu;
    const void *cpu;
@@ -83,10 +83,10 @@ struct mm_draw {
    uint64_t vertex_buffer_size[4];
    const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
    struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
    uint32_t texture_count, sampler_count;
    struct mm_image *vs_textures[MM_MAX_TEXTURES];
-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
    uint32_t vs_texture_count, vs_sampler_count;
    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
@@ -150,10 +150,10 @@ struct mm_dispatch {
    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
    struct mm_buffer_binding buffers[MM_MAX_BUFFERS];
    struct mm_image *textures[MM_MAX_TEXTURES];
-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
    uint32_t texture_count, sampler_count;
    struct mm_image *vs_textures[MM_MAX_TEXTURES];
-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
+   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
    uint32_t vs_texture_count, vs_sampler_count;
    uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
 };

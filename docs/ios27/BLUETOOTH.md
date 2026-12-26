@@ -38,7 +38,9 @@ What to look at on an S9, when phones are used again, in this order:
 2. `bt_vsc=1 bt_census=10`, Settings > Bluetooth open: does `le-scan-enable` fail with `[0c]`? That would prove the cause above.
 3. `bt_vsc=2 bt_census=10`, the same: `command fe29 ... sent as another ... (sent 2042)`, reports counted, and whether the list has rows. bluetoothd
    must stay up for ten minutes. If not, the last `refused by the chip` line before each restart is what is missing.
-4. Bluetooth off and on in Settings: does bluetoothd end itself at every "off"? Others saw that; launchd starts it again.
+4. Bluetooth off and on in Settings: does bluetoothd end itself at every "off"? danstronics saw that on
+   his S9+ and the root step `93-bt-off` has his cure (two places in bluetoothd, off with `ENABLE_BT_OFF=0`): it should stay up now, and
+   Bluetooth should come back when switched on. The kernel keeps BT_EN high either way: "off" is the host being silent, not the chip's power.
 5. With the owner: pairing, then headphones (tests 4 and 5 below).
 6. A call's sound, last and alone: `bt_sco=1`, and whether SCO packets come at all.
 

@@ -73,8 +73,8 @@ pvr_program_placed(struct pvr_program *program)
 	program->tables = NULL;
 }
 
-static void
-pvr_facts_take(struct pvr_facts *facts, const struct air_shader_info *info)
+static bool
+pvr_facts_take(struct pvr_facts *facts, const char *name, const struct air_shader_info *info)
 {
 	*facts = (struct pvr_facts){ .threadgroup_bytes = info->threadgroup_bytes, .threadgroup_arg = info->has_threadgroup_arg,
 		.threadgroup_arg_base = info->threadgroup_arg_base };
@@ -101,6 +101,21 @@ pvr_facts_take(struct pvr_facts *facts, const struct air_shader_info *info)
 			break;
 		}
 	}
+	return mm_argbuf_take(&facts->argbuf, name, info);
+}
+
+/* The tables a draw fills have these lengths, and a shader's numbers are Metal's: one past the end is not dropped */
+static bool
+pvr_is_in_tables(const struct pvr_program *program, const char *name)
+{
+	const unsigned buffers = pvr_program_highest(program, 1u << PVR_SHARED_BUFFER | 1u << PVR_SHARED_CONSTANTS | 1u << PVR_SHARED_BUFFER_BYTES);
+	const unsigned textures = pvr_program_textures(program), samplers = pvr_program_samplers(program);
+
+	if (buffers > MM_MAX_BUFFERS || textures > MM_MAX_TEXTURES || samplers > MM_MAX_SAMPLERS) {
+		mm_set_error(MM_DRIVER ": not supported: function %s: %u buffers, %u textures and %u samplers (%u, %u and %u)", name, buffers, textures,
+		    samplers, MM_MAX_BUFFERS, MM_MAX_TEXTURES, MM_MAX_SAMPLERS);
+	}
+	return buffers <= MM_MAX_BUFFERS && textures <= MM_MAX_TEXTURES && samplers <= MM_MAX_SAMPLERS;
 }
 
 /* -- compiling -- */
@@ -161,7 +176,11 @@ pvr_compile_run(void *ctx, const struct pvr_compiling *c, struct pvr_compiled *o
 		pvr_program_end(&out->program);
 		return false;
 	}
-	pvr_facts_take(&out->facts, &info);
+	if ((c->source->function != NULL && !pvr_is_in_tables(&out->program, pvr_source_name(c->source))) ||
+	    !pvr_facts_take(&out->facts, pvr_source_name(c->source), &info)) {
+		pvr_program_end(&out->program);
+		return false;
+	}
 	return true;
 }
 

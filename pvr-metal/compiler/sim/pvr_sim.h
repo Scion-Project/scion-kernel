@@ -50,6 +50,10 @@ struct pvr_sim_register {
 /* one instance */
 struct pvr_sim {
 	struct pvr_sim_memory memory;
+	/* NULL, or how often a shader did what Metal leaves open, and Apple's own do: looked at a value nobody gave, at memory
+	 * or a level that is not there, at an image it wrote to itself, or at no place at all. It gets 0 then, or what is nearest,
+	 * and goes on */
+	uint32_t *open;
 	struct pvr_sim_register temp[PVR_SIM_TEMPS];
 	struct pvr_sim_register local[PVR_SIM_LOCALS];          /* one set for the task: the first instance's */
 	uint32_t foreign;               /* a bit a local: what is in it is not what this instance put there */
@@ -84,6 +88,8 @@ struct pvr_sim {
 	uint32_t *pixel;                /* its storage */
 	unsigned pixel_words;
 	float slope[3][2];              /* of what the instruction at work looks at, to the right and down */
+	bool loose;                     /* Metal's functions ask for slopes where not all four go on, and may get anything: then of
+	                                 * what the others last had there. Else that is a mistake */
 	float beside[3][2];             /* how far the places of enum pvr_place are from the pixel's middle; the first is 0 */
 	uint32_t ordered;               /* a bit an enum pvr_order: it was its turn */
 	bool told, kept;                /* it said whether it is there; it is */

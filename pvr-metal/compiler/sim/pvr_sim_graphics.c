@@ -111,10 +111,12 @@ pvr_sim_quad(struct pvr_sim *quad, enum pvr_field bank, uint32_t words, const st
 		float is[4];
 
 		for (unsigned i = 0; i < 4; i++) {
-			if (quad[i].level != 0) {
+			const bool on = quad[i].level == 0;
+
+			if (!on && !quad[0].loose) {
 				return pvr_sim_stop(&quad[0], "a slope between pixels that do not all go on");
 			}
-			if (!pvr_sim_get(&quad[i], in->field[bank], in->field[bank + 1] + word, &raw)) {
+			if (!(on ? pvr_sim_get : pvr_sim_old)(&quad[i], in->field[bank], in->field[bank + 1] + word, &raw)) {
 				return pvr_sim_stop(&quad[0], quad[i].wrong);
 			}
 			is[i] = pvr_sim_as_float(raw);
