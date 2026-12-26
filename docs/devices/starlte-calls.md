@@ -14,7 +14,8 @@ the branch `s9-cellular-data` ([starlte-cellular.md](starlte-cellular.md)), whic
 | the call's volume with the volume keys | works |
 | keypad tones | heard on this phone; the other side of a mobile call did not hear them |
 | mobile data, its switch in Settings, network selection, the status bar | works |
-| SMS, the Messages app | does not work |
+| SMS in the Messages app: sent, received (also in several parts), the notification on the lock screen | works |
+| MMS, iMessage | not tried |
 | emergency calls | refused by the driver |
 | VoLTE | no: a call falls back to 3G |
 
