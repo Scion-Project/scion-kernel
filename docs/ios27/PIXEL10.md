@@ -260,7 +260,8 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 The first start of a root makes everything a start needs: LaunchServices' database, the data containers, hundreds of files of posters and what
 the Home Screen draws once. [`tools/ios27/pixel/warm-root.sh`](../../tools/ios27/pixel/warm-root.sh) `COLD.img OUT.img KERNEL` lets QEMU do it: it
 starts a clone of `build-root.sh`'s image with the disk writable, swipes up until Home is there, looks at a copy of the disk every five
-minutes until the names under the icons and the posters are there and hardly grow, ends the run, and cleans and checks what came out.
+minutes until the names under the icons and the posters are there and neither the posters nor `/private/var` grow much any more, ends the
+run, and cleans and checks what came out.
 
 `warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the test root's switch that writes private data into the log ([LOGS.md](LOGS.md)), the temporary files (`99-var-temp`),
 MobileGestalt's answers about the hardware, the list of network interfaces, the random numbers' seed, and **the keychain**: its items are wrapped with a key made from
