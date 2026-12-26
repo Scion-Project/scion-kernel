@@ -87,7 +87,7 @@ test_blending(void)
 {
 	struct NmbColorAttachment c = { .blending = 1, .write_mask = 0x9, .rgb_operation = 2, .alpha_operation = 4, .source_rgb = 4,
 		.destination_rgb = 5, .source_alpha = 1, .destination_alpha = 14 };
-	struct mm_blend_state b;
+	struct mm_blend_state b = { 0 };
 
 	test_check(mm_blend_pack(80, &c, &b) && b.set && b.blends && b.color_mask == 0x9, "red and alpha written", b.color_mask);
 	test_check(b.operation[0] == 2 && b.operation[1] == 4 && b.source[0] == 4 && b.source[1] == 1 && b.destination[0] == 5 && b.destination[1] == 14, "blending", 0);
