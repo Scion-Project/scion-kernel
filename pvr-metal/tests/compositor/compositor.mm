@@ -6,7 +6,7 @@
  *   COMPOSITOR_FAMILY=N   the Mac's GPU is of Apple's family N at most (see compositor_pose)
  *   COMPOSITOR_CACHE=DIR  where our shaders are kept, for the next run
  *   COMPOSITOR_TRACE=1    what is asked of the device and which pipelines are made; 2: the draws too
- *   COMPOSITOR_FORMAT=N   the MTLPixelFormat that is drawn to: 80 (BGRA8, as it is), 94 (BGR10A2), 115 (halves) or 554 (BGR10, extended)
+ *   COMPOSITOR_FORMAT=N   the MTLPixelFormat that is drawn to: 80 (BGRA8, as it is), 94 (BGR10A2) or 115 (halves)
  *   COMPOSITOR_FRAMES=N   so many frames (4). In the first ones CoreAnimation makes do with other pipelines while its own are made
  */
 #import "compositor.h"
