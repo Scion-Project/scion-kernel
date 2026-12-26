@@ -107,9 +107,11 @@ class Soak:
         p.follow()
         p.programs.clear()
         at, line, before = time.time(), p.lines, p.frame()
-        act()
+        opened = act()
+        if isinstance(opened, bytes):                               # what it went through on the way is not the program either
+            before = opened
         now, seconds = self.settle(before, limit)
-        end = 'same' if is_home(now) and change(before, now) < 0.05 else 'ok'
+        end = 'same' if change(before, now) < 0.05 else 'ok'
         for step in after if end == 'ok' else ():
             step()
             p.wait(6)
@@ -133,13 +135,15 @@ class Soak:
             time.sleep(1.2)
 
     def folder(self, i):
-        """The app at place `i` of the folder Utilities on the second page."""
+        """The app at place `i` of the folder Utilities on the second page; the picture of the open folder."""
         p = self.phone
         p.swipe(0.95, 0.8, 0.05, 0.8)
         p.wait(3 + p.slow)
+        closed = p.frame()
         p.tap(*APPS2['Utilities'])
-        p.wait(4 + 2 * p.slow)
+        opened, _ = self.settle(closed, 60)
         p.tap(*FOLDER[i])
+        return opened
 
     def settings(self):
         """Every page the first screens of Settings lead to, and back from each by a stroke from the left edge."""
