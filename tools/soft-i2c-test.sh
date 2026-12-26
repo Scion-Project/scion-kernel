@@ -26,7 +26,7 @@ if text.count(was) != 1:
     sys.exit("soft-i2c-test: the line of a mistake is not there exactly once: " + was)
 open(out, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test" "-Wno-unused-parameter -Wno-unused-variable -Wno-unused-function"
+	build "$tmp/m$n" "$tmp/m$n/test" -w
 	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "soft-i2c-test: NOT CAUGHT: $3" >&2
 		exit 1

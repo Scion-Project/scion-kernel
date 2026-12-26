@@ -13,13 +13,15 @@ cd "$(dirname "$0")/../.."
 top=$(pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-command -v mkfs.ext4 >/dev/null || PATH=$PATH:/sbin:/usr/sbin
-(cd "$tmp" && python3 "$top/tools/modem/s5400/phone.py" "$top/tools/modem/f2fsro.xz.b64" && mkfs.ext4 -q -F -b 4096 -O ^has_journal -d tree modem.img 4M)
+command -v mke2fs >/dev/null || PATH=$PATH:/sbin:/usr/sbin
+(cd "$tmp" && python3 "$top/tools/modem/s5400/phone.py" "$top/tools/modem/f2fsro.xz.b64" && mke2fs -t ext4 -q -F -b 4096 -O ^has_journal -d tree modem.img 4M)
 for h in kern/clock.h kern/kalloc.h kern/startup.h kern/thread.h kern/thread_call.h libkern/zlib.h mach/vm_param.h machine/machine_routines.h \
     net/kpi_interface.h kern/locks.h miscfs/devfs/devfs.h sys/conf.h sys/filio.h sys/param.h sys/proc.h sys/select.h sys/uio.h sys/vnode.h pexpert/pexpert.h sys/errno.h sys/hakios.log.h sys/hakios.physmap.h sys/hakios.xnu.h sys/systm.h hakios.lga_board.h; do
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "kernel.h"' > "$tmp/kernel/$h"
 done
+# (macOS's <errno.h> is its <sys/errno.h>, which the line above hid)
+printf '#include_next <sys/errno.h>\n#include "kernel.h"\n' > "$tmp/kernel/sys/errno.h"
 mkdir "$tmp/right"
 cp drivers/modem/s5400/* drivers/modem/sipc/*.h drivers/modem/sipc/hakios.cell_dev.c drivers/modem/hakios.ext4ro.h drivers/modem/hakios.f2fsro.h "$tmp/right/"
 SEARCH="-I drivers/soc/lga/cpm -I drivers/soc/lga/gpio -I drivers/soc/lga/board -I drivers/soc/lga/pcie -I drivers/soc/pci -I drivers/storage/super"
@@ -53,7 +55,7 @@ if text.count(was) != 1:
     sys.exit("s5400-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	compile "$tmp/right" "$tmp/m$n/objects/${1%.c}.o" "$tmp/m$n/$1" "-Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-const-variable"
+	compile "$tmp/right" "$tmp/m$n/objects/${1%.c}.o" "$tmp/m$n/$1" -w
 	link "$tmp/m$n/objects" "$tmp/m$n/test"
 	if (cd "$tmp" && timeout 300 "$tmp/m$n/test" >/dev/null 2>&1); then
 		echo "s5400-test: NOT CAUGHT: $4" >&2

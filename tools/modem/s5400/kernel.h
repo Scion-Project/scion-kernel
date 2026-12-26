@@ -81,7 +81,11 @@ bool lga_board_is_phone(void);
 /* ---- a character device (tools/modem/s5400/program.c) ---- */
 
 typedef char *caddr_t;
+#ifdef __APPLE__ /* macOS's own headers have both */
+#undef makedev
+#else
 typedef long user_ssize_t;
+#endif
 typedef struct { int nothing; } lck_mtx_t, lck_grp_t;
 struct selinfo { int nothing; };
 struct uio {

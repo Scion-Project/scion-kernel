@@ -142,7 +142,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `aks` | K | `SweetKeyStoreBoard.cpp` | `CONFIG_AKS` |  |
 | `aks-keybag` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_AKS_KEYBAG` |  |
 | `aks-refkey` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_AKS_REFKEY` |  |
-| `passcode-reset` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_PASSCODE_RESET` |  |
+| `passcode-reset` | K | `NativeKeyStoreEvents.cpp`, `SweetKeyStoreBoard.cpp` | `CONFIG_AKS_PASSCODE_RESET` |  |
 | `privs` | K | `kern_minimac.c` | `CONFIG_PRIVS` |  |
 | `security` | K | `kern_minimac.c` | `CONFIG_SECURITY` |  |
 

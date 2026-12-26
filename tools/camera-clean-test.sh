@@ -28,8 +28,8 @@ for part in isp loops sensor; do
 	cc $F -I "$tmp/good" -c "$tmp/good/camera_$part.c" -o "$tmp/$part.o"
 done
 cc $F -I "$tmp/good" -O2 -c tools/camera_clean_test.c -o "$tmp/test.o"
-build() {       # build <folder> <output>
-	cc $F -I "$1" "$tmp/test.o" "$1/camera_fast.c" "$1/camera_clean.c" "$tmp/isp.o" "$tmp/loops.o" "$tmp/sensor.o" -lm -o "$2"
+build() {       # build <folder> <output> <more>
+	cc $F $3 -I "$1" "$tmp/test.o" "$1/camera_fast.c" "$1/camera_clean.c" "$tmp/isp.o" "$tmp/loops.o" "$tmp/sensor.o" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test"
@@ -48,7 +48,7 @@ if text.count(was) != 1:
     sys.exit("camera-clean-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/bad" "$tmp/bad-test"
+	build "$tmp/bad" "$tmp/bad-test" -w
 	if "$tmp/bad-test" first > "$tmp/out" 2>&1 || ! grep -v 'one sum' "$tmp/out" | grep -q 'FAIL\|Sanitizer\|runtime error'; then
 		echo "camera-clean-test: NOT CAUGHT: $4"
 		exit 1
@@ -63,7 +63,7 @@ mistake $C '/ (samples * (j == 1 ? 2 : 1))' '/ (j == 1 ? 2 : 1 + 0 * samples)' "
 mistake $C '1.055f / 2.4f * powf(light, 1 / 2.4f - 1)' '1.055f' "the curve's slope left out"
 mistake $C 'fminf(3 * fmaxf(' 'fminf(1 * fmaxf(' "colours' noise under what it is"
 mistake $C '4 * 2 * c->noise' '4 * 9 * c->noise' "edges taken for noise"
-mistake $C 'vshrq_n_s16(small, 2)' 'vshrq_n_s16(small, 0)' "no noise taken out of Y"
+mistake $C 'vshrq_n_s16(small, 2)' 'small' "no noise taken out of Y"
 mistake $C 'vqrdmulhq_s16(edge, sharpen)' 'vqrdmulhq_s16(small, sharpen)' "noise raised in place of edges"
 mistake $C 'isp->soft ? 0 :' 'isp->soft ? 1 << 14 :' "edges raised against cam_clean=2"
 mistake $C 'vqaddq_u8(most, past)' 'vdupq_n_u8(255)' "rims around edges"
