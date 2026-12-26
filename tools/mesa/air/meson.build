@@ -18,6 +18,7 @@ files_libair = files(
   'air_more.c',
   'air_pack.c',
   'air_print.c',
+  'air_samplers.c',
   'air_stitch.c',
   'air_private.h',
   'air_lower_nir.c',
