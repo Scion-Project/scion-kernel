@@ -109,6 +109,7 @@ main(int argc, char **argv)
 	test_argument_buffers();
 	test_many_links();
 	test_four_pictures();
+	test_small_pictures();
 	printf("pvr-driver-test: %lu checks, %lu wrong\n", test_checks, test_wrong);
 	return test_wrong != 0;
 }

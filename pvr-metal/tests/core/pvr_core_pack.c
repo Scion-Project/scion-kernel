@@ -60,11 +60,24 @@ pvr_core_copy(uint8_t *to, const struct pvr_core_store *s, const uint32_t *pixel
 	return part * parts;
 }
 
+/* a pixel of two bytes: so many bits for each part, from the lowest on */
+static uint32_t
+pvr_core_small(uint8_t *to, const struct pvr_core_store *s, const uint32_t *pixel, const uint8_t bits[4])
+{
+	uint32_t word = 0, at = 0;
+
+	for (uint32_t i = 0; i < 4; at += bits[i++]) {
+		word |= pvr_core_part_bits(s, pixel, i, (1u << bits[i]) - 1u) << at;
+	}
+	to[0] = (uint8_t)word;
+	to[1] = (uint8_t)(word >> 8);
+	return 2;
+}
+
 uint32_t
 pvr_core_pack(uint8_t to[16], const struct pvr_core_store *s, const uint32_t *pixel)
 {
 	uint32_t word = 0;
-	uint16_t half;
 
 	switch ((enum pvr_pack)s->pack) {
 	case PVR_PACK_8:
@@ -86,10 +99,10 @@ pvr_core_pack(uint8_t to[16], const struct pvr_core_store *s, const uint32_t *pi
 		}
 		memcpy(to, &word, 4);
 		return 4;
-	case PVR_PACK_5_6_5:
-		half = (uint16_t)(pvr_core_part_bits(s, pixel, 0, 31) | pvr_core_part_bits(s, pixel, 1, 63) << 5 | pvr_core_part_bits(s, pixel, 2, 31) << 11);
-		memcpy(to, &half, 2);
-		return 2;
+	case PVR_PACK_5_6_5: return pvr_core_small(to, s, pixel, (const uint8_t[4]){ 5, 6, 5, 0 });
+	case PVR_PACK_5_5_5_1: return pvr_core_small(to, s, pixel, (const uint8_t[4]){ 5, 5, 5, 1 });
+	case PVR_PACK_1_5_5_5: return pvr_core_small(to, s, pixel, (const uint8_t[4]){ 1, 5, 5, 5 });
+	case PVR_PACK_4_4_4_4: return pvr_core_small(to, s, pixel, (const uint8_t[4]){ 4, 4, 4, 4 });
 	case PVR_PACK_F11_F11_F10:
 		word = float3_to_r11g11b10f((const float[3]){ pvr_core_part_float(s, pixel, 0), pvr_core_part_float(s, pixel, 1), pvr_core_part_float(s, pixel, 2) });
 		memcpy(to, &word, 4);

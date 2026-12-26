@@ -16,6 +16,9 @@ static const struct pvr_pixel_packed {
 	[PVR_PIXEL_RG8_UNORM] = { PVR_PACK_8_8, true, true, false },
 	[PVR_PIXEL_RG8_SRGB] = { PVR_PACK_8_8, true, true, true },
 	[PVR_PIXEL_B5G6R5_UNORM] = { PVR_PACK_5_6_5, true, true, false },
+	[PVR_PIXEL_B5G5R5A1_UNORM] = { PVR_PACK_5_5_5_1, true, true, false },
+	[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_1_5_5_5, true, true, false },
+	[PVR_PIXEL_A4B4G4R4_UNORM] = { PVR_PACK_4_4_4_4, true, true, false },
 	[PVR_PIXEL_RGBA8_UNORM] = { PVR_PACK_8_8_8_8, true, true, false },
 	[PVR_PIXEL_RGBA8_SRGB] = { PVR_PACK_8_8_8_8, true, true, true },
 	[PVR_PIXEL_BGRA8_UNORM] = { PVR_PACK_8_8_8_8, true, true, false },
@@ -61,7 +64,7 @@ pvr_pixel_store(enum pvr_pixel pixel, struct pvr_store *store)
 	const struct pvr_pixel_info *info = pvr_pixel_info(pixel);
 	const struct pvr_pixel_packed *packed;
 
-	if (info == NULL || info->pack == PVR_PACK_NONE) {
+	if (info == NULL || (!pvr_pixel_packed[pixel].here && info->pack == PVR_PACK_NONE)) {
 		return 0;
 	}
 	packed = &pvr_pixel_packed[pixel];

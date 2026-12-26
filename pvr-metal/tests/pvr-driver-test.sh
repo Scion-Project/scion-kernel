@@ -279,6 +279,10 @@ under_it("stream/pvr_draw.c", "primitive == PVR_LINE_STRIP ? PVR_SHAPE_LINE", "p
 under_it("tests/core/pvr_core_line.c", "place, part) && part[1] < 1", "place, part)", "a line with the pixel it ends in")
 under_it("tests/core/pvr_core_line.c", "(1 - t->edge[1].at * w[1]) / w[0]", "1 / w[0]", "colours that do not go along a line")
 under_it("stream/pvr_draw.c", "(1u << (1u << list->samples_log2)) - 1", "1", "only the first sample is drawn to")
+under_it("state/pvr_pixel.c", "{ 2, 1, 0, 3 }, 0, 1, false, 0x04,", "{ 2, 1, 0, 3 }, 0, 1, false, 0x35,", "BGR5A1 read as A1BGR5")
+under_it("state/pvr_pixel.c", "{ 3, 2, 1, 0 }, 0, 0, false, 0x02,", "{ 0, 1, 2, 3 }, 0, 0, false, 0x02,", "ABGR4 from the wrong end")
+under_it("stream/pvr_pixel_store.c", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_1_5_5_5", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_5_5_5_1", "A1BGR5 stored as BGR5A1")
+under_it("stream/pvr_pixel_store.c", "!pvr_pixel_packed[pixel].here && ", "", "what no shader stores is not drawn to")
 mistake("pass/pvr_pass_targets.c", "\tstate.samples_log2 = pass->samples_log2;\n", "", "a start that takes a pixel for one sample")
 mistake("pass/pvr_pass_targets.c", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, 0);", "memory for one of four samples")
 plain = ["-O1", "-w"]

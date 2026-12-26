@@ -21,6 +21,10 @@ static const struct {
 	uint32_t word0, word4, word7;
 } pixels[] = {
 #include "pvr_state_pixels.h"
+	/* not the vendor's: Mesa's numbers put together by hand */
+	{ PVR_PIXEL_B5G5R5A1_UNORM, 0xf8022219, 0x00000100, 0x00000000 },
+	{ PVR_PIXEL_A1B5G5R5_UNORM, 0xf81ab441, 0x00000000, 0x00000000 },
+	{ PVR_PIXEL_A4B4G4R4_UNORM, 0xf8013441, 0x00000000, 0x00000000 },
 };
 
 static const struct {

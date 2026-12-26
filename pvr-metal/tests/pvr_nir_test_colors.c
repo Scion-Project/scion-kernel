@@ -21,7 +21,7 @@ static const enum pipe_format color_formats[] = {
 	PIPE_FORMAT_R8G8B8A8_UNORM, PIPE_FORMAT_R8G8B8A8_SRGB, PIPE_FORMAT_R8G8B8A8_SNORM, PIPE_FORMAT_B8G8R8A8_UNORM, PIPE_FORMAT_B8G8R8A8_SRGB,
 	PIPE_FORMAT_R16_UNORM, PIPE_FORMAT_R16_SNORM, PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_UNORM, PIPE_FORMAT_R16G16_SNORM,
 	PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16A16_UNORM, PIPE_FORMAT_R16G16B16A16_SNORM, PIPE_FORMAT_R16G16B16A16_FLOAT,
-	PIPE_FORMAT_B5G6R5_UNORM, PIPE_FORMAT_R10G10B10A2_UNORM, PIPE_FORMAT_B10G10R10A2_UNORM, PIPE_FORMAT_R11G11B10_FLOAT,
+	PIPE_FORMAT_B5G6R5_UNORM, PIPE_FORMAT_B5G5R5A1_UNORM, PIPE_FORMAT_A1B5G5R5_UNORM, PIPE_FORMAT_A4B4G4R4_UNORM, PIPE_FORMAT_R10G10B10A2_UNORM, PIPE_FORMAT_B10G10R10A2_UNORM, PIPE_FORMAT_R11G11B10_FLOAT,
 	PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT,
 	/* and those of whole numbers, which nothing blends */
 	PIPE_FORMAT_R8_UINT, PIPE_FORMAT_R8_SINT, PIPE_FORMAT_R8G8_UINT, PIPE_FORMAT_R8G8B8A8_UINT, PIPE_FORMAT_R8G8B8A8_SINT,
@@ -29,7 +29,7 @@ static const enum pipe_format color_formats[] = {
 	PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32_SINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32A32_UINT, PIPE_FORMAT_R32G32B32A32_SINT,
 	PIPE_FORMAT_R10G10B10A2_UINT,
 };
-#define FLOATS  27u
+#define FLOATS  30u
 
 static struct run_area
 color_area(void)
@@ -51,7 +51,7 @@ color_off(enum pipe_format format, double value)
 
 	if (whole && !util_format_is_srgb(format) && color_bits(format) != 10) {
 		/* six bits and less are bytes until the pixel leaves the core */
-		return (format == PIPE_FORMAT_B5G6R5_UNORM ? 1.0 / 255 : 1.0 / (double)((1u << (color_bits(format) - util_format_is_snorm(format))) - 1u)) * 0.51 + 1e-3;
+		return (util_format_get_blocksize(format) == 2 && color_bits(format) < 8 ? 1.0 / 255 : 1.0 / (double)((1u << (color_bits(format) - util_format_is_snorm(format))) - 1u)) * 0.51 + 1e-3;
 	}
 	return color_bits(format) == 32 ? fabs(value) * 1e-5 + 1e-5 : fabs(value) * 2e-3 + 2e-3;
 }
