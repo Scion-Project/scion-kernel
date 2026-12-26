@@ -37,6 +37,7 @@ ABOX's firmware is Samsung's and is not here. Take it from your own phone, then:
 ```sh
 xnu/apply.sh
 git -C "$(python3 tools/os-profile.py get src)" apply "$PWD/xnu/patches/s9-dev/xnu-core.patch"
+git -C "$(python3 tools/os-profile.py get src)" apply "$PWD/xnu/patches/s9-dev/minisandbox-blastdoor.patch"   # SMS: BlastDoor's sandbox check
 tools/starlte-abox-firmware.sh DIR      # DIR: your phone's /vendor/firmware files
 make kernel
 ```
