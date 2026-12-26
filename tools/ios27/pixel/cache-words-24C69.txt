@@ -13,3 +13,5 @@
 0x229af55e0 fd478500 1e611000 SystemStatusUI: the layout for 1080 pixels and that phone's notch is for 3 pixels a point (this panel), not the mini's 2.88: without a layout that fits, the bar has no time
 0x18537bf60 5400028a 14000014 UIKitCore: the split view of before Liquid Glass takes a negative column width, as today's does (Voice Memos ended itself at every start: 360 points are fewer than it counts on)
 0x206bb1634 d503237f d65f03c0 cpu: WeatherUI: executeRequests of the animated backgrounds returns at once (they are Metal's: without a device Weather ended itself at every start)
+0x206b8f48c f9400e94 140000ae cpu: WeatherUI: pausing and resuming those backgrounds goes straight on to the caller's completion (Weather ended itself when it left the screen)
+0x206b8f758 aa1303e0 d2800000 cpu: WeatherUI: and has then no scene to release

@@ -201,10 +201,10 @@ writes the owners into the volume's catalogue (`hfs-sync-owners.py`), and runs t
 - **`46-timebase`**: iOS has 24 MHz built in as constants; the Tensor's counter runs at 38.4 MHz as every document says. The step puts 625/24
   in the places [TIMEBASE.md](TIMEBASE.md) lists. **The loader's first line prints `CNTFRQ=`**: another number there means building the root
   again with `TIMEBASE_HZ=` that number; until then every clock and animation of iOS runs at the wrong speed.
-- **`48-cache-words`**: eight words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had four of them since
-  October, at its own cache's addresses; three are the size of the screen (below); one keeps Weather's animated backgrounds, which are
-  Metal's, from starting while there is no Metal device (the app ended itself at every start; now its background stands still). That line is
-  marked `cpu:`, and the step puts the word back when the GPU draws. PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
+- **`48-cache-words`**: ten words of the cache, listed in `tools/ios27/pixel/cache-words-24C69.txt`; the S9's root has had four of them since
+  October, at its own cache's addresses; three are the size of the screen (below); three keep Weather's animated backgrounds, which are
+  Metal's, from starting while there is no Metal device (the app ended itself at every start and when it left the screen; now its background
+  stands still). Those lines are marked `cpu:`, and the step puts the words back when the GPU draws. PosterFoundation asks for one resource value instead of two (HFS+ has no file protection, so no wallpaper
   was ever stored: the poster database of the first Pixel root was empty after 48 minutes); Core Image without a Metal device gives its software
   context instead of nil; SystemConfiguration does not wait for IOKit to become quiet (Settings hung in it on the S9); SafariCore's call that crashed
   `kbd` returns at once. A new iOS build needs a new list: `tools/ios27/speed/samecode.py` finds the words from the old one.
