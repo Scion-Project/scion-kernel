@@ -72,6 +72,7 @@ SOURCES = [
     ("tools/mesa/air/air_bicubic.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_choice.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_groups.c", "air_error", 1, "frontend"),
+    ("tools/mesa/air/air_locals.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_more.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_pack.c", "air_error", 1, "frontend"),
     ("tools/mesa/air/air_to_nir.c", "*error = ralloc_strdup", 1, "frontend"),

@@ -41,7 +41,8 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 done
 python3 tests/air/make.py "$tmp"
 python3 tests/air/sets.py "$tmp"
-for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays; do
+python3 tests/air/locals.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 "$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
@@ -231,8 +232,14 @@ mistakes = [
     (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
     (AIR + "air_to_nir.c", "return !air_type_holds_pointer(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(t);", "a returned matrix nobody hears of"),
     (AIR + "air_to_nir.c", "p.binding = index + i;", "p.binding = index;", "an array of textures that is one"),
-    (AIR + "air_to_nir.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
+    (AIR + "air_slots.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
     (AIR + "air_choice.c", "p.offset, air_table_index(c, &b->ptr));", "air_table_index(c, &b->ptr), p.offset);", "the texture that is not chosen"),
+    (AIR + "air_slots.c", "      c->locals->crossed = true;", "      ;", "a local's number as the last branch wrote it, taken or not"),
+    (AIR + "air_locals.c", "locals.in_memory ? nir && locals.again :", "locals.in_memory ? false :", "a texture of a local that is always the first one put there"),
+    (AIR + "air_locals.c", "   if (known_run_time(c, at) && p.class != AIR_PTR_NONE)\n      constant = false;\n", "", "a texture's number nobody put in memory"),
+    (AIR + "air_locals.c", "l->run_time ? air_load_ptr(c, from, &u32, 4) :", "false ? NULL :", "a pointer of a local that never moves"),
+    (AIR + "air_locals.c", "store_pointer(c, air_ptr_add(c, to, further), dst + (at - src), v)", "true", "a struct copied without its pointers"),
+    (AIR + "air_locals.c", "*offset = air_struct_member_offset(c->m, t, i);", "*offset = 4 * i;", "the members of a struct closer together than they are"),
     (AIR + "air_argbuf.c", "nir_ieq_imm(&c->b, off, m->offset)", "nir_ine_imm(&c->b, off, m->offset)", "a texture of a set that is not the one chosen"),
     (AIR + "air_argbuf.c", "ptr->binding = ab->metal_index;", "ptr->binding = ab->metal_index + 1;", "the numbers of a set out of another buffer"),
     ("nir/pvr_nir_lower_chosen.c", "nir_push_if(b, mine);", "nir_push_if(b, nir_imm_true(b));", "every instance the texture of the first"),
@@ -249,7 +256,7 @@ mistakes = [
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),
-    (AIR + "air_to_nir.c", " || (a && b && a->kind == AIR_TYPE_POINTER && b->kind == AIR_TYPE_POINTER && a->addrspace == b->addrspace)", "", "the place of a place not stored"),
+    (AIR + "air_slots.c", " || (a && b && a->kind == AIR_TYPE_POINTER && b->kind == AIR_TYPE_POINTER && a->addrspace == b->addrspace)", "", "the place of a place not stored"),
     (AIR + "air_intrinsics.c", "if (t.depth && strcmp(t.op, \"get\")) {", "if (t.depth) {", "a level taken for an aspect"),
     (AIR + "air_intrinsics.c", "nir_pad_vector(&c->b, value, 4), lod,", "nir_pad_vector(&c->b, value, 4), nir_imm_int(&c->b, 0),", "every level the first"),
     ("nir/pvr_nir_lower_texture.c", "nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW)", "nir_imm_int(b, 0)", "a texture buffer of one row"),
