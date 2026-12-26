@@ -22,7 +22,8 @@ while IFS='|' read -r name expr; do
 	sed "$expr" "$D/../RefusedFunctions.h" > "$T/RefusedFunctions.h"
 	if cmp -s "$D/../RefusedFunctions.h" "$T/RefusedFunctions.h"; then echo "refused-functions: the broken variant '$name' changed nothing" >&2; exit 1; fi
 	$CXX -std=c++17 -O1 -w -pthread -fsanitize=thread -fno-sanitize-recover=all -I"$T" -o "$T/broken" "$D/refused_functions_test.cpp"
-	if $calm "$T/broken" > /dev/null 2>&1; then echo "refused-functions: the broken variant '$name' passed" >&2; exit 1; fi
+	# (a table two threads write at once may also end in a loop without end: that is no pass either)
+	if TSAN_OPTIONS=halt_on_error=1 timeout 120 $calm "$T/broken" > /dev/null 2>&1; then echo "refused-functions: the broken variant '$name' passed" >&2; exit 1; fi
 	n=$((n + 1))
 done <<'BROKEN'
 the hash is a string|s/std::string((const char \*)hash, size)/std::string((const char *)hash)/

@@ -185,7 +185,11 @@ thread_block(__unused void *continuation)
 
 typedef pthread_mutex_t lck_mtx_t;
 #define LCK_GRP_DECLARE(v, n)   int v __unused
+#ifdef PTHREAD_ERRORCHECK_MUTEX_INITIALIZER /* macOS's name for it */
+#define LCK_MTX_DECLARE(v, g)   lck_mtx_t v = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER
+#else
 #define LCK_MTX_DECLARE(v, g)   lck_mtx_t v = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP
+#endif
 static inline void lck_mtx_lock(lck_mtx_t *m) { if (pthread_mutex_lock(m) != 0) { abort(); } }
 static inline void lck_mtx_unlock(lck_mtx_t *m) { if (pthread_mutex_unlock(m) != 0) { abort(); } }
 static inline int

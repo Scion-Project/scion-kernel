@@ -122,6 +122,8 @@ jobs:
         run: bash tools/ios27/fullroot/ca-software-step-test.sh
       - name: "Root step 93-bt-hal-plugin: audiomxd's Bluetooth plug-in disabled while bluetoothd is off, put back when it is on, on a synthetic root"
         run: bash tools/ios27/fullroot/bt-hal-plugin-step-test.sh
+      - name: "Root step 93-bt-off: bluetoothd's words for switching Bluetooth off, both builds, both forms of the jump, undone, refused on other words, on a synthetic root"
+        run: bash tools/ios27/fullroot/bt-off-step-test.sh
       - name: "Root step 48-cache-words (the Pixel's words of the shared cache) and samecode.py, which finds such words in another cache, on made-up caches"
         run: python3 tools/ios27/fullroot/cache-words-step-test.py
       - name: A root's own unified log made an archive for a Mac's log show (root-logarchive.py), on a made-up root
@@ -261,6 +263,8 @@ jobs:
       - name: "The S9 and S8 kernels' C and C++ compile: S9 ios-27 and ios-16.5, S8 ios-16.5 (tools/ios27/ksyntax.py: the changed units against the Mac's compile packs)"
         run: |
           python3 tools/ios27/ksyntax.py selftest
+          # Linux only (ci/scion-ci/linux-only): a runner whose installed linux-only list predates this step has no pack to check
+          if [ "$(uname)" != Linux ]; then echo "skipped on macOS: the compile packs are kept on the VPS (check-linux checks them)"; exit 0; fi
           python3 tools/ios27/ksyntax.py check
       - name: The web clips (manifest, icons, plists, the room they take in etc/var.skel) are made the same way every time
         run: python3 tools/webclips-test.py

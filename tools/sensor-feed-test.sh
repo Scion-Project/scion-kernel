@@ -19,6 +19,8 @@ for h in kern/clock.h kern/locks.h kern/thread.h libkern/libkern.h mach/mach_tim
 	mkdir -p "$tmp/kernel/$(dirname $h)"
 	echo '#include "sensor_feed_kernel.h"' > "$tmp/kernel/$h"
 done
+# (macOS's <errno.h> is its <sys/errno.h>, which the line above hid)
+printf '#include_next <sys/errno.h>\n#include "sensor_feed_kernel.h"\n' > "$tmp/kernel/sys/errno.h"
 cp userland/src/hakios.sensors.h "$tmp/kernel/sys/"
 take() {        # take <source tree> <directory>: the files under test
 	mkdir "$2"

@@ -62,6 +62,7 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| Bluetooth switched off | bluetoothd jumped to address 0 (our serial transport has no close function) and then ended itself because the transport did not power off. Their two places are of 27.2.1; 27.3's were found by the code around them | `tools/ios27/fullroot/steps.d/93-bt-off.sh` |
 | The decoder's pictures | the hardware decoder's frames stay in its process, a copy is given out; 20 pictures held, not 6 | `tools/ios27/video/mfc27_frames.h` |
 | The outcome of a Wi-Fi join | iOS 27 reads it from the event itself: without it every join counted as failed, and the network was not kept | `drivers/wifi/hakios.apple80211_lqm.h` |
 | Functions and pipelines | a refused function is not read again; a render pipeline says what its functions bind | #1119 |

@@ -238,7 +238,7 @@ nap(void *ctx, uint32_t us)
 }
 
 static uint32_t
-wait(void *ctx, uint32_t reason, uint32_t instance, uint32_t ms)
+wait_for(void *ctx, uint32_t reason, uint32_t instance, uint32_t ms)
 {
 	uint32_t instances = 0, seen = wave6_interrupt(&io, &instances);
 
@@ -262,7 +262,7 @@ say(void *ctx, const char *text)
 	snprintf(said, sizeof(said), "%s", text);
 }
 
-struct wave6_io io = { NULL, rd, wr, nap, wait, say };
+struct wave6_io io = { NULL, rd, wr, nap, wait_for, say };
 
 void
 model_reset(void)

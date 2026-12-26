@@ -11,10 +11,11 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/good"
 cp userland/src/camera_loops.c userland/src/camera_sensor.[ch] userland/src/camera_isp.[ch] userland/src/hakios.camera.h \
     drivers/camera/lga/*/*.h drivers/soc/lga/cpm/*.h "$tmp/good/"
-F="-O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
+# (no fused multiply-add: the fingerprint of what the loops ask for is of plain floats, and arm64 has the fused ones by default)
+F="-O1 -g -ffp-contract=off -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all"
 cc $F -I "$tmp/good" -c "$tmp/good/camera_isp.c" -o "$tmp/isp.o"
-build() {       # build <folder> <output>
-	cc $F -I "$1" tools/camera_loops_test.c "$1/camera_loops.c" "$1/camera_sensor.c" "$tmp/isp.o" -lm -o "$2"
+build() {       # build <folder> <output> <more>
+	cc $F $3 -I "$1" tools/camera_loops_test.c "$1/camera_loops.c" "$1/camera_sensor.c" "$tmp/isp.o" -lm -o "$2"
 }
 build "$tmp/good" "$tmp/test"
 "$tmp/test"
@@ -32,7 +33,7 @@ if text.count(was) != 1:
     sys.exit("camera-loops-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/bad" "$tmp/bad-test"
+	build "$tmp/bad" "$tmp/bad-test" -w
 	if "$tmp/bad-test" > "$tmp/out" 2>&1; then
 		echo "camera-loops-test: NOT CAUGHT: $4"
 		exit 1

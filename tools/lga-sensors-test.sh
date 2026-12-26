@@ -40,7 +40,7 @@ if text.count(was) != 1:
     sys.exit("lga-sensors-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test" "$rates -Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function"
+	build "$tmp/m$n" "$tmp/m$n/test" "$rates -w"
 	if timeout 120 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "lga-sensors-test: NOT CAUGHT: $4" >&2
 		exit 1

@@ -115,6 +115,18 @@ fork:osfmk/minicrypto/mc_provider.c read_random
 fork:pexpert/arm/pe_bootargs.c starlte_boot_line
 fork:pexpert/arm/pe_serial.c iso_font
 
+# These nine came with later commits of the fork (found 25 December 2026), while this check ran on the MacBook alone and was red
+# there. They are to leave this list with a pull request in the fork: hakios.starlte_reboot.h already declares the last two.
+fork:bsd/dev/starlte_smp.c sweet_ucache_abs
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_fi
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_fi_shift_us
+fork:iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_phase_bins
+fork:osfmk/arm64/starlte_amp.c proc_name_address
+fork:osfmk/arm64/sweet_prof.c ml_set_interrupts_enabled
+fork:osfmk/arm64/sweet_prof.c ml_set_interrupts_enabled_with_debug
+fork:osfmk/arm64/sweet_suspend.c starlte_hwdog_sleep_feeds
+fork:osfmk/arm64/sweet_suspend_wait.c starlte_hwdog_sleep_feed
+
 # drivers/ and socs/
 drivers/audio/abox/hakios.exynos_abox.c hakios_dma32_alloc
 drivers/audio/abox/hakios.exynos_abox.c hakios_usb_picture

@@ -17,12 +17,15 @@ skip() {
 	exit 0
 }
 [ ! -x "$OUT/venv/bin/meson" ] || PATH=$OUT/venv/bin:$PATH
-if [ ! -f "$OUT/mali-metal.libs" ]; then
-	command -v meson >/dev/null && command -v ninja >/dev/null || skip "no build of Mesa and no meson to make one: tools/mali-metal-test.sh gets both"
+# always through mesa-host.sh where it can run: it builds what changed in tools/mesa/air since, and nothing otherwise. A build
+# taken as it was found kept the CI's Macs on an old reader: mali-metal's own test, which builds it again, is run on Linux only
+if command -v meson >/dev/null && command -v ninja >/dev/null; then
 	rc=0
 	../mali-metal/tools/mesa-host.sh "$OUT" || rc=$?
 	[ "$rc" -ne 2 ] || skip "the Mesa 26.2.6 tarball is not available"
 	[ "$rc" -eq 0 ] || exit "$rc"
+elif [ ! -f "$OUT/mali-metal.libs" ]; then
+	skip "no build of Mesa and no meson to make one: tools/mali-metal-test.sh gets both"
 fi
 for t in ${LLVM_AS:-llvm-as llvm-as-19 llvm-as-18 llvm-as-17 llvm-as-16 llvm-as-15}; do
 	command -v "$t" >/dev/null && LLVM_AS=$t && break
