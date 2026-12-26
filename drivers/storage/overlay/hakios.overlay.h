@@ -43,6 +43,18 @@ struct overlay {
 	uint8_t         *(*slab_new)(uint32_t bytes);   /* memory, any content; NULL when there is none */
 };
 
+/*
+ * How many bytes the file system may still put in new places. An eighth of the memory is kept from it: when its files get no more
+ * room, its journal and catalogue still have some, and it is a full disk and not a broken one.
+ */
+static inline uint64_t
+overlay_room(const struct overlay *o)
+{
+	uint64_t all = (uint64_t)o->slabs_max * OVL_SLAB_PIECES, may = all - all / 8;
+
+	return o->used >= may ? 0 : (may - o->used) * OVL_PIECE;
+}
+
 /* the length of the two tables overlay_init() is given, zeroed; 0 when the numbers are no disk's */
 static inline uint32_t
 overlay_pieces(uint64_t size)

@@ -9,9 +9,10 @@
  *   ufs_root=loop:NAME  the same as usb, but the requests are answered in this kernel from the partition NAME: the protocol tried
  *                       where there is no USB port (QEMU)
  *
- * With rootrw=1. cow_mb=N: how much memory the writes may take (1024 by default, and never more than a third of the machine's); after
- * that a write to a new place fails, is said, and counted in kern.hakios.overlay. What the file system frees (DKIOCUNMAP: deleted
- * files) is memory for new writes, so the limit is one of what iOS has on the disk at a time, not of all it ever wrote.
+ * With rootrw=1. cow_mb=N: how much memory the writes may take (a quarter of the machine's by default, and never more than a third).
+ * What the file system frees (DKIOCUNMAP: deleted files) is memory for new writes, so the limit is one of what iOS has on the disk at a
+ * time, not of all it ever wrote. The file system asks for the room there is (DKIOCGETROOM), so iOS sees a disk of this size and a full
+ * one gives ENOSPC. Past that a write to a new place fails, is said, and counted in kern.hakios.overlay.
  */
 #include <kern/clock.h>
 #include <kern/kalloc.h>
@@ -40,6 +41,9 @@
 #include "hakios.overlay_dev.h"
 #include "hakios.usb_disk_dev.h"
 
+#ifndef DKIOCGETROOM            /* the xnu fork's sys/disk_private.h: what sweet_hfs asks its disk */
+#define DKIOCGETROOM            _IOR('d', 240, uint64_t)
+#endif
 #define OVL_NATIVE              4096u
 #define OVL_MAX_TRANSFER        (1u << 20)
 #define OVL_SPARE               16u             /* slabs kept ready: a write may be what the memory it needs is waiting for */
@@ -233,6 +237,9 @@ ovl_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, proc
 	case DKIOCGETFEATURES:
 		*(uint32_t *)data = DK_FEATURE_FORCE_UNIT_ACCESS | DK_FEATURE_UNMAP;
 		return 0;
+	case DKIOCGETROOM:              /* (read without the lock: a number that moves anyway) */
+		*(uint64_t *)data = overlay_room(&ovl);
+		return 0;
 	case DKIOCUNMAP:
 		if (p != kernproc) {
 			return ENOTTY;          /* a program's extents would be at an address of its own */
@@ -298,7 +305,7 @@ static int
 ovl_start(const struct ovl_disk *disk)
 {
 	uint64_t third = max_mem / 3 >> 20;
-	uint32_t mb = 1024, pieces = overlay_pieces(disk->size);
+	uint32_t mb = (uint32_t)(max_mem / 4 >> 20), pieces = overlay_pieces(disk->size);
 	uint32_t *map;
 	uint8_t **slab;
 	thread_t t;

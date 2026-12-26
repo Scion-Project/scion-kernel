@@ -35,4 +35,7 @@ mistake 'in + (uint32_t)n, true);' 'in + (uint32_t)n, false);' "a part of a bloc
 mistake 'memcpy(m, &next, sizeof(next));' '' "the list of free memory lost by a failed read"
 mistake 'o->spare = next;' 'o->spare = 0;' "free memory lost"
 mistake 'o->map[piece] = 0;' '' "freed memory still read"
+mistake 'may = all - all / 8;' 'may = all;' "nothing kept for the journal"
+mistake 'o->used >= may ? 0 : (may - o->used)' '(may - o->used)' "no room said as very much"
+mistake '(may - o->used) * OVL_PIECE' '(may - o->taken) * OVL_PIECE' "freed memory not counted as room"
 echo "overlay-test: $n mistakes caught"

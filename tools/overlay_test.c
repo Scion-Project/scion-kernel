@@ -167,6 +167,21 @@ files(void)
 		(void)overlay_write(&o, (uint64_t)i * OVL_PIECE, b, OVL_PIECE);
 	}
 	CHECK(o.used == 4 * OVL_SLAB_PIECES && o.spare == 0, "%u pieces of %u had, after a failed read", o.used, 4 * OVL_SLAB_PIECES);
+	/* the file system stops when it is told that there is no room; its journal goes on */
+	(void)overlay_unmap(&o, 0, size);
+	uint32_t n = 0;
+	for (; overlay_room(&o) != 0; n++) {
+		uint64_t room = overlay_room(&o);
+
+		CHECK(overlay_write(&o, (uint64_t)n * OVL_PIECE, b, 1) == OVL_OK && overlay_room(&o) == room - OVL_PIECE, "the room after a write");
+	}
+	uint64_t none = o.refused;
+	for (uint32_t i = 0; i < 4 * OVL_SLAB_PIECES / 8; i++) {
+		CHECK(overlay_write(&o, (uint64_t)(n + i) * OVL_PIECE, b, 1) == OVL_OK && overlay_room(&o) == 0, "the journal's part");
+	}
+	CHECK(n == 4 * OVL_SLAB_PIECES * 7 / 8 && o.refused == none, "%u pieces were the files'", n);
+	CHECK(overlay_unmap(&o, 0, OVL_PIECE) == 1 && overlay_room(&o) == 0 && overlay_unmap(&o, OVL_PIECE, 40 * OVL_PIECE) == 40 &&
+	    overlay_room(&o) == 9 * OVL_PIECE, "and there is room again after a free");
 	CHECK(overlay_unmap(&o, size, 1) == 0 && overlay_unmap(&o, 1, UINT64_MAX) == 0, "a free past the end");
 	for (int i = 0; i < nmade; i++) {
 		free(made[i]);
