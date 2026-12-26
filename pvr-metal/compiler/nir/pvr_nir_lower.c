@@ -89,6 +89,19 @@ pvr_nir_width(const nir_instr *instr, void *data)
 	return 0;
 }
 
+/* how many zeros a number starts with: the core counts from the other end, and says -1 where there is no bit at all */
+static bool
+pvr_nir_zeros_in_front(nir_builder *b, nir_alu_instr *alu, void *data)
+{
+	(void)data;
+	if (alu->op != nir_op_uclz) {
+		return false;
+	}
+	b->cursor = nir_before_instr(&alu->instr);
+	nir_def_replace(&alu->def, nir_isub_imm(b, 31, nir_ufind_msb(b, nir_ssa_for_alu_src(b, alu, 0))));
+	return true;
+}
+
 /* words where the address allows it, else halves and bytes one at a time */
 static nir_mem_access_size_align
 pvr_nir_access(nir_intrinsic_op op, uint8_t bytes, uint8_t bit_size, uint32_t align_mul, uint32_t align_offset, bool offset_is_const,
@@ -133,7 +146,7 @@ pvr_nir_simplify(nir_shader *nir)
 	} while (progress);
 }
 
-void
+const char *
 pvr_nir_lower(nir_shader *nir)
 {
 	const nir_lower_mem_access_bit_sizes_options access = {
@@ -142,10 +155,15 @@ pvr_nir_lower(nir_shader *nir)
 		    nir_var_function_temp,
 	};
 	const nir_lower_idiv_options divisions = { .allow_fp16 = false };
+	const char *wrong;
 
 	NIR_PASS(_, nir, nir_lower_continue_constructs);
 	NIR_PASS(_, nir, nir_lower_halt_to_return);
 	NIR_PASS(_, nir, nir_lower_returns);
+	NIR_PASS(_, nir, nir_lower_vars_to_ssa);
+	NIR_PASS(_, nir, pvr_nir_keep_halves);
+	wrong = pvr_nir_lower_meetings(nir);
+	NIR_PASS(_, nir, pvr_nir_lower_numbers);
 	pvr_nir_lower_textures(nir);
 	if (nir->info.stage == MESA_SHADER_COMPUTE) {
 		NIR_PASS(_, nir, pvr_nir_lower_simd);
@@ -154,12 +172,15 @@ pvr_nir_lower(nir_shader *nir)
 	pvr_nir_lower_arrays(nir);
 	NIR_PASS(_, nir, nir_lower_system_values);
 	NIR_PASS(_, nir, nir_lower_compute_system_values, NULL);
+	NIR_PASS(_, nir, pvr_nir_lower_align);
 	NIR_PASS(_, nir, nir_lower_mem_access_bit_sizes, &access);
 	pvr_nir_lower_scratch(nir);
 	pvr_nir_simplify(nir);
+	NIR_PASS(_, nir, nir_shader_alu_pass, pvr_nir_zeros_in_front, nir_metadata_control_flow, NULL);
 	NIR_PASS(_, nir, nir_lower_flrp, 16 | 32, false);
 	NIR_PASS(_, nir, nir_lower_int64);
 	NIR_PASS(_, nir, nir_lower_bit_size, pvr_nir_width, NULL);
+	NIR_PASS(_, nir, pvr_nir_keep_halves);
 	NIR_PASS(_, nir, nir_lower_idiv, &divisions);
 	pvr_nir_simplify(nir);
 	NIR_PASS(_, nir, nir_lower_int64);
@@ -178,4 +199,5 @@ pvr_nir_lower(nir_shader *nir)
 		nir_index_ssa_defs(impl);
 		nir_index_blocks(impl);
 	}
+	return wrong;
 }

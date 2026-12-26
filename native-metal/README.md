@@ -16,6 +16,7 @@ What a native Metal driver does whatever its GPU is: the bridge's `nmb_*` calls
 | `src/queue/` | queues and command buffers with their submit and completion threads, cache maintenance, events, timing, the watchdog |
 | `src/encode/` | render and compute encoders: what is bound, state, draws, passes merged |
 | `src/blit/` | copies, fills and mipmaps, by the CPU or as a pass |
+| `tools/mm_journal.[ch]` | the front end's journal of pipelines read back, for the host tools that make those pipelines again |
 | `tools/gen-stubs.py` | from the bridge's header: the `mmd_*` declarations, a refusing stub for every call not implemented, and the table of all calls |
 
 A back end gives, next to those functions, a header of its own called `mm_driver.h`: its name (every refusal and log line

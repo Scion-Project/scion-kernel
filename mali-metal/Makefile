@@ -41,7 +41,7 @@ GEN   = $(OUT)/gen
 SHARED_OBJS = $(patsubst $(SHARED)/src/%.c,$(OUT)/shared/%.o,$(SHARED_SRC))
 OBJS  = $(patsubst %.c,$(OUT)/%.o,$(SRC) $(TESTS)) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 BRIDGE = ../tools/ios27/metal2/bridge
-INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include
+INCS  = -I$(BRIDGE) -I$(GEN) -Itables/include -I$(SHARED)/tools
 # starbite-drm's xf86drm.h (the phone's libdrm) ahead of any system libdrm; on the host the stand-in kernel of
 # tests/test_drm.c answers its calls, with the "mmap offset" as the address as on iOS.
 DRM   = ../tools/ios27/mesa-ios/starbite-drm
@@ -49,7 +49,7 @@ DRM_FLAGS = -I$(DRM) -DMM_DRM_MMAP_IS_ADDRESS=1
 
 MMTEST_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/mmtest.c mmtest/depth.c mmtest/no_drm.c) $(SHARED_OBJS) $(OUT)/gen/stubs.o
 PIPELINES_OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRC) mmtest/pipelines.c mmtest/isolate.c mmtest/kernel_isolate.c \
-	mmtest/no_drm.c tests/decode.c) $(SHARED_OBJS) $(OUT)/gen/stubs.o
+	mmtest/no_drm.c tests/decode.c) $(OUT)/tools/mm_journal.o $(SHARED_OBJS) $(OUT)/gen/stubs.o
 
 .PHONY: tsan test abi mmtest pipelines clean
 .DELETE_ON_ERROR:
@@ -98,7 +98,7 @@ $(GEN)/mm_tri_air.h: shaders/mm_tri_vs.ll shaders/mm_tri_fs.ll shaders/mm_tint_v
 		mm_tri_vs_llvm23_bc=shaders/llvm23/mm_tri_vs.bc mm_tri_fs_llvm23_bc=shaders/llvm23/mm_tri_fs.bc \
 		mm_tint_vs_llvm23_bc=shaders/llvm23/mm_tint_vs.bc mm_tint_fs_llvm23_bc=shaders/llvm23/mm_tint_fs.bc
 
-HEADERS = src/mm_private.h include/mali_metal.h tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/include/*.h $(SHARED)/src/*.h $(SHARED)/src/*/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
+HEADERS = src/mm_private.h include/mali_metal.h $(wildcard $(SHARED)/tools/*.h) tests/mm_test.h tests/cache_golden.h $(wildcard $(SHARED)/include/*.h $(SHARED)/src/*.h $(SHARED)/src/*/*.h) $(GEN)/mmd_abi.h $(GEN)/mm_tri_air.h
 $(OUT)/%.o: %.c $(HEADERS) $(MESA_OUT)/mali-metal.cflags
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(DRM_FLAGS) $(MESA_CFLAGS) $(INCS) $(OBJ_INCS) -c $< -o $@
@@ -109,6 +109,10 @@ $(OUT)/shared/mesa/%.o: $(SHARED)/src/mesa/%.c $(HEADERS) $(MESA_OUT)/mali-metal
 	$(CC) $(CFLAGS) $(MESA_CFLAGS) $(INCS) -c $< -o $@
 
 $(OUT)/shared/%.o: $(SHARED)/src/%.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
+
+$(OUT)/tools/%.o: $(SHARED)/tools/%.c $(wildcard $(SHARED)/tools/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
 

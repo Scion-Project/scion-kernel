@@ -176,19 +176,23 @@ pvr_texture_level(nir_builder *b, nir_tex_instr *tex)
 }
 
 /* A texel by its number is only looked for in a level that is there: the core has a mistake otherwise, one FreeSilicon's Mesa
- * driver knows as 74247 and guards against the same way. Metal does not say what such a texel is; here it is the last level's */
+ * driver knows as 74247 and guards against the same way. Metal does not say what such a texel is; Apple's GPU says 0, and so do we */
 static void
 pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
 {
 	int at = nir_tex_instr_src_index(tex, nir_tex_src_lod);
-	nir_def *level, *levels;
+	nir_def *level, *there, *texel;
 
-	if (at < 0 || nir_src_is_const(tex->src[at].src)) {
+	if (at < 0 || (nir_src_is_const(tex->src[at].src) && nir_src_as_uint(tex->src[at].src) == 0)) {
 		return;
 	}
 	level = pvr_texture_wide(b, tex->src[at].src.ssa, nir_type_uint);
-	levels = nir_channel(b, pvr_texture_size_words(b, nir_imm_int(b, tex->texture_index)), 3);
-	nir_src_rewrite(&tex->src[at].src, nir_umin(b, level, nir_iadd_imm(b, levels, -1)));
+	there = nir_ult(b, level, nir_channel(b, pvr_texture_size_words(b, nir_imm_int(b, tex->texture_index)), 3));
+	nir_src_rewrite(&tex->src[at].src, nir_bcsel(b, there, level, nir_imm_int(b, 0)));
+	b->cursor = nir_after_instr(&tex->instr);
+	texel = nir_bcsel(b, there, &tex->def, nir_imm_zero(b, tex->def.num_components, tex->def.bit_size));
+	nir_def_rewrite_uses_after(&tex->def, texel);
+	b->cursor = nir_before_instr(&tex->instr);
 }
 
 /* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that */

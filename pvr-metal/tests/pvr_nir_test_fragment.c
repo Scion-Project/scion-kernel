@@ -175,10 +175,10 @@ fragment_slopes(void)
 	const struct pvr_fragment_state state = fragment_raw(2, &area, 0);
 	nir_def *at = nir_load_frag_coord(&b), *x = nir_channel(&b, at, 0), *y = nir_channel(&b, at, 1);
 	nir_def *f = nir_fadd(&b, nir_fmul(&b, x, x), nir_fmul_imm(&b, nir_fmul(&b, x, y), 3.0)), *g = nir_fmul(&b, y, y);
-	nir_def *half = nir_f2f16(&b, f);
+	nir_def *half = nir_f2f16(&b, f), *sum = nir_fadd(&b, half, half);
 
 	fragment_give(&b, 0, nir_vec4(&b, nir_ddx(&b, f), nir_ddy(&b, f), nir_ddx_fine(&b, g), nir_ddy_coarse(&b, g)));
-	fragment_give(&b, 1, nir_f2f32(&b, nir_vec2(&b, nir_ddx(&b, half), nir_ddy(&b, half))));
+	fragment_give(&b, 1, nir_f2f32(&b, nir_vec4(&b, nir_ddx(&b, half), nir_ddy(&b, half), nir_ddx(&b, sum), nir_ddy(&b, sum))));
 	if (!test_fragments(&b, &state, &run, &triangle, &area)) {
 		return;
 	}
@@ -190,8 +190,11 @@ fragment_slopes(void)
 		for (unsigned k = 0; k < 4; k++) {
 			test_near(fragment_word(&area, i, 0, k), want[k], 0, "fragment: a slope");
 		}
-		test_near(fragment_word(&area, i, 1, 0), want[0], 1.0, "fragment: a half's slope");
-		test_near(fragment_word(&area, i, 1, 1), want[1], 1.0, "fragment: a half's slope");
+		/* rounded after it was a slope, where that can be; the sum itself is one of halves */
+		for (unsigned k = 0; k < 2; k++) {
+			test_near(fragment_word(&area, i, 1, k), want[k], 0, "fragment: the slope of what was made a half");
+			test_near(fragment_word(&area, i, 1, 2 + k), 2 * want[k], 2.0, "fragment: a half's slope");
+		}
 	}
 }
 

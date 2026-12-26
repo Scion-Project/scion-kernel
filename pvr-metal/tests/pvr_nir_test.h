@@ -24,8 +24,11 @@ nir_def *test_load(nir_builder *b, unsigned words, unsigned bits, unsigned buffe
 void test_store(nir_builder *b, nir_def *value, unsigned buffer, nir_def *offset);
 
 void test_operations(void);     /* pvr_nir_test_ops.c: every operation against NIR's own idea of it */
+void test_halves(void);         /* pvr_nir_test_half.c: calculating in 16 bits */
+void test_numbers(void);        /* pvr_nir_test_numbers.c: numbers that do not fit, and powers of those below 0 */
 void test_programs(unsigned n); /* pvr_nir_test_programs.c: random ones, with branches and loops, against an interpreter */
 void test_memory(void);         /* pvr_nir_test_memory.c: widths, atomics, groups and barriers */
+void test_meetings(void);       /* pvr_nir_test_meet.c: groups that meet where not all of them are */
 void test_simd(void);           /* pvr_nir_test_simd.c: what the instances of a SIMD-group do together */
 void test_textures(void);       /* pvr_nir_test_textures.c: images looked at */
 void test_images(void);         /* pvr_nir_test_images.c: images written, and both at once */

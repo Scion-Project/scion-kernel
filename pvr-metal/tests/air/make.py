@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 """Kernels in AIR for pvr-nir-test.sh, one call after the other: what iOS 27.3's shaders ask the front end for and no kernel of
 mali-metal/shaders does. Written here, with nothing of Apple's in it but the names of its functions and the shape of its metadata.
-usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll)"""
+usage: pvr-metal/tests/air/make.py TO        (TO/pvr_more_cs.ll, pvr_slots_cs.ll, pvr_levels_cs.ll, pvr_depths_cs.ll, pvr_tallies_cs.ll,
+       pvr_samplers_cs.ll)"""
 import sys
 
 HEAD = '''source_filename = "%s"
@@ -202,9 +203,48 @@ def depths():
     return k.text()
 
 
+def tallies():
+    """all threads add their float to four sums, take it from four more, and leave the greatest and the least of eight; then
+    one of their own twice, with what the second one found"""
+    k = Kernel("pvr_tallies_cs", BUFFERS, BUFFER_TEXTS)
+    x = k.load("%in", k.do("zext i32 %gid to i64"), "float")
+    mine = k.do("zext i32 %s to i64" % k.do("and i32 %gid, 3"))
+
+    def tally(op, at):
+        return k.call("float", "air.atomic.global.%s.f32" % op, "ptr addrspace(1) " + k.do("getelementptr inbounds i32, ptr addrspace(1) %%out, i64 %s" % at),
+                      "float " + x, "i32 0", "i32 2", "i1 true")
+    for i, op in enumerate(("add", "sub", "max", "min")):
+        tally(op, k.do("add i64 %s, %d" % (mine, 4 * i)))
+    own = k.do("add i64 %s, 64" % k.do("zext i32 %gid to i64"))
+    tally("add", own)
+    k.store("%out", k.do("add i64 %s, 64" % own), tally("add", own), "float")
+    return k.text()
+
+
+def samplers():
+    """twenty looks at a texture, each through a sampler of its own in the shader: ten of them take the nearest, ten are linear"""
+    k = Kernel("pvr_samplers_cs", "ptr addrspace(1) %out, ptr addrspace(1) %from, <2 x i32> %gid",
+               [OUT % (0, 0, 0), TEXTURE % (1, 0, "sample", "texture2d<float, sample>", 0), WHERE % (2, "uint2")])
+    nearest = 34901797601036873 - (1 << 9) - (1 << 11)          # clamped to the edge, linear between levels; the filters are these two
+    gx, gy = (k.do("extractelement <2 x i32> %%gid, i64 %d" % i) for i in range(2))
+    at = k.do("fmul <2 x float> %s, <float 0x3FA0000000000000, float 0x3FB0000000000000>" %
+              k.do("fadd <2 x float> %s, <float 7.500000e-01, float 5.000000e-01>" % k.do("uitofp <2 x i32> %gid to <2 x float>")))
+    row = k.do("mul i64 %s, 20" % k.do("zext i32 %s to i64" % k.do("add i32 %s, %s" % (gx, k.do("shl i32 %s, 3" % gy)))))
+    before = ""
+    for i in range(20):
+        name = "@__air_sampler_state" + (".%d" % i if i else "")
+        before += "%s = internal addrspace(2) constant i64 %d, align 8\n" % (name, nearest + (i % 2) * ((1 << 9) + (1 << 11)))
+        texel = k.call("{ <4 x float>, i8 }", "air.sample_texture_2d.v4f32", "ptr addrspace(1) %from", "ptr addrspace(2) " + name, "<2 x float> " + at,
+                       "i1 true", "<2 x i32> zeroinitializer", "i1 false", "float 0.0", "float 0.0", "i32 0")
+        part = k.do("extractelement <4 x float> %s, i64 0" % k.do("extractvalue { <4 x float>, i8 } %s, 0" % texel))
+        k.store("%out", k.do("add i64 %s, %d" % (row, i)), part, "float")
+    return k.text(before)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths)):
+    for name, make in (("more", more), ("slots", slots), ("levels", levels), ("depths", depths), ("tallies", tallies),
+                       ("samplers", samplers)):
         with open("%s/pvr_%s_cs.ll" % (sys.argv[1], name), "w") as f:
             f.write(make())

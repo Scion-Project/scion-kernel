@@ -36,11 +36,19 @@ makes the bundle and the driver in it so, signed in pages of 16 KiB. Without the
 `sh pvr-metal/tests/pvr-driver-test.sh` looks at the driver, `sh pvr-metal/tests/pvr-nir-test.sh` compiles shaders, Metal functions of all three kinds among them, runs them on the simulator and looks at
 what they stored. These two need the build of Mesa that `tools/mali-metal-test.sh` makes.
 
-`python3 pvr-metal/tests/sweep/build.py MESA_OUT TO` makes `TO/pvr-sweep`, which is given Metal libraries and says of each
+`python3 pvr-metal/tests/build-tool.py pvr-sweep MESA_OUT TO` makes `TO/pvr-sweep`, which is given Metal libraries and says of each
 function in them whether it became a program, how large, how long that took, and why not if not, each in a process of its own;
 at the end the reasons are counted. That is how iOS's own libraries are gone through on a Mac. A function is compiled alone, with a
 state made up from its own interface, so one that calls functions a pipeline links (Core Image's, SwiftUI's) or is one of them is
 judged worse than the pipeline would be. Apple's shaders stay where they are: only counts and names of functions are written down.
+
+`python3 pvr-metal/tests/build-tool.py pvr-compare MESA_OUT TO` makes `TO/pvr-compare`, which holds what this driver draws on a
+software core against what Apple's GPU drew. `pvr-metal/tests/compare/on-mac.sh` is the whole way round on a Mac, whose own Metal takes
+iOS's libraries: `reference.m` runs every kernel and every fragment function with made-up uniforms, textures and switches and keeps what
+went in and what came out, `corners.py` and `switches.py` make the vertex functions and the switches for it, and `pvr-compare` does the
+same work over and says same, nearly, different, refused or crashed. A front end's journal of pipelines (`native-metal/tools/mm_journal.h`)
+can be drawn too. What the numbers are and which shaders differ for no fault of either side is a matter of reading the shader: noise made of
+the last bits of a sine, and inputs that a made-up switch leaves out. `sh pvr-metal/tests/pvr-compare-test.sh` tests the tool.
 
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.
