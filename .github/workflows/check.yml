@@ -54,6 +54,8 @@ jobs:
         run: bash tools/fetch-archive-test.sh
       - name: "The iOS 27 install tools write only BOOT and USERDATA, whatever the by-name links say: a pretend S9 with bent links, swapped names and a protected partition changing mid-write (flash.sh, fastflash-root.py, s9guard.py)"
         run: python3 tools/ios27/s9/flash-guard-test.py
+      - name: "The Galaxy S9 and S9+ told apart: the device tree of each, the board read back from an image, the S9+'s command line, make-boot-image.sh's refusals"
+        run: python3 tools/ios27/s9/board-test.py
       - name: "The iOS 27 root is grown to fill the S9's USERDATA (hfs-grow.py): fsck finds each grown volume sound, the console log's end of USERDATA is left out, and every refusal writes nothing"
         run: |
           command -v mkfs.hfsplus >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq hfsprogs; }
@@ -302,6 +304,8 @@ jobs:
         run: sh tools/mfc-stream-test.sh
       - name: "A decode session with the Exynos video codec block's firmware (hakios.mfc_session.h): the session against a model of the firmware over made-up streams, errors of every kind, frames held and given up, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-session-test.sh
+      - name: "The pictures the S9's video decoder library gives out (mfc27_frames.h): none written again before it was shown, copied whole, and every variant broken on purpose caught (sanitizers)"
+        run: sh tools/mfc-frames-test.sh
       - name: "An encode session with the same firmware (hakios.mfc_encode.h): H.264 pictures in and access units out against a model of the firmware, its memory, sizes and refusals, and every variant broken on purpose caught (sanitizers)"
         run: sh tools/mfc-encode-test.sh
       - name: "What both phones' video codecs are asked through (hakios.vcodec.h): what a block can do, where a picture lies in a surface, an encoder's settings, every number at its limit; and each rule broken in turn, each caught (sanitizers)"

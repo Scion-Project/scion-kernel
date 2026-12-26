@@ -715,12 +715,22 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		lck_mtx_unlock(&apple80211_lock);
 		post(EVENT_SCAN_DONE, NULL, 0);
 		break;
-	case HAKIOS_STA_JOIN_DONE:
+	case HAKIOS_STA_JOIN_DONE: {
+		uint32_t result = status == 0 ? 1 : status == EAUTH ? 21 : status == ETIMEDOUT ? 9 : 2;
+
 		lck_mtx_lock(&apple80211_lock);
-		join_result = status == 0 ? 1 : status == EAUTH ? 21 : status == ETIMEDOUT ? 9 : 2;
+		join_result = result;
 		lck_mtx_unlock(&apple80211_lock);
+#ifdef HAKIOS_APPLE80211_27
+		struct apple80211_assoc_done done;
+
+		hakios_assoc_done_event(&done, result);
+		post(EVENT_ASSOC_DONE, &done, sizeof(done));
+#else
 		post(EVENT_ASSOC_DONE, NULL, 0);
+#endif
 		break;
+	}
 	case HAKIOS_STA_LINK: {
 		struct apple80211_link_changed link;
 		struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
