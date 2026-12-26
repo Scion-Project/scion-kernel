@@ -14,6 +14,7 @@ typedef void (^CompositorScene)(CALayer *root);
 typedef NSDictionary<NSString *, CompositorScene> CompositorScenes;
 
 CompositorScenes *compositor_plain_scenes(void);  /* scenes_plain.mm: what any program can ask of a layer */
+CompositorScenes *compositor_media_scenes(void);  /* scenes_media.mm: videos, bitmaps of any kind, wide colours, particles */
 CompositorScenes *compositor_filter_scenes(void); /* scenes_filters.mm: CoreAnimation's own filters and blends, as the system's interface uses them */
 CompositorScenes *compositor_glass_scenes(void);  /* scenes_glass.mm: shapes as fields of distances, and Liquid Glass made of them */
 

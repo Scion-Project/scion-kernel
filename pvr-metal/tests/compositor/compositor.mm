@@ -6,11 +6,13 @@
  *   COMPOSITOR_FAMILY=N   the Mac's GPU is of Apple's family N at most (see compositor_pose)
  *   COMPOSITOR_CACHE=DIR  where our shaders are kept, for the next run
  *   COMPOSITOR_TRACE=1    what is asked of the device and which pipelines are made; 2: the draws too
+ *   COMPOSITOR_FORMAT=N   the MTLPixelFormat that is drawn to: 80 (BGRA8, as it is), 94 (BGR10A2), 115 (halves) or 554 (BGR10, extended)
  *   COMPOSITOR_FRAMES=N   so many frames (4). In the first ones CoreAnimation makes do with other pipelines while its own are made
  */
 #import "compositor.h"
 #import "NativeBridgeMetalFrontend.h"
 
+#include <math.h>
 #include <unistd.h>
 
 static void
@@ -67,11 +69,39 @@ frames(CARenderer *renderer, CALayer *root, id<MTLCommandQueue> queue, long coun
 	}
 }
 
+/* a row of whatever was drawn to, as bytes: what is below nothing or above white is that */
+static void
+row_as_bytes(uint8_t *to, const void *from, MTLPixelFormat format)
+{
+	for (int x = 0; x < COMPOSITOR_SIDE; x++) {
+		const uint32_t word = ((const uint32_t *)from)[x];
+		const __fp16 *half = (const __fp16 *)from + 4 * x;
+
+		for (int i = 0; i < 4; i++) {
+			const float ten = (float)(word >> 10 * i & 1023);
+			float value;
+
+			if (format == MTLPixelFormatBGRA8Unorm) {
+				value = (float)(word >> 8 * i & 255) / 255;
+			} else if (format == MTLPixelFormatRGBA16Float) {
+				value = half[i == 3 ? 3 : 2 - i];
+			} else if (i == 3) {
+				value = 1; /* two bits of it, or none */
+			} else {
+				value = format == MTLPixelFormatBGR10_XR ? (ten - 384) / 510 : ten / 1023;
+			}
+			to[4 * x + i] = (uint8_t)lrintf(255 * fminf(fmaxf(value, 0), 1));
+		}
+	}
+}
+
 static NSData *
 draw(id<MTLDevice> device, CompositorScene scene, bool ours)
 {
-	MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:COMPOSITOR_SIDE
-	                                                                            height:COMPOSITOR_SIDE mipmapped:NO];
+	const MTLPixelFormat format = (MTLPixelFormat)number("COMPOSITOR_FORMAT", MTLPixelFormatBGRA8Unorm);
+	const NSUInteger row = COMPOSITOR_SIDE * (format == MTLPixelFormatRGBA16Float ? 8 : 4);
+	MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:COMPOSITOR_SIDE height:COMPOSITOR_SIDE mipmapped:NO];
+	NSMutableData *drawn = [NSMutableData dataWithLength:COMPOSITOR_SIDE * row];
 	NSMutableData *picture = [NSMutableData dataWithLength:COMPOSITOR_SIDE * COMPOSITOR_SIDE * 4];
 	id<MTLCommandQueue> queue = [device newCommandQueue];
 	CALayer *root = [CALayer layer];
@@ -92,8 +122,10 @@ draw(id<MTLDevice> device, CompositorScene scene, bool ours)
 	renderer.bounds = root.bounds;
 	[CATransaction commit];
 	frames(renderer, root, queue, number("COMPOSITOR_FRAMES", 4), ours);
-	[target getBytes:picture.mutableBytes bytesPerRow:COMPOSITOR_SIDE * 4 fromRegion:MTLRegionMake2D(0, 0, COMPOSITOR_SIDE, COMPOSITOR_SIDE)
-	     mipmapLevel:0];
+	[target getBytes:drawn.mutableBytes bytesPerRow:row fromRegion:MTLRegionMake2D(0, 0, COMPOSITOR_SIDE, COMPOSITOR_SIDE) mipmapLevel:0];
+	for (int y = 0; y < COMPOSITOR_SIDE; y++) {
+		row_as_bytes((uint8_t *)picture.mutableBytes + y * COMPOSITOR_SIDE * 4, (const char *)drawn.bytes + y * row, format);
+	}
 	return picture;
 }
 
@@ -106,6 +138,7 @@ main(int argc, char **argv)
 		char status[2048] = "";
 		id<MTLDevice> device;
 
+		[all addEntriesFromDictionary:compositor_media_scenes()];
 		[all addEntriesFromDictionary:compositor_filter_scenes()];
 		[all addEntriesFromDictionary:compositor_glass_scenes()];
 		if (argc == 1) {

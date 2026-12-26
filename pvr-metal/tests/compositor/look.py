@@ -10,11 +10,12 @@ import sys
 import zlib
 
 SIDE = 512
-# Nobody's fault. glass, glassfull, images and sdfhighlight: steep refraction and edges of texels, where a colour changes completely from
-# one pixel to the next and the last bits of a place decide which. tilted: an edge is a strip of triangles one pixel wide, and how soft it
-# is comes from a slope (fwidth) between a pixel of the strip and one beside it. Apple's GPU shades such small triangles together, so the
-# one beside it is the next triangle's; here, as Metal says it, it is the same triangle's, carried on beyond its edge.
-ALLOWED = {"glass": 600, "glassfull": 100, "images": 300, "sdfhighlight": 10, "tilted": 250}
+# Nobody's fault. rasterized: one texel where two borders meet, a few of 255 off and twice as large. glass, glassfull, images and
+# sdfhighlight: steep refraction and edges of texels, where a colour changes completely from one pixel to the next and the last bits of a
+# place decide which. tilted: an edge is a strip of triangles one pixel wide, and how soft it is comes from a slope (fwidth) between a
+# pixel of the strip and one beside it. Apple's GPU shades such small triangles together, so the one beside it is the next triangle's;
+# here, as Metal says it, it is the same triangle's, carried on beyond its edge.
+ALLOWED = {"glass": 600, "glassfull": 100, "images": 300, "rasterized": 10, "sdfhighlight": 10, "tilted": 250}
 
 
 def png(path, rows, width):
