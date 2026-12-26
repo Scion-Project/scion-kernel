@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: MIT-0
 # warm-clean-test.sh : warm-clean.sh on a synthetic root (no Apple files). Logs, the switch that puts private data in them, the keychain, the MobileGestalt cache and the network
 # interfaces go, from closed directories (mode 000) too; directories and their modes, `.migrated`, what a warm start is for, and a symbolic link's target stay; a second run removes nothing.
-# Then warm-clean.sh is broken in ten ways, and each has to fail. Linux or macOS. Exit 0 when all of that holds.
+# Then warm-clean.sh is broken in twelve ways, and each has to fail. Linux or macOS. Exit 0 when all of that holds.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); trap 'chmod -R u+rwx "$T"; rm -rf "$T"' EXIT
 mkdir -p "$T/tools/pixel" "$T/tools/fullroot/steps.d"; cp "$H/../fullroot/steps.d/99-var-temp.sh" "$T/tools/fullroot/steps.d/"
 
 GO="db/diagnostics/Persist/1.tracev3 db/diagnostics/logd.0.log log/com.apple.xpc.launchd/launchd.log logs/AKSSetup.log
 logs/CrashReporter/a.ips mobile/Library/Logs/CrashReporter/b.ips Keychains/keychain-2.db Keychains/keychain-2.db-wal
-preferences/SystemConfiguration/NetworkInterfaces.plist preferences/Logging/com.apple.system.logging.plist tmp/x mobile/tmp/com.apple.a/y db/prng.seed db/scion-sapd/sapd.log
+preferences/SystemConfiguration/NetworkInterfaces.plist preferences/Logging/com.apple.system.logging.plist tmp/x mobile/tmp/com.apple.a/y db/prng.seed db/analyticsd/state.sqlite db/scion-sapd/sapd.log
 containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
-STAY="preferences/Logging/.migrated db/diagnostics/.migrated db/uuidtext/.migrated db/uuidtext/AB/CDEF db/uuidtext/dsc/0123 db/lsd/a.csstore db/scion-sapd/sapd-ios preferences/SystemConfiguration/preferences.plist
+STAY="preferences/Logging/.migrated db/diagnostics/.migrated db/uuidtext/.migrated db/uuidtext/AB/CDEF db/uuidtext/dsc/0123 db/analyticsd/config.sqlite db/analyticsd/config.sqlite-wal db/lsd/a.csstore db/scion-sapd/sapd-ios preferences/SystemConfiguration/preferences.plist
 mobile/Containers/Data/InternalDaemon/1/com.apple.LaunchServices-1.csstore mobile/Library/Preferences/p.plist keybags/systembag.kb
 containers/Shared/SystemGroup/systemgroup.com.apple.lsd.iconscache/Library/Caches/icon
 containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/meta.plist"
@@ -55,5 +55,7 @@ broken "closed directories are left open" 's/^\tclose$//; /^trap close/d'
 broken "the seed stays" '/prng.seed$/d'
 broken "the temporary files stay" '/99-var-temp.sh" "$R"/d'
 broken "the log's texts go" 's,^for d in db/diagnostics,& db/uuidtext,'
+broken "analyticsd's list of events goes" "s/^\(drop logs db.analyticsd\).*/\1/"
+broken "what analyticsd counted stays" '/^drop logs db.analyticsd/d'
 broken "the log keeps private data" '/^drop private/d'
-echo "warm-clean-test: OK, $n of 10 mistakes noticed"
+echo "warm-clean-test: OK, $n of 12 mistakes noticed"

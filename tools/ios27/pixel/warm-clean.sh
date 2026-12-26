@@ -14,9 +14,10 @@
 #              SystemConfiguration/NetworkInterfaces.plist   the network interfaces found, with their addresses
 #              db/prng.seed      the random numbers' seed: two phones must not start from one
 #   temp     what 99-var-temp.sh empties, and the files of /private/var/mobile/tmp
-# Kept, because it is what the run was for: data containers, LaunchServices' database, icons, posters, caches, and db/uuidtext: the texts
-# of the programs' log calls, which logd copies out of the shared cache and the programs once. They say nothing about a run, and take
-# 209 MB: without them a root whose writes stay in memory (ufs_root=ram:ios) gives that much memory for them at every start.
+# Kept, because it is what the run was for: data containers, LaunchServices' database, icons, posters, caches, and two that look like logs
+# but say nothing about a run. Without them a root whose writes stay in memory (ufs_root=ram:ios) gives 250 MB for them at every start:
+#   db/uuidtext                       the texts of the programs' log calls: logd copies them out of the shared cache and the programs once
+#   db/analyticsd/config.sqlite*      the system's own list of the events analyticsd may count. What it counted (state.sqlite) goes
 # Safe to run again: a second run removes nothing.
 # Containers of system services have mode 000 and an ACL for iOS's own group: they are opened for the search and closed again.
 set -euo pipefail
@@ -48,9 +49,10 @@ drop() {
 	total=$((total + n))
 }
 
-for d in db/diagnostics log logs mobile/Library/Logs root/Library/Logs db/systemstats db/DumpPanic db/analyticsd db/scion-sapd/sapd.log dextcores audit msgs; do
+for d in db/diagnostics log logs mobile/Library/Logs root/Library/Logs db/systemstats db/DumpPanic db/scion-sapd/sapd.log dextcores audit msgs; do
 	drop logs "$d" ! -name .migrated
 done
+drop logs db/analyticsd ! -name 'config.sqlite*'
 drop private preferences/Logging/com.apple.system.logging.plist
 drop machine Keychains
 drop machine preferences/SystemConfiguration/NetworkInterfaces.plist

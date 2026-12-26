@@ -265,9 +265,10 @@ minutes until the names under the icons and the posters are there and hardly gro
 `warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the test root's switch that writes private data into the log ([LOGS.md](LOGS.md)), the temporary files (`99-var-temp`),
 MobileGestalt's answers about the hardware, the list of network interfaces, the random numbers' seed, and **the keychain**: its items are wrapped with a key made from
 the storage chip's serial number ([KEYSTORE.md](KEYSTORE.md)), QEMU's disk has another one, so the phone could open none of them; securityd
-makes a new one. It removes files only, so every owner stays as iOS set it. The texts of the programs' log calls (`db/uuidtext`) stay: logd's
-helper copies them out of the shared cache and the programs once, 209 MB of them. A root without them, whose writes stay in memory
-(`ufs_root=ram:ios`), gave that memory, and 26 of the emulated processor's seconds, for them at every start.
+makes a new one. It removes files only, so every owner stays as iOS set it. Two things that look like logs stay, because iOS makes them once and
+they say nothing about a run: the texts of the programs' log calls (`db/uuidtext`, 209 MB) and the system's list of the events analyticsd
+may count (`db/analyticsd/config.sqlite`, 42 MB). A root without them, whose writes stay in memory (`ufs_root=ram:ios`), gave that memory for
+them at every start.
 
 Measured on 24 December in QEMU (eight cores on the mini), from the start to Home with its wallpaper and all its icons: about 16 minutes
 for the image `build-root.sh` had just made, about 6 for the same one after `warm-root.sh`. Making it took 48 minutes: the last 800 poster files came
