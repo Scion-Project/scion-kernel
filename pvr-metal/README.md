@@ -12,7 +12,7 @@ What there is:
 | The GPU's instructions, made and read | `compiler/isa/` | fourteen kinds: floats, whole numbers, logic and shifts, conversions, reciprocals and sines, loads and stores, waits and branches, which instances go on, textures, where a texel is, a fragment's inputs, results of vertices and fragments, colours stored or blended, and read back |
 | Whole instructions for a compiler, and the numbers the core has ready | `compiler/isa/pvr_make.h`, `pvr_make_graphics.h`, `pvr_constants.h` | all of them |
 | A task of the core, simulated: up to 128 instances that run together | `compiler/sim/` | all of them, textures with the filters of a sampler too. It stops where a real core would give wrong results without a word: a register nobody wrote, a result that was not waited for, a branch only some instances would take, a field nobody understands |
-| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, texture buffers, images written and atomics on them. Not here yet: textures chosen at run time |
+| Compute shaders from NIR, Mesa's form for them | `compiler/nir/` | arithmetic of 8 to 64 bits, branches and loops that instances go through differently, buffers, addresses, atomics, threadgroup memory, barriers, arrays of a shader's own, SIMD-group and quad functions with a SIMD-group of 32 as on Apple's GPUs, textures sampled, gathered, compared and read, texture buffers, images written and atomics on them. Not here yet: images to write chosen at run time |
 | Vertex and fragment shaders | `compiler/graphics/` | attributes in all of Metal's formats, instances, point sizes, layers, viewports, clip distances; inputs over w or not and beside a pixel's middle, slopes and a texture's own level, SIMD-group functions, fragments given up, depth and sample masks of the shader's own; every format there is to draw to, up to eight targets, read, masked and blended, by the core where it can and in the shader where it cannot; pixels of 2, 4 and 8 samples, shaders that run once for each of them and inputs worked out where a sample is or what is covered. Not here yet: where in its pixel a sample is, and a stencil value of the shader's own, for which nobody knows an instruction of this core |
 | A shader while it is compiled | `compiler/ir/` | blocks of the core's instructions on values without registers |
 | Registers, waits and words | `compiler/back/` | done for what is above. Values there is no register for go to memory |
@@ -78,6 +78,13 @@ between 0 and 1. How it rounds nobody has measured.
   the driver sees it: `driver/kernel/pvr_kernel.h` over a connection to the kernel (`pvr_service.h`, IOKit's on the phone),
   or `driver/gpu/pvr_fake.h` in tests. A device opened without a name, or as the frontend calls it on
   every phone ("starbite"), is over the first, one called "fake" over the second.
+
+Argument buffers: what a function takes out of one is in a list of its own (`native-metal/include/mm_argbuf.h`), and a draw or a
+dispatch follows it on the CPU when it is encoded (`native-metal/src/encode/argument_buffers.c`): the eight bytes at each place are a
+buffer's address or the name a texture or a sampler has (`gpuResourceID`), and what they name is bound to a slot of the function's
+as if the program had bound it. So hazards, residency and the null objects work as for any other binding. Two things follow
+from it: a set the GPU writes, or the program after the draw is encoded, is not seen as it is then, and an array of textures
+without a length, or one longer than there are slots, is refused.
 
 Memory a pass reads is not written again before the pass is through. The driver counts in turns (`driver/memory/pvr_turns.h`):
 what is dropped in one turn can be used again once every pass that was there then has gone. States of textures and
