@@ -1498,7 +1498,9 @@ tex_coord_and_layer(struct air_ctx *c, const struct air_inst *in,
    if (!is_float)
       coord = nir_u2u32(&c->b, coord);
 
-   if (t->is_array) {
+   if (t->dim == GLSL_SAMPLER_DIM_CUBE && !is_float) {
+      coord = air_cube_texel(c, in, n, arg, coord, t->is_array);
+   } else if (t->is_array) {
       if (in->num_operands <= *arg) {
          air_error(c, "intrinsic: air.%s without the array index its signature has",
                    n->part[0]);
@@ -1523,7 +1525,7 @@ tex_coord_and_layer(struct air_ctx *c, const struct air_inst *in,
       coord = nir_vec(&c->b, comps, nc + 1);
    }
 
-   if (coord->num_components != ncoord) {
+   if (coord && coord->num_components != ncoord) {
       air_error(c, "intrinsic: air.%s with a %u-component coordinate, wanting %u",
                 n->part[0], coord->num_components, ncoord);
       return NULL;
@@ -1685,7 +1687,8 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
       arg++;
    }
 
-   unsigned ncoord = coord_components_of(&t);
+   /* a texel of a cube: x, y and which side of all its cubes, for an array of them too (air_cube_texel) */
+   unsigned ncoord = t.dim == GLSL_SAMPLER_DIM_CUBE && (!strcmp(t.op, "read") || !strcmp(t.op, "write")) ? 3 : coord_components_of(&t);
    nir_alu_type dest_type = tex_dest_type(c, in->base.type, n);
    unsigned dest_bits = nir_alu_type_get_type_size(dest_type);
 
@@ -1769,7 +1772,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
    /* ...and the form with a sampler has an integer texel offset after the coordinate (then the level or sample, then
     * the access). Every call in iOS 27.2's QuartzCore passes zero; any other offset is refused by name rather than
     * guessed at. */
-   if (read_with_sampler && !t.is_ms) {
+   if (read_with_sampler && !t.is_ms && !t.no_offset) {
       if (in->num_operands <= arg)
          return air_error(c, "intrinsic: air.%s (a read with a sampler and no offset)", n->part[0]);
       nir_def *off = air_get_ssa(c, in->operands[arg++]);

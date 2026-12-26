@@ -550,6 +550,8 @@ mm_air_unsupported(nir_shader *nir, uint32_t *ubo_mask)
                if (tex->op == nir_texop_txs || tex->op == nir_texop_query_levels ||
                    tex->op == nir_texop_texture_samples)
                   return "a texture size query left after its lowering to the driver's table";
+               if (tex->op == nir_texop_txf && tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE)
+                  return "a texel of a cube read by its number (Bifrost finds one by direction only)";
             }
          }
       }

@@ -143,6 +143,41 @@ test_images_refused(void)
 #undef REFUSED
 }
 
+/* what is behind an image's own state: its levels, and before those of a cube's sides the cube */
+static void
+test_states_behind(void)
+{
+	struct pvr_image flat = plain, cube = plain, sides = plain;
+	uint32_t word[PVR_IMAGE_WORDS], want[PVR_IMAGE_WORDS];
+
+	flat.levels = 5;
+	flat.first_level = 1;
+	flat.level_count = 3;
+	cube.type = PVR_IMAGE_CUBE;
+	cube.width = cube.height = sides.width = sides.height = 32;
+	cube.levels = sides.levels = 5;
+	cube.first_level = 1;
+	cube.level_count = 4;
+	cube.array = sides.array = true;
+	cube.layers = 3;
+	sides.layers = 3 * 6;
+	CHECK(pvr_image_states(&flat) == 3 && pvr_image_states(&cube) == 1 + 4, "how many states");
+	for (uint32_t level = 0; level < 3; level++) {
+		struct pvr_image from = flat;
+
+		from.first_level = 1 + level;
+		from.level_count = 3 - level;
+		CHECK(pvr_image_state(&from, want) && pvr_image_state_of(&flat, level, word) && memcmp(word, want, sizeof(word)) == 0, "a level's state");
+	}
+	CHECK(pvr_image_state(&cube, want) && pvr_image_state_of(&cube, 0, word) && memcmp(word, want, sizeof(word)) == 0, "a cube's own state");
+	for (uint32_t level = 0; level < 4; level++) {
+		sides.first_level = 1 + level;
+		sides.level_count = 4 - level;
+		CHECK(pvr_image_state(&sides, want) && pvr_image_state_of(&cube, 1 + level, word) && memcmp(word, want, sizeof(word)) == 0, "a cube's sides");
+	}
+	CHECK(!pvr_image_state_of(&flat, 3, word) && !pvr_image_state_of(&cube, 5, word), "a state behind the last");
+}
+
 static const struct {
 	const char *name;
 	struct pvr_sampler sampler;
@@ -304,6 +339,7 @@ main(void)
 {
 	test_images();
 	test_images_refused();
+	test_states_behind();
 	test_samplers();
 	test_layouts();
 	test_samples();

@@ -46,5 +46,7 @@ bool test_more(const char *file, nir_builder *b);
 bool test_sets(const char *file, nir_builder *b);
 /* pvr_nir_test_calls.c: that of tests/air/calls.py */
 bool test_calls(const char *file, nir_builder *b);
+/* pvr_nir_test_sides.c: that of tests/air/sides.py */
+bool test_sides(const char *file, nir_builder *b);
 
 #endif /* PVR_NIR_TEST_H */

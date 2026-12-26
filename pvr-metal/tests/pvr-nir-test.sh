@@ -43,7 +43,8 @@ python3 tests/air/make.py "$tmp"
 python3 tests/air/sets.py "$tmp"
 python3 tests/air/locals.py "$tmp"
 python3 tests/air/calls.py "$tmp"
-for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches calls; do
+python3 tests/air/sides.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches calls sides; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 "$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
@@ -219,7 +220,14 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, texel, nir_imm_int(b, -1))", "texel", "what is behind a texture buffer"),
     ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, nir_ieq(b, turn, level));", "nir_push_if(b, nir_imm_true(b));", "one level for all instances"),
     ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, there);", "nir_push_if(b, nir_imm_true(b));", "a texel stored to a level there is none of"),
-    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, of, number, half, PVR_ZERO", "PVR_TYPE_U32, of, PVR_ZERO, half, PVR_ZERO", "states half as far apart"),
+    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, whole, states, half, PVR_ZERO", "PVR_TYPE_U32, whole, PVR_ZERO, half, PVR_ZERO", "states half as far apart"),
+    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, states, pvr_nir_word(c, level, 0), sides, PVR_ZERO", "PVR_TYPE_U32, states, PVR_ZERO, sides, PVR_ZERO", "every level of a cube stored to the first"),
+    ("nir/pvr_nir_texture.c", "return pvr_nir_handle_behind(c, image, sides);", "return image;", "a texel of a cube, not of its sides"),
+    ("nir/pvr_nir_lower_texture.c", "tex->backend_flags |= PVR_TEXTURE_SIDES;", "", "... and with nobody told"),
+    (AIR + "air_more.c", "nir_imul_imm(&c->b, part[1], 6)", "nir_imul_imm(&c->b, part[1], 4)", "cubes of four sides"),
+    (AIR + "air_more.c", "part[0] = nir_iadd(&c->b, nir_imul_imm", "part[1] = nir_iadd(&c->b, nir_imul_imm", "always the first of the cubes"),
+    (AIR + "air_intrinsics.c", "read_with_sampler && !t.is_ms && !t.no_offset", "read_with_sampler && !t.is_ms", "a cube's level taken for an offset"),
+    (AIR + "air_to_nir.c", "sv == AIR_SV_AMPLIFICATION_COUNT)", "sv != AIR_SV_AMPLIFICATION_ID)", "a second viewport"),
     (AIR + "air_more.c", "nir_ushr(b, nir_ushr_imm(b, lo, 1), rest)", "nir_ushr(b, lo, rest)", "a funnel shift one place short"),
     (AIR + "air_more.c", "nir_u2u32(b, x)), 32 - bits), bits)", "nir_u2u32(b, x)), 0), bits)", "sixteen bits turned round in a word"),
     (AIR + "air_more.c", "op[0] == 'r'", "false", "a mean that is rounded the other way"),

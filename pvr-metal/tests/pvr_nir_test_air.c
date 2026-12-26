@@ -256,6 +256,6 @@ test_kernel(const char *file)
 			return;
 		}
 	}
-	test_check(test_more(file, &b) || test_sets(file, &b) || test_calls(file, &b) || test_air_draw(file, &b), "a kernel nobody has a test for", 0, 1);
+	test_check(test_more(file, &b) || test_sets(file, &b) || test_calls(file, &b) || test_sides(file, &b) || test_air_draw(file, &b), "a kernel nobody has a test for", 0, 1);
 	ralloc_free(all);
 }

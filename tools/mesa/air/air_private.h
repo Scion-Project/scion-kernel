@@ -481,6 +481,7 @@ struct air_resource *air_add_resource(struct air_ctx *c, enum air_resource_kind 
 bool air_more_llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name);
 bool air_more_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, bool *handled);
 nir_def *air_reverse_bits(nir_builder *b, nir_def *x);
+nir_def *air_cube_texel(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, unsigned *arg, nir_def *coord, bool array);
 bool air_pack_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n);
 bool air_group_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, bool *handled);
 

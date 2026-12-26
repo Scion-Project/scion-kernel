@@ -195,3 +195,24 @@ air_more_op(struct air_ctx *c, const struct air_inst *in, const struct air_name 
    air_set(c, &in->base, air_val_ssa(c, r));
    return true;
 }
+
+/* Which texel of a cube a read or a write means. Metal says the side after the coordinate and the cube of an array after that
+ * (iOS 27.3's SceneKit: air.write_texture_cube.v4f16(ptr, <2 x i32> coordinate, i32 side, <4 x half> color, i32 level, i32 access)).
+ * NIR has both in one number, six sides to a cube, as Vulkan's shaders count them. */
+nir_def *
+air_cube_texel(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, unsigned *arg, nir_def *coord, bool array)
+{
+   nir_def *part[2] = { NULL, NULL };
+
+   for (unsigned i = 0; i < 1u + array; i++) {
+      part[i] = *arg < in->num_operands ? air_get_ssa(c, in->operands[(*arg)++]) : NULL;
+      if (!part[i] || part[i]->num_components != 1 || coord->num_components != 2) {
+         air_error(c, "intrinsic: air.%s without a side of a cube", n->part[0]);
+         return NULL;
+      }
+      part[i] = nir_u2u32(&c->b, part[i]);
+   }
+   if (array)
+      part[0] = nir_iadd(&c->b, nir_imul_imm(&c->b, part[1], 6), part[0]);
+   return nir_vec3(&c->b, nir_channel(&c->b, coord, 0), nir_channel(&c->b, coord, 1), part[0]);
+}

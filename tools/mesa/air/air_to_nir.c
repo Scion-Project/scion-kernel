@@ -988,7 +988,7 @@ enum air_sysval {
    AIR_SV_THREADS_PER_TG, AIR_SV_TGS_PER_GRID, AIR_SV_THREAD_INDEX_TG,
    AIR_SV_THREADS_PER_GRID, AIR_SV_SIMD_LANE, AIR_SV_SIMD_INDEX, AIR_SV_SIMD_WIDTH,
    AIR_SV_SIMDS_PER_TG, AIR_SV_QUAD_LANE, AIR_SV_QUAD_INDEX, AIR_SV_QUAD_WIDTH,
-   AIR_SV_QUADS_PER_TG, AIR_SV_AMPLIFICATION_ID, AIR_SV_AMPLIFICATION_COUNT,
+   AIR_SV_QUADS_PER_TG, AIR_SV_AMPLIFICATION_ID, AIR_SV_AMPLIFICATION_COUNT, AIR_SV_VIEWPORT,
 };
 
 static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
@@ -1030,6 +1030,8 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
     * NativeMetal (BSD-2-Clause-Patent, 89b22a0). */
    { "air.amplification_id", AIR_SV_AMPLIFICATION_ID },
    { "air.amplification_count", AIR_SV_AMPLIFICATION_COUNT },
+   /* a fragment's: the encoders take one viewport, so it is the first */
+   { "air.viewport_array_index", AIR_SV_VIEWPORT },
 };
 
 static nir_def *
@@ -1086,6 +1088,7 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
    /* a vertex or fragment function's: refused in a kernel, which has no such input in Metal */
    case AIR_SV_AMPLIFICATION_ID:
    case AIR_SV_AMPLIFICATION_COUNT:
+   case AIR_SV_VIEWPORT:
       if (c->nir->info.stage == MESA_SHADER_COMPUTE)
          return NULL;
       return nir_imm_int(&c->b, sv == AIR_SV_AMPLIFICATION_COUNT);

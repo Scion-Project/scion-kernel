@@ -69,8 +69,8 @@ def vertex():
 
 
 def fragment():
-    """word k in column k of the target"""
-    lines = ["  %x = extractelement <4 x float> %place, i32 0", "  %column = fptoui float %x to i32", "  %is0 = fadd float 0.0, 0.0"]
+    """word k in column k of the target, and to each the number of the viewport is added: there is one, the first"""
+    lines = ["  %x = extractelement <4 x float> %place, i32 0", "  %column = fptoui float %x to i32", "  %is0 = uitofp i32 %viewport to float"]
     word = 0
     for i, (words, _) in enumerate(LINKS):
         for k in range(words):
@@ -80,10 +80,12 @@ def fragment():
                 lines.append("  %s = extractelement %s %%l%d, i32 %d" % (own, kind(words), i, k))
             lines.append("  %%c%d = icmp eq i32 %%column, %d\n  %%is%d = select i1 %%c%d, float %s, float %%is%d" % (word, word, word + 1, word, own, word))
             word += 1
-    lines += ["  %%out = insertelement <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>, float %%is%d, i32 0" % word, "  ret <4 x float> %out"]
+    lines += ["  %%all = fadd float %%is0, %%is%d" % word,
+              "  %out = insertelement <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>, float %all, i32 0", "  ret <4 x float> %out"]
     taken, texts = notes(10, ['i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"place"'] +
-                         ['i32 %d, !"air.fragment_input", %s%s, %s' % (i + 1, name(i, n), how, told(i, n)) for i, (n, how) in enumerate(LINKS)])
-    return (HEAD % "pvr_links_fs" + "define <4 x float> @pvr_links_fs(<4 x float> %%place, %s) local_unnamed_addr {\n" %
+                         ['i32 %d, !"air.fragment_input", %s%s, %s' % (i + 1, name(i, n), how, told(i, n)) for i, (n, how) in enumerate(LINKS)] +
+                         ['i32 %d, !"air.viewport_array_index", !"air.arg_type_name", !"uint", !"air.arg_name", !"viewport"' % (len(LINKS) + 1)])
+    return (HEAD % "pvr_links_fs" + "define <4 x float> @pvr_links_fs(<4 x float> %%place, %s, i32 %%viewport) local_unnamed_addr {\n" %
             ", ".join("%s %%l%d" % (kind(n), i) for i, (n, _) in enumerate(LINKS)) + "\n".join(lines) + "\n}\n" +
             FOOT % ("fragment", "pvr_links_fs", "!9", taken) + '!9 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}\n' + texts)
 
