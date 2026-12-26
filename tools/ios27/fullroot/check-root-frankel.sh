@@ -35,7 +35,7 @@ metal = os.path.exists(r + '/private/var/local/mtl2-native')
 if metal and soft == '1':
     print('FAIL  software rendering is asked for, yet /private/var/local/mtl2-native names Metal processes'); bad = 1
 # the programs our steps put on the root and the job that starts each: both or neither
-for path, label in (('/usr/libexec/scion-thermald', 'org.scion.thermald'), ('/usr/libexec/scion-phoned', 'org.scion.phoned')):
+for path, label in (('/usr/libexec/scion-thermald', 'org.scion.thermald'), ('/usr/libexec/scion-phoned', 'org.scion.phoned'), ('/usr/libexec/scion-pvr-ask', 'org.scion.pvr-ask')):
     have, j = os.path.exists(r + path), job(label)
     if have != (j is not None):
         print('FAIL  %s is %s, its job %s is %s' % (path, 'there' if have else 'missing', label, 'there' if j else 'missing')); bad = 1

@@ -215,6 +215,8 @@ jobs:
         run: sh pvr-metal/tests/pvr-sweep-test.sh
       - name: "pvr-compare, which holds what the Pixel 10's driver draws on a software core against what Apple's GPU drew: files with pieces that lie, how near two pictures are, small shaders whose answers are worked out here, twenty mistakes each caught (sanitizers; skips, saying so, without mali-metal's Mesa)"
         run: sh pvr-metal/tests/pvr-compare-test.sh
+      - name: "pvr-ask, the questions for the first day with the Pixel 10's GPU, put to the software core: forty-seven answers as they should be, and fifteen chips that do one thing differently, die, never end or are lost, each reported by the right question without taking the others along (skips, saying so, without mali-metal's Mesa)"
+        run: sh pvr-metal/tests/pvr-ask-test.sh
       - name: "The Pixel 10's Metal driver and its compiler once through, without the mistakes: the four steps above, which a Mac mini skips for want of mali-metal's Mesa (pvr-quick-test.sh)"
         run: sh pvr-metal/tests/pvr-quick-test.sh
 
