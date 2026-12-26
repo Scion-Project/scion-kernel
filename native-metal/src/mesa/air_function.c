@@ -17,6 +17,8 @@ mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding
    unsigned n = 0;
    for (unsigned i = 0; fn && i < fn->info.num_resources && n < max; i++) {
       const struct air_resource *r = &fn->info.resources[i];
+      if (r->argbuf_set != ~0u)
+         continue; /* what an argument buffer names has no index of Metal's */
       struct mm_air_binding b = {.index = r->index, .size = r->size, .air_kind = r->kind, .type_name = r->type_name};
       switch (r->kind) {
       case AIR_RESOURCE_CONSTANT_BUFFER:
@@ -45,7 +47,7 @@ mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding
  * sampler_state_from_air: the word's compare_func is NOT MTLCompareFunction's order (its default, 8, is never). */
 bool
 mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
-                         struct mm_own_sampler states[MM_MAX_TEXTURES])
+                         struct mm_own_sampler states[MM_MAX_SAMPLERS])
 {
    static const uint32_t address[] = {
       [AIR_SAMPLER_CLAMP_TO_ZERO] = 4,   /* MTLSamplerAddressModeClampToZero */
@@ -58,10 +60,10 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
    *api = *own = 0;
    for (unsigned i = 0; fn && i < fn->info.num_resources; i++) {
       const struct air_resource *r = &fn->info.resources[i];
-      if (r->kind != AIR_RESOURCE_SAMPLER)
-         continue;
-      if (r->index >= MM_MAX_TEXTURES) {
-         mm_set_error(MM_DRIVER ": not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
+      if (r->kind != AIR_RESOURCE_SAMPLER || r->argbuf_set != ~0u)
+         continue; /* (one out of an argument buffer: mm_argbuf.h) */
+      if (r->index >= MM_MAX_SAMPLERS) {
+         mm_set_error(MM_DRIVER ": not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_SAMPLERS - 1);
          return false;
       }
       if (!r->inline_sampler) {

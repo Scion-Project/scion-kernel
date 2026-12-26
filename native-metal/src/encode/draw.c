@@ -37,8 +37,8 @@ mo_null_image(NmbDevice *d, enum mo_null_kind kind)
 
 static bool
 mo_bind_stage_textures(NmbDevice *dev, const struct mo_stage_textures *st, struct mm_image *const bound_t[MM_MAX_TEXTURES],
-                       struct mm_sampler *const bound_s[MM_MAX_TEXTURES], struct mm_image *out_t[MM_MAX_TEXTURES],
-                       struct mm_sampler *out_s[MM_MAX_TEXTURES], uint32_t *out_ntex, uint32_t *out_nsamp)
+                       struct mm_sampler *const bound_s[MM_MAX_SAMPLERS], struct mm_image *out_t[MM_MAX_TEXTURES],
+                       struct mm_sampler *out_s[MM_MAX_SAMPLERS], uint32_t *out_ntex, uint32_t *out_nsamp)
 {
    *out_ntex = st->tex_count;
    *out_nsamp = st->samp_count;
@@ -105,6 +105,13 @@ mo_draw(NmbEncoder *e, struct mm_draw *d, uint32_t instances, uint32_t base_inst
        !mo_bind_stage_textures(dev, &rp->stages[1], e->textures[1], e->samplers[1], d->textures, d->samplers,
                                &d->texture_count, &d->sampler_count))
       return false;
+   struct mo_bound to[2] = {
+      {d->buffers[0], &d->buffer_mask[0], d->vs_textures, d->vs_samplers, NULL},
+      {d->buffers[1], &d->buffer_mask[1], d->textures, d->samplers, NULL},
+   };
+   for (unsigned s = 0; s < 2; s++)
+      if (!mo_argbuf_bind(e, s, mm_pipeline_argbuf(rp->p, s), rp->stages[s].samplers.filler, &to[s]))
+         return false;
    memcpy(d->viewport, e->viewport, sizeof(d->viewport));
    memcpy(d->scissor, e->scissor, sizeof(d->scissor));
    /* MM_DEPTH: the encoder's depth/stencil state, stencil references and depth bias, for a pass with a depth or a

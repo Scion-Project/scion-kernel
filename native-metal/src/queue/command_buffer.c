@@ -35,6 +35,7 @@ mo_cb_destroy(NmbCommandBuffer *cb)
       mm_pass_destroy_done(cb->passes[i].pass, gpu_done);
       mo_xr_uses_release(cb->passes[i].xr, cb->passes[i].nr_xr);
    }
+   mo_holds_end(&cb->holds);
    free(cb->passes);
    free(cb->blits);
    free(cb->conv);

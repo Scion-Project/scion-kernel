@@ -6206,11 +6206,12 @@ air_null_texture_slot(struct air_ctx *c)
          highest = MAX2(highest, (int)r->index);
    }
    unsigned slot = (unsigned)(highest + 1);
-   if (slot >= AIR_MAX_TEXTURES) {
+   const unsigned room = c->options && c->options->max_textures ? c->options->max_textures : AIR_MAX_TEXTURES;
+   if (slot >= room) {
       air_error(c, "intrinsic: a null texture needs a reserved slot and this module "
                    "declares textures up to %d, so the slot would be %u -- past the %u "
-                   "this GPU's descriptor table has (AIR_MAX_TEXTURES)",
-                highest, slot, AIR_MAX_TEXTURES);
+                   "this GPU's descriptor table has",
+                highest, slot, room);
       return -1;
    }
 

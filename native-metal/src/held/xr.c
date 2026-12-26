@@ -52,6 +52,7 @@ mo_texture_new_xr(NmbBuffer *b, const struct NmbTextureDescriptor *desc, uint64_
    }
    pthread_mutex_init(&xr->lock, NULL);
    xr->buffer = b;
+   nm_ref(&b->refs);
    xr->cpu = (uint8_t *)b->bo.cpu + offset;
    xr->gpu = b->bo.gpu + offset;
    xr->pitch = bytes_per_row;

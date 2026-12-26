@@ -23,7 +23,7 @@ struct NmbFunction {
  * sampler_count = texture_count), and Metal binds only those the function names. */
 struct mo_samplers {
    uint32_t api;                                /* the [[sampler(n)]] the function declares: the encoder's */
-   struct mm_sampler *own[MM_MAX_TEXTURES];     /* its own, by the translator's index */
+   struct mm_sampler *own[MM_MAX_SAMPLERS];     /* its own, by the translator's index */
    struct mm_sampler *filler;                   /* for the indices it declares not at all */
 };
 
@@ -64,8 +64,8 @@ uint32_t mo_textures_3d(const struct mm_air_function *fn);
 uint32_t mo_textures_cube(const struct mm_air_function *fn);
 bool mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *fn, struct mo_samplers *out);
 void mo_samplers_free(struct mo_samplers *s);
-void mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
-                      struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n);
+void mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_SAMPLERS],
+                      struct mm_sampler *out[MM_MAX_SAMPLERS], uint32_t n);
 
 /* -- render_pipeline.c -- */
 

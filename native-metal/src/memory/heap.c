@@ -26,7 +26,7 @@ mo_heap_round(uint64_t bytes)
 static void
 mo_heap_unref(struct NmbHeap *h)
 {
-   if (h && !--h->refs)
+   if (h && nm_unref(&h->refs))
       free(h);
 }
 
@@ -160,7 +160,7 @@ mo_heap_take(NmbHeap *h, const char *call, uint64_t bytes, uint64_t offset, stru
       return false;
    }
    h->used += need;
-   h->refs++;
+   nm_ref(&h->refs);
    *r = (struct mo_heap_ref){.heap = h, .offset = at, .bytes = need};
    return true;
 }

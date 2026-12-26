@@ -77,6 +77,18 @@ mm_kernel_destroy(struct mm_kernel *k)
 	}
 }
 
+bool
+mm_argument_buffers(void)
+{
+	return true;
+}
+
+const struct mm_argbuf *
+mm_kernel_argbuf(const struct mm_kernel *k)
+{
+	return &k->compiled.facts.argbuf;
+}
+
 void
 mm_kernel_get_props(const struct mm_kernel *k, struct mm_kernel_props *out)
 {

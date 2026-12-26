@@ -8,12 +8,13 @@ target triple = "air64-apple-ios16.0.0"
 define void @buffers() { ret void }
 define void @textures() { ret void }
 define void @set() { ret void }
+define void @sets() { ret void }
 define void @vs() { ret void }
 define void @fs() { ret void }
 define void @fv() { ret void }
 
 !air.fragment = !{!72}
-!air.kernel = !{!19, !37, !45}
+!air.kernel = !{!19, !37, !45, !106}
 !air.vertex = !{!59, !81}
 !0 = !{}
 !1 = !{i32 0, i32 4, i32 3, !"float", !"__elems"}
@@ -97,3 +98,28 @@ define void @fv() { ret void }
 !79 = !{i32 3, !"air.texture", !"air.location_index", ptr @where, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
 !80 = !{!75, !77, !78, !79}
 !81 = !{ptr @fv, !74, !80}
+!82 = !{i32 0, !"air.indirect_buffer", !"air.buffer_size", i32 256, !"air.location_index", i32 2, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !83, !"air.arg_type_size", i32 256, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"Set", !"air.arg_name", !"g"}
+!83 = !{i32 0, i32 8, i32 0, !"float", !"p", !"air.indirect_argument", !84, i32 8, i32 8, i32 0, !"texture2d<float, sample>", !"t", !"air.indirect_argument", !85, i32 16, i32 16, i32 0, !"array<texture2d<float, sample>, 2>", !"u", !"air.indirect_argument", !86, i32 32, i32 4, i32 0, !"float", !"k", !"air.indirect_argument", !87, !"air.struct_type_info", !88, i32 48, i32 32, i32 0, !"Near", !"near", !"air.indirect_argument", i32 11, i32 80, i32 8, i32 0, !"sampler", !"s", !"air.indirect_argument", !91, i32 88, i32 8, i32 0, !"float4", !"q", !"air.indirect_argument", !92, !"air.struct_type_info", !88, i32 96, i32 32, i32 2, !"Near", !"many", !"air.indirect_argument", i32 15, !"air.struct_type_info", !93, i32 160, i32 16, i32 2, !"Cell", !"cells", !"air.indirect_argument", i32 19, i32 192, i32 4, i32 3, !"float", !"w", !"air.indirect_argument", !96, i32 208, i32 8, i32 0, !"Arg", !"deeper", !"air.indirect_argument", !97, i32 216, i32 4, i32 0, !"half2", !"h", !"air.indirect_argument", !101, i32 224, i32 8, i32 2, !"float", !"rows", !"air.indirect_argument", !102, i32 240, i32 16, i32 0, !"array<sampler, 2>", !"ss", !"air.indirect_argument", !103}
+!84 = !{i32 0, !"air.buffer", !"air.location_index", i32 3, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"p"}
+!85 = !{i32 1, !"air.texture", !"air.location_index", i32 5, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
+!86 = !{i32 2, !"air.texture", !"air.location_index", i32 6, i32 2, !"air.sample", !"air.arg_type_name", !"array<texture2d<float, sample>, 2>", !"air.arg_name", !"u"}
+!87 = !{i32 3, !"air.indirect_constant", !"air.location_index", i32 10, i32 1, !"air.arg_type_name", !"float", !"air.arg_name", !"k"}
+!88 = !{i32 0, i32 4, i32 0, !"float", !"a", !"air.indirect_argument", !89, i32 16, i32 16, i32 0, !"float4", !"b", !"air.indirect_argument", !90}
+!89 = !{i32 0, !"air.indirect_constant", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"float", !"air.arg_name", !"a"}
+!90 = !{i32 1, !"air.indirect_constant", !"air.location_index", i32 1, i32 1, !"air.arg_type_name", !"float4", !"air.arg_name", !"b"}
+!91 = !{i32 5, !"air.sampler", !"air.location_index", i32 13, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
+!92 = !{i32 6, !"air.buffer", !"air.location_index", i32 14, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"q"}
+!93 = !{i32 0, i32 8, i32 0, !"texture2d<float, sample>", !"t", !"air.indirect_argument", !94, i32 8, i32 4, i32 0, !"float", !"weight", !"air.indirect_argument", !95}
+!94 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
+!95 = !{i32 1, !"air.indirect_constant", !"air.location_index", i32 1, i32 1, !"air.arg_type_name", !"float", !"air.arg_name", !"weight"}
+!96 = !{i32 9, !"air.indirect_constant", !"air.location_index", i32 23, i32 1, !"air.arg_type_name", !"float", !"air.arg_name", !"w"}
+!97 = !{i32 10, !"air.indirect_buffer", !"air.location_index", i32 26, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !98, !"air.arg_type_size", i32 24, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"Arg", !"air.arg_name", !"deeper"}
+!98 = !{i32 0, i32 8, i32 0, !"texture2d<float, sample>", !"t", !"air.indirect_argument", !94, i32 8, i32 8, i32 0, !"float", !"p", !"air.indirect_argument", !99, i32 16, i32 8, i32 0, !"sampler", !"s", !"air.indirect_argument", !100}
+!99 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"p"}
+!100 = !{i32 2, !"air.sampler", !"air.location_index", i32 2, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
+!101 = !{i32 11, !"air.indirect_constant", !"air.location_index", i32 27, i32 1, !"air.arg_type_name", !"half2", !"air.arg_name", !"h"}
+!102 = !{i32 12, !"air.buffer", !"air.location_index", i32 28, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"rows"}
+!103 = !{i32 13, !"air.sampler", !"air.location_index", i32 30, i32 2, !"air.arg_type_name", !"array<sampler, 2>", !"air.arg_name", !"ss"}
+!104 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"o"}
+!105 = !{!82, !104}
+!106 = !{ptr @sets, !0, !105}
