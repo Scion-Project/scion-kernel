@@ -124,6 +124,25 @@ reference_named(uint8_t *to, NSString *name, MTLDataType type, uint32_t *state)
 	return false;
 }
 
+/* a long row of numbers is a curve to look something up in (RenderBox has sRGB's, there and back, 4096 halves each): smooth, for
+ * whoever rounds the place a last bit apart sees the next number, not any other */
+static bool
+reference_curve(uint8_t *to, MTLArrayType *array)
+{
+	const bool half = array.elementType == MTLDataTypeHalf;
+
+	if (array.arrayLength < 256 || (!half && array.elementType != MTLDataTypeFloat)) {
+		return false;
+	}
+	for (NSUInteger i = 0; i < array.arrayLength; i++) {
+		const float f = sqrtf((float)i / (float)(array.arrayLength - 1));
+		const __fp16 h = f;
+
+		memcpy(to + i * array.stride, half ? (const void *)&h : (const void *)&f, half ? 2 : 4);
+	}
+	return true;
+}
+
 static bool reference_struct(uint8_t *to, MTLStructType *type, uint32_t *state);
 
 static bool
@@ -139,6 +158,9 @@ reference_value(uint8_t *to, NSString *name, MTLDataType type, MTLStructType *st
 	}
 	if (type != MTLDataTypeArray) {
 		return reference_named(to, name, type, state) || reference_scalars(to, type, state) || reference_matrix(to, type, state);
+	}
+	if (reference_curve(to, array)) {
+		return true;
 	}
 	for (NSUInteger i = 0; i < array.arrayLength; i++) {
 		if (!reference_value(to + i * array.stride, name, array.elementType, array.elementStructType, array.elementArrayType, state)) {
