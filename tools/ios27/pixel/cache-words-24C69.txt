@@ -15,3 +15,5 @@
 0x206bb1634 d503237f d65f03c0 cpu: WeatherUI: executeRequests of the animated backgrounds returns at once (they are Metal's: without a device Weather ended itself at every start)
 0x206b8f48c f9400e94 140000ae cpu: WeatherUI: pausing and resuming those backgrounds goes straight on to the caller's completion (Weather ended itself when it left the screen)
 0x206b8f758 aa1303e0 d2800000 cpu: WeatherUI: and has then no scene to release
+0x1bc71d9f4 f9404ff6 d2800036 CoreUI: a picture is looked for in wide colour (P3) first and in sRGB after that, as on the iPhone; the screen says sRGB and then the pictures that exist in P3 alone were not found (Journal ended itself, Reminders showed a question mark)
+0x1846fa164 1a9f97e8 52800028 cpu: QuartzCore: a program that asks for Metal looks once for the GPU, not 300 times in 30 seconds (Safari ends its drawing process after 15 of them: every web page stayed white)
