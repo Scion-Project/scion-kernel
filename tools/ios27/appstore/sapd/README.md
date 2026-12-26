@@ -167,8 +167,9 @@ sapd: signer ready                       once Wi-Fi is up and the setup handshak
 sign(47 bytes) -> signature 485 bytes    one line per signature asked for
 ```
 
-Before Wi-Fi connects, sapd may log `warning: initial signer setup failed (will retry on first
-request)`. This is normal: the first `/sign` request sets the signer up again. In the boot log, the
+Before Wi-Fi connects, sapd says once `no way to Apple's servers yet: the signer waits for a network`.
+It then asks once a minute whether `s.mzstatic.com` answers and does nothing else: the engine is only
+built when it does. A `/sign` request that comes in the meantime is refused at once. In the boot log, the
 signing library adds lines like `hakios: mescal: … -> sapd … bytes`. The App Store then opens on Today
 with its stories, and Weather shows the forecast.
 
