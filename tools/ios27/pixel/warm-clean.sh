@@ -4,8 +4,8 @@
 # "A root that was already started"). It only removes files: an ordinary user's mount without owners cannot write one with the right owner,
 # and everything removed here is made again by the program it belongs to. Directories stay, with their owners.
 #
-#   logs     the unified log, its string files, crash reports, the programs' own text logs. `.migrated` stays: build-root.sh puts it
-#            there so that logd does not look for an older layout
+#   logs     the unified log, crash reports, the programs' own text logs. `.migrated` stays: build-root.sh puts it there so that logd
+#            does not look for an older layout
 #   private  the test root's Enable-Private-Data (docs/ios27/LOGS.md): with it the log has names, addresses and identifiers in plain text
 #   machine  what holds for the machine it was made on and for no other:
 #              Keychains         securityd's items are wrapped with a key from the storage chip's serial number (docs/ios27/KEYSTORE.md).
@@ -14,7 +14,10 @@
 #              SystemConfiguration/NetworkInterfaces.plist   the network interfaces found, with their addresses
 #              db/prng.seed      the random numbers' seed: two phones must not start from one
 #   temp     what 99-var-temp.sh empties, and the files of /private/var/mobile/tmp
-# Kept, because it is what the run was for: data containers, LaunchServices' database, icons, posters, caches.
+# Kept, because it is what the run was for: data containers, LaunchServices' database, icons, posters, caches, and two that look like logs
+# but say nothing about a run. Without them a root whose writes stay in memory (ufs_root=ram:ios) gives 250 MB for them at every start:
+#   db/uuidtext                       the texts of the programs' log calls: logd copies them out of the shared cache and the programs once
+#   db/analyticsd/config.sqlite*      the system's own list of the events analyticsd may count. What it counted (state.sqlite) goes
 # Safe to run again: a second run removes nothing.
 # Containers of system services have mode 000 and an ACL for iOS's own group: they are opened for the search and closed again.
 set -euo pipefail
@@ -46,9 +49,10 @@ drop() {
 	total=$((total + n))
 }
 
-for d in db/diagnostics db/uuidtext log logs mobile/Library/Logs root/Library/Logs db/systemstats db/DumpPanic db/analyticsd db/scion-sapd/sapd.log dextcores audit msgs; do
+for d in db/diagnostics log logs mobile/Library/Logs root/Library/Logs db/systemstats db/DumpPanic db/scion-sapd/sapd.log dextcores audit msgs; do
 	drop logs "$d" ! -name .migrated
 done
+drop logs db/analyticsd ! -name 'config.sqlite*'
 drop private preferences/Logging/com.apple.system.logging.plist
 drop machine Keychains
 drop machine preferences/SystemConfiguration/NetworkInterfaces.plist

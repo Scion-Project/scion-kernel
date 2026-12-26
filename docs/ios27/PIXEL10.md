@@ -260,16 +260,22 @@ Left out for this phone (`lists/skip-frankel.list`), and why:
 The first start of a root makes everything a start needs: LaunchServices' database, the data containers, hundreds of files of posters and what
 the Home Screen draws once. [`tools/ios27/pixel/warm-root.sh`](../../tools/ios27/pixel/warm-root.sh) `COLD.img OUT.img KERNEL` lets QEMU do it: it
 starts a clone of `build-root.sh`'s image with the disk writable, swipes up until Home is there, looks at a copy of the disk every five
-minutes until the names under the icons and the posters are there and hardly grow, ends the run, and cleans and checks what came out.
+minutes until the names under the icons and the posters are there and neither the posters nor `/private/var` grow much any more, ends the
+run, and cleans and checks what came out.
 
 `warm-clean.sh` then takes out what belongs to that run and not to a phone: the logs and crash reports, the test root's switch that writes private data into the log ([LOGS.md](LOGS.md)), the temporary files (`99-var-temp`),
 MobileGestalt's answers about the hardware, the list of network interfaces, the random numbers' seed, and **the keychain**: its items are wrapped with a key made from
 the storage chip's serial number ([KEYSTORE.md](KEYSTORE.md)), QEMU's disk has another one, so the phone could open none of them; securityd
-makes a new one. It removes files only, so every owner stays as iOS set it.
+makes a new one. It removes files only, so every owner stays as iOS set it. Two things that look like logs stay, because iOS makes them once and
+they say nothing about a run: the texts of the programs' log calls (`db/uuidtext`, 209 MB) and the system's list of the events analyticsd
+may count (`db/analyticsd/config.sqlite`, 42 MB). A root without them, whose writes stay in memory (`ufs_root=ram:ios`), gave that memory for
+them at every start.
 
 Measured on 24 December in QEMU (eight cores on the mini), from the start to Home with its wallpaper and all its icons: about 16 minutes
 for the image `build-root.sh` had just made, about 6 for the same one after `warm-root.sh`. Making it took 48 minutes: the last 800 poster files came
 after the first half hour, long after Home looked finished, so do not lower `WARM_LABELS` to end the run sooner.
+`/private/var` tells when iOS is done: per 300 seconds of iOS's own clock it grew by 213, 82, 62, 198 (audiomxd compiles its models for this
+processor, `warm-clean.sh` drops them again) and 47 MB. From 1056 MB on it only does its daily work.
 
 ## First test (for the owner)
 
