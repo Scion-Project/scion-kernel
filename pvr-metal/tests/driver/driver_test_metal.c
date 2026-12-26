@@ -446,6 +446,30 @@ test_many_frames(struct metal *m)
 	test_check(m->fake->stats.creates - made <= 2, "frames that ask for no memory", (long)(m->fake->stats.creates - made));
 }
 
+/* iOS lays out an IOSurface in rows of 64 bytes, and Core Animation asks whether we take that. One 100 pixels wide, behind 64 bytes of something else, is
+ * drawn to and then sampled */
+static void
+test_rows_of_64(struct metal *m)
+{
+	static const char *const asked[5] = { "iosurfaceReadOnlyTextureAlignmentBytes", "iosurfaceTextureAlignmentBytes", "linearTextureAlignmentBytes",
+		"deviceLinearTextureAlignmentBytes", "deviceLinearReadOnlyTextureAlignmentBytes" };
+	const struct NmbSurfacePlane plane = { .offset = 64, .bytes_per_row = 448, .surface = 77 };
+	const struct NmbTextureDescriptor desc = { .type = 2, .format = METAL_BGRA, .width = 100, .height = 100, .levels = 1, .samples = 1, .usage = 5 };
+	NmbTexture *narrow = mmd_texture_new_iosurface(m->pages, &desc, &plane);
+	NmbCommandBuffer *cb = mmd_command_buffer_new(m->queue);
+	uint64_t answer = 0;
+
+	for (unsigned i = 0; i < 5; i++) {
+		test_check(mmd_device_answer(m->device, asked[i], 0, &answer) && answer == 64, asked[i], (long)answer);
+	}
+	test_check(mmd_device_answer(m->device, "minimumLinearTextureAlignmentForPixelFormat:", METAL_BGRA, &answer) && answer == 64, "the public question",
+	    (long)answer);
+	test_check(narrow != NULL && metal_pass(m, cb, narrow, NULL, 100, 100, m->icon, 1) && metal_pass(m, cb, m->offscreen, NULL, 128, 128, narrow, 1) &&
+	    mmd_command_buffer_commit(cb) && mmd_command_buffer_wait(cb, 10000) == 0 && mmd_command_buffer_status(cb) == 4, "a surface with rows of 448 bytes", 0);
+	mmd_command_buffer_release(cb);
+	mmd_texture_release(narrow);
+}
+
 static double
 metal_now(void)
 {
@@ -484,6 +508,7 @@ test_metal(void)
 	test_events(&m);
 	test_failed_job(&m);
 	test_four_samples(&m);
+	test_rows_of_64(&m);
 	test_many_frames(&m);
 	if (getenv("PVR_TIME") != NULL) {
 		metal_time(&m);
