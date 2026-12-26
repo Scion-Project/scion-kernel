@@ -56,7 +56,8 @@ S9 does not have (`lists/daemons-hw.list`, `lists/daemons-bp.keys`, each entry w
 fairplayd.H2 and fairplaydeviceidentityd (SEP FairPlay), security.cryptexd and securityresearchdeviceinit (SEP / Apple SoC), aned (no
 ANE), nearbyd (UWB), appledepthd (depth camera), watchdogd (Apple's hardware watchdog), wifip2pd and replicatord (AWDL), prngseedd (`seputil --daemonize-reseed` fetches entropy from
 the SEP every half hour; without one it fails and launchd starts it again every 10 s, for good: 26 Dec 2026, seen after 41 min in QEMU.
-The kernel's generator keeps reseeding itself from interrupt timing, as before); bluetoothd is
+The kernel's generator keeps reseeding itself from interrupt timing, as before), lskdd (a DRM daemon whose
+keys are the SEP's as well: an hour after the start its daily timer comes due, it ends at once and launchd starts it again every 1.5 s, for good); bluetoothd is
 moved out too and put back by `92-audio-bt` as the hakios-inject one. `lists/daemons-crashloop.list` is empty and `com.apple.rapportd` is
 no longer overridden off. Everything else of iOS 27 runs: Siri, Spotlight, the intelligence/ML daemons, analytics, Photos analysis,
 Music, News, Weather, Health, Home, Game Center, iCloud, Find My, logd, ReportCrash, sharingd, PerfPower*, suggestd, routined, triald...
