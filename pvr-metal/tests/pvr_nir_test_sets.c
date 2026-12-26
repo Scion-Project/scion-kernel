@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
-/* Kernels in AIR that have their textures from an argument buffer, or choose one while they run: those tests/air/sets.py writes. */
+/* Kernels in AIR that have their textures from an argument buffer, or choose one while they run: those tests/air/sets.py
+ * and locals.py write. */
 #include "pvr_nir_test_textures.h"
 
 #define THREADS 256u            /* 32 x 8 of an image's texels */
@@ -105,6 +106,68 @@ sets_arrays(nir_builder *b)
 	}
 }
 
+/* what pvr_locals_cs and pvr_branches_cs are given: two images, and eight words a thread, the first a whole number and the others
+ * floats */
+#define LOCALS_WORDS 8u
+
+static uint32_t *
+locals_given(void)
+{
+	uint32_t *in = (uint32_t *)run.buffer[1];
+
+	sets_images(2);
+	for (unsigned i = 0; i < THREADS * LOCALS_WORDS; i++) {
+		in[i] = i % LOCALS_WORDS == 0 ? test_random() % 8u : fui((float)(test_random() % 1000u));
+	}
+	return in;
+}
+
+/* pvr_locals_cs: a struct of numbers, textures and buffers that a function it is handed to, a loop and the shader itself change */
+static void
+sets_locals(nir_builder *b)
+{
+	enum { RESULTS = 8 };
+	const float *out = (const float *)run.buffer[0];
+	const uint32_t *in = locals_given();
+
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < THREADS; i++) {
+		const float *got = out + RESULTS * i, *floats = (const float *)in + LOCALS_WORDS * i;
+		const uint32_t x = i % 32u, y = i / 32u, n = in[LOCALS_WORDS * i], odd = n & 1u, turns = n >> 1;
+		float sum = odd ? 2.0f : 1.0f;
+
+		sets_same(got[0], sets_texel(odd, x, y), "a texture a function put into the struct, on one path");
+		sets_same(got[1], sets_texel(0, x, y), "a texture put back after the struct was copied");
+		sets_same(got[3], sum, "a number of the copy");
+		sets_same(got[4], sum * 3.0f, "a number stored through the struct's pointer into itself");
+		for (uint32_t k = 0; k < turns; k++) {
+			sum += floats[1u + odd + k];
+		}
+		sets_same(got[2], sum, "what a loop read by the struct's own pointer");
+		sets_same(got[5], floats[1u + odd + turns], "how far a loop moved the struct's pointer");
+		sets_same(got[6], (float)i, "a number of a struct stored whole");
+		sets_same(got[7], sets_texel(1, x, y), "a texture of a struct stored whole");
+	}
+}
+
+/* pvr_branches_cs: the odd ones wrote a second time */
+static void
+sets_branches(nir_builder *b)
+{
+	const float *out = (const float *)run.buffer[0];
+	const uint32_t *in = locals_given();
+
+	if (!test_run(b, &run)) {
+		return;
+	}
+	for (uint32_t i = 0; i < THREADS; i++) {
+		sets_same(out[2u * i], in[LOCALS_WORDS * i] & 1u ? 2.0f : 1.0f, "a number beside a texture that one path wrote again");
+		sets_same(out[2u * i + 1u], sets_texel(0, i % 32u, i / 32u), "the texture beside it");
+	}
+}
+
 bool
 test_sets(const char *file, nir_builder *b)
 {
@@ -114,6 +177,10 @@ test_sets(const char *file, nir_builder *b)
 		sets_members(b);
 	} else if (strstr(file, "pvr_arrays_cs") != NULL) {
 		sets_arrays(b);
+	} else if (strstr(file, "pvr_locals_cs") != NULL) {
+		sets_locals(b);
+	} else if (strstr(file, "pvr_branches_cs") != NULL) {
+		sets_branches(b);
 	} else {
 		return false;
 	}
