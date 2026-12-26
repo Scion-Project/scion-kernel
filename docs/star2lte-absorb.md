@@ -62,6 +62,8 @@ Commits that carry the author's code carry the author's name.
 |---|---|---|
 | Texture reference counts | counted atomically: a texture was freed under backboardd when two threads changed the count at once | `native-metal/src/support/refs.h` |
 | Metal watchdog | the time a whole process was suspended is no GPU hang | `native-metal/src/queue/wait.c` |
+| Storage in turns | a long read lets a waiting thread have the disk every 64 KiB; writes stay whole here (a warm restart may take the disk between two turns) | fork `bsd/dev/herolte_ufs.c` |
+| Auto-brightness | the light sensor's properties CoreBrightness reads (from UniXNU's QcomQshSensors), and a steady light given again | fork `SweetHIDSensors.cpp`, `hakios.ssp_light.h` |
 | looksmgr | the author's small app for Liquid Glass, transparency and motion; optional, `ENABLE_LOOKSMGR=1`. Its choice of the screen's size shows only on a kernel that reads that size from the disk, as his does | `tools/ios27/looksmgr/` |
 | Bluetooth switched off | bluetoothd jumped to address 0 (our serial transport has no close function) and then ended itself because the transport did not power off. Their two places are of 27.2.1; 27.3's were found by the code around them | `tools/ios27/fullroot/steps.d/93-bt-off.sh` |
 | The decoder's pictures | the hardware decoder's frames stay in its process, a copy is given out; 20 pictures held, not 6 | `tools/ios27/video/mfc27_frames.h` |
@@ -94,6 +96,8 @@ Commits that carry the author's code carry the author's name.
 | `/arm-io/wlan` in the S9+'s tree | the root's Wi-Fi step lets wifid start without it, as on the S9 |
 | A probe image that restarts into recovery | a bring-up tool |
 | The author's measuring tools (`pmu`, `tlbtest`, `presents`, `shot`, ...) and one phone's repairs (`star2_*_move`) | not for a shared tree |
+| Fault-around (four 4 KB pages entered for one fault in a 16 KB map) | in the core of the VM, for every process, with no measurement and no phone of ours to test it on. Two things to settle first: it enters neighbours before `vm_fault_complete()` has the faulted page, and `vm_fault_enter()` can take an object's shared lock again where unmodified pages are tracked (not in our build); and it needs a boot argument that is off by default |
+| Camera and torch sharing a bus lock | needed only with the S9+'s camera driver. Our torch talks to that chip once, before the camera starts, and is two pins after |
 | Shaders that need argument buffers (Weather's animated sky): a function that draws nothing, given for them by name (`vfx_`, `particle_`, `custom_mesh_`), and every layer of such a process shown once a second after its first ten frames | iOS is told that a function works which does not, and a layer that does move would be slowed too: it cannot be told apart by any property of the shader. A refusal is answered from memory here (`RefusedFunctions.h`). The cure is argument buffers in the compiler and the bridge |
 | The screen's size from a file read as the kernel starts | the kernel would delete MobileGestalt's cache and change the canvas under a booting iOS; ours is on the boot image's line, where a bad size is undone by the image before it |
 | Cache patch that switches content protection's check off | nothing here touches content protection |

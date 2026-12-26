@@ -40,6 +40,33 @@ memory_copy(unsigned words, unsigned bits, unsigned align)
 	}
 }
 
+/* two words, and a word an address gives, that say they are at an even address and are not: they are halves[n], or
+ * `more` bytes behind something */
+static void
+memory_promise(unsigned size, unsigned more)
+{
+	nir_builder b = test_shader("promise", 16, 1, 1);
+	nir_def *which, *offset, *value, *address;
+
+	memory_start(1, 1, 1);
+	which = nir_load_local_invocation_index(&b);
+	offset = nir_iadd_imm(&b, nir_ishl_imm(&b, nir_iadd_imm(&b, nir_imul_imm(&b, which, 9), 1), size), more);
+	value = nir_load_ssbo(&b, 2, 32, nir_imm_int(&b, 0), offset, .align_mul = 8);
+	nir_store_ssbo(&b, value, nir_imm_int(&b, 1), offset, .align_mul = 8);
+	address = nir_iadd(&b, nir_imm_int64(&b, (int64_t)RUN_ADDRESS(0)), nir_u2u64(&b, nir_imul_imm(&b, which, 1u << size)));
+	address = nir_iadd_imm(&b, address, 1u << size);
+	test_store(&b, nir_load_global(&b, 1, 32, address, .align_mul = 4), 1, nir_iadd_imm(&b, nir_imul_imm(&b, which, 4), 12288));
+	if (!test_run(&b, &run)) {
+		return;
+	}
+	for (unsigned i = 0; i < 16; i++) {
+		const unsigned at = ((9 * i + 1) << size) + more;
+
+		test_check(memcmp(run.buffer[1] + at, run.buffer[0] + at, 8) == 0, "promise", i, at);
+		test_check(memcmp(run.buffer[1] + 12288 + 4 * i, run.buffer[0] + ((i + 1) << size), 4) == 0, "promise: an address", i, 0);
+	}
+}
+
 /* constants, an address, a store with holes and the size of a buffer */
 static void
 memory_kinds(void)
@@ -252,6 +279,13 @@ memory_who(unsigned x, unsigned y, unsigned z)
 	}
 }
 
+static void
+memory_meet(nir_builder *b)
+{
+	nir_barrier(b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP, .memory_semantics = NIR_MEMORY_ACQ_REL,
+	    .memory_modes = nir_var_mem_shared);
+}
+
 /* each instance leaves a number for its neighbour, everybody waits, and it takes the one left for it; three times. One
  * in three goes another way in between */
 static void
@@ -268,11 +302,9 @@ memory_barrier(unsigned size)
 	value = nir_iadd(&b, nir_imul_imm(&b, nir_iadd_imm(&b, which, 1), 1000), nir_channel(&b, nir_load_workgroup_id(&b), 1));
 	for (unsigned i = 0; i < 3; i++) {
 		nir_store_shared(&b, value, nir_imul_imm(&b, next, 4), .align_mul = 4);
-		nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP, .memory_semantics = NIR_MEMORY_ACQ_REL,
-		    .memory_modes = nir_var_mem_shared);
+		memory_meet(&b);
 		value = nir_iadd_imm(&b, nir_load_shared(&b, 1, 32, nir_imul_imm(&b, which, 4), .align_mul = 4), 1);
-		nir_barrier(&b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP, .memory_semantics = NIR_MEMORY_ACQ_REL,
-		    .memory_modes = nir_var_mem_shared);
+		memory_meet(&b);
 		other = nir_iadd_imm(&b, value, 0);
 		nir_push_if(&b, nir_ieq_imm(&b, nir_umod_imm(&b, which, 3), 0));
 		value = nir_iadd_imm(&b, other, 1000000);
@@ -375,6 +407,9 @@ test_memory(void)
 		}
 	}
 	memory_copy(16, 32, 4);
+	memory_promise(1, 32);
+	memory_promise(2, 32);
+	memory_promise(6, 34);
 	memory_kinds();
 	memory_paths();
 	memory_walk();

@@ -184,7 +184,7 @@ pvr_pipeline_make(struct pvr_pipeline *pipeline, const struct pvr_pipeline_state
 	}
 	r.coefficients = fragment->fragment.coefficients;
 	r.vertex_shares = vertex->shared_words != 0;
-	r.decides = fragment->fragment.kills || fragment->fragment.gives_samples;
+	r.decides = fragment->fragment.gives_result;
 	r.many = many;
 	pvr_record_make(record, &r);
 	gpu = pvr_room_put(rooms, PVR_ROOM_RECORDS, record, PVR_RECORD_WORDS, PVR_RECORD_BYTES);

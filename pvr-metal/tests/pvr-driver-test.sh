@@ -38,7 +38,7 @@ libs = shlex.split(open(out + "/mali-metal.libs").read())
 warnings = ("-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-type-limits").split()
 apple = ["-framework", "CoreFoundation", "-framework", "IOKit"] if sys.platform == "darwin" else []
 own = ["-I" + d for d in folders("pvr-metal/driver/*", "pvr-metal/stream", "pvr-metal/state", "pvr-metal/compiler", "pvr-metal/compiler/*",
-    "pvr-metal/tests", "pvr-metal/tests/driver", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
+    "pvr-metal/tests", "pvr-metal/tests/driver", "pvr-metal/tests/core", "drivers/gpu/pvr/program", "drivers/gpu/pvr/mmu", "drivers/gpu/pvr/user", "native-metal/include",
     "native-metal/src", "tools/ios27/metal2/bridge")]
 sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 # the driver and what is under it, all of native-metal with a refusing stub for each call it does not have, and the test
@@ -53,7 +53,8 @@ subprocess.run([sys.executable, "native-metal/tools/gen-stubs.py", "tools/ios27/
 own += ["-I" + gen, "-DRUN_TEXELS=1310720u"]               # the tables of a conversion are one texture
 under.append(gen + "/stubs.c")
 # what reads a command list as the core does, and what runs a shader as it does
-under += ["pvr-metal/tests/pvr_stream_walk.c", "pvr-metal/tests/pvr_nir_run.c", "pvr-metal/tests/pvr_nir_run_draw.c", *glob.glob("pvr-metal/compiler/sim/*.c")]
+under += ["pvr-metal/tests/pvr_stream_walk.c", "pvr-metal/tests/pvr_fake_memory.c", "pvr-metal/tests/pvr_nir_run.c", "pvr-metal/tests/pvr_nir_run_draw.c", *glob.glob("pvr-metal/compiler/sim/*.c"),
+    *sorted(glob.glob("pvr-metal/tests/core/*.c"))]
 pool = concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", os.cpu_count())))
 
 def compiled(source, to, extra, first=()):
@@ -62,7 +63,7 @@ def compiled(source, to, extra, first=()):
     return o
 def build(to, extra):
     os.mkdir(to)
-    return list(pool.map(lambda s: compiled(s, to, extra + (warnings + ["-Werror"] if "/driver/" in s else ["-w"])), driver + under))
+    return list(pool.map(lambda s: compiled(s, to, extra + (warnings + ["-Werror"] if "/driver/" in s or "/core/" in s else ["-w"])), driver + under))
 def linked(objects, to, extra):
     r = subprocess.run(["cc", *extra, *objects, *libs, *apple, "-lm", "-lpthread", "-o", to], capture_output=True, text=True)
     if r.returncode:
@@ -184,7 +185,8 @@ mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "", 
 mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "reach->image &&", "a buffer over an image that was written")
 mistake("pass/pvr_pass_parts.c", "(reach->image || wrote->at[i].image) &&", "wrote->at[i].image &&", "an image over a buffer that was written")
 mistake("pass/pvr_pass_parts.c", "\t\twrote->more = true;\n", "", "more memory written than there is room to say")
-mistake("pass/pvr_pass_parts.c", "return wrote->more && reach->image;", "return wrote->more;", "a job for each buffer when much was written")
+mistake("pass/pvr_pass_parts.c", "return wrote->more_images || (", "return (", "a buffer over an image there was no room to write down")
+mistake("pass/pvr_pass_parts.c", "(wrote->more && reach->image);", "wrote->more;", "a job for each buffer when much was written")
 mistake("pass/pvr_pass.c", "pass->uses.nr = pass->early.nr = pass->parts.n = 0;", "pass->uses.nr = pass->early.nr = 0;", "the parts of the pass before")
 mistake("gpu/pvr_submit.c", "i < work->n_before && taken;", "i < work->n_before;", "a part behind one that was not taken")
 mistake("gpu/pvr_submit.c", "\t\twork->before[i] = part.job;\n", "", "parts whose numbers are lost")

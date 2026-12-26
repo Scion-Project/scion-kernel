@@ -40,9 +40,11 @@ for k in ../mali-metal/shaders/mm_tg_cs ../mali-metal/shaders/mm_scratch_cs ../m
 	"$LLVM_AS" $k.ll -o "$tmp/$(basename $k).bc"
 done
 python3 tests/air/make.py "$tmp"
-for k in more slots levels depths; do
+python3 tests/air/sets.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
+"$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
 for k in tri_vs tint_vs ptint_vs hole_vs ahole_vs psiz_vs clip_vs vid_vs devbuf_vs vtex_vs \
 	tri_fs tint_fs ptint_fs ctex_fs tex3d_fs txs_fs sm_fs np_fs mrt_fs fetch_fs devbuf_fs; do
 	"$LLVM_AS" ../mali-metal/shaders/mm_$k.ll -o "$tmp/mm_$k.bc"
@@ -84,6 +86,11 @@ mistakes = [
     ("nir/pvr_nir_alu.c", "a.neg ^= b.neg;", "", "the sign of the second factor"),
     ("nir/pvr_nir_alu.c", "\t\tfirst = 1;", "\t\tfirst = 0;", "the upper half of 64 bits"),
     ("nir/pvr_nir_alu.c", "if (pvr_nir_can_change(alu->src[i].src.ssa)) {", "if (0) {", "a register's value read after it changed"),
+    ("nir/pvr_nir_alu.c", "in.field[PVR_S1_FMT] = s1.format;", "", "a second factor that is a half taken for a float"),
+    ("nir/pvr_nir_alu.c", "half != NULL ? PVR_FORMAT_HALF : PVR_FORMAT_FLOAT", "PVR_FORMAT_FLOAT", "a float where a half belongs"),
+    ("nir/pvr_nir_half.c", "alu->fp_math_ctrl |= nir_fp_exact;", "", "halves that keep the bits of a float"),
+    ("nir/pvr_nir_half.c", "|| !list_is_singular(&alu->def.uses)", "", "a float others read, too, made a half only"),
+    ("nir/pvr_nir_half.c", " && !pvr_nir_can_change(alu->src[0].src.ssa) ? alu", " ? alu", "a half read where it is another one already"),
     ("nir/pvr_nir_compare.c", "|| pvr_nir_can_change(alu->src[0].src.ssa)", "", "a comparison made again with what is there now"),
     ("nir/pvr_nir_compare.c", "PVR_ZERO, no, yes)", "PVR_ZERO, yes, no)", "a choice the wrong way round"),
     ("nir/pvr_nir_compare.c", "least ? PVR_COMPARE_LT : PVR_COMPARE_GT", "PVR_COMPARE_LT", "the most of two is the least"),
@@ -128,6 +135,22 @@ mistakes = [
     ("ir/pvr_scratch.c", "PVR_SPECIAL_SCRATCH_SLOT)", "PVR_SPECIAL_INSTANCE)", "another task's scratch"),
     ("nir/pvr_nir_scratch.c", "PVR_SCRATCH_APART / 4u", "1", "another instance's scratch"),
     ("nir/pvr_nir_scratch.c", "nir_iand_imm(b, offset->ssa, 3) :", "nir_imm_int(b, 0) :", "the first byte of a word for all four"),
+    ("nir/pvr_nir_lower.c", "wrong = pvr_nir_lower_meetings(nir);", "wrong = NULL;", "tasks that do not come to a meeting"),
+    ("nir/pvr_nir_meet.c", "	nir_cf_reinsert(&other, nir_before_cf_list(then ? &second->else_list : &second->then_list));\n", "", "the other side of an if with a meeting"),
+    ("nir/pvr_nir_meet.c", "nir_before_cf_list(then ? &second->then_list : &second->else_list)", "nir_before_cf_list(&second->then_list)", "a meeting behind else"),
+    ("nir/pvr_nir_meet.c", "nir_src_is_divergent(&nir_cf_node_as_if(n)->condition)", "false", "a loop with a meeting that not all go into"),
+    ("nir/pvr_nir_meet.c", "nir_loop_is_divergent(nir_cf_node_as_loop(n))", "false", "a meeting some of them come to more often"),
+    ("nir/pvr_nir_numbers.c", "nir_umin(b, whole, pvr_numbers_all(b, whole, u_uintN_max(bits)))", "whole", "a colour over 1 that starts again at 0"),
+    ("nir/pvr_nir_numbers.c", "whole = nir_imin(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_max(bits)));", "", "a number too big for its half"),
+    ("nir/pvr_nir_numbers.c", "nir_imax(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_min(bits)))", "whole", "a number too small for its half"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "x", "no powers of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "nir_fabs(b, x)", "a root of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "odd", "every odd power below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "nir_flt_imm(b, x, 0)", "even powers below 0 too"),
+    ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, pvr_nir_lower_align);\n", "", "halves taken for words"),
+    ("nir/pvr_nir_align.c", "*offset += (uint32_t)nir_scalar_as_uint(s);", ";", "what is constant in an address"),
+    ("nir/pvr_nir_align.c", "return MIN2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "return MAX2(pvr_nir_zeros(nir_scalar_chase_alu_src(s, 0), deep - 1), pvr", "a sum as even as its evener part"),
+    ("nir/pvr_nir_subgroup.c", "nir_store_var(b, mine, nir_vec(b, words, n), nir_component_mask(n));", "nir_store_var(b, mine, nir_imm_zero(b, n, 32), nir_component_mask(n));", "nothing for those that are moved in"),
     ("nir/pvr_nir_subgroup.c", "nir_iadd_imm(b, number, g * PVR_SIMD_WIDTH)", "number", "all groups read the first one"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g);", "nir_imm_true(b);", "the first of the task for all its groups"),
     ("nir/pvr_nir_subgroup.c", "nir_ieq_imm(b, s->group, g), one, mine", "nir_ine_imm(b, s->group, g), one, mine", "what another group read"),
@@ -159,7 +182,9 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "least != NULL ? nir_fmax(b, level, pvr_texture_wide(b, least, nir_type_float)) :", "", "no least level"),
     ("nir/pvr_nir_lower_texture.c", ".lower_txd_clamp = true,", "", "gradients that do not stop at a level"),
     ("nir/pvr_nir_lower_texture.c", "nir_pop_if(b, NULL);\n\treturn nir_if_phi(b, curved, color);", "nir_pop_if(b, NULL);\n\treturn color;", "sRGB stored as it is"),
-    ("nir/pvr_nir_lower_texture.c", "nir_umin(b, level, nir_iadd_imm(b, levels, -1))", "level", "a texel of a level that is not there"),
+    ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, level, nir_imm_int(b, 0))", "level", "a texel of a level that is not there"),
+    ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, &tex->def, nir_imm_zero(b, tex->def.num_components, tex->def.bit_size))", "&tex->def", "... and what it is"),
+    ("nir/pvr_nir_lower.c", "nir_isub_imm(b, 31,", "nir_isub_imm(b, 32,", "one zero more in front"),
     ("nir/pvr_nir_lower_texture.c", "shared ? PVR_TEXTURE_SHARED : 0", "0", "an image read as if nobody wrote it"),
     ("nir/pvr_nir_texture.c", "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);",
      "pvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddx), i, 1);\n\t}\n\tfor (unsigned i = 0; i < axes; i++) {\n\t\tpvr_nir_row_add(c, row, nir_get_tex_src(tex, nir_tex_src_ddy), i, 1);", "gradients one after the other"),
@@ -167,8 +192,8 @@ mistakes = [
     ("nir/pvr_nir_texture.c", "in.field[PVR_AS_FLOAT] = nir_alu_type_get_base_type(tex->dest_type) == nir_type_float;", "in.field[PVR_AS_FLOAT] = 1;", "whole numbers made floats"),
     ("nir/pvr_nir_texture.c", "PVR_TEXTURE_GATHER ? tex->component : parts - 1u", "PVR_TEXTURE_GATHER ? 0 : parts - 1u", "always the first component gathered"),
     ("nir/pvr_nir_texture.c", "store.field[PVR_WHEN] = PVR_IF_CLEAR;", "", "a texel stored beside the image"),
-    ("nir/pvr_nir_texture.c", "tex->texture_index, 1)", "0, 1)", "always the first texture"),
-    ("nir/pvr_nir_texture.c", "tex->sampler_index, 1)", "0, 1)", "always the first sampler"),
+    ("nir/pvr_nir_texture.c", "PVR_SHARED_TEXTURE, tex->texture_index)", "PVR_SHARED_TEXTURE, 0)", "always the first texture"),
+    ("nir/pvr_nir_texture.c", "PVR_SHARED_SAMPLER, tex->sampler_index)", "PVR_SHARED_SAMPLER, 0)", "always the first sampler"),
     ("nir/pvr_nir_texture.c", "(uint32_t)(deep || array) << 2", "(uint32_t)deep << 2", "always the first layer"),
     ("graphics/pvr_vertex_fetch.c", "nir_iadd(b, instance, nir_load_base_instance(b))", "instance", "an instance's attribute without the draw's first one"),
     ("graphics/pvr_vertex_fetch.c", "a->rate <= 1", "true", "an attribute that goes on with every instance"),
@@ -197,6 +222,30 @@ mistakes = [
     (AIR + "air_more.c", "nir_u2u32(b, x)), 32 - bits), bits)", "nir_u2u32(b, x)), 0), bits)", "sixteen bits turned round in a word"),
     (AIR + "air_more.c", "op[0] == 'r'", "false", "a mean that is rounded the other way"),
     (AIR + "air_more.c", "nir_flt_imm(b, x, 0.0), nir_fneg(b, r), r)", "nir_imm_false(b), r, r)", "asinh without its sign"),
+    (AIR + "air_atomics.c", "aop = nir_atomic_op_fadd", "aop = nir_atomic_op_iadd", "floats added in memory as whole numbers"),
+    (AIR + "air_atomics.c", "is_float ? nir_fneg(&c->b, v) : nir_ineg", "is_float ? v : nir_ineg", "a float added instead of taken away"),
+    (AIR + "air_atomics.c", "aop = nir_atomic_op_fmin", "aop = nir_atomic_op_fmax", "the greatest float for the least"),
+    (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = false;", "a slot for each of a shader's own samplers"),
+    (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
+    (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
+    (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
+    (AIR + "air_to_nir.c", "return !air_type_holds_pointer(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(t);", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "p.binding = index + i;", "p.binding = index;", "an array of textures that is one"),
+    (AIR + "air_to_nir.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
+    (AIR + "air_choice.c", "p.offset, air_table_index(c, &b->ptr));", "air_table_index(c, &b->ptr), p.offset);", "the texture that is not chosen"),
+    (AIR + "air_argbuf.c", "nir_ieq_imm(&c->b, off, m->offset)", "nir_ine_imm(&c->b, off, m->offset)", "a texture of a set that is not the one chosen"),
+    (AIR + "air_argbuf.c", "ptr->binding = ab->metal_index;", "ptr->binding = ab->metal_index + 1;", "the numbers of a set out of another buffer"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_push_if(b, mine);", "nir_push_if(b, nir_imm_true(b));", "every instance the texture of the first"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_ieq_imm(b, which, i)", "nir_ine_imm(b, which, i)", "the width of another texture"),
+    ("nir/pvr_nir_lower_chosen.c", "PVR_SAMPLERS_MOST, pvr_chosen_sampler)", "PVR_SAMPLERS_MOST, pvr_chosen_texture)", "a texture taken for a sampler"),
+    ("nir/pvr_nir_lower_texture.c", "nir_tex_src_min_lod) < 0 && !pvr_texture_is_chosen(tex))", "nir_tex_src_min_lod) < 0)", "the level of a chosen texture from whoever has a turn"),
+    ("nir/pvr_nir_lower_chosen.c", "nir_iadd_imm(b, more, tex->texture_index)", "more", "a texture's number without its first part"),
+    (AIR + "air_bicubic.c", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.5)", "nir_fmul_imm(b, nir_fsub(b, f3, f2), 0.75)", "a bicubic filter of another curve"),
+    (AIR + "air_bicubic.c", "nir_fdiv(b, w2, middle)", "w2", "two texels in one look, not in their shares"),
+    (AIR + "air_bicubic.c", ".lod = nir_imm_float(b, 0)", ".lod = nir_imm_float(b, 1)", "a bicubic look at a smaller level"),
+    (AIR + "air_bicubic.c", "nir_channel(b, given, 2)", "nir_imm_float(b, 0)", "a bicubic look at the first layer"),
+    (AIR + "air_bicubic.c", "if (offset >= 0)", "if (false)", "a bicubic look without its offset"),
+    (AIR + "air_samplers.c", ".sampler = state, .bicubic = bicubic,", ".sampler = state,", "a bicubic sampler taken for a linear one"),
     (AIR + "air_pack.c", "shift += f->width[i];", "shift += 8;", "fields of a pixel in the wrong place"),
     (AIR + "air_pack.c", "x = nir_fround_even(b, nir_fmul_imm(b, x, most));", "x = nir_fmul_imm(b, x, most);", "a pixel cut off and not rounded"),
     (AIR + "air_groups.c", "strstr(op, \"_inclusive_\") != NULL", "false", "a quad's sum without its own lane"),
@@ -206,7 +255,8 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "nir_udiv_imm(b, texel, PVR_TEXTURE_BUFFER_ROW)", "nir_imm_int(b, 0)", "a texture buffer of one row"),
     ("graphics/pvr_fragment_inputs.c", "nir_channel(b, apart, 0), nir_channel(b, slope, 2)", "nir_channel(b, apart, 0), nir_channel(b, slope, 1)", "beside the middle by the wrong slope"),
     ("graphics/pvr_fragment_inputs.c", "return over_w ? nir_fmul(b, is, nir_frcp(b, pvr_fragment_beside(b, 1, rows->at[PVR_INPUT_OVER_W][0], apart))) : is;", "return is;", "beside the middle, and still over w"),
-    ("graphics/pvr_fragment_inputs.c", "of = nir_f2f32(b, of);", "of = nir_f2f32(b, nir_fneg(b, of));", "a half's slope the other way"),
+    ("graphics/pvr_fragment_inputs.c", "const nir_scalar from = rounded ?", "const nir_scalar from = false ?", "a slope of what was rounded"),
+    ("graphics/pvr_fragment_inputs.c", "of = pvr_fragment_whole(b, of);", "of = pvr_fragment_whole(b, nir_fneg(b, of));", "a half's slope the other way"),
     ("graphics/pvr_fragment_inputs.c", "+ nir_intrinsic_component(in);\n\tnir_def *is;", ";\n\tnir_def *is;", "always the first parts of an input"),
     ("graphics/pvr_select_fragment.c", "PVR_PERSPECTIVE_ONE : PVR_PERSPECTIVE_NONE", "PVR_PERSPECTIVE_NONE : PVR_PERSPECTIVE_NONE", "nothing over w"),
     ("graphics/pvr_select_fragment.c", "? PVR_PLANE_X : PVR_PLANE_AT", "? PVR_PLANE_AT : PVR_PLANE_AT", "a triangle's number where a flat input is"),
@@ -264,7 +314,7 @@ def one(n):
         r = 1
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
-mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0]]
+mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0] + m[3]]
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]
 if missed:
     sys.exit("\n".join("pvr-nir-test: " + m for m in missed))

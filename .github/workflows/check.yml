@@ -168,6 +168,8 @@ jobs:
         run: sh tools/ios27/metal2/tests/kernel-libraries-test.sh
       - name: "Metal frontend: every selector Metal's _MTLDevice base methods send to the device (device-selectors.txt; 24C69's newIndirectArgumentBufferLayoutWithStructType: aborted the Poster extensions) has a method in NBDeviceMethods"
         run: sh tools/ios27/metal2/tests/device-selectors-test.sh
+      - name: "Native Metal drivers for the phone: their build (native-lib.sh) compiles every file of the AIR front end that tools/mesa/air/meson.build has; two planted mistakes must fail"
+        run: sh tools/ios27/metal2/tests/native-lib-test.sh
       - name: "Metal frontend: the runtime's callbacks (completion, scheduling, shared-event notification) inside an autorelease pool (CallbackPool.h, on by default, SWEET_MTL2_CALLBACK_POOL=0 turns it off): the three sites and the switch checked everywhere; on macOS what a callback autoreleases on a pool-less thread is freed when pooled, kept when not, and 6 broken variants must fail"
         run: sh tools/ios27/metal2/tests/callback-pool-test.sh
       - name: "Metal frontend: the native IOSurface import cache lets go of an import nothing else in the process has held for a second (SurfaceSweep.h, on by default, SWEET_MTL2_SURFACE_SWEEP=0 turns it off; sanitizers, 13 broken variants)"
@@ -205,6 +207,10 @@ jobs:
         run: sh pvr-metal/tests/pvr-driver-test.sh
       - name: "pvr-sweep, which counts how many functions of a Metal library become programs of the Pixel 10's GPU and why the others do not: a crash, a hang and an exit are one function's, reasons are counted without names and numbers, nine mistakes each caught (sanitizers; the tool itself skips, saying so, without mali-metal's Mesa)"
         run: sh pvr-metal/tests/pvr-sweep-test.sh
+      - name: "pvr-compare, which holds what the Pixel 10's driver draws on a software core against what Apple's GPU drew: files with pieces that lie, how near two pictures are, small shaders whose answers are worked out here, twenty mistakes each caught (sanitizers; skips, saying so, without mali-metal's Mesa)"
+        run: sh pvr-metal/tests/pvr-compare-test.sh
+      - name: "The Pixel 10's Metal driver and its compiler once through, without the mistakes: the four steps above, which a Mac mini skips for want of mali-metal's Mesa (pvr-quick-test.sh)"
+        run: sh pvr-metal/tests/pvr-quick-test.sh
 
       - name: "mali-metal/tables: Metal -> Mali-G72 translation tables checked against Mesa 26.2.6 Panfrost tables, genxml unpack, random-colour blend evaluation and mutations (sanitizers; skips when Mesa pin is unavailable)"
         run: sh tools/mali-metal-tables-test.sh
