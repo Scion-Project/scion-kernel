@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_groups.c and air_fc.c. */
+/* Shared between air_to_nir.c, air_intrinsics.c, air_atomics.c, air_samplers.c, air_bicubic.c, air_argbuf.c, air_choice.c, air_groups.c and air_fc.c. */
 
 #ifndef AIR_PRIVATE_H
 #define AIR_PRIVATE_H
@@ -61,7 +61,7 @@ struct air_ptr {
    enum air_ptr_class class;
    unsigned binding;
    bool is_image;                    /* a texture the shader writes: an image, not a view */
-   nir_def *offset;                  /* bytes, 32-bit; NULL means zero */
+   nir_def *offset;                  /* bytes, 32-bit; NULL means zero. A texture's or a sampler's: bindings (air_choice.c) */
    const struct air_type *pointee;   /* for sizes, and for loads without a type */
 };
 
@@ -119,13 +119,22 @@ struct air_argbuf_member {
     */
    unsigned addrspace;
    bool read, write;
+   bool data;              /* a number (air.indirect_constant): bytes of the set itself, and no binding of its own */
+   unsigned size;
    const char *name, *type_name;
    const struct air_md *node;   /* the member's own air.indirect_argument descriptor */
 };
 
+/* An argument buffer has at most as many members, an array of descriptors being as many as its elements */
+#define AIR_MAX_ARGBUF_ARRAY 1024
+
 struct air_argbuf {
    unsigned metal_index;   /* the SET's own Metal [[buffer(n)]] */
-   unsigned size;          /* air.buffer_size: eight bytes per member */
+   unsigned size;          /* air.buffer_size */
+   bool device;            /* a `device` set: its numbers can be written */
+   bool has_data;          /* some of its members are numbers ... */
+   bool data_bound;        /* ... and the set is bound as a buffer for them */
+   const struct air_md *node;
    unsigned param;         /* the entry point's parameter the set arrives as */
    const char *name, *type_name;
    unsigned num_members;
@@ -322,6 +331,17 @@ bool air_error(struct air_ctx *c, const char *fmt, ...) PRINTFLIKE(2, 3);
 struct air_val *air_val_ssa(struct air_ctx *c, nir_def *def);
 struct air_val *air_val_ptr(struct air_ctx *c, struct air_ptr ptr);
 struct air_val *air_get(struct air_ctx *c, const struct air_value *v);
+
+/* air_choice.c: a pointer chosen while the shader runs */
+struct air_val *air_val_ptr_select(struct air_ctx *c, nir_def *cond, struct air_val *a, struct air_val *b);
+bool air_is_pointer(const struct air_val *v);   /* chosen or not */
+bool air_type_holds_pointer(const struct air_type *t);
+bool air_in_table(const struct air_ptr *p);     /* a texture or a sampler: a number of a binding, which can be chosen */
+nir_def *air_table_index(struct air_ctx *c, const struct air_ptr *p);
+struct air_ptr air_table_place(struct air_ctx *c, struct air_ptr p);
+struct air_val *air_choose(struct air_ctx *c, nir_def *cond, struct air_val *a, struct air_val *b);
+struct air_val *air_retype_pointer(struct air_ctx *c, const struct air_val *v, const struct air_type *pointee);
+struct air_val *air_load_choice(struct air_ctx *c, const struct air_val *v, const struct air_type *t, unsigned align);
 void air_set(struct air_ctx *c, const struct air_value *v, struct air_val *val);
 
 /* an SSA value, with aggregates and pointers refused */
@@ -392,11 +412,12 @@ bool air_plan_sampler(struct air_ctx *c, const struct air_global *g, const char 
 /* air_bicubic.c: what a sampler with filter::bicubic sees */
 void air_lower_bicubic(struct air_ctx *c);
 
-/* air_argbuf.c: an argument that is an argument buffer; a binding for each of its members, once every direct argument has
- * one; and what a load through it means */
+/* air_argbuf.c: an argument that is an argument buffer; a binding for each of its members, where only the interface is asked
+ * for; what a load through it means; and a pointer to a number in it as one into the buffer it is in (false: a descriptor) */
 bool air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned param);
 void air_allocate_argbufs(struct air_ctx *c);
-struct air_val *air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type);
+struct air_val *air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type, unsigned align);
+bool air_argbuf_number(struct air_ctx *c, struct air_ptr *ptr);
 /* a binding of the shader's, or NULL when NODE says something that is refused */
 struct air_resource *air_add_resource(struct air_ctx *c, enum air_resource_kind kind, unsigned index, unsigned size,
                                       bool read, bool write, unsigned param, const struct air_md *node);

@@ -59,10 +59,13 @@ descriptor_kind_key(const struct air_md *desc)
    return NULL;
 }
 
+/* -- the member table -- */
+
 /* `air.struct_type_info` of an argument buffer, into a member table.
  *
  * The shape, read off Apple's own output: five fixed fields -- byte offset,
- * size, a flag, the type name, the member name -- and then the key
+ * size, how many (0: not an array; the size is one element's), the type name,
+ * the member name -- and then the key
  * `air.indirect_argument` and a node, which is an ORDINARY resource
  * descriptor. It differs from a direct `air.buffer` / `air.texture` /
  * `air.sampler` argument in one operand, the leading integer, which is the
@@ -70,147 +73,319 @@ descriptor_kind_key(const struct air_md *desc)
  * number. So everything needed to bind it is in the vocabulary
  * translate_input has read since the beginning.
  *
- * A member whose key comes BEFORE the five fields is how Apple writes one
- * whose own type is a struct (`!"air.struct_type_info", !N, i32 off, ...`),
- * which in an argument buffer is inline constant data rather than a resource;
- * that falls into the first refusal below, as it must -- the runtime's half of
- * this feature records descriptors against (buffer, offset) and has no bytes
- * to record for a member that is not one.
+ * Two members are no descriptor. A number says `air.indirect_constant` there
+ * (what Metal's constantDataAtIndex: writes): its bytes are the set's own. And
+ * a member whose own type is a STRUCT has the key `air.struct_type_info` and
+ * that struct's table before its five fields, and its number in the set where
+ * the descriptor would be: its members are members of the set, at its offset
+ * plus their own and at its number plus theirs, which is how Metal numbers
+ * them (iOS 27.3's VFX shaders have both).
  */
-static bool
-argbuf_members(struct air_ctx *c, const struct air_md *sti, const struct air_type *st,
-               struct air_argbuf *ab)
+struct reader {
+   struct air_ctx *c;
+   struct air_argbuf *ab;
+   /* where the struct that is being read begins, and what its first member's number is */
+   uint64_t offset, id;
+   const struct air_type *type;   /* the module's own declaration of it, or NULL */
+};
+
+/* no set of Apple's is near this; the sums below cannot run over for what is less */
+#define MAX_ARGBUF_BYTES (1u << 20)
+
+struct member_fields {
+   uint64_t offset, size;      /* the size of one element ... */
+   uint64_t count;             /* ... of so many */
+   const char *type_name, *name;
+};
+
+static const char *
+set_name(const struct air_argbuf *ab)
 {
-   unsigned n = 0;
-   for (unsigned i = 0; i < sti->num_ops; n++) {
-      uint64_t off = 0, msize = 0, flag = 0;
-      const char *mtype = md_str(sti, i + 3), *mname = md_str(sti, i + 4);
-      if (!md_int(sti, i, &off) || !md_int(sti, i + 1, &msize) ||
-          !md_int(sti, i + 2, &flag) || !mtype || !mname) {
-         const char *key = md_str(sti, i);
-         return air_error(c, "interface: member %u of the argument buffer %s is "
-                             "described by %s and not by five fields and a descriptor",
-                          n, ab->name ? ab->name : "unnamed",
-                          key ? key : "something this translator cannot read");
+   return ab->name ? ab->name : "unnamed";
+}
+
+static bool
+read_fields(const struct air_md *sti, unsigned i, struct member_fields *f)
+{
+   f->type_name = md_str(sti, i + 3);
+   f->name = md_str(sti, i + 4);
+   if (!md_int(sti, i, &f->offset) || !md_int(sti, i + 1, &f->size) || !md_int(sti, i + 2, &f->count) ||
+       !f->type_name || !f->name)
+      return false;
+   f->count = MAX2(f->count, 1);
+   return f->offset <= MAX_ARGBUF_BYTES && f->size <= MAX_ARGBUF_BYTES && f->count <= MAX_ARGBUF_BYTES;
+}
+
+static struct air_argbuf_member *
+add_member(const struct reader *r, const struct member_fields *f, uint64_t id, const struct air_md *node)
+{
+   struct air_argbuf *ab = r->ab;
+   ab->members = reralloc(r->c->mem_ctx, ab->members, struct air_argbuf_member, ab->num_members + 1);
+   struct air_argbuf_member *m = &ab->members[ab->num_members++];
+   *m = (struct air_argbuf_member) {
+      .offset = r->offset + f->offset, .size = (unsigned)(f->size * f->count), .metal_id = (unsigned)(r->id + id),
+      .index = ~0u, .name = f->name, .type_name = f->type_name, .node = node,
+   };
+   return m;
+}
+
+/* The member of the module's struct type that starts at byte OFF, or NULL: by
+ * the offset and not by its place, since a struct with a number in it is a
+ * packed one whose padding is members of its own (`<{ float, [12 x i8], <4 x
+ * float>, ... }>`) that the metadata does not have. */
+static const struct air_type *
+declared_member(struct air_ctx *c, const struct air_type *st, uint64_t off)
+{
+   for (unsigned k = 0; k < st->num_members; k++)
+      if (air_struct_member_offset(c->m, st, k) == off && air_type_alloc_size(c->m, st->members[k]) > 0)
+         return st->members[k];
+   return NULL;
+}
+
+/* What the module's struct type has where the metadata says a member is: NULL in
+ * *OUT when the module declares no such type (iOS 27's compiler leaves one out
+ * whose members are read by their offsets alone). False, with the error set:
+ * the two disagree. */
+static bool
+check_declared(const struct reader *r, const struct member_fields *f, const struct air_type **out)
+{
+   *out = NULL;
+   if (!r->type)
+      return true;
+   *out = declared_member(r->c, r->type, f->offset);
+   const uint64_t size = *out ? air_type_alloc_size(r->c->m, *out) : 0;
+   if (size == f->size * f->count)
+      return true;
+   return air_error(r->c, "interface: member %s of the argument buffer %s is %u bytes "
+                          "at byte %u, and the module's struct type puts %u bytes "
+                          "there", f->name, set_name(r->ab), (unsigned)(f->size * f->count),
+                    (unsigned)f->offset, (unsigned)size);
+}
+
+/* The pointer a texture or a sampler is in a struct type: inside the one-field
+ * `metal::texture2d` / `metal::sampler` wrapper the CoreImage stitched
+ * functions take (section 7.8), and inside `metal::array` when there are more.
+ * Keyed on Apple's own names, as the library wrapper is: "a struct with one
+ * pointer in it" would quietly accept anything shaped alike. */
+static const struct air_type *
+wrapped_handle(const struct air_type *t)
+{
+   bool metal = false;
+   while (t->kind == AIR_TYPE_ARRAY || t->kind == AIR_TYPE_STRUCT) {
+      if (t->kind == AIR_TYPE_ARRAY) {
+         t = t->elem;
+         continue;
       }
-
-      const char *key = md_str(sti, i + 5);
-      const struct air_md *desc = NULL;
-      if (key && !strcmp(key, "air.indirect_argument") && i + 6 < sti->num_ops &&
-          sti->ops[i + 6] && sti->ops[i + 6]->kind == AIR_MD_NODE)
-         desc = sti->ops[i + 6];
-      if (!desc)
-         return air_error(c, "interface: member %s of the argument buffer %s is followed "
-                             "by %s and not by an air.indirect_argument descriptor",
-                          mname, ab->name ? ab->name : "unnamed", key ? key : "nothing");
-      i += 7;
-
-      /* A set inside a set. The member's descriptor would have a member table
-       * of its own, reached through a pointer LOADED out of this one and then
-       * walked -- which is the general pointer model and not this one.
-       */
-      if (md_key(desc, "air.indirect_buffer") >= 0)
-         return air_error(c, "interface: member %s of the argument buffer %s is itself an "
-                             "argument buffer", mname, ab->name ? ab->name : "unnamed");
-
-      bool is_buffer = md_key(desc, "air.buffer") >= 0;
-      bool is_texture = md_key(desc, "air.texture") >= 0;
-      bool is_sampler = md_key(desc, "air.sampler") >= 0;
-      if (is_buffer + is_texture + is_sampler != 1) {
-         const char *what = descriptor_kind_key(desc);
-         return air_error(c, "interface: member %s of the argument buffer %s is %s, and "
-                             "this frontend binds a buffer, a texture or a sampler",
-                          mname, ab->name ? ab->name : "unnamed",
-                          is_buffer + is_texture + is_sampler > 1
-                             ? "more than one kind at once"
-                             : what ? what : "a kind this translator does not know");
-      }
-
-      int mli = md_key(desc, "air.location_index");
-      uint64_t mid = 0, mspan = 1;
-      if (mli < 0 || !md_int(desc, mli + 1, &mid))
-         return air_error(c, "interface: member %s of the argument buffer %s has no "
-                             "air.location_index", mname,
-                          ab->name ? ab->name : "unnamed");
-      /* An ARRAY of descriptors in one member: the shader could then pick one
-       * at run time, which no resolution can do. Every one of Resident Evil
-       * 4's 82 048 members spans exactly one index, so this is a guard on a
-       * shape not yet seen rather than a gap with modules behind it.
-       */
-      if (md_int(desc, mli + 2, &mspan) && mspan != 1)
-         return air_error(c, "interface: member %s of the argument buffer %s spans %u "
-                             "descriptor indices", mname,
-                          ab->name ? ab->name : "unnamed", (unsigned)mspan);
-
-      /* against the module's own struct type */
-      if (n >= st->num_members)
-         return air_error(c, "interface: the argument buffer %s declares more members "
-                             "than the %u its struct type has",
-                          ab->name ? ab->name : "unnamed", st->num_members);
-      const struct air_type *mt = st->members[n];
-      uint64_t tyoff = air_struct_member_offset(c->m, st, n);
-      uint64_t tysize = air_type_alloc_size(c->m, mt);
-      if (tyoff != off || tysize != msize)
-         return air_error(c, "interface: member %s of the argument buffer %s is %u bytes "
-                             "at byte %u, and the module's struct type puts %u bytes "
-                             "there at %u", mname, ab->name ? ab->name : "unnamed",
-                          (unsigned)msize, (unsigned)off, (unsigned)tysize,
-                          (unsigned)tyoff);
-
-      enum air_resource_kind rk;
-      unsigned addrspace;
-      bool read = md_key(desc, "air.read") >= 0 || md_key(desc, "air.read_write") >= 0 ||
-                  md_key(desc, "air.sample") >= 0;
-      bool write = md_key(desc, "air.write") >= 0 || md_key(desc, "air.read_write") >= 0;
-
-      if (is_buffer) {
-         /* The member IS the pointer, and its address space is the only thing
-          * that says whether the descriptor is a constant buffer or a device
-          * one. A frontend that reused the direct-argument path unchanged
-          * would read air.address_space, find none, and refuse at "a buffer in
-          * address space 0" -- which is the better of the two ways to be
-          * wrong.
-          */
-         if (mt->kind != AIR_TYPE_POINTER || (mt->addrspace != 1 && mt->addrspace != 2))
-            return air_error(c, "interface: the buffer member %s of the argument buffer "
-                                "%s is not a device or constant pointer in the module's "
-                                "struct type", mname, ab->name ? ab->name : "unnamed");
-         addrspace = mt->addrspace;
-         rk = mt->addrspace == 1 ? AIR_RESOURCE_DEVICE_BUFFER : AIR_RESOURCE_CONSTANT_BUFFER;
-      } else {
-         /* A texture or a sampler arrives as the one-field `metal::texture2d`
-          * / `metal::sampler` wrapper the CoreImage stitched functions take
-          * (section 7.8), here as a struct member instead of a parameter and
-          * with the handle LOADED rather than passed. Keyed on Apple's own
-          * name, as the library wrapper is: "a struct with one pointer in it"
-          * would quietly accept anything shaped alike.
-          */
-         if (mt->kind != AIR_TYPE_STRUCT || !mt->name ||
-             strncmp(mt->name, "struct.metal::", 14) || mt->num_members != 1 ||
-             mt->members[0]->kind != AIR_TYPE_POINTER)
-            return air_error(c, "interface: the %s member %s of the argument buffer %s is "
-                                "not one of Apple's one-field metal:: wrappers in the "
-                                "module's struct type", is_sampler ? "sampler" : "texture",
-                             mname, ab->name ? ab->name : "unnamed");
-         addrspace = mt->members[0]->addrspace;
-         rk = is_sampler ? AIR_RESOURCE_SAMPLER
-                         : write ? AIR_RESOURCE_IMAGE : AIR_RESOURCE_TEXTURE;
-      }
-
-      ab->members = reralloc(c->mem_ctx, ab->members, struct air_argbuf_member, n + 1);
-      ab->members[n] = (struct air_argbuf_member) {
-         .offset = off, .kind = rk, .metal_id = (unsigned)mid, .index = ~0u,
-         .addrspace = addrspace, .read = read, .write = write,
-         .name = mname, .type_name = mtype, .node = desc,
-      };
-      ab->num_members = n + 1;
+      if (t->num_members != 1)
+         return NULL;
+      metal = t->name && !strncmp(t->name, "struct.metal::", 14);
+      t = t->members[0];
    }
+   return metal && t->kind == AIR_TYPE_POINTER ? t : NULL;
+}
 
-   if (n != st->num_members)
-      return air_error(c, "interface: the argument buffer %s declares %u members and its "
-                          "struct type has %u", ab->name ? ab->name : "unnamed", n,
-                       st->num_members);
+/* Which kind a buffer member is: 1 a device buffer, 2 a constant one. The struct
+ * type says it where there is one -- a frontend that reused the
+ * direct-argument path unchanged would read air.address_space, which older
+ * modules do not write on a member -- and the metadata where there is none. */
+static bool
+buffer_space(const struct reader *r, const struct member_fields *f, const struct air_md *desc,
+             const struct air_type *mt, unsigned *space)
+{
+   uint64_t said = 0;
+   if (mt && mt->kind != AIR_TYPE_POINTER)
+      return air_error(r->c, "interface: the buffer member %s of the argument buffer "
+                             "%s is not a device or constant pointer in the module's "
+                             "struct type", f->name, set_name(r->ab));
+   if (mt)
+      said = mt->addrspace;
+   else
+      md_key_int(desc, "air.address_space", &said);
+   if (said != 1 && said != 2)
+      return air_error(r->c, "interface: nothing says whether the buffer member %s of the "
+                             "argument buffer %s is a device or a constant one", f->name,
+                       set_name(r->ab));
+   *space = (unsigned)said;
    return true;
+}
+
+/* A buffer, a texture or a sampler: eight bytes of the set, or eight for each of
+ * an array of them, which are members of their own with numbers one after the
+ * other. */
+static bool
+read_descriptors(const struct reader *r, const struct member_fields *f, const struct air_md *desc, uint64_t id)
+{
+   struct air_ctx *c = r->c;
+   const bool is_buffer = md_key(desc, "air.buffer") >= 0;
+   const bool is_texture = md_key(desc, "air.texture") >= 0;
+   const bool is_sampler = md_key(desc, "air.sampler") >= 0;
+   const struct air_type *mt = NULL;
+   if (is_buffer + is_texture + is_sampler != 1) {
+      const char *what = descriptor_kind_key(desc);
+      return air_error(c, "interface: member %s of the argument buffer %s is %s, and "
+                          "this frontend binds a buffer, a texture or a sampler",
+                       f->name, set_name(r->ab),
+                       is_buffer + is_texture + is_sampler > 1
+                          ? "more than one kind at once"
+                          : what ? what : "a kind this translator does not know");
+   }
+   if (f->count > AIR_MAX_ARGBUF_ARRAY || f->size != 8)
+      return air_error(c, "interface: member %s of the argument buffer %s is %u "
+                          "descriptors of %u bytes", f->name, set_name(r->ab),
+                       (unsigned)f->count, (unsigned)f->size);
+   if (!check_declared(r, f, &mt))
+      return false;
+
+   struct air_argbuf_member like = {
+      .read = md_key(desc, "air.read") >= 0 || md_key(desc, "air.read_write") >= 0 ||
+              md_key(desc, "air.sample") >= 0,
+      .write = md_key(desc, "air.write") >= 0 || md_key(desc, "air.read_write") >= 0,
+   };
+   if (is_buffer) {
+      while (mt && mt->kind == AIR_TYPE_ARRAY)
+         mt = mt->elem;
+      if (!buffer_space(r, f, desc, mt, &like.addrspace))
+         return false;
+      like.kind = like.addrspace == 1 ? AIR_RESOURCE_DEVICE_BUFFER : AIR_RESOURCE_CONSTANT_BUFFER;
+   } else {
+      const struct air_type *handle = mt ? wrapped_handle(mt) : NULL;
+      if (mt && !handle)
+         return air_error(c, "interface: the %s member %s of the argument buffer %s is "
+                             "not one of Apple's one-field metal:: wrappers in the "
+                             "module's struct type", is_sampler ? "sampler" : "texture",
+                          f->name, set_name(r->ab));
+      like.addrspace = handle ? handle->addrspace : 0;
+      like.kind = is_sampler ? AIR_RESOURCE_SAMPLER : like.write ? AIR_RESOURCE_IMAGE : AIR_RESOURCE_TEXTURE;
+   }
+   for (unsigned i = 0; i < f->count; i++) {
+      const struct member_fields one = { .offset = f->offset + 8 * i, .size = 8, .count = 1, .type_name = f->type_name, .name = f->name };
+      struct air_argbuf_member *m = add_member(r, &one, id + i, desc);
+      m->read = like.read;
+      m->write = like.write;
+      m->addrspace = like.addrspace;
+      m->kind = like.kind;
+   }
+   return true;
+}
+
+static bool
+read_member(const struct reader *r, const struct member_fields *f, const struct air_md *desc)
+{
+   struct air_ctx *c = r->c;
+   uint64_t id = 0;
+
+   /* A set inside a set. The member's descriptor would have a member table
+    * of its own, reached through a pointer LOADED out of this one and then
+    * walked -- which is the general pointer model and not this one.
+    */
+   if (md_key(desc, "air.indirect_buffer") >= 0)
+      return air_error(c, "interface: member %s of the argument buffer %s is itself an "
+                          "argument buffer", f->name, set_name(r->ab));
+   const int at = md_key(desc, "air.location_index");
+   if (at < 0 || !md_int(desc, at + 1, &id))
+      return air_error(c, "interface: member %s of the argument buffer %s has no "
+                          "air.location_index", f->name, set_name(r->ab));
+   if (md_key(desc, "air.indirect_constant") < 0)
+      return read_descriptors(r, f, desc, id);
+
+   const struct air_type *mt = r->type ? declared_member(c, r->type, f->offset) : NULL;
+   if (mt && air_type_holds_pointer(mt))
+      return air_error(c, "interface: the number %s of the argument buffer %s is a pointer in "
+                          "the module's struct type", f->name, set_name(r->ab));
+   add_member(r, f, id, desc)->data = true;
+   r->ab->has_data = true;
+   return true;
+}
+
+static bool read_members(const struct reader *r, const struct air_md *sti);
+
+static uint64_t
+past_last_id(const struct air_argbuf *ab)
+{
+   return ab->num_members ? ab->members[ab->num_members - 1].metal_id + 1 : 0;
+}
+
+/* a member that is a struct: its table, the five fields, and its number */
+static bool
+read_struct_member(const struct reader *r, const struct air_md *sti, unsigned i)
+{
+   struct member_fields f;
+   uint64_t id = 0;
+   const struct air_type *mt;
+   const struct air_md *table = i + 1 < sti->num_ops ? sti->ops[i + 1] : NULL;
+   const char *key = md_str(sti, i + 7);
+   if (!read_fields(sti, i + 2, &f) || !key || strcmp(key, "air.indirect_argument") ||
+       !md_int(sti, i + 8, &id) || !table || table->kind != AIR_MD_NODE)
+      return air_error(r->c, "interface: a member of the argument buffer %s is a struct "
+                             "described in a shape this translator does not read", set_name(r->ab));
+   if (!check_declared(r, &f, &mt))
+      return false;
+   if (mt && mt->kind == AIR_TYPE_ARRAY && f.count > 1)
+      mt = mt->elem;
+   if (mt && mt->kind != AIR_TYPE_STRUCT)
+      return air_error(r->c, "interface: the struct %s of the argument buffer %s is none in the "
+                             "module's struct type", f.name, set_name(r->ab));
+   for (unsigned k = 0; k < f.count; k++) {
+      /* the elements' numbers go on where the one before them ends */
+      const struct reader inner = { .c = r->c, .ab = r->ab, .offset = r->offset + f.offset + f.size * k,
+                                    .id = k ? past_last_id(r->ab) : r->id + id, .type = mt };
+      if (!read_members(&inner, table))
+         return false;
+      if (r->ab->num_members > AIR_MAX_ARGBUF_ARRAY)
+         return air_error(r->c, "interface: the argument buffer %s has too many members", set_name(r->ab));
+   }
+   return true;
+}
+
+/* The struct type may have more than the metadata names -- padding, and what the module has after the set's own size -- but no
+ * pointer in the set */
+static bool
+check_covered(const struct reader *r, const struct air_md *sti)
+{
+   for (unsigned k = 0; r->type && k < r->type->num_members; k++) {
+      const uint64_t off = air_struct_member_offset(r->c->m, r->type, k);
+      bool named = !air_type_holds_pointer(r->type->members[k]) || (r->ab->size && r->offset + off >= r->ab->size);
+      for (unsigned i = 0; i < sti->num_ops && !named;) {
+         const char *key = md_str(sti, i);
+         const bool is_struct = key && !strcmp(key, "air.struct_type_info");
+         uint64_t at = 0;
+         named = md_int(sti, is_struct ? i + 2 : i, &at) && at == off;
+         i += is_struct ? 9 : 7;
+      }
+      if (!named)
+         return air_error(r->c, "interface: the struct type of the argument buffer %s has a pointer at "
+                                "byte %u that the metadata does not name", set_name(r->ab), (unsigned)off);
+   }
+   return true;
+}
+
+static bool
+read_members(const struct reader *r, const struct air_md *sti)
+{
+   for (unsigned i = 0; i < sti->num_ops;) {
+      struct member_fields f;
+      const char *lead = md_str(sti, i);
+      if (lead && !strcmp(lead, "air.struct_type_info")) {
+         if (!read_struct_member(r, sti, i))
+            return false;
+         i += 9;
+         continue;
+      }
+      if (!read_fields(sti, i, &f))
+         return air_error(r->c, "interface: a member of the argument buffer %s is "
+                                "described by %s and not by five fields and a descriptor",
+                          set_name(r->ab), lead ? lead : "something this translator cannot read");
+      const char *key = md_str(sti, i + 5);
+      const struct air_md *desc = key && !strcmp(key, "air.indirect_argument") && i + 6 < sti->num_ops ? sti->ops[i + 6] : NULL;
+      if (!desc || desc->kind != AIR_MD_NODE)
+         return air_error(r->c, "interface: member %s of the argument buffer %s is followed "
+                                "by %s and not by an air.indirect_argument descriptor",
+                          f.name, set_name(r->ab), key ? key : "nothing");
+      if (!read_member(r, &f, desc))
+         return false;
+      i += 7;
+   }
+   return check_covered(r, sti);
 }
 
 /* Metal's argument buffer: `air.indirect_buffer`, one struct of descriptors
@@ -240,7 +415,9 @@ air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned para
    if (md_int(node, li + 2, &span) && span != 1)
       return air_error(c, "interface: an argument buffer (%s) spanning %u buffer indices",
                        name ? name : "unnamed", (unsigned)span);
-   md_key_int(node, "air.buffer_size", &size);
+   /* a pointer to a set and not a reference to one has no size of a buffer, but one of its type */
+   if (!md_key_int(node, "air.buffer_size", &size))
+      md_key_int(node, "air.arg_type_size", &size);
 
    const struct air_md *sti = md_key_node(node, "air.struct_type_info");
    if (!sti)
@@ -253,10 +430,6 @@ air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned para
       char *sname = ralloc_asprintf(c->mem_ctx, "struct.%s", tn);
       st = named_struct(c->m, sname);
    }
-   if (!st)
-      return air_error(c, "interface: an argument buffer (%s) whose struct type %s the "
-                          "module does not declare, so its members' address spaces "
-                          "cannot be read", name ? name : "unnamed", tn ? tn : "(unnamed)");
 
    /* Two sets at one Metal buffer index would have one record at draw time and
     * two sets of members wanting it. */
@@ -269,164 +442,167 @@ air_translate_argbuf(struct air_ctx *c, const struct air_md *node, unsigned para
 
    c->argbufs = reralloc(c->mem_ctx, c->argbufs, struct air_argbuf, c->num_argbufs + 1);
    struct air_argbuf *ab = &c->argbufs[c->num_argbufs];
+   uint64_t space = 2;
+   md_key_int(node, "air.address_space", &space);
    *ab = (struct air_argbuf) {
       .metal_index = (unsigned)set_index, .size = (unsigned)size, .param = param,
-      .name = name, .type_name = tn,
+      .name = name, .type_name = tn, .node = node, .device = space == 1,
    };
-   if (!argbuf_members(c, sti, st, ab))
+   const struct reader r = { .c = c, .ab = ab, .type = st };
+   if (!read_members(&r, sti))
       return false;
-   /* eight bytes per member is what MTLArgumentEncoder writes and what the
-    * runtime's encodedLength has to answer; a set whose declared size is not
-    * that is a layout this frontend has not seen */
-   if (size != 8ull * ab->num_members)
-      return air_error(c, "interface: the argument buffer %s is %u bytes with %u members, "
-                          "and this frontend knows the eight-bytes-per-member layout "
-                          "only", name ? name : "unnamed", (unsigned)size,
-                       ab->num_members);
+   /* What the runtime's encoder lays out, and what a shader reads past the end of its buffer otherwise */
+   for (unsigned k = 0; k < ab->num_members; k++)
+      if (ab->members[k].offset + ab->members[k].size > size)
+         return air_error(c, "interface: the argument buffer %s is %u bytes, and its member %s ends "
+                             "at byte %u", set_name(ab), (unsigned)size, ab->members[k].name,
+                          (unsigned)(ab->members[k].offset + ab->members[k].size));
 
    struct air_ptr p = { .class = AIR_PTR_ARGBUF, .binding = c->num_argbufs++ };
    c->params[param] = air_val_ptr(c, p);
    return true;
 }
 
-/* The flat per-kind index of every member of every argument buffer, and one
- * air_resource each.
+/* -- bindings -- */
+
+/* The flat per-kind index of a member of an argument buffer, and its air_resource.
  *
  * Why this is a decision and not a transcription: a member's own
  * `air.location_index` is Metal's `[[id(n)]]`, which is per set, so set 0's
  * member 0 and set 1's member 0 both say 0 and 237 of Resident Evil 4's
- * modules have two sets. One counter per kind in (set, member) order gives
- * each member a binding of its own, and `argbuf_set` / `argbuf_id` on the
- * resource keep the Metal name the application uses -- the runtime binds by
- * the first and the application names by the second.
+ * modules have two sets. Counting on from what is bound gives each member a
+ * binding of its own, and `argbuf_set` / `argbuf_id` on the resource keep the
+ * Metal name the application uses -- the runtime binds by the first and the
+ * application names by the second.
  *
- * The counters start above the highest index a DIRECT argument of that kind
- * already took, so a member and an argument cannot land in one Gallium slot.
- * None of Resident Evil 4's 7 620 modules mixes the two -- those shaders have
- * no direct resources at all -- so this is the part of the allocation nothing
- * in reach exercises, and it is here because the collision it prevents would
- * be a draw over the wrong resource rather than an error.
- *
- * Called after every input is translated, so that the direct arguments are all
- * known, and before plan_globals, so that a shader's own `constexpr sampler`
- * still lands after the samplers the API binds.
+ * A shader that is translated binds a member at the first load of it: VFX's
+ * particle shaders have forty textures within reach and read a few of them.
+ * That is behind every direct argument and every `constexpr sampler` of the
+ * module, which are known by then. Only a translation that is asked for the
+ * interface alone lists all of them (air_allocate_argbufs).
  */
+static enum air_resource_kind
+binding_space(enum air_resource_kind kind)
+{
+   return kind == AIR_RESOURCE_DEVICE_BUFFER ? AIR_RESOURCE_CONSTANT_BUFFER :
+          kind == AIR_RESOURCE_IMAGE ? AIR_RESOURCE_TEXTURE : kind;
+}
+
+static unsigned
+next_index(const struct air_ctx *c, enum air_resource_kind kind)
+{
+   unsigned next = 0;
+   for (unsigned i = 0; i < c->info->num_resources; i++)
+      if (binding_space(c->info->resources[i].kind) == binding_space(kind))
+         next = MAX2(next, c->info->resources[i].index + 1);
+   /* the numbers of the sets themselves are taken too: Metal's index of the buffer they are in */
+   for (unsigned i = 0; binding_space(kind) == AIR_RESOURCE_CONSTANT_BUFFER && i < c->num_argbufs; i++)
+      next = MAX2(next, c->argbufs[i].metal_index + 1);
+   return next;
+}
+
+static bool
+bind_member(struct air_ctx *c, const struct air_argbuf *ab, struct air_argbuf_member *m)
+{
+   if (m->index != ~0u)
+      return true;
+   m->index = next_index(c, m->kind);
+   struct air_resource *r = air_add_resource(c, m->kind, m->index, 0, m->read, m->write, ab->param, m->node);
+   if (!r)
+      return false;   /* air_add_resource has said why */
+   r->argbuf_set = ab->metal_index;
+   r->argbuf_id = m->metal_id;
+   r->argbuf_offset = (unsigned)m->offset;
+   return true;
+}
+
+/* The set as the buffer it is in, for the numbers among its members: at Metal's own index for it, like any other */
+static bool
+bind_data(struct air_ctx *c, struct air_argbuf *ab)
+{
+   if (!ab->data_bound)
+      ab->data_bound = air_add_resource(c, ab->device ? AIR_RESOURCE_DEVICE_BUFFER : AIR_RESOURCE_CONSTANT_BUFFER,
+                                        ab->metal_index, ab->size, true, ab->device, ab->param, ab->node) != NULL;
+   return ab->data_bound;
+}
+
 void
 air_allocate_argbufs(struct air_ctx *c)
 {
-   unsigned next_buffer = 0, next_texture = 0, next_sampler = 0;
-   for (unsigned i = 0; i < c->info->num_resources; i++) {
-      const struct air_resource *r = &c->info->resources[i];
-      switch (r->kind) {
-      case AIR_RESOURCE_CONSTANT_BUFFER:
-      case AIR_RESOURCE_DEVICE_BUFFER:
-         next_buffer = MAX2(next_buffer, r->index + 1);
-         break;
-      case AIR_RESOURCE_TEXTURE:
-      case AIR_RESOURCE_IMAGE:
-         next_texture = MAX2(next_texture, r->index + 1);
-         break;
-      case AIR_RESOURCE_SAMPLER:
-         next_sampler = MAX2(next_sampler, r->index + 1);
-         break;
-      default:
-         break;
-      }
-   }
-
    for (unsigned s = 0; s < c->num_argbufs; s++) {
       struct air_argbuf *ab = &c->argbufs[s];
-      for (unsigned k = 0; k < ab->num_members; k++) {
-         struct air_argbuf_member *m = &ab->members[k];
-         switch (m->kind) {
-         case AIR_RESOURCE_CONSTANT_BUFFER:
-         case AIR_RESOURCE_DEVICE_BUFFER:
-            m->index = next_buffer++;
-            break;
-         case AIR_RESOURCE_TEXTURE:
-         case AIR_RESOURCE_IMAGE:
-            m->index = next_texture++;
-            break;
-         default:
-            m->index = next_sampler++;
-            break;
-         }
-         struct air_resource *r = air_add_resource(c, m->kind, m->index, 0, m->read, m->write,
-                                               ab->param, m->node);
-         if (!r)
-            return;   /* air_add_resource has said why */
-         r->argbuf_set = ab->metal_index;
-         r->argbuf_id = m->metal_id;
-         r->argbuf_offset = (unsigned)m->offset;
-      }
+      if (ab->has_data && !bind_data(c, ab))
+         return;
+      for (unsigned k = 0; k < ab->num_members; k++)
+         if (!ab->members[k].data && !bind_member(c, ab, &ab->members[k]))
+            return;
    }
 }
 
-/* A load through an argument-buffer pointer RESOLVES instead of loading: the
- * byte offset names a member, and the member's descriptor names a binding.
- *
- * Keying on the byte offset rather than on the member number is what makes the
- * three shapes SPIRV-Cross emits one case. A buffer member is the pointer
- * itself; a texture or sampler member is a one-field wrapper, and the
- * `getelementptr` into that wrapper adds zero bytes -- so the texture shape
- * resolves by the same lookup as the buffer shape, with nothing special about
- * it and no second path to keep right.
- */
-struct air_val *
-air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type)
+/* -- what a pointer into one means -- */
+
+static const struct air_argbuf_member *
+number_at(const struct air_argbuf *ab, uint64_t off)
 {
-   const struct air_argbuf *ab = &c->argbufs[ptr.binding];
-   const char *abname = ab->name ? ab->name : "unnamed";
-
-   uint64_t off = 0;
-   if (ptr.offset) {
-      if (!nir_src_is_const(nir_src_for_ssa(ptr.offset))) {
-         air_error(c, "instruction: a load through the argument buffer %s at an offset "
-                      "that is not constant, which is a descriptor chosen at run time",
-                   abname);
-         return NULL;
-      }
-      off = nir_src_as_uint(nir_src_for_ssa(ptr.offset));
-   }
-
-   const struct air_argbuf_member *m = NULL;
    for (unsigned i = 0; i < ab->num_members; i++)
-      if (ab->members[i].offset == off)
-         m = &ab->members[i];
-   if (!m) {
-      air_error(c, "instruction: a load from byte %u of the argument buffer %s, which "
-                   "declares no member there", (unsigned)off, abname);
-      return NULL;
-   }
+      if (ab->members[i].data && off >= ab->members[i].offset && off - ab->members[i].offset < ab->members[i].size)
+         return &ab->members[i];
+   return NULL;
+}
 
-   /* A number read out of the set rather than a descriptor: Metal's
-    * `constantDataAtIndex:`. Every member of this set is a resource -- that is
-    * what argbuf_members checked -- so this is a load of a descriptor's bytes,
-    * which are the runtime's 8-byte handle and mean nothing to a driver that
-    * binds by index.
-    */
-   if (type->kind != AIR_TYPE_POINTER) {
-      air_error(c, "instruction: a load of a value out of the argument buffer %s, whose "
-                   "member %s at byte %u is a resource and has no bytes to read",
-                abname, m->name ? m->name : "unnamed", (unsigned)off);
-      return NULL;
-   }
+/* PTR, which points at a number of a set, as a pointer into the buffer the set
+ * is in. An offset known only when the shader runs can only mean one: no
+ * descriptor is chosen by address. False: it points at a descriptor. */
+bool
+air_argbuf_number(struct air_ctx *c, struct air_ptr *ptr)
+{
+   struct air_argbuf *ab = &c->argbufs[ptr->binding];
+   const bool known = !ptr->offset || nir_src_is_const(nir_src_for_ssa(ptr->offset));
+   const uint64_t off = known && ptr->offset ? nir_src_as_uint(nir_src_for_ssa(ptr->offset)) : 0;
+   if (!ab->has_data || (known && !number_at(ab, off)) || !bind_data(c, ab))
+      return false;
+   ptr->class = ab->device ? AIR_PTR_SSBO : AIR_PTR_UBO;
+   ptr->binding = ab->metal_index;
+   return true;
+}
+
+static struct air_argbuf_member *
+descriptor_at(const struct air_argbuf *ab, uint64_t off)
+{
+   for (unsigned i = 0; i < ab->num_members; i++)
+      if (ab->members[i].offset == off && !ab->members[i].data)
+         return &ab->members[i];
+   return NULL;
+}
+
+/* A member as the pointer a load of TYPE gives; NULL with the error set */
+static struct air_val *
+member_pointer(struct air_ctx *c, const struct air_argbuf *ab, struct air_argbuf_member *m, const struct air_type *type)
+{
+   /* A resource's eight bytes read as a number: the runtime's handle, which means nothing to a driver that
+    * binds by index. An i64 is let through: iOS 27's compiler loads a texture member so, to make it a pointer
+    * again behind a `select` (inttoptr). */
+   const bool as_integer = type->kind == AIR_TYPE_INT && type->bits == 64;
+   if (type->kind != AIR_TYPE_POINTER && !as_integer)
+      return air_error(c, "instruction: a load of a value out of the argument buffer %s, whose "
+                          "member %s at byte %u is a resource and has no bytes to read",
+                       set_name(ab), m->name, (unsigned)m->offset), NULL;
 
    /* The address space of the pointer the shader LOADS, against the one the
     * module's struct type declares for that member. The two come from
     * different records -- the load instruction's own result type and the
     * module's type table -- and either one alone would bind a constant buffer
-    * as a device buffer without a word if it were wrong.
+    * as a device buffer without a word if it were wrong. (0: a texture or a
+    * sampler of a set whose type the module does not declare.)
     */
-   if (type->addrspace != m->addrspace) {
-      air_error(c, "instruction: a pointer in address space %u loaded from member %s of "
-                   "the argument buffer %s, which the module's struct type puts in "
-                   "address space %u", type->addrspace, m->name ? m->name : "unnamed",
-                abname, m->addrspace);
+   if (!as_integer && m->addrspace != 0 && type->addrspace != m->addrspace)
+      return air_error(c, "instruction: a pointer in address space %u loaded from member %s of "
+                          "the argument buffer %s, which the module's struct type puts in "
+                          "address space %u", type->addrspace, m->name, set_name(ab), m->addrspace), NULL;
+   if (!bind_member(c, ab, m))
       return NULL;
-   }
 
-   struct air_ptr p = { .binding = m->index, .pointee = type->elem };
+   struct air_ptr p = { .binding = m->index, .pointee = as_integer ? NULL : type->elem };
    switch (m->kind) {
    case AIR_RESOURCE_CONSTANT_BUFFER: p.class = AIR_PTR_UBO; break;
    case AIR_RESOURCE_DEVICE_BUFFER:   p.class = AIR_PTR_SSBO; break;
@@ -440,4 +616,72 @@ air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *ty
       break;
    }
    return air_val_ptr(c, p);
+}
+
+/* what is added to the rest of an offset whatever the rest is: where an array that is indexed begins */
+static uint64_t
+known_part(nir_def *def)
+{
+   const nir_alu_instr *alu = nir_def_as_alu_or_null(def);
+   if (nir_src_is_const(nir_src_for_ssa(def)))
+      return nir_src_as_uint(nir_src_for_ssa(def));
+   if (!alu || alu->op != nir_op_iadd)
+      return 0;
+   return known_part(alu->src[0].src.ssa) + known_part(alu->src[1].src.ssa);
+}
+
+/* One of an array of descriptors, by a number the shader works out: every element is bound, and the one chosen */
+static struct air_val *
+chosen_member(struct air_ctx *c, struct air_argbuf *ab, nir_def *off, const struct air_type *type)
+{
+   const struct air_argbuf_member *start = descriptor_at(ab, known_part(off));
+   struct air_val *v = NULL;
+   for (unsigned i = 0; start && i < ab->num_members && !c->error[0]; i++) {
+      struct air_argbuf_member *m = &ab->members[i];
+      if (m->data || m->node != start->node)
+         continue;
+      struct air_val *one = member_pointer(c, ab, m, type);
+      v = !v || !one ? one : air_choose(c, nir_ieq_imm(&c->b, off, m->offset), one, v);
+   }
+   if (!v)
+      air_error(c, "instruction: a load through the argument buffer %s at an offset "
+                   "that is not constant, which is a descriptor chosen at run time",
+                set_name(ab));
+   return v;
+}
+
+/* A load of a pointer through an argument-buffer pointer RESOLVES instead of
+ * loading: the byte offset names a member, and the member's descriptor names a
+ * binding.
+ *
+ * Keying on the byte offset rather than on the member number is what makes the
+ * three shapes SPIRV-Cross emits one case. A buffer member is the pointer
+ * itself; a texture or sampler member is a one-field wrapper, and the
+ * `getelementptr` into that wrapper adds zero bytes -- so the texture shape
+ * resolves by the same lookup as the buffer shape, with nothing special about
+ * it and no second path to keep right.
+ */
+static struct air_val *
+resolve(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type)
+{
+   struct air_argbuf *ab = &c->argbufs[ptr.binding];
+   if (ptr.offset && !nir_src_is_const(nir_src_for_ssa(ptr.offset)))
+      return chosen_member(c, ab, ptr.offset, type);
+   const uint64_t off = ptr.offset ? nir_src_as_uint(nir_src_for_ssa(ptr.offset)) : 0;
+   struct air_argbuf_member *m = descriptor_at(ab, off);
+   if (!m)
+      return air_error(c, "instruction: a load from byte %u of the argument buffer %s, which "
+                          "declares no member there", (unsigned)off, set_name(ab)), NULL;
+   return member_pointer(c, ab, m, type);
+}
+
+struct air_val *
+air_argbuf_load(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type, unsigned align)
+{
+   struct air_ptr number = ptr;
+   if (type->kind != AIR_TYPE_POINTER && air_argbuf_number(c, &number)) {
+      nir_def *v = air_load_ptr(c, number, type, align);
+      return v ? air_val_ssa(c, v) : NULL;
+   }
+   return c->error[0] ? NULL : resolve(c, ptr, type);
 }

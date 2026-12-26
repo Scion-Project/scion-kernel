@@ -42,5 +42,7 @@ void test_kernel(const char *file);     /* pvr_nir_test_air.c: a Metal function 
 bool test_air_draw(const char *file, nir_builder *b);
 /* pvr_nir_test_more.c: those tests/air/make.py writes. False: that is none of them */
 bool test_more(const char *file, nir_builder *b);
+/* pvr_nir_test_sets.c: the same of tests/air/sets.py */
+bool test_sets(const char *file, nir_builder *b);
 
 #endif /* PVR_NIR_TEST_H */
