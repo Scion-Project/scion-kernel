@@ -234,6 +234,7 @@ cam_upstream	u
 cam_vblank	k
 camtl	u
 cc_fade	u
+clutch_pending_floor	k
 cohtest	k
 cohtest_delay	k
 console_quiet	k
@@ -905,6 +906,7 @@ sweetfbcrop	k
 sweetfbdump	k
 sweetfbstats	k
 sweetfg	k
+sweetgpuwait	k
 sweethalt	k
 sweethidsys	k
 sweethidtest	k
