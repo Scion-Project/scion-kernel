@@ -12,6 +12,9 @@
 #include <string.h>
 
 #define PVR_CORE_NEAR_EDGE      1e-6    /* pixels: this near to an edge a place is on it */
+/* Corners are at whole steps of so much of a pixel. Apple's M1 has 256, seen on particles that turn; Mesa says 256 of the larger PowerVR
+ * cores and 16 of the smallest */
+#define PVR_CORE_STEPS          256.0
 
 /* corner[i] is (x * w, y * w, w) in pixels; the inverse, a column a corner. The sign says which way round they go: with
  * y down, above zero is clockwise as it is seen */
@@ -150,6 +153,9 @@ pvr_core_triangle(struct pvr_core_triangle *t, const struct pvr_core_picture *pi
 		z[i] = pvr_core_float(corner[i][2]) * (double)s->depth + w[i] * s->near;
 		if (!isfinite(c[i][0]) || !isfinite(c[i][1]) || !isfinite(z[i]) || !isfinite(w[i])) {
 			return false;
+		}
+		for (unsigned k = 0; k < 2 && w[i] > 0; k++) {
+			c[i][k] = floor(c[i][k] / w[i] * PVR_CORE_STEPS + 0.5) / PVR_CORE_STEPS * w[i];
 		}
 		deepest = w[i] > 0 ? fmax(deepest, z[i] / w[i]) : deepest;
 	}
