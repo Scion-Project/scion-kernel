@@ -1772,6 +1772,16 @@ serve_sms(const char *request, xpc_object_t message, xpc_object_t reply)
 		xpc_dictionary_set_bool(reply, "kSmsMmsIsConfigured", false);
 	} else if (strcmp(request, "kSmsIsPhoneNumberRegistrationSupported") == 0) {
 		xpc_dictionary_set_bool(reply, "kSmsPhoneNumberRegistrationIsSupported", false);
+	} else if (strcmp(request, "kSmsCopyCellBroadcastAlertTypesForAllSIMSlots") == 0 ||
+	    strcmp(request, "kSmsCopyCellBroadcastAlertTypes") == 0) {
+		/* the emergency alerts of the network (cell broadcast), which nothing here receives: none. CoreTelephony
+		 * hands the caller this key's value when it is an array and NULL when it is missing, and Settings' page of
+		 * Messages' notifications used the NULL and stopped with SIGSEGV (26.12) */
+		xpc_object_t none = xpc_array_create(NULL, 0);
+
+		xpc_dictionary_set_value(reply, strcmp(request, "kSmsCopyCellBroadcastAlertTypes") == 0 ?
+		    "kSmsCellBroadcastAlertTypes" : "kSmsCellBroadcastAlertTypesForAllSIMSlots", none);
+		xpc_release(none);
 	}
 }
 
