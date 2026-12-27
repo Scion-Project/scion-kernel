@@ -178,6 +178,24 @@ TRIMMED_FONTS = ('System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc',
 MAX_STRING_TABLE = 16 << 20
 # applications waiting here to be installed by the first boot go to /Applications instead
 STAGED_APPS = 'private/var/staged_system_apps/'
+# Applications taken out of the image at the owner's request (2026-12-27): the ones that live off
+# Apple's cloud. Weather and Stocks cannot get data on this phone at all (their requests are signed
+# with a FairPlay ticket that needs a SEP this hardware does not have), and the rest are replaced
+# by applications sideloaded through the prefix's package manager (/jb, Sileo). Removing an entry
+# here removes the bundle -- app, its widgets and its extensions -- from /Applications; the
+# LaunchServices database is rebuilt at every boot from that directory, so no icon is left behind.
+EXCLUDE_APPS = ('Weather', 'Stocks', 'News', 'AppleTV', 'Podcasts', 'Freeform', 'Maps',
+                'MobileStore', 'AppStore', 'Screen Time')
+
+
+def excluded_app(path):
+    """True for anything under one of EXCLUDE_APPS's bundles, in /Applications."""
+    if not path.startswith('Applications/'):
+        return False
+    name = path[len('Applications/'):]
+    name = name.split('/', 1)[0]
+    return name.endswith('.app') and name[:-len('.app')] in EXCLUDE_APPS
+
 # frameworks whose pictures are wanted whatever their size
 ALL_PICTURES = ('System/Library/PrivateFrameworks/ProgressUI.framework/',)
 # ... and asset catalogs: the SF Symbols (UIKit crashes on the first system image without them)
@@ -298,6 +316,8 @@ def main():
             source['Applications/' + path[len(STAGED_APPS):]] = path
             path = 'Applications/' + path[len(STAGED_APPS):]
         elif path.startswith('private/var/'):
+            continue
+        if excluded_app(path):
             continue
         meta[path] = (mode, int(e.get('User ID') or 0), int(e.get('Group ID') or 0),
                       e.get('Symbolic Link', ''), int(e.get('Size') or 0))
