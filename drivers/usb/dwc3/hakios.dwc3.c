@@ -190,6 +190,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		dwc3_events();
 		usb_acm_pump();
 		usb_disk_pump();
+		usb_msc_pump();
 	}
 	if (!dwc3.connected && !dwc3.link_stopped && dwc3.glue->phy_state != NULL) {
 		uint64_t now = mach_absolute_time(), ns;
@@ -265,7 +266,7 @@ link_args(void)
 {
 	uint32_t value = 0;
 
-	dwc3.npeps = usb_disk_on() ? NPEPS : NPEPS_PLAIN;
+	dwc3.npeps = (usb_disk_on() || usb_msc_on()) ? NPEPS : NPEPS_PLAIN;
 	(void)PE_parse_boot_argn("usb_gadget_fs", &dwc3.full_speed, sizeof(dwc3.full_speed));
 	(void)PE_parse_boot_argn("usb_gadget_susphy", &dwc3.susphy, sizeof(dwc3.susphy));
 	(void)PE_parse_boot_argn("usb_gadget_crlf", &usb_fn.crlf, sizeof(usb_fn.crlf));

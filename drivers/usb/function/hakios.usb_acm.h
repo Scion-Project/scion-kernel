@@ -34,6 +34,7 @@
 #else
 #include <string.h>
 #endif
+#include "hakios.usb_msc.h"   /* the storage function's descriptors and BOT requests, for the usb_msc=1 branches below */
 
 #define USBACM_VID              0x1209  /* pid.codes */
 #define USBACM_PID              0x0001  /* pid.codes' test PID: development only */
@@ -84,6 +85,7 @@ struct usbacm {
 	uint8_t         line_coding[7]; /* dwDTERate (LE), bCharFormat, bParityType, bDataBits */
 	uint8_t         halted;         /* bit 0: 0x01, bit 1: 0x81, bit 2: 0x82, bit 3: 0x03, bit 4: 0x83 */
 	bool            disk;           /* the third interface: set after usbacm_init(), before the link is up */
+	bool            msc;            /* the third interface is a mass storage drop volume (hakios.usb_msc.h) instead */
 	uint8_t         out_request;    /* the request whose OUT data stage is under way, 0 if none */
 	const char      *strings[USBACM_STRINGS];      /* 1-4 used; ASCII */
 	uint8_t         buf[256];       /* answers are built here */
@@ -191,7 +193,7 @@ usbacm_has_ep(const struct usbacm *s, uint8_t ep)
 {
 	uint8_t bit = usbacm_ep_bit(ep);
 
-	return bit >= 8 && !s->disk ? 0 : bit;
+	return bit >= 8 && !(s->disk || s->msc) ? 0 : bit;
 }
 
 static inline void
@@ -230,7 +232,7 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			if (recipient == 0) {
 				s->buf[0] = 1;  /* self-powered */
 			} else if (recipient == 1) {
-				if (s->config == 0 || index > (s->disk ? 2 : 1)) {
+				if (s->config == 0 || index > ((s->disk || s->msc) ? 2 : 1)) {
 					break;
 				}
 			} else if (recipient == 2) {
@@ -298,18 +300,26 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 					s->buf[6] = 0x01;
 					s->buf[10] = USBACM_PID_DISK & 0xff;
 					s->buf[11] = USBACM_PID_DISK >> 8;
+				} else if (s->msc) {
+					usbmsc_identity_patch(s->buf, USBMSC_PID);   /* the class is each interface's; another identity */
 				}
 				usbacm_in(r, s->buf, sizeof(usbacm_device_desc), length);
 				break;
 			case 2:
-			case 7:
+			case 7: {
+				uint8_t acm[USBACM_CONFIG_LEN];
+				size_t m;
+
 				if (dindex != 0) {
 					break;
 				}
 				/* 7, other speed: the configuration at the speed this is not running at */
-				n = (s->disk ? usbacm_config_desc_disk : usbacm_config_desc)(s->buf, dtype == 2 ? s->high_speed : !s->high_speed, dtype);
+				m = usbacm_config_desc(acm, dtype == 2 ? s->high_speed : !s->high_speed, dtype);
+				n = s->msc ? usbmsc_config_desc(s->buf, acm, m, dtype == 2 ? s->high_speed : !s->high_speed, dtype) :
+				    (s->disk ? usbacm_config_desc_disk : usbacm_config_desc)(s->buf, dtype == 2 ? s->high_speed : !s->high_speed, dtype);
 				usbacm_in(r, s->buf, n, length);
 				break;
+			}
 			case 3:
 				if (dindex == 0) {
 					usbacm_in(r, usbacm_lang_desc, sizeof(usbacm_lang_desc), length);
@@ -325,6 +335,8 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 					s->buf[4] = 0xef;
 					s->buf[5] = 0x02;
 					s->buf[6] = 0x01;
+				} else if (s->msc) {
+					usbmsc_identity_patch(s->buf, USBMSC_PID);
 				}
 				usbacm_in(r, s->buf, sizeof(usbacm_qualifier_desc), length);
 				break;
@@ -351,14 +363,14 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			r->action = USBACM_STATUS;
 			break;
 		case 0x0a:                      /* GET_INTERFACE */
-			if (!in || recipient != 1 || s->config == 0 || index > (s->disk ? 2 : 1) || length < 1) {
+			if (!in || recipient != 1 || s->config == 0 || index > ((s->disk || s->msc) ? 2 : 1) || length < 1) {
 				break;
 			}
 			s->buf[0] = 0;
 			usbacm_in(r, s->buf, 1, length);
 			break;
 		case 0x0b:                      /* SET_INTERFACE: alternate 0 only */
-			if (in || recipient != 1 || s->config == 0 || index > (s->disk ? 2 : 1) || value != 0 || length != 0) {
+			if (in || recipient != 1 || s->config == 0 || index > ((s->disk || s->msc) ? 2 : 1) || value != 0 || length != 0) {
 				break;
 			}
 			r->action = USBACM_STATUS;
@@ -400,6 +412,25 @@ usbacm_setup(struct usbacm *s, const uint8_t p[8], struct usbacm_reply *r)
 			}
 			r->effects |= USBACM_EFF_BREAK;
 			r->action = USBACM_STATUS;
+			break;
+		default:
+			break;
+		}
+	}
+
+	if (r->action == USBACM_STALL && s->msc && (type & 0x60) == 0x20 && recipient == 1) {   /* Bulk-Only's own: class, to an interface -- wIndex says 2 */
+		uint8_t lun = 0;
+
+		switch (usbmsc_class_setup(p, &lun)) {
+		case MSC_CLASS_IN:
+			s->buf[0] = lun;
+			usbacm_in(r, s->buf, 1, length);
+			break;
+		case MSC_CLASS_STATUS:
+			r->action = USBACM_STATUS;
+			break;
+		case MSC_CLASS_STALL:
+			r->action = USBACM_STALL;
 			break;
 		default:
 			break;

@@ -68,7 +68,7 @@ dwc3_stop(void)
 int
 dwc3_dma_alloc(void)
 {
-	const uint32_t size = usb_disk_on() ? DMA_SIZE_DISK : DMA_SIZE;
+	const uint32_t size = usb_disk_on() ? DMA_SIZE_DISK : (usb_msc_on() ? DMA_SIZE_MSC : DMA_SIZE);
 	vm_offset_t va = 0;
 
 	if (dwc3.glue->dma_pa != 0) {
@@ -160,6 +160,7 @@ dwc3_core_init(void)
 	wr(DALEPENA, 3);
 	usbacm_init(&usb_fn.acm);
 	usb_fn.acm.disk = usb_disk_on();
+	usb_fn.acm.msc = usb_msc_on();
 	dwc3_ep0_start();
 	if (dwc3.ep0_state != EP0_SETUP) {
 		return EIO;
