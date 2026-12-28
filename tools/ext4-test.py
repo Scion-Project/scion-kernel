@@ -14,7 +14,8 @@ contents: no vendor file is used), in the shapes the reader has to read:
   2. the same with 1 KB blocks and without 64bit (32-byte group descriptors, the superblock in block 1);
   3. ext2 (no extents: the block map, through single and double indirect blocks of 1 KB blocks);
   4. ext4 with inline_data: small files and directories in their inodes;
-  5. what is refused: a missing file (ENOENT), a directory (EFTYPE), a file larger than allowed (EFBIG), not ext4.
+  5. what is refused: a missing file (ENOENT), a directory (EFTYPE), a file larger than allowed (EFBIG), not ext4;
+  6. and the entries of a directory, listed (the 600-entry htree, a small one, no "." or "..", a file: ENOTDIR).
 
 Every file read is compared with the one it was made from. Skipped (exit status 0, said) without mke2fs.
 Exit status 0 when everything holds.
@@ -56,6 +57,12 @@ static int rd(void *c, uint64_t off, void *dst, uint64_t len)
 }
 static void *al(uint64_t n) { return malloc((size_t)n); }
 static void fr(void *p, uint64_t n) { (void)n; free(p); }
+static int each(void *arg, const char *name, uint32_t number)
+{
+	(void)arg; (void)number;
+	printf("%s\n", name);
+	return 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -68,6 +75,14 @@ int main(int argc, char **argv)
 	if (image == NULL) return 100;
 	e = hakios_ext4_open(&fs, rd, NULL, argv[3], al, fr);
 	if (e != 0) { printf("open %d\n", e); return 0; }
+	if (argv[2][0] == '@') {          /* "@path": the entries of the directory path, one per line */
+		e = hakios_ext4_dir(&fs, argv[2] + 1, each, NULL);
+		if (e != 0) {
+			printf("error %d\n", e);
+		}
+		hakios_ext4_close(&fs);
+		return 0;
+	}
 	e = hakios_ext4_file(&fs, argv[2], max, &data, &size);
 	if (e != 0) { printf("error %d\n", e); hakios_ext4_close(&fs); return 0; }
 	fwrite(data, 1, (size_t)size, stdout);
@@ -150,6 +165,10 @@ def main():
             args = [exe, image, path, mount] + ([str(max_)] if max_ is not None else [])
             return subprocess.run(args, capture_output=True).stdout
 
+        def listed(image, path, mount="/vendor"):
+            """The entries of a directory, sorted ("@" tells the harness to list): the order in an htree is not the order of creation."""
+            return sorted(subprocess.run([exe, image, "@" + path, mount], capture_output=True).stdout.decode().split())
+
         shapes = [
             ("ext4, 4 KB, 64bit, metadata_csum (as Android's VENDOR)", "ext4",
              ["-b", "4096", "-O", "64bit,metadata_csum,dir_index,flex_bg,extent,huge_file"], 64),
@@ -182,6 +201,14 @@ def main():
             check("%s: an absolute link without a mount point: EXDEV" % name,
                   cat(image, "/etc/wifi/nvram.txt", mount="") == b"error 18\n")
             check("%s: a file below a file: ENOTDIR" % name, cat(image, "/etc/wifi/tiny/x") == b"error 20\n")
+            many = sorted("file-%04d" % i for i in range(600))
+            check("%s: the 600 entries of a directory (an htree: not in creation order)" % name,
+                  listed(image, "/etc/many") == many)
+            check("%s: a small directory, no '.' or '..'" % name,
+                  listed(image, "/firmware") == sorted(["bcmdhd_sta.bin_b2", "nvram.txt_r02a_b2", "bcmdhd_clm.blob",
+                                                        "bcm4361B2_murata.hcd"]))
+            check("%s: listing a file: ENOTDIR" % name, listed(image, "/etc/wifi/tiny") == sorted(["error", "20"]))
+            check("%s: listing what is not there: ENOENT" % name, listed(image, "/etc/nothing") == sorted(["error", "2"]))
         notfs = os.path.join(tmp, "zero")
         with open(notfs, "wb") as f:
             f.write(bytes(1 << 20))
