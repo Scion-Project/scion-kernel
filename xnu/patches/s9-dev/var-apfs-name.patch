@@ -1,0 +1,129 @@
+--- a/bsd/vfs/vfs_attrlist.c
++++ b/bsd/vfs/vfs_attrlist.c
+@@ -1188,7 +1188,7 @@
+ 		if (mnt->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 			fstypename = mnt->fstypename_override;
+ 		} else {
+-			fstypename = mnt->mnt_vfsstat.f_fstypename;
++			fstypename = vfs_typename_shown(mnt, mnt->mnt_vfsstat.f_fstypename);
+ 		}
+ 		varsize += roundup(strlen(fstypename) + 1, 4);
+ 	}
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -4802,7 +4802,7 @@
+ 			if (mp->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 				strlcpy(&sfs->f_fstypename[0], &mp->fstypename_override[0], MFSNAMELEN);
+ 			} else {
+-				strlcpy(sfs->f_fstypename, sp->f_fstypename, MFSNAMELEN);
++				strlcpy(sfs->f_fstypename, vfs_typename_shown(mp, sp->f_fstypename), MFSNAMELEN);
+ 			}
+ 			strlcpy(sfs->f_mntonname, sp->f_mntonname, MNAMELEN);
+ 			strlcpy(sfs->f_mntfromname, sp->f_mntfromname, MNAMELEN);
+@@ -4869,7 +4869,7 @@
+ 			if (mp->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 				strlcpy(&sfs->f_fstypename[0], &mp->fstypename_override[0], MFSNAMELEN);
+ 			} else {
+-				strlcpy(sfs->f_fstypename, sp->f_fstypename, MFSNAMELEN);
++				strlcpy(sfs->f_fstypename, vfs_typename_shown(mp, sp->f_fstypename), MFSNAMELEN);
+ 			}
+ 			strlcpy(sfs->f_mntonname, sp->f_mntonname, MNAMELEN);
+ 			strlcpy(sfs->f_mntfromname, sp->f_mntfromname, MNAMELEN);
+@@ -12878,3 +12878,26 @@
+ }
+ 
+ #endif /* CONFIG_FILE_LEASES */
++
++/*
++ * "On My iPhone" in Files: fileproviderd keeps files only on a volume it takes for APFS -- local, writable and of the type
++ * name "apfs" (-[FPDVolume isEligibleForFPFS:]: "Non-eligible device ... non-apfs") -- and without one there is no local
++ * storage in Files at all. The S9's /private/var is HFS+. So to fileproviderd, and to nobody else, it is named "apfs" where
++ * statfs(2), getfsstat(2) and getattrlist(2) answer with a name; the kernel's own checks read f_fstypename and see what it is.
++ * After the idea of HakiOS's 821cb5a5 (the same for its memory filesystem) and of the OnePlus Nord 2 port that found the check.
++ * Boot-arg var_apfs=0: the volume's own name to fileproviderd as well.
++ */
++static TUNABLE(uint32_t, var_apfs, "var_apfs", 1);
++
++char *
++vfs_typename_shown(mount_t mp, char *name)
++{
++	static char apfs[MFSTYPENAMELEN] = "apfs";
++	proc_t p = current_proc();
++
++	if (!var_apfs || p == PROC_NULL || strcmp(mp->mnt_vfsstat.f_mntonname, "/private/var") != 0 ||
++	    strcmp(proc_best_name(p), "fileproviderd") != 0) {
++		return name;
++	}
++	return apfs;
++}
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -3522,7 +3522,7 @@
+ 	if (mp->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 		strlcpy(&sfs->f_fstypename[0], &mp->fstypename_override[0], MFSTYPENAMELEN);
+ 	} else {
+-		strlcpy(&sfs->f_fstypename[0], &vsfs->f_fstypename[0], MFSTYPENAMELEN);
++		strlcpy(&sfs->f_fstypename[0], vfs_typename_shown(mp, &vsfs->f_fstypename[0]), MFSTYPENAMELEN);
+ 	}
+ 	strlcpy(&sfs->f_mntonname[0], &vsfs->f_mntonname[0], MAXPATHLEN);
+ 	strlcpy(&sfs->f_mntfromname[0], &vsfs->f_mntfromname[0], MAXPATHLEN);
+@@ -13611,7 +13611,7 @@
+ 		if (mp->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 			strlcpy(&sfs.f_fstypename[0], &mp->fstypename_override[0], MFSNAMELEN);
+ 		} else {
+-			strlcpy(&sfs.f_fstypename[0], &sfsp->f_fstypename[0], MFSNAMELEN);
++			strlcpy(&sfs.f_fstypename[0], vfs_typename_shown(mp, &sfsp->f_fstypename[0]), MFSNAMELEN);
+ 		}
+ 		strlcpy(&sfs.f_mntonname[0], &sfsp->f_mntonname[0], MNAMELEN);
+ 		strlcpy(&sfs.f_mntfromname[0], &sfsp->f_mntfromname[0], MNAMELEN);
+@@ -13689,7 +13689,7 @@
+ 		if (mp->mnt_kern_flag & MNTK_TYPENAME_OVERRIDE) {
+ 			strlcpy(&sfs.f_fstypename[0], &mp->fstypename_override[0], MFSNAMELEN);
+ 		} else {
+-			strlcpy(&sfs.f_fstypename[0], &sfsp->f_fstypename[0], MFSNAMELEN);
++			strlcpy(&sfs.f_fstypename[0], vfs_typename_shown(mp, &sfsp->f_fstypename[0]), MFSNAMELEN);
+ 		}
+ 		strlcpy(&sfs.f_mntonname[0], &sfsp->f_mntonname[0], MNAMELEN);
+ 		strlcpy(&sfs.f_mntfromname[0], &sfsp->f_mntfromname[0], MNAMELEN);
+--- a/bsd/sys/mount_internal.h
++++ b/bsd/sys/mount_internal.h
+@@ -514,6 +514,9 @@
+ 
+ KALLOC_TYPE_DECLARE(mount_zone);
+ 
++/* the type name a program is told: the volume's own, but for /private/var to fileproviderd (vfs_subr.c) */
++char *vfs_typename_shown(mount_t mp, char *name);
++
+ __END_DECLS
+ 
+ #endif /* !_SYS_MOUNT_INTERNAL_H_ */
+--- a/bsd/hfs/hfs_readwrite.c
++++ b/bsd/hfs/hfs_readwrite.c
+@@ -3072,8 +3072,26 @@
+ 	case FSIOC_CAS_BSDFLAGS:
+ 		return hfs_cas_bsdflags(hfsmp, vp, ap);
+ 
++	/*
++	 * APFS: "is this folder the root of a file provider's sync tree?" and "which sync root is this item under?".
++	 * HFS has none, so the answer is 0 to both. They have to succeed: FileProvider's fpfs_fget_syncroot() and
++	 * fpfs_fget_parent_syncroot() hand an error to their caller, and "On My iPhone" then lists nothing.
++	 */
++	case _IOR('J', 72, uint32_t):
++		*(uint32_t *)ap->a_data = 0;
++		return 0;
++
++	case _IOR('J', 74, uint64_t):
++		*(uint64_t *)ap->a_data = 0;
++		return 0;
++
+ 	default:
+-		return (ENOTTY);
++		/*
++		 * APFS's own requests (group 'J') are "not supported" here, not "unknown": the provider behind "On My iPhone",
++		 * which is told that this volume is APFS (vfs_typename_shown() in vfs_subr.c), asks one of each file, takes ENOTSUP
++		 * for "nothing special" and leaves the file out for any other error, so that the folder was empty.
++		 */
++		return IOCGROUP(ap->a_command) == 'J' ? ENOTSUP : ENOTTY;
+ 	}
+ 
+ 	return 0;
