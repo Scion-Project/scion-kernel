@@ -177,6 +177,33 @@ usb_disk_complete(__unused int p)
 {
 }
 
+/* The storage function in a kernel without hakios.usb_msc.c: there is none. */
+__attribute__((weak)) bool
+usb_msc_on(void)
+{
+	return false;
+}
+
+__attribute__((weak)) void
+usb_msc_up(void)
+{
+}
+
+__attribute__((weak)) void
+usb_msc_down(void)
+{
+}
+
+__attribute__((weak)) void
+usb_msc_pump(void)
+{
+}
+
+__attribute__((weak)) void
+usb_msc_complete(__unused int p)
+{
+}
+
 #define BULK_EPS                ((1u << PEP_OUT) | (1u << PEP_IN) | (1u << PEP_NOTIFY))
 
 void
@@ -187,6 +214,7 @@ usb_acm_down(void)
 	dwc3_end_xfer(PEP_NOTIFY);
 	dwc3_ep_disable(BULK_EPS);
 	usb_disk_down();
+	usb_msc_down();
 }
 
 void
@@ -201,6 +229,7 @@ usb_acm_up(void)
 	}
 	dwc3_ep_enable(BULK_EPS);
 	usb_disk_up();
+	usb_msc_up();
 	if (dwc3.steps >= 5) {
 		(void)dwc3_start_xfer(PEP_OUT, dwc3.dma_pa + OUT_OFF, mps, TRBCTL_NORMAL);
 		usb_acm_pump();

@@ -29,6 +29,13 @@
 #define DISK_ANSWER_OFF         (DMA_SIZE + 0x1000u)
 #define DISK_ANSWER_SIZE        (128u * 1024u + 512u)
 #define DMA_SIZE_DISK           (DMA_SIZE + 0x1000u + 0x21000u)
+/* and after it, only with the storage function (usb_msc=1, never beside the disk): the two wrappers and the data
+ * stage's chunk (hakios.usb_msc.c), which moves a read or a write through it piece by piece */
+#define MSC_CBW_OFF             (DMA_SIZE + 0x0000u)       /* a whole packet of room: 512 bytes */
+#define MSC_CSW_OFF             (DMA_SIZE + 0x0400u)
+#define MSC_DATA_OFF            (DMA_SIZE + 0x1000u)
+#define MSC_DATA_SIZE           (64u * 1024u)
+#define DMA_SIZE_MSC            (DMA_SIZE + 0x1000u + MSC_DATA_SIZE)
 #define EVT_OFF                 0x0000u
 #define EVT_SIZE                4096u
 #define TRB_OFF(slot)           (0x1000u + (slot) * 64u)       /* one TRB per cache line */
@@ -54,6 +61,9 @@ struct dwc3_link {
 	uint64_t        last_heard;             /* mach_absolute_time of the host's last SOF or reset, or of the last restart */
 	uint64_t        last_phy_say;
 	uint64_t        n_resets, n_setups, n_stalls, n_events, n_restarts;
+	uint64_t        n_evxc[NPEPS];          /* msc5: XFERCOMPLETE events per physical endpoint, counted before any routing */
+	uint64_t        n_evev;                 /* msc5: endpoint events that were not a completion: the router let them pass */
+	uint32_t        last_ev;                /* msc5: the last raw event word, for whatever the router did not recognise */
 	char            state[24];              /* kern.hakios.usb.state */
 };
 extern struct dwc3_link dwc3;
@@ -65,6 +75,7 @@ uint32_t dwc3_xfer_done(int p);         /* how many bytes the transfer that has 
 int dwc3_ep_config(int p, uint32_t type, uint32_t mps, uint32_t action, uint32_t interval_m1);
 void dwc3_ep_enable(uint32_t physical); /* a bit per physical endpoint */
 void dwc3_ep_disable(uint32_t physical);
+void dwc3_dump_eps(const char *why);     /* msc5: the endpoints' hardware state as log lines; hakdevd's `log` recovers them */
 
 /* hakios.dwc3.c: the controller's events looked at now, by a thread that waits for one; false: somebody else has it, or there is no link */
 bool dwc3_poll_now(void);

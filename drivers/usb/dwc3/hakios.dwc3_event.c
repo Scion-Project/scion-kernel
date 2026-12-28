@@ -9,6 +9,7 @@
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <sys/param.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/hakios.log.h>
 
@@ -69,21 +70,30 @@ dwc3_events(void)
 		dwc3.ev_pos = (dwc3.ev_pos + 4) % EVT_SIZE;
 		count -= 4;
 		dwc3.n_events++;
+		dwc3.last_ev = ev;
 		if (!(ev & 1)) {
 			int p = (int)((ev >> 1) & 0x1f);
 			uint32_t type = (ev >> 6) & 0xf, status = (ev >> 12) & 0xf;
 
 			if (p < dwc3.npeps && type == DEPEVT_XFERCOMPLETE) {
+				dwc3.n_evxc[p]++;    /* msc5: counted here, before the router decides anything */
 				dwc3.pep[p].active = false;
 				if (p <= 1) {
 					dwc3_ep0_complete(p);
 				} else if (p >= PEP_DISK_OUT) {
-					usb_disk_complete(p);
+					/* the disk's and the storage function's endpoints are the same two; usb_msc=1 and usb_disk=1 are never on together */
+					if (usb_msc_on()) {
+						usb_msc_complete(p);
+					} else {
+						usb_disk_complete(p);
+					}
 				} else {
 					usb_acm_complete(p);
 				}
 			} else if (p <= 1 && type == DEPEVT_XFERNOTREADY) {
 				dwc3_ep0_notready(p, status & 3);
+			} else {
+				dwc3.n_evev++;          /* msc5: an endpoint event the router does not hand to anyone */
 			}
 		} else if (((ev >> 1) & 0x7f) == 0) {
 			switch ((ev >> 8) & 0xf) {
@@ -107,3 +117,14 @@ dwc3_events(void)
 		wr(GEVNTCOUNT, 4);
 	}
 }
+
+/* msc5: what the router saw, for the console's `sysctl` — the counters above, counted before any routing decision */
+SYSCTL_DECL(_kern_hakios);
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, usb_dwc3_evxc6, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+    &dwc3.n_evxc[PEP_DISK_OUT], "XFERCOMPLETE events on physical endpoint 6 (the storage function's bulk OUT), counted before routing");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, usb_dwc3_evxc7, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+    &dwc3.n_evxc[PEP_DISK_IN], "XFERCOMPLETE events on physical endpoint 7 (the storage function's bulk IN), counted before routing");
+SYSCTL_QUAD(_kern_hakios, OID_AUTO, usb_dwc3_evev, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+    &dwc3.n_evev, "endpoint events that were not a completion: the router let them pass without a home");
+SYSCTL_INT(_kern_hakios, OID_AUTO, usb_dwc3_evlast, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+    &dwc3.last_ev, 0, "the last raw event word drained from the buffer");

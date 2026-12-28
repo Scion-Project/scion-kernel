@@ -30,6 +30,21 @@
 #define GHWPARAMS0              0xc140u         /* :99 */
 #define GHWPARAMS1              0xc144u         /* :100 */
 #define GHWPARAMS3              0xc14cu         /* :102 */
+#define GDBGEPINFO0             0xc178u         /* mainline core.h :178; per-endpoint debug state, read raw */
+#define GDBGEPINFO1             0xc17cu         /* :17c */
+#define GHWPARAMS7              0xc15cu         /* mainline core.h:113; the two FIFO RAMs' depths, 16 bits each */
+#define  GHWPARAMS7_RAM1_DEPTH(x) ((x) & 0xffffu)
+#define  GHWPARAMS7_RAM2_DEPTH(x) (((x) >> 16) & 0xffffu)
+#define GDBGFIFOSPACE           0xc160u         /* mainline core.h:114; pick a queue by number and type, read its free space */
+#define  GDBGFIFOSPACE_NUM(n)   ((n) & 0x1fu)
+#define  GDBGFIFOSPACE_TYPE_TX  (0u << 5)       /* mainline core.h:198-204: TXFIFO 0, RXFIFO 1, then the queues */
+#define  GDBGFIFOSPACE_TYPE_RX  (1u << 5)
+#define  GDBGFIFOSPACE_SPACE(x) (((x) >> 16) & 0xffffu)
+#define GTXFIFOSIZ(n)           (0xc300u + ((n) * 0x04u))   /* mainline core.h:137; two TX FIFOs per register */
+#define  GTXFIFOSIZ_TXFSTADDR(x) ((x) & 0xffffu)
+#define  GTXFIFOSIZ_TXFDEP(x)   (((x) >> 16) & 0xffffu)
+#define GRXFIFOSIZ(n)           (0xc380u + ((n) * 0x04u))   /* mainline core.h:138; the RX FIFOs' sizes */
+#define  GRXFIFOSIZ_RXFDEP(x)   ((x) & 0xffffu)
 #define GUSB2PHYCFG             0xc200u         /* :118, port 0 */
 #define  GUSB2_PHYSOFTRST       (1u << 31)      /* :235 */
 #define  GUSB2_U2_FREECLK_EXISTS (1u << 30)     /* :236 */
@@ -82,6 +97,7 @@
 #define  DEPCMD_CMDACT          (1u << 10)      /* :481 */
 #define  CMD_SETEPCONFIG        0x01u           /* :495 */
 #define  CMD_SETTRANSFRESOURCE  0x02u           /* :494 */
+#define  CMD_GETEPSTATE         0x03u           /* mainline core.h: DWC3_DEPCMD_GETEPSTATE; msc6: the endpoint's hardware state, answers in DEPCMD */
 #define  CMD_SETSTALL           0x04u           /* :489 */
 #define  CMD_CLEARSTALL         0x05u           /* :488 */
 #define  CMD_STARTTRANSFER      0x06u           /* :487 */

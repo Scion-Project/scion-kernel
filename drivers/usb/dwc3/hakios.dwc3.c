@@ -85,6 +85,9 @@ SYSCTL_QUAD(_kern_hakios_usb, OID_AUTO, bytes_out, CTLFLAG_RD | CTLFLAG_LOCKED, 
 SYSCTL_QUAD(_kern_hakios_usb, OID_AUTO, resets, CTLFLAG_RD | CTLFLAG_LOCKED, &dwc3.n_resets, "bus resets");
 SYSCTL_UINT(_kern_hakios_usb, OID_AUTO, dropped, CTLFLAG_RD | CTLFLAG_LOCKED, &usb_fn.ring_dropped, 0, "log bytes dropped: the host did not read fast enough");
 SYSCTL_QUAD(_kern_hakios_usb, OID_AUTO, restarts, CTLFLAG_RD | CTLFLAG_LOCKED, &dwc3.n_restarts, "the link restarted: a replug, or a host that got no answer");
+/* writable so a diagnosis can arm more setup lines than the boot's share, or a link restart's 16, without a reboot */
+SYSCTL_UINT(_kern_hakios_usb, OID_AUTO, say_setups, CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+    &dwc3.say_setups, 0, "setup packets still to be logged on the console");
 
 static bool
 bring_up(void)
@@ -190,6 +193,7 @@ tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 		dwc3_events();
 		usb_acm_pump();
 		usb_disk_pump();
+		usb_msc_pump();
 	}
 	if (!dwc3.connected && !dwc3.link_stopped && dwc3.glue->phy_state != NULL) {
 		uint64_t now = mach_absolute_time(), ns;
@@ -295,7 +299,7 @@ link_args(void)
 {
 	uint32_t value = 0;
 
-	dwc3.npeps = usb_disk_on() ? NPEPS : NPEPS_PLAIN;
+	dwc3.npeps = (usb_disk_on() || usb_msc_on()) ? NPEPS : NPEPS_PLAIN;
 	(void)PE_parse_boot_argn("usb_gadget_fs", &dwc3.full_speed, sizeof(dwc3.full_speed));
 	(void)PE_parse_boot_argn("usb_gadget_susphy", &dwc3.susphy, sizeof(dwc3.susphy));
 	(void)PE_parse_boot_argn("usb_gadget_crlf", &usb_fn.crlf, sizeof(usb_fn.crlf));

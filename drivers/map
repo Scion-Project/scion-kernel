@@ -613,6 +613,8 @@ usb/function bsd/dev/hakios.usb_swipe.c
 usb/function bsd/dev/hakios.usb_function.h
 usb/function bsd/dev/hakios.usb_peers.h
 usb/function bsd/dev/hakios.usb_acm.h
+usb/function bsd/dev/hakios.usb_msc.c
+usb/function bsd/dev/hakios.usb_msc.h
 usb/function bsd/dev/hakios.usb_disk.c
 usb/function bsd/dev/hakios.usb_disk.h
 usb/function bsd/dev/hakios.usb_disk_dev.h

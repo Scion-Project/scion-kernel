@@ -5,6 +5,7 @@
  * Facts (no code): gadget.c's dwc3_gadget_set_ep_config (564-646) and dwc3_stop_active_transfer of Samsung's kernel fork
  * for the Galaxy S9 (Scion-Project/android_kernel_samsung_exynos9810, lineage-24.0, e5906667068e), GPL-2.0.
  */
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/param.h>
@@ -129,4 +130,85 @@ void
 dwc3_ep_disable(uint32_t physical)
 {
 	wr(DALEPENA, rd(DALEPENA) & ~physical);
+}
+
+/* msc5: the endpoints' hardware state as log lines, for hakdevd's `log` (recoverable without re-enumeration).
+ * msc6: widened -- a timestamp, the counters, the FIFOs' sizes and free space, GETEPSTATE per endpoint, and the
+ * event buffer's head and its unread tail: enough to see where a completion went missing. Read-only: nothing here
+ * changes what the controller does (the GDBGFIFOSPACE picks only aim its own readout at one queue at a time). */
+void
+dwc3_dump_eps(const char *why)
+{
+	say("usb dwc3 dump (%s): t %llu DALEPENA %08x DCFG %08x DSTS %08x DEVTEN %08x GEVNTCOUNT %08x resets %llu events %llu evpos %u\n",
+	    why, mach_absolute_time(), rd(DALEPENA), rd(DCFG), rd(DSTS), rd(DEVTEN), rd(GEVNTCOUNT),
+	    dwc3.n_resets, dwc3.n_events, dwc3.ev_pos);
+	say("usb dwc3 dump: GHWPARAMS3 %08x GHWPARAMS7 %08x (ram1 %u ram2 %u) GDBGEPINFO0 %08x GDBGEPINFO1 %08x\n",
+	    rd(GHWPARAMS3), rd(GHWPARAMS7), GHWPARAMS7_RAM1_DEPTH(rd(GHWPARAMS7)), GHWPARAMS7_RAM2_DEPTH(rd(GHWPARAMS7)),
+	    rd(GDBGEPINFO0), rd(GDBGEPINFO1));
+	say("usb dwc3 dump: GRXFIFOSIZ %08x %08x %08x %08x | GTXFIFOSIZ %08x %08x %08x %08x\n",
+	    rd(GRXFIFOSIZ(0)), rd(GRXFIFOSIZ(1)), rd(GRXFIFOSIZ(2)), rd(GRXFIFOSIZ(3)),
+	    rd(GTXFIFOSIZ(0)), rd(GTXFIFOSIZ(1)), rd(GTXFIFOSIZ(2)), rd(GTXFIFOSIZ(3)));
+	{
+		uint32_t tx[8], rx[8];
+
+		for (int i = 0; i < 8; i++) {
+			wr(GDBGFIFOSPACE, GDBGFIFOSPACE_NUM((uint32_t)i) | GDBGFIFOSPACE_TYPE_TX);
+			tx[i] = GDBGFIFOSPACE_SPACE(rd(GDBGFIFOSPACE));
+			wr(GDBGFIFOSPACE, GDBGFIFOSPACE_NUM((uint32_t)i) | GDBGFIFOSPACE_TYPE_RX);
+			rx[i] = GDBGFIFOSPACE_SPACE(rd(GDBGFIFOSPACE));
+		}
+		say("usb dwc3 dump: fifo free TX %u %u %u %u %u %u %u %u | RX %u %u %u %u %u %u %u %u\n",
+		    tx[0], tx[1], tx[2], tx[3], tx[4], tx[5], tx[6], tx[7],
+		    rx[0], rx[1], rx[2], rx[3], rx[4], rx[5], rx[6], rx[7]);
+	}
+	/*
+	 * msc7: every endpoint's DEPCFG read back straight from its DEPCMDPAR0/PAR1 registers. DEPCMDPAR0 carries EP
+	 * type, MPS, FIFO number and the action; DEPCMDPAR1 carries the EP number and the interrupt enables. This is the
+	 * only way to learn which RX/TX FIFO queue EP6 (the MSC's bulk out, a dead one) is actually mapped to -- the
+	 * free-space readout above names queues, not endpoints, and dwc3_ep_config() writes FIFO_NUMBER only for the odd
+	 * (IN) endpoints, leaving every OUT at the reset default of 0.
+	 */
+	for (int p = 0; p < NPEPS; p++) {
+		uint32_t base = DEP_BASE((uint32_t)p);
+		uint32_t par0 = rd(base + DEPCMDPAR0);
+		uint32_t par1 = rd(base + DEPCMDPAR1);
+
+		say("usb dwc3 dump: ep%d DEPCFG p0 %08x p1 %08x | type %u mps %u fifo %u epnum %u xferdone %u xferprog %u notready %u\n",
+		    p, par0, par1,
+		    (par0 >> 1) & 3u, (par0 >> 3) & 0x7ffu, (par0 >> 17) & 0x1fu,
+		    (par1 >> 25) & 0x1fu,
+		    (par1 >> 8) & 1u, (par1 >> 9) & 1u, (par1 >> 10) & 1u);
+	}
+	say("usb dwc3 dump: evxc %llu %llu %llu %llu %llu %llu %llu %llu evev %llu evlast %08x\n",
+	    dwc3.n_evxc[0], dwc3.n_evxc[1], dwc3.n_evxc[2], dwc3.n_evxc[3],
+	    dwc3.n_evxc[4], dwc3.n_evxc[5], dwc3.n_evxc[6], dwc3.n_evxc[7],
+	    dwc3.n_evev, dwc3.last_ev);
+	for (int p = 2; p < NPEPS; p++) {
+		uint32_t base = DEP_BASE((uint32_t)p);
+		volatile struct dwc3_trb *t = dwc3_trb_of(p);
+
+		say("usb dwc3 dump: ep%d DEPCMD %08x PAR2 %08x PAR1 %08x PAR0 %08x | trb ctrl %08x size %08x | act %u rsc %u len %u\n",
+		    p, rd(base + DEPCMD), rd(base + DEPCMDPAR2), rd(base + DEPCMDPAR1), rd(base + DEPCMDPAR0),
+		    (unsigned)t->ctrl, (unsigned)t->size, (unsigned)dwc3.pep[p].active,
+		    dwc3.pep[p].rsc, dwc3.pep[p].len);
+	}
+	for (int p = 0; p < NPEPS; p++) {
+		uint32_t v = 0;
+
+		(void)dwc3_depcmd(p, CMD_GETEPSTATE, 0, 0, 0, &v);   /* its own say() reports a command that fails */
+		say("usb dwc3 dump: ep%d GETEPSTATE %08x\n", p, v);
+	}
+	for (int i = 0; i < 8; i += 4) {
+		volatile const uint32_t *e = (volatile const uint32_t *)(dwc3.dma + EVT_OFF + (size_t)i * 4u);
+
+		say("usb dwc3 dump: ev@%d %08x %08x %08x %08x\n", i, e[0], e[1], e[2], e[3]);
+	}
+	for (int i = 0; i < 8; i += 4) {
+		uint32_t w[4];
+
+		for (int j = 0; j < 4; j++) {
+			w[j] = *(volatile uint32_t *)(dwc3.dma + EVT_OFF + ((dwc3.ev_pos + (uint32_t)i + (uint32_t)j * 4u) % EVT_SIZE));
+		}
+		say("usb dwc3 dump: unread@%u+%d %08x %08x %08x %08x\n", dwc3.ev_pos, i, w[0], w[1], w[2], w[3]);
+	}
 }
