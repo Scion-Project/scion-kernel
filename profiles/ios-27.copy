@@ -90,6 +90,7 @@ drivers/gpu/mali/hakios.starlte_gpu_irq.h bsd/dev/hakios.starlte_gpu_irq.h
 drivers/gpu/mali/hakios.mali_pool.h iokit/Kernel/arm/hakios.mali_pool.h
 drivers/usb/exynos/hakios.exynos_usb.c bsd/dev/hakios.exynos_usb.c
 drivers/usb/function/hakios.usb_acm.h bsd/dev/hakios.usb_acm.h
+drivers/usb/function/hakios.usb_msc.h bsd/dev/hakios.usb_msc.h
 drivers/usb/hakios.usb_glue.h bsd/dev/hakios.usb_glue.h
 socs/exynos9810/include/hakios.exynos9810_soc.h bsd/sys/hakios.exynos9810_soc.h
 drivers/usb/dwc3/hakios.dwc3.c bsd/dev/hakios.dwc3.c
