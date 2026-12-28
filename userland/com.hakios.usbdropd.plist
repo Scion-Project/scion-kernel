@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hakios.usbdropd</string>
+	<!-- files over the USB cable (src/usbdropd.c): asks "charge or transfer files" when a computer is connected, keeps the disk
+	     the computer sees and the folder HAKIOS in the Files app the same, and offers to install an .ipa that arrives. Without
+	     the kernel's usb_msc=1 it exits 0 at once and is left -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/redwood/bin/usbdropd</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

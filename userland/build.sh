@@ -348,6 +348,13 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# on a boot without the modem
 		$DYN -Wall -Wextra -Werror -framework CoreFoundation -framework SystemConfiguration -o obj/scion-celld \
 			../tools/ios27/modem/scion-celld.c
+		# usbdropd: "charge or transfer files" over the USB cable, and .ipa files that come that way (src/usbdropd.c,
+		# com.hakios.usbdropd.plist). It ends at once without the kernel's usb_msc=1
+		$DYN -Wall -Wextra -Werror -framework CoreFoundation -lz -o obj/usbdropd src/usbdropd.c
+		# (SpringBoard cancels the alerts of a program without the entitlement)
+		{ ${LDID:-ldid} -Ssrc/usbdropd.entitlements obj/usbdropd 2>/dev/null ||
+		  codesign -f -s - --entitlements src/usbdropd.entitlements obj/usbdropd 2>/dev/null ||
+		  echo "build.sh: no ldid or codesign: usbdropd is unsigned, and SpringBoard will not show its questions"; }
 		# the first boot's report (src/selftest.c, com.hakios.selftest.plist)
 		$DYN -o obj/selftest src/selftest.c
 		# the package manager's prefix on a kept /private/var (src/jb_seed.c, com.hakios.jbseed.plist)
@@ -693,6 +700,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/mali_test ] && cp obj/mali_test root/bin/      # (likewise)
 	[ -f obj/thermald ] && cp obj/thermald root/bin/
 	[ -f obj/scion-celld ] && cp obj/scion-celld root/bin/
+	[ -f obj/usbdropd ] && cp obj/usbdropd root/bin/
 	[ -f obj/selftest ] && cp obj/selftest root/bin/
 	[ -f obj/jb_seed ] && cp obj/jb_seed root/bin/
 	[ -f obj/passcoded ] && cp obj/passcoded root/bin/
@@ -972,6 +980,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	cp com.hakios.demo.plist com.hakios.wifi.plist com.hakios.thermald.plist com.hakios.passcoded.plist root/LaunchDaemons/
 	[ ! -f root/bin/jb_seed ] || cp com.hakios.jbseed.plist root/LaunchDaemons/
 	[ ! -f root/bin/scion-celld ] || cp com.hakios.celld.plist root/LaunchDaemons/
+	[ ! -f root/bin/usbdropd ] || cp com.hakios.usbdropd.plist root/LaunchDaemons/
 	# sshd from the prefix, when there is a key of ours to let in (com.hakios.sshd.plist; SHARE=1: never)
 	if [ -z "$SHARE" ] && [ -f ../ssh/authorized_keys ]; then cp com.hakios.sshd.plist root/LaunchDaemons/; else rm -f root/LaunchDaemons/com.hakios.sshd.plist; fi
 	[ ! -f root/bin/selftest ] || cp com.hakios.selftest.plist root/LaunchDaemons/
