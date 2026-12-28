@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT-0
 """tools/lga-split: every state of the table that commands cut after any write, any number of times and in any order, can leave.
 
