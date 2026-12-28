@@ -47,5 +47,7 @@ then the image as in [starlte-cellular.md](starlte-cellular.md), with `cp_vdp=1 
 besides the mobile data arguments. **Back up EFS first.** Do not pass on a kernel or an image you built: it holds Samsung's and
 Apple's files.
 
+Files and applications over the USB cable: [starlte-usb-files.md](starlte-usb-files.md).
+
 **Working on it?** You do not have to flash for every change: [starlte-hot-swap.md](starlte-hot-swap.md) replaces a program on the
 running phone over USB (`devsh=1`; root over the cable, so for development only).

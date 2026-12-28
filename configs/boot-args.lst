@@ -263,6 +263,7 @@ cp_rev	k
 cp_rfs	k
 cp_route	k
 cp_sim	k
+cp_sms	k
 cp_vdp	k
 cp_vss	k
 cp_wait	k
@@ -1065,6 +1066,9 @@ usb_gadget_ldo	k
 usb_gadget_poll	k
 usb_gadget_soc	k
 usb_gadget_susphy	k
+usb_msc	k
+usb_msc_mb	k
+usb_msc_media	k
 usb_muic	k
 ustacks	k
 ustacks_at	k

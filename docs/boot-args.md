@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1151 arguments**: 1033 read by the kernel, 26 by the loader, 118 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1155 arguments**: 1037 read by the kernel, 26 by the loader, 118 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -539,7 +539,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `virtio_net_vsock` | K | `hakios.virtio_net.c` | `CONFIG_VIRTIO_NET_VSOCK` |  |
 | `virtio_net_wifi` | K | `hakios.virtio_net.c` | `CONFIG_VIRTIO_NET_WIFI` |  |
 
-## USB (14)
+## USB (17)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -557,6 +557,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `usb_gadget_poll` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_POLL` |  |
 | `usb_gadget_soc` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_SOC` |  |
 | `usb_gadget_susphy` | K | `hakios.dwc3.c` | `CONFIG_USB_GADGET_SUSPHY` |  |
+| `usb_msc` | K | `hakios.usb_msc.c` | `CONFIG_USB_MSC` |  |
+| `usb_msc_mb` | K | `hakios.usb_msc.c` | `CONFIG_USB_MSC_MB` |  |
+| `usb_msc_media` | K | `hakios.usb_msc.c` | `CONFIG_USB_MSC_MEDIA` |  |
 
 ## Haptics and torch (12)
 
@@ -833,7 +836,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (406)
+## User space (407)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -954,6 +957,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cp_rfs` | K | `hakios.shannon.c` | `CONFIG_CP_RFS` |  |
 | `cp_route` | K | `hakios.shannon.c` | `CONFIG_CP_ROUTE` |  |
 | `cp_sim` | K | `hakios.shannon.c` | `CONFIG_CP_SIM` |  |
+| `cp_sms` | K | `hakios.shannon.c` | `CONFIG_CP_SMS` |  |
 | `cp_vdp` | K | `hakios.shannon.c` | `CONFIG_CP_VDP` |  |
 | `cp_vss` | K | `hakios.shannon.c` | `CONFIG_CP_VSS` |  |
 | `cp_wait` | K | `hakios.shannon.c` | `CONFIG_CP_WAIT` |  |

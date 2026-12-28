@@ -253,6 +253,7 @@ CP_REV	arg	cp_rev	User space	k	hakios.shannon.c	the board's revision told to the
 CP_RFS	arg	cp_rfs	User space	k	hakios.shannon.c	
 CP_ROUTE	arg	cp_route	User space	k	hakios.shannon.c	with cp_if=1: an IPv4 default route through pdp_ip0 (only when there is none yet: Wi-Fi's wins)
 CP_SIM	arg	cp_sim	User space	k	hakios.shannon.c	in low power mode, once the SIM is ready, one read of its administrative data file (EF_AD, 4 bytes: no identity) is asked, to see if the modem takes
+CP_SMS	arg	cp_sms	User space	k	hakios.shannon.c	
 CP_VDP	arg	cp_vdp	User space	k	hakios.shannon.c	
 CP_VSS	arg	cp_vss	User space	k	hakios.shannon.c	the image's VSS part (the voice processor's) is not copied
 CP_WAIT	arg	cp_wait	User space	k	hakios.shannon.c	seconds the started modem is watched before it is put back in reset (20; 25 with the link)
@@ -1029,6 +1030,9 @@ USB_GADGET_LDO	arg	usb_gadget_ldo	USB	k	hakios.dwc3.c	the glue puts the PHY's su
 USB_GADGET_POLL	arg	usb_gadget_poll	USB	k	hakios.dwc3.c	the poll period while a host is attached (1-50; 2)
 USB_GADGET_SOC	arg	usb_gadget_soc	USB	k	hakios.dwc3.c	
 USB_GADGET_SUSPHY	arg	usb_gadget_susphy	USB	k	hakios.dwc3.c	let the link suspend the 2.0 PHY when idle (GUSB2PHYCFG SUSPHY, as Linux does; off by default)
+USB_MSC	arg	usb_msc	USB	k	hakios.usb_msc.c	
+USB_MSC_MB	arg	usb_msc_mb	USB	k	hakios.usb_msc.c	
+USB_MSC_MEDIA	arg	usb_msc_media	USB	k	hakios.usb_msc.c	
 USB_MUIC	arg	usb_muic	User space	k	starlte_muic.c	
 USTACKS	arg	ustacks	Debugging	k	user_exception_trace.c	
 USTACKS_AT	arg	ustacks_at	Debugging	k	user_exception_trace.c	
