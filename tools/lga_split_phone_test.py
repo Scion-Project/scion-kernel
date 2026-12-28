@@ -207,6 +207,7 @@ def good(d):
     need(not os.path.exists(f.p('save2')), 'a refused save left something')
     r, out = f.run('restore', real=True)
     need(r == 0 and f.ends() == f.first, 'restore is not the saved table to the byte: ' + out)
+    need('iOS\'s partition goes' in out, 'restore does not say that iOS is lost: ' + out)
     f.refuses('a second restore', 'already so', 'restore')
     # without the AI partition, when that is asked for
     r, out = f.run('split', '--drop-ai', real=True)
