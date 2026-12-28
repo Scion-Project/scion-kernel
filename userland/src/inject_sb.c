@@ -46,6 +46,7 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -60,12 +61,15 @@
 #include <os/lock.h>
 #include <math.h>
 #include <stdarg.h>
+#include <signal.h>
+#include <sys/ucontext.h>
 #include <sys/stat.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include "scion_bootline.h"
 #include <unistd.h>
 
@@ -2714,6 +2718,952 @@ prewarm_orb_view_shaders(id self, SEL selector)
 }
 
 /*
+ * Deleting sideloaded applications: an IPA unpacked by hand into /var/jb/Applications and
+ * registered with uicache -p has no installer behind it -- the real uninstall goes through
+ * MIS/installation_proxy, which knows nothing of these -- so every gate that asks "can this be
+ * uninstalled?" answers NO and the long-press menu shows only "Remove from Home Screen". Two
+ * kinds of hook fix that. Gates: -[SBApplication isUninstallSupported] (the question the
+ * application record itself answers, reached from iconSupportsUninstall:) and
+ * -[SBIconController isUninstallSupportedForIcon:] (the aggregator the long-press menu asks,
+ * through isUninstallOrHideSupportedForIcon:inLocation:; without this one the icon's own
+ * -[SBSpringBoardApplicationIcon isUninstallSupported], hardcoded NO on 20F66, hides the item).
+ * Funnels: both executors -- -[SBApplicationController
+ * requestUninstallApplicationWithBundleIdentifier:options:withCompletion:] (the App Library,
+ * folder and dock path) and -[SBHApplicationDataSource
+ * uninstallApplicationWithBundleIdentifier:options:completion:] (the home-screen menu path; its
+ * ...:completion: sibling forwards here, so one hook covers both) -- intercept a bundle id that
+ * lives under /var/jb/Applications and do the removal themselves: uicache -u first (it reads
+ * Info.plist from the path, so it must run before the files go), then a hand-rolled rm -rf (this
+ * process has no shell to borrow), then the completion block with YES on the main queue -- which
+ * is what the caller's wantsUninstall block tests (bit 0 of its second argument). Everything
+ * else tail-calls the original. Sideloaded means: the bundle's path is under
+ * /var/jb/Applications -- gate A reads it from the application's bundleURL, the others resolve
+ * the bundle id through the Info.plist of every directory there (Foundation is not linked into
+ * this library: CoreFoundation only). Before any of it the user is asked: sideload_ask().
+ */
+#define SIDELOAD_APPS_DIR "/var/jb/Applications"
+#define SIDELOAD_UICACHE  "/var/jb/usr/bin/uicache"
+
+static bool uninstall_hooks_done;
+static int uninstall_gate_says;                 /* the gate lines are capped, like aplib-diag's */
+
+/* Is this path one of the ones we unpacked by hand? (/var is a symlink to /private/var.) */
+static BOOL
+sideload_path_is_ours(const char *path)
+{
+	static const char *const roots[] = { SIDELOAD_APPS_DIR "/", "/private" SIDELOAD_APPS_DIR "/" };
+
+	for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+		if (strncmp(path, roots[i], strlen(roots[i])) == 0) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+/* The bundle id of an icon, whichever way its class spells it (nil when the icon is no application). */
+static id
+sb_icon_bundle_id(id icon)
+{
+	Class cls = icon == NULL ? NULL : object_getClass(icon);
+
+	if (cls == NULL) {
+		return NULL;
+	}
+	if (class_respondsToSelector(cls, sel_registerName("applicationBundleID"))) {
+		return SEND(id, icon, "applicationBundleID");
+	}
+	if (class_respondsToSelector(cls, sel_registerName("application"))) {
+		id application = SEND(id, icon, "application");
+
+		if (application != NULL) {
+			return SEND(id, application, "bundleIdentifier");
+		}
+	}
+	/* Last resort: an application icon's leaf identifier IS its bundle id (initWithLeafIdentifier:...). */
+	if (class_respondsToSelector(cls, sel_registerName("leafIdentifier"))) {
+		return SEND(id, icon, "leafIdentifier");
+	}
+	return NULL;
+}
+
+/* Does this Info.plist name this bundle id? */
+static BOOL
+sideload_plist_names_bundle(const char *plist_path, const char *bundle_id)
+{
+	struct stat st;
+	int fd = open(plist_path, O_RDONLY);
+
+	if (fd < 0 || fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 1024 * 1024) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		return NO;
+	}
+	char *bytes = malloc((size_t)st.st_size);
+	size_t got = 0;
+
+	if (bytes == NULL) {
+		close(fd);
+		return NO;
+	}
+	while (got < (size_t)st.st_size) {
+		ssize_t n = read(fd, bytes + got, (size_t)st.st_size - got);
+
+		if (n <= 0) {
+			break;
+		}
+		got += (size_t)n;
+	}
+	close(fd);
+	BOOL match = NO;
+
+	if (got == (size_t)st.st_size) {
+		CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, (const UInt8 *)bytes, got,
+		                                                 kCFAllocatorNull);
+		CFPropertyListRef plist = data == NULL ? NULL
+		 : CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL);
+
+		if (data != NULL) {
+			CFRelease(data);
+		}
+		if (plist != NULL && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+			CFStringRef id_in_plist = CFDictionaryGetValue((CFDictionaryRef)plist, CFSTR("CFBundleIdentifier"));
+
+			if (id_in_plist != NULL && CFGetTypeID(id_in_plist) == CFStringGetTypeID()) {
+				char said[512];
+
+				if (CFStringGetCString(id_in_plist, said, sizeof(said), kCFStringEncodingUTF8)) {
+					match = strcmp(said, bundle_id) == 0;
+				}
+			}
+		}
+		if (plist != NULL) {
+			CFRelease(plist);
+		}
+	}
+	free(bytes);
+	return match;
+}
+
+/* The path of the bundle with this id under /var/jb/Applications, or NULL (caller frees). */
+static char *
+sideload_path_for_bundle_id(id bundle_id)
+{
+	if (bundle_id == NULL) {
+		return NULL;
+	}
+	char wanted[512];
+
+	if (!CFStringGetFileSystemRepresentation((CFStringRef)bundle_id, wanted, sizeof(wanted))) {
+		return NULL;
+	}
+	DIR *dir = opendir(SIDELOAD_APPS_DIR);
+	struct dirent *entry;
+	char *found = NULL;
+
+	while (dir != NULL && (entry = readdir(dir)) != NULL) {
+		char app[640], plist[700];
+		struct stat st;
+
+		if (entry->d_name[0] == '.') {
+			continue;
+		}
+		if (snprintf(app, sizeof(app), "%s/%s", SIDELOAD_APPS_DIR, entry->d_name) >= (int)sizeof(app)) {
+			continue;
+		}
+		if (lstat(app, &st) != 0 || !S_ISDIR(st.st_mode)) {
+			continue;
+		}
+		if (snprintf(plist, sizeof(plist), "%s/Info.plist", app) >= (int)sizeof(plist)) {
+			continue;
+		}
+		if (sideload_plist_names_bundle(plist, wanted)) {
+			found = strdup(app);
+			break;
+		}
+	}
+	if (dir != NULL) {
+		closedir(dir);
+	}
+	return found;
+}
+
+/* rm -rf without a shell: opendir/lstat/unlink/rmdir, depth first. The first failures are logged
+ * (capped, reset per uninstall): when a delete fails, the log names the entry that blocked it. */
+static int uninstall_rm_fail_says;
+
+static void
+sideload_rm_say_failure(const char *what, const char *path)
+{
+	if (uninstall_rm_fail_says++ < 6) {
+		say("hakios: uninstall: rm: %s %s: %s\n", what, path, strerror(errno));
+	}
+}
+
+static int
+sideload_remove_tree(const char *path)
+{
+	struct stat st;
+
+	if (lstat(path, &st) != 0) {
+		sideload_rm_say_failure("lstat", path);
+		return -1;
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		if (unlink(path) != 0) {
+			sideload_rm_say_failure("unlink", path);
+			return -1;
+		}
+		return 0;
+	}
+	DIR *dir = opendir(path);
+	struct dirent *entry;
+	int failed = 0;
+
+	if (dir == NULL) {
+		sideload_rm_say_failure("opendir", path);
+		return -1;
+	}
+	while ((entry = readdir(dir)) != NULL) {
+		char child[1024];
+
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+			continue;
+		}
+		if (snprintf(child, sizeof(child), "%s/%s", path, entry->d_name) >= (int)sizeof(child)) {
+			sideload_rm_say_failure("name too long", entry->d_name);
+			failed = 1;
+			continue;
+		}
+		if (sideload_remove_tree(child) != 0) {
+			failed = 1;
+		}
+	}
+	closedir(dir);
+	if (failed) {
+		return -1;
+	}
+	if (rmdir(path) != 0) {
+		sideload_rm_say_failure("rmdir", path);
+		return -1;
+	}
+	return 0;
+}
+
+/* uicache -u the way jb_seed runs uicache -p: fork, execve with the prefix's PATH, wait. */
+static void
+sideload_uicache_unregister(const char *path)
+{
+	static char *const envp[] = { "PATH=/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:/usr/bin:/bin:/usr/sbin:/sbin",
+		                      "HOME=/var/root", NULL };
+	char *const argv[] = { (char *)SIDELOAD_UICACHE, "-u", (char *)path, NULL };
+	pid_t pid = fork();
+	int status = 0;
+
+	if (pid == 0) {
+		execve(argv[0], argv, envp);
+		_exit(127);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid) {
+		say("hakios: uninstall: uicache could not be started: %s\n", strerror(errno));
+	} else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		say("hakios: uninstall: uicache -u %s: status %d (removing anyway)\n", path, status);
+	} else {
+		say("hakios: uninstall: uicache -u %s: ok\n", path);
+	}
+}
+
+/*
+ * What both funnels do once they know the bundle lives under /var/jb/Applications.
+ *
+ * After the user's "Delete App" (sideload_ask() below) SpringBoard is told that the application is deleted, and takes the
+ * icon away itself; five seconds later, off the main thread, uicache -u and only then rm -rf: uicache reads Info.plist from
+ * the path, and with the files gone it left the LaunchServices record, a ghost in the App Library (delete10).
+ * The delay keeps the removal clear of whatever SpringBoard's teardown still touches
+ * (delete5 crashed instantly on an rm with no delay; delete8 ~19 ms after "rm: gone").
+ *
+ * The deleting flag in the recent table covers the whole window: a re-entry for the same
+ * bundle does not reach the original.
+ */
+static void sideload_uninstall_mark_deleting(const char *path, int deleting);
+
+#define UNINSTALL_RM_DELAY_NS (5 * NSEC_PER_SEC)
+
+static void
+sideload_uninstall_schedule_rm(const char *path)
+{
+	char *owned = strdup(path);
+
+	uninstall_rm_fail_says = 0;
+
+	/* From this point a re-entry for this path is caught by the recent table. */
+	sideload_uninstall_mark_deleting(path, 1);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, UNINSTALL_RM_DELAY_NS),
+	    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		int rc;
+
+		/* delete11: uicache FIRST, rm second. delete10 ran rm first; uicache then
+		 * could not read Info.plist from the gone path, printed its own error
+		 * ("Nie można wyrejestrować", pl_PL) and still exited 0 -- our status check
+		 * logged "ok" while the LaunchServices record survived => App Library ghost. */
+		sideload_uicache_unregister(owned);
+		rc = sideload_remove_tree(owned);
+
+		say("hakios: uninstall: rm -rf %s: %s\n", owned, rc == 0 ? "gone" : "FAILED");
+		/* The deletion is over: from here the path itself tells a re-entry (gone) from the same application
+		 * installed again (there). With the flag left set, an application put back could not be deleted
+		 * until SpringBoard's next start: "Remove App" did nothing. (The table is the main thread's.) */
+		dispatch_async(dispatch_get_main_queue(), ^{
+			sideload_uninstall_mark_deleting(owned, 0);
+			free(owned);
+		});
+	});
+}
+
+
+/* The bundle id as a C string for the log lines (empty when there is none). */
+static const char *
+sb_bundle_id_c_string(id bundle_id, char *buffer, size_t size)
+{
+	if (bundle_id != NULL && CFStringGetFileSystemRepresentation((CFStringRef)bundle_id, buffer, (CFIndex)size)) {
+		return buffer;
+	}
+	buffer[0] = '\0';
+	return buffer;
+}
+
+/*
+ * Memory of bundles whose files this library deleted in this session. After our completion(YES)
+ * SpringBoard's own uninstall pipeline carries on and can ask for the same bundle to be uninstalled
+ * again; by then the files are gone, so a funnel would fall through to the original, which acts on
+ * an app record that no longer exists -- that crashed SpringBoard synchronously inside the
+ * completion (SIGSEGV ~19 ms after "rm: gone", with no second funnel line). A remembered id whose
+ * recorded path is really gone is a genuine re-entry: answer completion(YES) directly and never
+ * reach the original. When the path exists again (the same bundle sideloaded anew) the memory is
+ * dropped and the request is handled normally. Only the main thread touches this table (both
+ * funnels run there, and so does the completion).
+ */
+#define UNINSTALL_RECENT_MAX 8
+#define UNINSTALL_REENTRY_MAX 2
+
+static struct {
+	char bundle[512];
+	char path[640];
+	int deleting;	/* 1 = completion already fired, files about to be removed */
+} uninstall_recent[UNINSTALL_RECENT_MAX];
+static int uninstall_recent_count;
+static int uninstall_recent_next;
+static int uninstall_reentry_depth;
+
+static void
+sideload_uninstall_recent_add(const char *bundle, const char *path)
+{
+	int slot = uninstall_recent_count < UNINSTALL_RECENT_MAX ? uninstall_recent_count++ : uninstall_recent_next;
+
+	uninstall_recent_next = (uninstall_recent_next + 1) % UNINSTALL_RECENT_MAX;
+	snprintf(uninstall_recent[slot].bundle, sizeof(uninstall_recent[slot].bundle), "%s", bundle);
+	snprintf(uninstall_recent[slot].path, sizeof(uninstall_recent[slot].path), "%s", path);
+	uninstall_recent[slot].deleting = 0;
+}
+
+/* Mark a remembered bundle as mid-deletion: from this point until the files are gone,
+ * any re-entry for the same bundle is a re-entry even though the path still exists. */
+static void
+sideload_uninstall_mark_deleting(const char *path, int deleting)
+{
+	for (int i = 0; i < uninstall_recent_count; i++) {
+		if (strcmp(uninstall_recent[i].path, path) == 0) {
+			uninstall_recent[i].deleting = deleting;
+			return;
+		}
+	}
+}
+
+/* The remembered path when this bundle was deleted by us and its files are still gone (a re-entry);
+ * NULL otherwise -- a memory whose path exists again is dropped (the bundle was put back).
+ * While a deletion is in flight (deleting flag set) the entry is a re-entry even though the
+ * files are still on disk -- the completion has already fired and the rm is pending. */
+static const char *
+sideload_uninstall_recent_reentry(id bundle_id)
+{
+	char wanted[512];
+	struct stat st;
+
+	if (bundle_id == NULL ||
+	    !CFStringGetFileSystemRepresentation((CFStringRef)bundle_id, wanted, sizeof(wanted))) {
+		return NULL;
+	}
+	for (int i = 0; i < uninstall_recent_count; i++) {
+		if (strcmp(uninstall_recent[i].bundle, wanted) != 0) {
+			continue;
+		}
+		if (uninstall_recent[i].deleting) {
+			return uninstall_recent[i].path;
+		}
+		if (lstat(uninstall_recent[i].path, &st) != 0) {
+			return uninstall_recent[i].path;
+		}
+		uninstall_recent[i].bundle[0] = '\0';
+		return NULL;
+	}
+	return NULL;
+}
+
+/* The same bundle asked for again while its files are being removed, or after: it is deleted, and the original, which would act
+ * on a record that is gone, is not reached. */
+static void
+sideload_uninstall_answer_reentry(const char *where, id bundle_id, id completion)
+{
+	char said[512];
+
+	say("hakios: uninstall: %s: %s already deleted by us\n", where, sb_bundle_id_c_string(bundle_id, said, sizeof(said)));
+	if (completion != NULL && uninstall_reentry_depth < UNINSTALL_REENTRY_MAX) {
+		uninstall_reentry_depth++;
+		((void (^)(BOOL, BOOL, id))completion)(YES, NO, NULL);
+		uninstall_reentry_depth--;
+	}
+}
+
+/* Gate A: the application record itself; its bundleURL says whether it is one of ours. */
+static BOOL (*original_sb_application_is_uninstall_supported)(id, SEL);
+
+static BOOL
+sb_application_is_uninstall_supported(id self, SEL _cmd)
+{
+	CFURLRef url = SEND(CFURLRef, self, "bundleURL");
+
+	if (url != NULL) {
+		CFStringRef fs_path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+
+		if (fs_path != NULL) {
+			char repr[1024];
+			BOOL ours = CFStringGetFileSystemRepresentation(fs_path, repr, sizeof(repr)) && sideload_path_is_ours(repr);
+
+			CFRelease(fs_path);
+			if (ours) {
+				if (uninstall_gate_says++ < 8) {
+					say("hakios: uninstall: gate A: %s lives under %s -> YES\n", repr, SIDELOAD_APPS_DIR);
+				}
+				return YES;
+			}
+		}
+	}
+	return original_sb_application_is_uninstall_supported(self, _cmd);
+}
+
+/* Gate C: the aggregator the long-press menu goes through; the icon's own answer is hardcoded NO. */
+static BOOL (*original_sb_icon_uninstall_supported_for_icon)(id, SEL, id);
+
+static BOOL
+sb_icon_uninstall_supported_for_icon(id self, SEL _cmd, id icon)
+{
+	id bundle_id = sb_icon_bundle_id(icon);
+	char *path = sideload_path_for_bundle_id(bundle_id);
+
+	if (path != NULL) {
+		char said[512];
+
+		if (uninstall_gate_says++ < 8) {
+			say("hakios: uninstall: gate C: icon for %s lives at %s -> YES\n",
+			    sb_bundle_id_c_string(bundle_id, said, sizeof(said)), path);
+		}
+		free(path);
+		return YES;
+	}
+	return original_sb_icon_uninstall_supported_for_icon(self, _cmd, icon);
+}
+
+/*
+ * Gates D+E: the icon classes themselves, in case the menu asks one directly instead of going
+ * through the aggregator above. -[SBSpringBoardApplicationIcon isUninstallSupported] is hardcoded
+ * NO on 20F66 (mov w0,#0; ret); -[SBLeafIcon isUninstallSupported] defers to its data source when
+ * there is one. Both get the same treatment: YES when the bundle is ours, the original otherwise.
+ */
+static BOOL (*original_sb_icon_is_uninstall_supported)(id, SEL);
+
+static BOOL
+sb_icon_is_uninstall_supported(id self, SEL _cmd)
+{
+	id bundle_id = sb_icon_bundle_id(self);
+	char *path = sideload_path_for_bundle_id(bundle_id);
+
+	if (path != NULL) {
+		char said[512];
+
+		if (uninstall_gate_says++ < 8) {
+			say("hakios: uninstall: gate D/E (%s): %s lives at %s -> YES\n",
+			    class_getName(object_getClass(self)), sb_bundle_id_c_string(bundle_id, said, sizeof(said)), path);
+		}
+		free(path);
+		return YES;
+	}
+	return original_sb_icon_is_uninstall_supported(self, _cmd);
+}
+
+/*
+ * What the callers of both funnels hand us: not a block of one BOOL but of three arguments (read off 20F66:
+ * -[SBApplicationController requestUninstall...]'s block_invoke_2 calls it, -[SBIconController
+ * iconManager:wantsUninstallForIcon:location:]'s block takes it): deleted; else whether the icon alone is to go from the
+ * Home Screen; and an assertion that holds LaunchServices' callouts back, which the block invalidates (nil: nothing to).
+ * The crashes of delete4, 9 and 10 were this block called with one argument, so that it retained whatever x3 held.
+ */
+typedef void (^sideload_answer_t)(BOOL deleted, BOOL hide, id callouts);
+
+enum { SIDELOAD_KEEP, SIDELOAD_HIDE, SIDELOAD_DELETE };
+
+/* "Remove App" on an application of ours: iOS's own question comes from the installer, which does not know the application and
+ * offers "Remove from Home Screen" alone. So it is asked here, and nothing is touched before the answer. Never blocks. */
+static bool sideload_asking;            /* (the main thread's) */
+
+static bool
+sideload_ask(const char *path, bool may_hide, void (^then)(int what))
+{
+	typedef struct __CFUserNotification *note_t;
+	note_t (*create)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef) =
+	    (note_t (*)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef))dlsym(RTLD_DEFAULT, "CFUserNotificationCreate");
+	SInt32 (*wait)(note_t, CFTimeInterval, CFOptionFlags *) =
+	    (SInt32 (*)(note_t, CFTimeInterval, CFOptionFlags *))dlsym(RTLD_DEFAULT, "CFUserNotificationReceiveResponse");
+	CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+	bool polish = languages != NULL && CFArrayGetCount(languages) > 0 &&
+	    CFStringHasPrefix((CFStringRef)CFArrayGetValueAtIndex(languages, 0), CFSTR("pl"));
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), true);
+	CFDictionaryRef info = url != NULL ? CFBundleCopyInfoDictionaryInDirectory(url) : NULL;
+	CFTypeRef name = info != NULL ? CFDictionaryGetValue(info, CFSTR("CFBundleDisplayName")) : NULL;
+	SInt32 error = 0;
+	note_t note = NULL;
+
+	if (name == NULL && info != NULL) {
+		name = CFDictionaryGetValue(info, CFSTR("CFBundleName"));
+	}
+	if (name == NULL || CFGetTypeID(name) != CFStringGetTypeID()) {
+		name = CFSTR("?");
+	}
+	if (create != NULL && wait != NULL) {
+		CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CFStringRef title = CFStringCreateWithFormat(NULL, NULL, polish ? CFSTR("Usunąć „%@”?") : CFSTR("Remove “%@”?"), name);
+
+		CFDictionarySetValue(d, CFSTR("AlertHeader"), title);
+		CFDictionarySetValue(d, CFSTR("AlertMessage"), !may_hide ?
+		    (polish ? CFSTR("Aplikacja zostanie usunięta z telefonu.") : CFSTR("The app will be deleted from the phone.")) :
+		    polish ? CFSTR("Usunięcie aplikacji kasuje ją z telefonu. Usunięcie z ekranu początkowego zostawia ją w bibliotece aplikacji.") :
+		    CFSTR("Deleting the app removes it from the phone. Removing it from the Home Screen keeps it in the App Library."));
+		/* (SpringBoard shows the alternate button first and the default one last, or on the right: as iOS has them) */
+		CFDictionarySetValue(d, CFSTR("AlternateButtonTitle"), polish ? CFSTR("Usuń aplikację") : CFSTR("Delete App"));
+		CFDictionarySetValue(d, CFSTR("DefaultButtonTitle"), polish ? CFSTR("Anuluj") : CFSTR("Cancel"));
+		if (may_hide) {
+			CFDictionarySetValue(d, CFSTR("OtherButtonTitle"),
+			    polish ? CFSTR("Usuń z ekranu początkowego") : CFSTR("Remove from Home Screen"));
+		}
+		note = create(NULL, 0, 3 /* kCFUserNotificationPlainAlertLevel */, &error, d);
+		CFRelease(title);
+		CFRelease(d);
+	}
+	if (info != NULL) {
+		CFRelease(info);
+	}
+	if (url != NULL) {
+		CFRelease(url);
+	}
+	if (languages != NULL) {
+		CFRelease(languages);
+	}
+	if (note == NULL || error != 0) {
+		say("hakios: uninstall: the question could not be shown (%d): nothing is removed\n", (int)error);
+		if (note != NULL) {
+			CFRelease(note);
+		}
+		return false;
+	}
+	void (^kept)(int) = Block_copy(then);
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		CFOptionFlags flags = 3;
+		SInt32 r = wait(note, 0, &flags);
+		int what = r != 0 ? SIDELOAD_KEEP : (flags & 3) == 1 ? SIDELOAD_DELETE : (flags & 3) == 2 ? SIDELOAD_HIDE : SIDELOAD_KEEP;
+
+		CFRelease(note);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			kept(what);
+			Block_release(kept);
+		});
+	});
+	return true;
+}
+
+/* Both funnels, for a bundle of ours at path: ask, and tell SpringBoard what came of it as its own code would. */
+static void
+sideload_uninstall_begin(const char *where, id bundle_id, const char *path, bool may_hide, id completion)
+{
+	char said[512], *owned, *bundle;
+	sideload_answer_t answer = completion != NULL ? (sideload_answer_t)Block_copy((sideload_answer_t)completion) : NULL;
+
+	say("hakios: uninstall: %s: asking about %s at %s\n", where, sb_bundle_id_c_string(bundle_id, said, sizeof(said)), path);
+	owned = strdup(path);
+	bundle = strdup(said);
+	void (^finish)(int) = ^(int what) {
+		struct stat st;
+
+		sideload_asking = false;
+		say("hakios: uninstall: %s: the answer: %s\n", where,
+		    what == SIDELOAD_DELETE ? "delete" : what == SIDELOAD_HIDE ? "from the Home Screen" : "keep");
+		if (what == SIDELOAD_DELETE && lstat(owned, &st) == 0) {
+			sideload_uninstall_recent_add(bundle, owned);
+			sideload_uninstall_schedule_rm(owned);
+		}
+		if (answer != NULL) {
+			answer(what == SIDELOAD_DELETE, what == SIDELOAD_HIDE, NULL);
+			Block_release(answer);
+		}
+		free(owned);
+		free(bundle);
+	};
+	if (sideload_asking) {
+		finish(SIDELOAD_KEEP);
+		sideload_asking = true;         /* the first question is still there */
+	} else {
+		sideload_asking = true;
+		if (!sideload_ask(path, may_hide, finish)) {
+			finish(SIDELOAD_KEEP);
+		}
+	}
+}
+
+/* Funnel B1: the App Library, folder and dock path. */
+static void (*original_sb_request_uninstall)(id, SEL, id, id, id);
+
+static void
+sb_request_uninstall(id self, SEL _cmd, id bundle_id, id options, id completion)
+{
+	const char *reentry = sideload_uninstall_recent_reentry(bundle_id);
+
+	if (reentry != NULL) {
+		sideload_uninstall_answer_reentry("funnel B1", bundle_id, completion);
+		return;
+	}
+	char *path = sideload_path_for_bundle_id(bundle_id);
+
+	if (path != NULL) {
+		sideload_uninstall_begin("funnel B1 (SBApplicationController)", bundle_id, path, ((uintptr_t)options & 1) != 0, completion);
+		free(path);
+		return;
+	}
+	original_sb_request_uninstall(self, _cmd, bundle_id, options, completion);
+}
+
+/* Funnel B2: the home-screen menu path. */
+static void (*original_sb_happds_uninstall)(id, SEL, id, id, id);
+
+static void
+sb_happds_uninstall(id self, SEL _cmd, id bundle_id, id options, id completion)
+{
+	const char *reentry = sideload_uninstall_recent_reentry(bundle_id);
+
+	if (reentry != NULL) {
+		sideload_uninstall_answer_reentry("funnel B2", bundle_id, completion);
+		return;
+	}
+	char *path = sideload_path_for_bundle_id(bundle_id);
+
+	if (path != NULL) {
+		sideload_uninstall_begin("funnel B2 (SBHApplicationDataSource)", bundle_id, path, false /* (its caller takes "deleted" alone) */, completion);
+		free(path);
+		return;
+	}
+	original_sb_happds_uninstall(self, _cmd, bundle_id, options, completion);
+}
+
+/*
+ * diag: the menu's own gate, as far as it can be seen from here. The uninstall item of the
+ * long-press menu is included only when the icon view's shortcutsDelegate answers
+ * iconViewShouldIncludeUninstallShortcutItem: with YES -- an OPTIONAL protocol method
+ * (SBIconViewShortcutsDelegate) that no class in SpringBoard or SpringBoardHome implements
+ * according to the 20F66 dumps. So this says, for the first few fetches: who the delegate is,
+ * whether it answers at all, and what it would answer. Pure observation; the original runs.
+ */
+static void (*original_sb_fetch_shortcut_items)(id, SEL);
+static int uninstall_diag_fetch_says;
+
+static void
+sb_fetch_application_shortcut_items_diag(id self, SEL _cmd)
+{
+	if (uninstall_diag_fetch_says++ < 10) {
+		id delegate = SEND(id, self, "shortcutsDelegate");
+		id icon = SEND(id, self, "icon");
+		id bundle_id = sb_icon_bundle_id(icon);
+		char said[512];
+		SEL gate = sel_registerName("iconViewShouldIncludeUninstallShortcutItem:");
+
+		say("hakios: uninstall: diag fetch#%d iconView=%s icon=%s bundle=%s delegate=%s\n",
+		    uninstall_diag_fetch_says, class_getName(object_getClass(self)),
+		    icon == NULL ? "(nil)" : class_getName(object_getClass(icon)),
+		    icon == NULL ? "-" : sb_bundle_id_c_string(bundle_id, said, sizeof(said)),
+		    delegate == NULL ? "(nil)" : class_getName(object_getClass(delegate)));
+		if (delegate != NULL && class_respondsToSelector(object_getClass(delegate), gate)) {
+			BOOL answer = ((BOOL (*)(id, SEL, id))objc_msgSend)(delegate, gate, self);
+
+			say("hakios: uninstall: diag fetch#%d: the delegate answers the gate: %s\n",
+			    uninstall_diag_fetch_says, answer ? "YES" : "NO");
+		} else {
+			say("hakios: uninstall: diag fetch#%d: the delegate does NOT answer the gate\n",
+			    uninstall_diag_fetch_says);
+		}
+	}
+	original_sb_fetch_shortcut_items(self, _cmd);
+}
+
+/*
+ * diag W1: the SpringBoardHome side of the pipeline that runs after our completion(YES):
+ * -[SBHIconManager uninstallIcon:animate:completion:] marks the icon uninstalled and calls
+ * removeIcon:options:completion:. Its entry line, read together with the funnel lines, shows how
+ * far SpringBoard got before it died: no W1 line means the crash happened before the icon manager
+ * was reached; a W1 line with no later funnel line puts the death inside the removeIcon chain
+ * below it. Observation only -- the original runs. To be stripped from the clean build.
+ */
+static void (*original_sbh_uninstall_icon)(id, SEL, id, BOOL, id);
+static int uninstall_diag_w1_says;
+
+static void
+sbh_icon_uninstall_witness(id self, SEL _cmd, id icon, BOOL animate, id completion)
+{
+	if (uninstall_diag_w1_says++ < 6) {
+		char said[512];
+
+		say("hakios: uninstall: W1 -[SBHIconManager uninstallIcon:animate:completion:] entry: icon=%s bundle=%s animate=%s\n",
+		    icon == NULL ? "(nil)" : class_getName(object_getClass(icon)),
+		    sb_bundle_id_c_string(sb_icon_bundle_id(icon), said, sizeof(said)),
+		    animate ? "YES" : "NO");
+	}
+	original_sbh_uninstall_icon(self, _cmd, icon, animate, completion);
+}
+
+/*
+ * A witness for SIGSEGV inside SpringBoard itself. This port has no crash-reporting daemon, so a
+ * fault leaves nothing behind but launchd's "exited due to SIGSEGV" -- no address, no registers.
+ * This handler writes the faulting thread's state straight to the console with write(2) only
+ * (no stdio, no ObjC, no allocation: a signal handler may call little else), then gives whatever
+ * handled the signal before its turn and dies the way the system would have, so launchd sees the
+ * same crash it always saw. With pc and the slides, the faulting instruction maps to a 20F66
+ * address -- that turns the next diagnosis from bisecting into reading.
+ *
+ * The context mirror below is byte-identical to the prefix of __darwin_mcontext64 whether that
+ * struct is built opaque or not (same fields, same widths, same order); reading it as raw
+ * uint64_t avoids depending on which mode the SDK headers pick.
+ */
+struct hakios_segv_context {
+	uint64_t far;              /* +0   virtual fault address */
+	uint32_t esr;              /* +8   exception syndrome register */
+	uint32_t exception;        /* +12  exception number */
+	uint64_t x[29];            /* +16  x0-x28 */
+	uint64_t fp;               /* +248 frame pointer x29 */
+	uint64_t lr;               /* +256 link register x30 */
+	uint64_t sp;               /* +264 stack pointer */
+	uint64_t pc;               /* +272 program counter */
+};
+
+static struct sigaction segv_old_action, bus_old_action;
+static bool segv_witness_installed;
+static uintptr_t segv_cache_slide, segv_program_slide;
+
+static void
+segv_put(char **pp, const char *s)
+{
+	while (*s != '\0') {
+		*(*pp)++ = *s++;
+	}
+}
+
+static void
+segv_put_hex(char **pp, uint64_t v)
+{
+	static const char digits[] = "0123456789abcdef";
+	char *p = *pp;
+
+	*p++ = '0';
+	*p++ = 'x';
+	for (int i = 15; i >= 0; i--) {
+		*p++ = digits[(v >> (i * 4)) & 0xf];
+	}
+	*pp = p;
+}
+
+static void
+segv_put_dec(char **pp, unsigned v)
+{
+	char tmp[12];
+	char *t = tmp + sizeof(tmp) - 1;
+
+	*t = '\0';
+	if (v == 0) {
+		*--t = '0';
+	} else {
+		while (v != 0) {
+			*--t = (char)('0' + (v % 10));
+			v /= 10;
+		}
+	}
+	while (*t != '\0') {
+		*(*pp)++ = *t++;
+	}
+}
+
+static void
+segv_witness(int sig, siginfo_t *si, void *ucontext_arg)
+{
+	ucontext_t *uc = (ucontext_t *)ucontext_arg;
+	const struct hakios_segv_context *m = (const struct hakios_segv_context *)uc->uc_mcontext;
+	char line[2048];
+	char *p = line;
+	size_t n;
+
+	segv_put(&p, "hakios: crash witness: sig=0x");
+	segv_put_hex(&p, (uint64_t)sig);
+	segv_put(&p, " addr=");
+	segv_put_hex(&p, (uint64_t)(uintptr_t)si->si_addr);
+	segv_put(&p, " far=");
+	segv_put_hex(&p, m->far);
+	segv_put(&p, " esr=");
+	segv_put_hex(&p, m->esr);
+	segv_put(&p, " exc=");
+	segv_put_hex(&p, m->exception);
+	*p++ = '\n';
+	segv_put(&p, "hakios: crash witness: pc=");
+	segv_put_hex(&p, m->pc);
+	segv_put(&p, " lr=");
+	segv_put_hex(&p, m->lr);
+	segv_put(&p, " sp=");
+	segv_put_hex(&p, m->sp);
+	segv_put(&p, " fp=");
+	segv_put_hex(&p, m->fp);
+	segv_put(&p, " cache_slide=");
+	segv_put_hex(&p, segv_cache_slide);
+	segv_put(&p, " program_slide=");
+	segv_put_hex(&p, segv_program_slide);
+	*p++ = '\n';
+	for (int row = 0; row < 3; row++) {
+		segv_put(&p, "hakios: crash witness:");
+		for (int i = row * 10; i < (row + 1) * 10; i++) {
+			if (i >= 29) {
+				break;
+			}
+			segv_put(&p, " x");
+			segv_put_dec(&p, (unsigned)i);
+			segv_put(&p, "=");
+			segv_put_hex(&p, m->x[i]);
+		}
+		*p++ = '\n';
+	}
+	n = (size_t)(p - line);
+	if (write(say_fd, line, n) < 0) {
+		/* nothing left to try; the console is the only witness there is */
+	}
+
+	/* Whatever handled this before gets its turn; then die as the system would have. */
+	{
+		struct sigaction *old = sig == SIGBUS ? &bus_old_action : &segv_old_action;
+
+		if ((old->sa_flags & SA_SIGINFO) != 0 && old->sa_sigaction != NULL) {
+			old->sa_sigaction(sig, si, ucontext_arg);
+		} else if (old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN) {
+			old->sa_handler(sig);
+		}
+	}
+	{
+		struct sigaction dfl;
+		int die = sig == SIGBUS ? SIGBUS : SIGSEGV;
+
+		memset(&dfl, 0, sizeof(dfl));
+		dfl.sa_handler = SIG_DFL;
+		sigemptyset(&dfl.sa_mask);
+		sigaction(die, &dfl, NULL);
+		raise(die);              /* default disposition ends the process; does not return */
+	}
+	_exit(sig == SIGBUS ? 135 : 139);   /* should never get here; end it anyway */
+}
+
+static void
+uninstall_segv_witness_install(void)
+{
+	struct sigaction sa;
+
+	if (segv_witness_installed) {
+		return;
+	}
+	segv_witness_installed = true;
+	segv_cache_slide = slide;
+	segv_program_slide = (uintptr_t)_dyld_get_image_vmaddr_slide(0);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = segv_witness;
+	sa.sa_flags = SA_SIGINFO;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGSEGV, &sa, &segv_old_action) == 0) {
+		bool had_one = (segv_old_action.sa_flags & SA_SIGINFO) != 0 ||
+			(segv_old_action.sa_handler != SIG_DFL && segv_old_action.sa_handler != SIG_IGN);
+
+		say("hakios: crash witness: SIGSEGV handler installed; previous: %s\n", had_one ? "chained" : "none");
+	}
+	if (sigaction(SIGBUS, &sa, &bus_old_action) == 0) {
+		bool had_one = (bus_old_action.sa_flags & SA_SIGINFO) != 0 ||
+			(bus_old_action.sa_handler != SIG_DFL && bus_old_action.sa_handler != SIG_IGN);
+
+		say("hakios: crash witness: SIGBUS handler installed; previous: %s\n", had_one ? "chained" : "none");
+	}
+}
+
+
+/*
+ * The two gate classes live in SpringBoard itself and are there when this runs; SBH's data source
+ * may arrive with a later image, so what is missing is retried from image_added (the notifier runs
+ * once per image already loaded and once per image afterwards). The addresses are the unslid ones
+ * of Darwin userland 16.5 (20F66), as everywhere else in this file.
+ */
+static void
+uninstall_hooks_install(void)
+{
+	static bool waiting_said;
+
+	if (uninstall_hooks_done) {
+		return;
+	}
+	if (objc_getClass("SBApplication") == NULL || objc_getClass("SBIconController") == NULL ||
+	    objc_getClass("SBApplicationController") == NULL || objc_getClass("SBHApplicationDataSource") == NULL ||
+	    objc_getClass("SBHIconManager") == NULL || objc_getClass("SBLeafIcon") == NULL ||
+	    objc_getClass("SBSpringBoardApplicationIcon") == NULL || objc_getClass("SBIconView") == NULL) {
+		if (!waiting_said) {
+			waiting_said = true;
+			say("hakios: uninstall: a class is not there yet; the hooks wait for it\n");
+		}
+		return;
+	}
+	waiting_said = false;
+	original_sb_application_is_uninstall_supported = (BOOL (*)(id, SEL))replace_method("SBApplication",
+	    "isUninstallSupported", 0x1c4b23b40UL, (IMP)sb_application_is_uninstall_supported);
+	original_sb_icon_uninstall_supported_for_icon = (BOOL (*)(id, SEL, id))replace_method("SBIconController",
+	    "isUninstallSupportedForIcon:", 0x1c4be8084UL, (IMP)sb_icon_uninstall_supported_for_icon);
+	original_sb_icon_is_uninstall_supported = (BOOL (*)(id, SEL))replace_method("SBLeafIcon",
+	    "isUninstallSupported", 0x1c4550844UL, (IMP)sb_icon_is_uninstall_supported);
+	replace_method("SBSpringBoardApplicationIcon", "isUninstallSupported", 0x1c4f501d4UL,
+	    (IMP)sb_icon_is_uninstall_supported);
+	original_sb_request_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBApplicationController",
+	    "requestUninstallApplicationWithBundleIdentifier:options:withCompletion:", 0x1c4c606c4UL,
+	    (IMP)sb_request_uninstall);
+	original_sb_happds_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBHApplicationDataSource",
+	    "uninstallApplicationWithBundleIdentifier:options:completion:", 0x1c45a6c40UL, (IMP)sb_happds_uninstall);
+	original_sb_fetch_shortcut_items = (void (*)(id, SEL))replace_method("SBIconView",
+	    "_fetchApplicationShortcutItemsIfAppropriate", 0x1c454954cUL, (IMP)sb_fetch_application_shortcut_items_diag);
+	original_sbh_uninstall_icon = (void (*)(id, SEL, id, BOOL, id))replace_method("SBHIconManager",
+	    "uninstallIcon:animate:completion:", 0x1c45f4140UL, (IMP)sbh_icon_uninstall_witness);
+	uninstall_hooks_done = true;
+	say("hakios: uninstall: gates A=%s C=%s D=%s, funnels B1=%s B2=%s, diag=%s, W1=%s\n",
+	    original_sb_application_is_uninstall_supported ? "on" : "off",
+	    original_sb_icon_uninstall_supported_for_icon ? "on" : "off",
+	    original_sb_icon_is_uninstall_supported ? "on" : "off",
+	    original_sb_request_uninstall ? "on" : "off", original_sb_happds_uninstall ? "on" : "off",
+	    original_sb_fetch_shortcut_items ? "on" : "off",
+	    original_sbh_uninstall_icon ? "on" : "off");
+}
+
+/*
  * SiriUIActivation arrives only when SpringBoard first wants Siri, which is after everything else
  * this library replaces at startup. So this waits for the class rather than for a named image: the
  * notifier runs once per image already loaded and once per image afterwards, and the first time the
@@ -2724,6 +3674,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 {
 	static bool told;
 
+	uninstall_hooks_install();         /* SBH's data source may arrive with a later image */
 	if (original_prewarm_orb_view_shaders != NULL || objc_getClass("SiriPresentationViewController") == NULL) {
 		return;
 	}
@@ -5305,6 +6256,123 @@ sb_clip_hold_install(void)
 	method_setImplementation(m, (IMP)sb_add_modifier);
 }
 
+/*
+ * The App Library page -- what 20F66's disassembly actually says (ipsw macho disass of the
+ * cache's SpringBoard.framework, December 2026). The page is the trailing custom view
+ * controller of the root folder; SBHIconManager asks for it through
+ * -[SBIconController libraryViewControllersForIconManager:] -> -[_libraryViewControllers],
+ * which on iPhone (no floating dock) answers @[self.overlayLibraryViewController] -- or an
+ * EMPTY array while that ivar is nil. The ivar is created by
+ * -[_setUpLibraryViewControllerForWindowScene:], called from initWithMainDisplayWindowScene:...
+ * and from setModel: behind three gates: isAppLibrarySupported (always YES here),
+ * iconManager != nil, and !isModalAppLibrarySupported (true on iPhone, so the gate passes);
+ * _setUp itself bails only when iconManager or iconManager.iconModel is nil, else it builds
+ * an SBLibraryViewController with no further conditions. -[isAppLibraryAllowed] is consulted
+ * ONLY by the present/dismiss paths (the swipe gestures), never by the page wiring -- which
+ * is why forcing it to YES (aplib1, below) was necessary but not sufficient. The four
+ * aplib-diag wrappers under it watch the chain live: which link fails, and in which order.
+ */
+static BOOL
+sb_app_library_allowed(id self, SEL _cmd)
+{
+	return YES;
+}
+
+/*
+ * aplib-diag: one-shot-ish witnesses on the App Library wiring chain, all capped so the
+ * serial line stays quiet. iconManager: the first few callers reveal the instance and the
+ * state around it (model, overlay VC). setModel:: teardown+rebuild of the overlay VC.
+ * _setUpLibraryViewControllerForWindowScene:: the creator itself -- scene in, VC out.
+ * _libraryViewControllers: what SBHIconManager actually receives, and when. Plus a late
+ * survey 40 s after the constructor, for the steady-state truth.
+ */
+static int aplib_diag_im_calls, aplib_diag_setup_calls, aplib_diag_lvc_calls, aplib_diag_model_calls;
+static id aplib_diag_self;
+static id (*original_sb_icon_manager)(id, SEL);
+static id (*original_sb_set_model)(id, SEL, id);
+static id (*original_sb_setup_lvc)(id, SEL, id);
+static id (*original_sb_library_vcs)(id, SEL);
+
+static id
+aplib_diag_icon_manager(id self, SEL _cmd)
+{
+	id im = original_sb_icon_manager(self, _cmd);
+
+	if (aplib_diag_self == NULL) {
+		aplib_diag_self = self;
+	}
+	if (aplib_diag_im_calls++ < 4) {
+		id model = NULL;
+		id overlay = NULL;
+		id im_model = NULL;
+
+		if (im != NULL) {
+			im_model = ((id (*)(id, SEL))objc_msgSend)(im, sel_registerName("iconModel"));
+		}
+		model = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("model"));
+		overlay = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("overlayLibraryViewController"));
+		say("hakios: aplib-diag: iconManager#%d im=%p im.iconModel=%p model=%p overlayLibVC=%p\n",
+		    aplib_diag_im_calls, im, im_model, model, overlay);
+	}
+	return im;
+}
+
+static id
+aplib_diag_set_model(id self, SEL _cmd, id model)
+{
+	id before = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("overlayLibraryViewController"));
+	int setups_before = aplib_diag_setup_calls;
+	id out = original_sb_set_model(self, _cmd, model);
+
+	if (aplib_diag_model_calls++ < 3) {
+		id after = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("overlayLibraryViewController"));
+		say("hakios: aplib-diag: setModel#%d model=%p overlayBefore=%p overlayAfter=%p setUpCalls+%d\n",
+		    aplib_diag_model_calls, model, before, after, aplib_diag_setup_calls - setups_before);
+	}
+	return out;
+}
+
+static id
+aplib_diag_setup_lvc(id self, SEL _cmd, id scene)
+{
+	int n = ++aplib_diag_setup_calls;
+	id vc;
+
+	if (n <= 5) {
+		id im = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("iconManager"));
+		id im_model = im == NULL ? NULL : ((id (*)(id, SEL))objc_msgSend)(im, sel_registerName("iconModel"));
+
+		say("hakios: aplib-diag: _setUp#%d scene=%p im=%p im.iconModel=%p\n", n, scene, im, im_model);
+	}
+	vc = original_sb_setup_lvc(self, _cmd, scene);
+	if (n <= 5) {
+		say("hakios: aplib-diag: _setUp#%d -> %s %p\n", n,
+		    vc == NULL ? "(nil)" : class_getName(object_getClass(vc)), vc);
+	}
+	return vc;
+}
+
+static id
+aplib_diag_library_vcs(id self, SEL _cmd)
+{
+	id arr = original_sb_library_vcs(self, _cmd);
+
+	if (aplib_diag_lvc_calls++ < 10) {
+		unsigned long count = 0;
+		id first = NULL;
+
+		if (arr != NULL) {
+			count = ((unsigned long (*)(id, SEL))objc_msgSend)(arr, sel_registerName("count"));
+			if (count > 0) {
+				first = ((id (*)(id, SEL))objc_msgSend)(arr, sel_registerName("firstObject"));
+			}
+		}
+		say("hakios: aplib-diag: libraryViewControllers#%d count=%lu first=%s\n",
+		    aplib_diag_lvc_calls, count, first == NULL ? "-" : class_getName(object_getClass(first)));
+	}
+	return arr;
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -5387,6 +6455,29 @@ hakios_springboard_init(void)
 	    0x1c507e0fcUL, (IMP)poster_switcher_allowed);
 	original_switcher_wallpaper_overlay = (void (*)(id, SEL))replace_method("SBAppSwitcherPageView",
 	    "_createOrDestroyWallpaperOverlayView", 0x1c4af7860UL, (IMP)switcher_wallpaper_overlay);
+	{
+		IMP app_library = replace_method("SBIconController", "isAppLibraryAllowed", 0x1c4bf0748UL,
+		    (IMP)sb_app_library_allowed);
+		say("hakios: app library: -[SBIconController isAppLibraryAllowed] %s\n",
+		    app_library ? "forced to YES" : "NOT replaced");
+		/*
+		 * aplib-diag: witnesses on the page-wiring chain (see the comment above sb_app_library_allowed).
+		 * replace_method returns the ORIGINAL implementation, so the wrappers can tail into it.
+		 */
+		original_sb_icon_manager = (id (*)(id, SEL))replace_method("SBIconController", "iconManager",
+		    0x1c4c00ce0UL, (IMP)aplib_diag_icon_manager);
+		original_sb_set_model = (id (*)(id, SEL, id))replace_method("SBIconController", "setModel:",
+		    0x1c4bed3f4UL, (IMP)aplib_diag_set_model);
+		original_sb_setup_lvc = (id (*)(id, SEL, id))replace_method("SBIconController",
+		    "_setUpLibraryViewControllerForWindowScene:", 0x1c4bf08f0UL, (IMP)aplib_diag_setup_lvc);
+		original_sb_library_vcs = (id (*)(id, SEL))replace_method("SBIconController", "_libraryViewControllers",
+		    0x1c4bfc11cUL, (IMP)aplib_diag_library_vcs);
+		say("hakios: aplib-diag: iconManager=%s setModel=%s _setUp=%s _libraryViewControllers=%s\n",
+		    original_sb_icon_manager ? "on" : "off", original_sb_set_model ? "on" : "off",
+		    original_sb_setup_lvc ? "on" : "off", original_sb_library_vcs ? "on" : "off");
+	}
+	uninstall_segv_witness_install();  /* a SIGSEGV inside SpringBoard otherwise leaves no trace */
+	uninstall_hooks_install();         /* deleting the sideloaded: gates + funnels (see above) */
 	/*
 	 * Battery hooks on UIDevice: these are the methods every app and SpringBoard itself calls, so
 	 * hooking them here in the SpringBoard process covers both the status bar and any app that
