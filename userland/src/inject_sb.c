@@ -1611,6 +1611,8 @@ prewarm_orb_view_shaders(id self, SEL selector)
 	say("hakios: Siri's orb: the prewarm RETURNED -- it did not abort this time\n");
 }
 
+#include "sideload_uninstall.h"
+
 /*
  * SiriUIActivation arrives only when SpringBoard first wants Siri, which is after everything else
  * this library replaces at startup. So this waits for the class rather than for a named image: the
@@ -1622,6 +1624,7 @@ image_added(__unused const struct mach_header *header, __unused intptr_t image_s
 {
 	static bool told;
 
+	sideload_uninstall_install();
 	if (original_prewarm_orb_view_shaders != NULL || objc_getClass("SiriPresentationViewController") == NULL) {
 		return;
 	}
