@@ -9,7 +9,7 @@
  * What it cannot do: the disk lives in memory (usb_msc_mb), so it is for hundreds of megabytes, not for a whole library; and
  * what the phone adds to the folder while a computer has the disk is on the disk from the next connection on.
  *
- * Installing is what flash-s9's ipa-install did by hand: the bundle into /var/jb/Applications, owned by mobile (SpringBoard
+ * Installing: the bundle into /var/jb/Applications, owned by mobile (SpringBoard
  * deletes it as mobile), registered with uicache. An application still under Apple's DRM or made for a later iOS is refused.
  *
  * A launchd job, root (com.hakios.usbdropd.plist). Without the function in the kernel it ends at once.
@@ -33,6 +33,7 @@
 #define MOBILE          501
 #define TICK_MS         300
 #define QUIET_MS        2000            /* no write for so long: the computer is through with a file */
+#define RETRY_MS        10000           /* what could not be brought over is tried again after so long */
 #define GONE_MS         3000            /* the port unconfigured for so long: unplugged, and no mere bus reset */
 
 /* CoreFoundation's alerts: in iOS's CoreFoundation, but the SDK's header keeps them for the Mac (as in phone/ios/phone_ask.c) */
@@ -54,6 +55,7 @@ static struct share share;
 static char folder[PATH_MAX];
 static bool polish;
 static uint64_t wrote_at_sync;
+static bool unsynced;                   /* the last sync did not bring everything over */
 static char *arrived[64];               /* .ipa files that came, not offered yet */
 static unsigned n_arrived;
 
@@ -624,12 +626,15 @@ still(void *ctx)
 static void
 sync_now(void)
 {
-	int r;
+	int r = 1;
 
-	wrote_at_sync = number("kern.hakios.usb_msc_wrote");
-	r = share_sync(&share, still);
-	if (r != 0) {
-		say("the folder is not up to date yet (%d)", r);
+	for (int i = 0; r == 1 && i < 3; i++) {
+		wrote_at_sync = number("kern.hakios.usb_msc_wrote");
+		r = share_sync(&share, still);
+	}
+	unsynced = r != 0;
+	if (unsynced) {
+		say("the folder is not up to date yet (%d, %u entries)", r, share.failed);
 	}
 }
 
@@ -642,7 +647,10 @@ open_space(void)
 	if (!find_folder()) {
 		tell(T("Przesyłanie plików", "File transfer"), T("Nie ma jeszcze pamięci aplikacji Pliki. Otwórz ją raz i podłącz kabel ponownie.",
 		    "The Files app has no storage yet. Open it once and plug the cable in again."));
-	} else if (set("kern.hakios.usb_msc_format", 1) == 0) {
+	} else if (set("kern.hakios.usb_msc_format", 1) != 0) {
+		tell(T("Przesyłanie plików", "File transfer"), T("Nie udało się przygotować dysku. Podłącz kabel ponownie.",
+		    "The disk could not be prepared. Plug the cable in again."));
+	} else {
 		share.folder = folder;
 		share.budget = share.volume_bytes / 2;          /* the other half is for what the computer brings */
 		ok = share_build(&share) == 0;
@@ -653,6 +661,7 @@ open_space(void)
 		}
 		say("%zu entries on the disk, %u left out", share.n_items, share.skipped);
 		wrote_at_sync = number("kern.hakios.usb_msc_wrote");
+		unsynced = false;
 		ok = ok && set("kern.hakios.usb_msc_media", 1) == 0;
 	}
 	alert_close(wait);
@@ -673,8 +682,14 @@ close_space(void)
 	for (int i = 0; i < 20 && number("kern.hakios.usb_msc_present") != 0 && configured(); i++) {
 		usleep(50000);
 	}
-	if (number("kern.hakios.usb_msc_wrote") != wrote_at_sync) {
+	if (number("kern.hakios.usb_msc_wrote") != wrote_at_sync || unsynced) {
 		sync_now();
+	}
+	if (unsynced) {                 /* the last chance: the disk goes now */
+		tell(T("Przesyłanie plików", "File transfer"), T("Nie wszystko zostało przesłane: kabel odłączono w trakcie kopiowania albo w telefonie brakuje miejsca. "
+		    "Skopiuj brakujące pliki ponownie.", "Not everything was transferred: the cable was pulled out while copying, or the phone is full. "
+		    "Copy what is missing again."));
+		unsynced = false;
 	}
 	share_forget(&share);
 	(void)set("kern.hakios.usb_msc_format", 1);     /* the memory goes back */
@@ -832,8 +847,10 @@ main(int argc, char **argv)
 			} else if ((w = number("kern.hakios.usb_msc_wrote")) != wrote) {
 				wrote = w;
 				moved_at = now;
-			} else if (w != wrote_at_sync && now - moved_at > QUIET_MS) {
+			} else if ((w != wrote_at_sync && now - moved_at > QUIET_MS) || (unsynced && now - moved_at > RETRY_MS)) {
 				sync_now();
+				moved_at = now_ms();
+				continue;               /* (now is from before it) */
 			}
 		}
 		if (asked == NOTHING || question == NULL) {

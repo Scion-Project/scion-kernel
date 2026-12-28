@@ -2994,6 +2994,9 @@ static void
 sideload_uninstall_schedule_rm(const char *path)
 {
 	char *owned = strdup(path);
+	struct stat before;
+	const bool known = lstat(path, &before) == 0;
+	const ino_t inode = known ? before.st_ino : 0;
 
 	uninstall_rm_fail_says = 0;
 
@@ -3001,8 +3004,18 @@ sideload_uninstall_schedule_rm(const char *path)
 	sideload_uninstall_mark_deleting(path, 1);
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, UNINSTALL_RM_DELAY_NS),
 	    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		struct stat now;
 		int rc;
 
+		/* put back within the delay (an update by usbdropd takes the same place): the new one is not what was to go */
+		if (known && lstat(owned, &now) == 0 && now.st_ino != inode) {
+			say("hakios: uninstall: %s was installed again meanwhile: kept\n", owned);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				sideload_uninstall_mark_deleting(owned, 0);
+				free(owned);
+			});
+			return;
+		}
 		/* delete11: uicache FIRST, rm second. delete10 ran rm first; uicache then
 		 * could not read Info.plist from the gone path, printed its own error
 		 * ("Nie można wyrejestrować", pl_PL) and still exited 0 -- our status check
@@ -3073,7 +3086,8 @@ static void
 sideload_uninstall_mark_deleting(const char *path, int deleting)
 {
 	for (int i = 0; i < uninstall_recent_count; i++) {
-		if (strcmp(uninstall_recent[i].path, path) == 0) {
+		/* (an entry whose application was installed again has no bundle any more: not that one) */
+		if (uninstall_recent[i].bundle[0] != '\0' && strcmp(uninstall_recent[i].path, path) == 0) {
 			uninstall_recent[i].deleting = deleting;
 			return;
 		}
@@ -3199,6 +3213,21 @@ sb_icon_is_uninstall_supported(id self, SEL _cmd)
 		return YES;
 	}
 	return original_sb_icon_is_uninstall_supported(self, _cmd);
+}
+
+/* the same for the class with the hardcoded answer: an application that is not ours gets that answer, not SBLeafIcon's */
+static BOOL (*original_sb_application_icon_is_uninstall_supported)(id, SEL);
+
+static BOOL
+sb_application_icon_is_uninstall_supported(id self, SEL _cmd)
+{
+	char *path = sideload_path_for_bundle_id(sb_icon_bundle_id(self));
+
+	if (path != NULL) {
+		free(path);
+		return YES;
+	}
+	return original_sb_application_icon_is_uninstall_supported(self, _cmd);
 }
 
 /*
@@ -3371,70 +3400,6 @@ sb_happds_uninstall(id self, SEL _cmd, id bundle_id, id options, id completion)
 		return;
 	}
 	original_sb_happds_uninstall(self, _cmd, bundle_id, options, completion);
-}
-
-/*
- * diag: the menu's own gate, as far as it can be seen from here. The uninstall item of the
- * long-press menu is included only when the icon view's shortcutsDelegate answers
- * iconViewShouldIncludeUninstallShortcutItem: with YES -- an OPTIONAL protocol method
- * (SBIconViewShortcutsDelegate) that no class in SpringBoard or SpringBoardHome implements
- * according to the 20F66 dumps. So this says, for the first few fetches: who the delegate is,
- * whether it answers at all, and what it would answer. Pure observation; the original runs.
- */
-static void (*original_sb_fetch_shortcut_items)(id, SEL);
-static int uninstall_diag_fetch_says;
-
-static void
-sb_fetch_application_shortcut_items_diag(id self, SEL _cmd)
-{
-	if (uninstall_diag_fetch_says++ < 10) {
-		id delegate = SEND(id, self, "shortcutsDelegate");
-		id icon = SEND(id, self, "icon");
-		id bundle_id = sb_icon_bundle_id(icon);
-		char said[512];
-		SEL gate = sel_registerName("iconViewShouldIncludeUninstallShortcutItem:");
-
-		say("hakios: uninstall: diag fetch#%d iconView=%s icon=%s bundle=%s delegate=%s\n",
-		    uninstall_diag_fetch_says, class_getName(object_getClass(self)),
-		    icon == NULL ? "(nil)" : class_getName(object_getClass(icon)),
-		    icon == NULL ? "-" : sb_bundle_id_c_string(bundle_id, said, sizeof(said)),
-		    delegate == NULL ? "(nil)" : class_getName(object_getClass(delegate)));
-		if (delegate != NULL && class_respondsToSelector(object_getClass(delegate), gate)) {
-			BOOL answer = ((BOOL (*)(id, SEL, id))objc_msgSend)(delegate, gate, self);
-
-			say("hakios: uninstall: diag fetch#%d: the delegate answers the gate: %s\n",
-			    uninstall_diag_fetch_says, answer ? "YES" : "NO");
-		} else {
-			say("hakios: uninstall: diag fetch#%d: the delegate does NOT answer the gate\n",
-			    uninstall_diag_fetch_says);
-		}
-	}
-	original_sb_fetch_shortcut_items(self, _cmd);
-}
-
-/*
- * diag W1: the SpringBoardHome side of the pipeline that runs after our completion(YES):
- * -[SBHIconManager uninstallIcon:animate:completion:] marks the icon uninstalled and calls
- * removeIcon:options:completion:. Its entry line, read together with the funnel lines, shows how
- * far SpringBoard got before it died: no W1 line means the crash happened before the icon manager
- * was reached; a W1 line with no later funnel line puts the death inside the removeIcon chain
- * below it. Observation only -- the original runs. To be stripped from the clean build.
- */
-static void (*original_sbh_uninstall_icon)(id, SEL, id, BOOL, id);
-static int uninstall_diag_w1_says;
-
-static void
-sbh_icon_uninstall_witness(id self, SEL _cmd, id icon, BOOL animate, id completion)
-{
-	if (uninstall_diag_w1_says++ < 6) {
-		char said[512];
-
-		say("hakios: uninstall: W1 -[SBHIconManager uninstallIcon:animate:completion:] entry: icon=%s bundle=%s animate=%s\n",
-		    icon == NULL ? "(nil)" : class_getName(object_getClass(icon)),
-		    sb_bundle_id_c_string(sb_icon_bundle_id(icon), said, sizeof(said)),
-		    animate ? "YES" : "NO");
-	}
-	original_sbh_uninstall_icon(self, _cmd, icon, animate, completion);
 }
 
 /*
@@ -3627,8 +3592,7 @@ uninstall_hooks_install(void)
 	}
 	if (objc_getClass("SBApplication") == NULL || objc_getClass("SBIconController") == NULL ||
 	    objc_getClass("SBApplicationController") == NULL || objc_getClass("SBHApplicationDataSource") == NULL ||
-	    objc_getClass("SBHIconManager") == NULL || objc_getClass("SBLeafIcon") == NULL ||
-	    objc_getClass("SBSpringBoardApplicationIcon") == NULL || objc_getClass("SBIconView") == NULL) {
+	    objc_getClass("SBLeafIcon") == NULL || objc_getClass("SBSpringBoardApplicationIcon") == NULL) {
 		if (!waiting_said) {
 			waiting_said = true;
 			say("hakios: uninstall: a class is not there yet; the hooks wait for it\n");
@@ -3642,25 +3606,19 @@ uninstall_hooks_install(void)
 	    "isUninstallSupportedForIcon:", 0x1c4be8084UL, (IMP)sb_icon_uninstall_supported_for_icon);
 	original_sb_icon_is_uninstall_supported = (BOOL (*)(id, SEL))replace_method("SBLeafIcon",
 	    "isUninstallSupported", 0x1c4550844UL, (IMP)sb_icon_is_uninstall_supported);
-	replace_method("SBSpringBoardApplicationIcon", "isUninstallSupported", 0x1c4f501d4UL,
-	    (IMP)sb_icon_is_uninstall_supported);
+	original_sb_application_icon_is_uninstall_supported = (BOOL (*)(id, SEL))replace_method("SBSpringBoardApplicationIcon",
+	    "isUninstallSupported", 0x1c4f501d4UL, (IMP)sb_application_icon_is_uninstall_supported);
 	original_sb_request_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBApplicationController",
 	    "requestUninstallApplicationWithBundleIdentifier:options:withCompletion:", 0x1c4c606c4UL,
 	    (IMP)sb_request_uninstall);
 	original_sb_happds_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBHApplicationDataSource",
 	    "uninstallApplicationWithBundleIdentifier:options:completion:", 0x1c45a6c40UL, (IMP)sb_happds_uninstall);
-	original_sb_fetch_shortcut_items = (void (*)(id, SEL))replace_method("SBIconView",
-	    "_fetchApplicationShortcutItemsIfAppropriate", 0x1c454954cUL, (IMP)sb_fetch_application_shortcut_items_diag);
-	original_sbh_uninstall_icon = (void (*)(id, SEL, id, BOOL, id))replace_method("SBHIconManager",
-	    "uninstallIcon:animate:completion:", 0x1c45f4140UL, (IMP)sbh_icon_uninstall_witness);
 	uninstall_hooks_done = true;
-	say("hakios: uninstall: gates A=%s C=%s D=%s, funnels B1=%s B2=%s, diag=%s, W1=%s\n",
+	say("hakios: uninstall: gates A=%s C=%s D=%s, funnels B1=%s B2=%s\n",
 	    original_sb_application_is_uninstall_supported ? "on" : "off",
 	    original_sb_icon_uninstall_supported_for_icon ? "on" : "off",
 	    original_sb_icon_is_uninstall_supported ? "on" : "off",
-	    original_sb_request_uninstall ? "on" : "off", original_sb_happds_uninstall ? "on" : "off",
-	    original_sb_fetch_shortcut_items ? "on" : "off",
-	    original_sbh_uninstall_icon ? "on" : "off");
+	    original_sb_request_uninstall ? "on" : "off", original_sb_happds_uninstall ? "on" : "off");
 }
 
 /*

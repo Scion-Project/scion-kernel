@@ -86,7 +86,7 @@ SYSCTL_QUAD(_kern_hakios_usb, OID_AUTO, resets, CTLFLAG_RD | CTLFLAG_LOCKED, &dw
 SYSCTL_UINT(_kern_hakios_usb, OID_AUTO, dropped, CTLFLAG_RD | CTLFLAG_LOCKED, &usb_fn.ring_dropped, 0, "log bytes dropped: the host did not read fast enough");
 SYSCTL_QUAD(_kern_hakios_usb, OID_AUTO, restarts, CTLFLAG_RD | CTLFLAG_LOCKED, &dwc3.n_restarts, "the link restarted: a replug, or a host that got no answer");
 /* writable so a diagnosis can arm more setup lines than the boot's share, or a link restart's 16, without a reboot */
-SYSCTL_UINT(_kern_hakios_usb, OID_AUTO, say_setups, CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+SYSCTL_UINT(_kern_hakios_usb, OID_AUTO, say_setups, CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_KERN,
     &dwc3.say_setups, 0, "setup packets still to be logged on the console");
 
 static bool

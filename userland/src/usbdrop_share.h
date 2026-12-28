@@ -2,8 +2,9 @@
 /*
  * usbdrop_share.h: one space seen from two sides -- a folder on the phone (the Files app's "On My iPhone/HAKIOS") and the
  * FAT32 volume a computer gets over the USB cable. share_build() lays the folder out on an empty volume before the computer
- * sees it; share_sync() brings what the computer changed back into the folder, as often as asked. The two sides are never
- * written at once, so there is no conflict to solve but one: a file changed on both since the build keeps the computer's.
+ * sees it; share_sync() brings what the computer changed back into the folder, as often as asked. A file changed on both sides
+ * since the build keeps the computer's bytes; one of the phone's that is not on the volume (left out by the build, or made
+ * since) is never written over: the computer's of that name gets a number.
  * usbdropd.c runs it over kern.hakios.usb_msc_data; tools/usbdrop_share_test.c over an image file.
  */
 #ifndef _USBDROP_SHARE_H_
@@ -15,6 +16,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -45,6 +47,9 @@ struct share {
 	struct share_item *items;
 	size_t          n_items, cap_items;
 	unsigned        skipped;                /* files a build left out: no room, or a name twice */
+	unsigned        failed;                 /* entries the last sync could not bring over whole */
+	int             fail_code;
+	bool            again;                  /* a name changed its kind: what has it now is for another sync */
 	/* a build's */
 	struct fatdrop  v;
 	uint32_t        *fat, next, serial;
@@ -78,6 +83,18 @@ share_find(struct share *s, const char *path)
 		}
 	}
 	return NULL;
+}
+
+/* does something on the volume have this path (host: this place in the folder), whatever the case of its letters? */
+static inline bool
+share_taken(const struct share *s, const char *path, bool host)
+{
+	for (size_t i = 0; i < s->n_items; i++) {
+		if (strcasecmp(host ? s->items[i].host : s->items[i].path, path) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static inline struct share_item *
@@ -307,6 +324,7 @@ share_put_file(struct share *s, const char *full, uint64_t size, uint32_t *clust
 		}
 		if (have != want || s->write(s->ctx, share_at(s, *cluster) + done, s->buf, have) != 0) {
 			close(fd);
+			s->next = *cluster;     /* nothing else was given out since: no chain without a file */
 			return -1;              /* it changed under our hands, or cannot be read */
 		}
 		*hash = share_hash(*hash, s->buf, have);
@@ -363,7 +381,7 @@ share_put_dir(struct share *s, const char *path, const char *host, uint32_t clus
 			continue;
 		}
 		fatdrop_utf8(units, n, name, sizeof(name));
-		if (!share_join(sub_path, sizeof(sub_path), path, name) || share_find(s, sub_path) != NULL) {
+		if (!share_join(sub_path, sizeof(sub_path), path, name) || share_taken(s, sub_path, false)) {
 			s->skipped++;
 			continue;
 		}
@@ -496,12 +514,41 @@ share_sink(void *ctx, const void *data, size_t len)
 	return 0;
 }
 
+/* a new file's place in the folder is another's, which the volume does not have: "name 2.ext", and so on. false: none is free */
+static inline bool
+share_other_name(const struct share *s, char *host, size_t cap, char *full, size_t full_cap)
+{
+	char plain[PATH_MAX];
+	const char *base, *dot;
+	struct stat st;
+
+	snprintf(plain, sizeof(plain), "%s", host);
+	base = strrchr(plain, '/') != NULL ? strrchr(plain, '/') + 1 : plain;
+	dot = strrchr(base, '.');
+	if (dot == NULL || dot == base) {
+		dot = base + strlen(base);
+	}
+	for (int n = 2; n < 1000; n++) {
+		int len = snprintf(host, cap, "%.*s %d%s", (int)(dot - plain), plain, n, dot);
+
+		if (len < 0 || (size_t)len >= cap || !share_join(full, full_cap, s->folder, host)) {
+			return false;
+		}
+		if (lstat(full, &st) != 0) {
+			return errno == ENOENT;
+		}
+	}
+	return false;
+}
+
+static inline int share_take(void *ctx, const struct fatdrop_file *f);
+
 /*
  * One entry of the volume. (A file's hash does not depend on the pieces it is read in: they are whole clusters, multiples
  * of the eight bytes share_hash() takes at once, but for the file's end, which is the end on both sides.)
  */
 static inline int
-share_take(void *ctx, const struct fatdrop_file *f)
+share_take_one(void *ctx, const struct fatdrop_file *f)
 {
 	struct share_walk *w = ctx;
 	struct share *s = w->s;
@@ -517,6 +564,7 @@ share_take(void *ctx, const struct fatdrop_file *f)
 	}
 	it = share_find(s, path);
 	if (it != NULL && it->dir != ((f->attr & 0x10) != 0)) {
+		s->again = true;
 		return 0;                       /* a file became a directory or back: the next sync, when the old one is gone */
 	}
 	if (!share_join(host, sizeof(host), w->host, f->name) || (it != NULL && snprintf(host, sizeof(host), "%s", it->host) < 0) ||
@@ -554,6 +602,11 @@ share_take(void *ctx, const struct fatdrop_file *f)
 	if (it != NULL && it->size == f->size && it->hash == k.hash) {
 		return 0;
 	}
+	/* in the folder but not on the volume: the phone's own, and not to be lost. (With the same letters in another case it is
+	 * the volume's after all, renamed there, where the folder does not tell the case.) */
+	if (it == NULL && lstat(full, &st) == 0 && !share_taken(s, host, true) && !share_other_name(s, host, sizeof(host), full, sizeof(full))) {
+		return -2;
+	}
 	(void)unlink(temp);
 	k.hash = SHARE_HASH0;
 	if ((k.fd = open(temp, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644)) < 0) {
@@ -578,9 +631,24 @@ share_take(void *ctx, const struct fatdrop_file *f)
 	return 0;
 }
 
+/* what cannot be brought over (cut off in the middle, no room) is counted, and does not keep the rest from it */
+static inline int
+share_take(void *ctx, const struct fatdrop_file *f)
+{
+	struct share *s = ((struct share_walk *)ctx)->s;
+	int r = share_take_one(ctx, f);
+
+	if (r != 0) {
+		s->failed++;
+		s->fail_code = r;
+	}
+	return 0;
+}
+
 /*
- * 0: the folder has what the volume has. -1: the volume does not read as whole (the computer is at work on it), -2: the
- * folder could not be written; nothing is deleted then. still() says whether the computer has left the volume alone since.
+ * 0: the folder has what the volume has. 1: almost, call it again. -1: the volume does not read as whole (the computer is at
+ * work on it), -2: the folder could not be written; what is whole is there then, s->failed entries are not, and nothing
+ * is deleted. still() says whether the computer has left the volume alone since.
  */
 static inline int
 share_sync(struct share *s, bool (*still)(void *ctx))
@@ -596,9 +664,12 @@ share_sync(struct share *s, bool (*still)(void *ctx))
 	for (size_t i = 0; i < s->n_items; i++) {
 		s->items[i].seen = false;
 	}
+	s->failed = 0;
+	s->fail_code = 0;
+	s->again = false;
 	r = fatdrop_list(&s->v, 0, share_take, &w);
-	if (r != 0) {
-		return r;
+	if (r != 0 || s->failed != 0) {
+		return r != 0 ? r : s->fail_code;
 	}
 	if (still != NULL && !still(s->ctx)) {
 		return -1;
@@ -614,7 +685,19 @@ share_sync(struct share *s, bool (*still)(void *ctx))
 		if (it->dir) {
 			(void)rmdir(full);      /* stays when the phone has put something into it */
 		} else if (lstat(full, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size == it->size) {
-			(void)unlink(full);     /* (another size: changed on the phone meanwhile, and kept) */
+			char other[PATH_MAX];
+			struct stat is;
+			bool renamed = false;
+
+			/* only the case of its letters changed, in a folder that does not tell: the file is there under its new name */
+			for (size_t j = 0; j < s->n_items && !renamed; j++) {
+				renamed = s->items[j].seen && strcasecmp(s->items[j].host, it->host) == 0 &&
+				    share_join(other, sizeof(other), s->folder, s->items[j].host) && lstat(other, &is) == 0 &&
+				    is.st_ino == st.st_ino && is.st_dev == st.st_dev;
+			}
+			if (!renamed) {
+				(void)unlink(full);     /* (another size: changed on the phone meanwhile, and kept) */
+			}
 		}
 	}
 	for (size_t i = 0; i < s->n_items; i++) {
@@ -626,7 +709,7 @@ share_sync(struct share *s, bool (*still)(void *ctx))
 		}
 	}
 	s->n_items = keep;
-	return 0;
+	return s->again ? 1 : 0;
 }
 
 #endif /* _USBDROP_SHARE_H_ */

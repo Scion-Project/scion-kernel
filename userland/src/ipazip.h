@@ -419,7 +419,8 @@ ipazip_unpack(struct ipazip *z, const char *dest)
 				r = ipazip_fail(z, "%.100s: %s", shown, strerror(errno));
 			} else {
 				r = ipazip_data(z, &e, fd, NULL);
-				if (r == 0 && fchmod(fd, (e.mode & 0755) | 0644) != 0) {
+				/* (no modes in it, from Windows: which files are programs is not known, so all may be) */
+				if (r == 0 && fchmod(fd, e.mode == 0 ? 0755 : (e.mode & 0755) | 0644) != 0) {
 					r = ipazip_fail(z, "%.100s: %s", shown, strerror(errno));
 				}
 				if (close(fd) != 0 && r == 0) {

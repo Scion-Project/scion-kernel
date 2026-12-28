@@ -387,9 +387,9 @@ usb_msc_down(void)
 /* ---- what the phone and the tools can see and ask ---- */
 
 SYSCTL_DECL(_kern_hakios);
-/* CTLFLAG_KERN: hakdevd on the console reads and sets these from the kernel's own side; ANYBODY: the chooser in
- * SpringBoard (another user than root) reads .present and sets .media from there too */
-SYSCTL_INT(_kern_hakios, OID_AUTO, usb_msc_media, CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
+/* CTLFLAG_KERN: hakdevd on the console reads and sets these from the kernel's own side. The switch is root's (usbdropd):
+ * an application must not be able to show the volume to a computer nobody was asked about. */
+SYSCTL_INT(_kern_hakios, OID_AUTO, usb_msc_media, CTLFLAG_RD | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_KERN,
     &m.want_media, 0, "1: the drop volume shows over USB (file transfer), 0: charging only; applied between commands");
 SYSCTL_INT(_kern_hakios, OID_AUTO, usb_msc_present, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY | CTLFLAG_KERN,
     &m.present_shown, 0, "media present right now: what the computer sees this very moment");
