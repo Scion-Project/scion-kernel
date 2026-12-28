@@ -16,6 +16,10 @@
  * and, once, what the partition is (`ext4: VENDOR: 4096-byte blocks, 131072 of them, features 0x2c2`), or why it
  * cannot be read (no storage: ufs= not given; no partition of that name; not ext4; a feature not read).
  *
+ * hakios_partition_dir() lists a directory's entries and hakios_partition_read() reads a file's first bytes:
+ * neither keeps anything (they are for what reads many small headers, like the listing of the phone's Trusted
+ * Applications in hakios.exynos_tee.c), and neither logs a per-file result: the caller says what each one is.
+ *
  * What was checked: tools/ext4-test.py (the reader); compiled. Not yet run on the phone.
  */
 #include <kern/clock.h>
@@ -92,6 +96,18 @@ ext4_error(int error)
 	}
 }
 
+/* What the partition is, once per run per partition, if the file system opened */
+static void
+ext4_said(struct hakios_ext4 *fs, const char *partition)
+{
+	if (strcmp(said_partition, partition) != 0) {
+		strlcpy(said_partition, partition, sizeof(said_partition));
+		ext4_say("ext4: %s: %u-byte blocks, %llu of them, %u groups, features %#x%s\n", partition, fs->block_size,
+		    fs->blocks, fs->groups, fs->incompat, (fs->incompat & HAKIOS_EXT4_INCOMPAT_RECOVER) ?
+		    " (its journal not replayed: Android did not unmount it cleanly; read as it is)" : "");
+	}
+}
+
 /*
  * The file `path` of the ext4 partition `partition`, mounted by Android at `mount` (for absolute symbolic links: "/vendor"
  * for VENDOR), whole, if it is no larger than max bytes: 0 and *data, *size; or an errno, said in the log. The memory is
@@ -136,12 +152,7 @@ hakios_partition_file(const char *partition, const char *mount, const char *path
 		lck_mtx_unlock(&ext4_lock);
 		return error;
 	}
-	if (strcmp(said_partition, partition) != 0) {
-		strlcpy(said_partition, partition, sizeof(said_partition));
-		ext4_say("ext4: %s: %u-byte blocks, %llu of them, %u groups, features %#x%s\n", partition, fs.block_size,
-		    fs.blocks, fs.groups, fs.incompat, (fs.incompat & HAKIOS_EXT4_INCOMPAT_RECOVER) ?
-		    " (its journal not replayed: Android did not unmount it cleanly; read as it is)" : "");
-	}
+	ext4_said(&fs, partition);
 	error = hakios_ext4_file(&fs, path, max, &buffer, &length);
 	hakios_ext4_close(&fs);
 	clock_get_uptime(&end);
@@ -166,5 +177,78 @@ hakios_partition_file(const char *partition, const char *mount, const char *path
 	lck_mtx_unlock(&ext4_lock);
 	*data = buffer;
 	*size = length;
+	return error;
+}
+
+/*
+ * `each(arg, name, number)` for every entry of the directory `path` of the ext4 partition `partition` (the same
+ * rules as hakios_partition_file). Not kept: a listing is asked once, and what it finds is read by name after.
+ */
+int
+hakios_partition_dir(const char *partition, const char *mount, const char *path,
+    int (*each)(void *arg, const char *name, uint32_t number), void *arg)
+{
+	struct hakios_ext4 fs;
+	uint64_t start, end, ns;
+	int error;
+
+	lck_mtx_lock(&ext4_lock);
+	clock_get_uptime(&start);
+	error = hakios_ext4_open(&fs, ext4_read, (void *)(uintptr_t)partition, mount, ext4_alloc, ext4_free);
+	if (error != 0) {
+		ext4_say("ext4: %s: cannot be read: %s (%d)\n", partition, ext4_error(error), error);
+		lck_mtx_unlock(&ext4_lock);
+		return error;
+	}
+	ext4_said(&fs, partition);
+	error = hakios_ext4_dir(&fs, path, each, arg);
+	hakios_ext4_close(&fs);
+	clock_get_uptime(&end);
+	absolutetime_to_nanoseconds(end - start, &ns);
+	if (error != 0) {
+		ext4_say("ext4: %s:%s: %s (%d)\n", partition, path, ext4_error(error), error);
+	}
+	lck_mtx_unlock(&ext4_lock);
+	return error;
+}
+
+/*
+ * The first `length` bytes of the file `path` of the ext4 partition `partition` (the same rules as
+ * hakios_partition_file) into the caller's `dst`, and its whole size in *size: for what reads a file's header,
+ * not its contents, and keeps nothing (a listing of a directory reads many headers; none of them is kept, and
+ * the caller says what each one is). 0 or an errno, which the caller says.
+ */
+int
+hakios_partition_read(const char *partition, const char *mount, const char *path, uint8_t *dst, uint64_t length,
+    uint64_t *size)
+{
+	struct hakios_ext4 fs;
+	struct hakios_ext4_inode inode;
+	unsigned links = 0;
+	int error;
+
+	*size = 0;
+	lck_mtx_lock(&ext4_lock);
+	error = hakios_ext4_open(&fs, ext4_read, (void *)(uintptr_t)partition, mount, ext4_alloc, ext4_free);
+	if (error != 0) {
+		ext4_say("ext4: %s: cannot be read: %s (%d)\n", partition, ext4_error(error), error);
+		lck_mtx_unlock(&ext4_lock);
+		return error;
+	}
+	ext4_said(&fs, partition);
+	error = hakios_ext4_walk(&fs, HAKIOS_EXT4_ROOT, path, strlen(path), &inode, &links);
+	if (error == 0 && (inode.mode & 0xF000) != 0x8000) {
+		error = EFTYPE;                 /* not a regular file */
+	}
+	if (error == 0) {
+		uint64_t got = inode.size < length ? inode.size : length;
+
+		error = hakios_ext4_read_data(&fs, &inode, dst, got);
+		if (error == 0) {
+			*size = inode.size;
+		}
+	}
+	hakios_ext4_close(&fs);
+	lck_mtx_unlock(&ext4_lock);
 	return error;
 }

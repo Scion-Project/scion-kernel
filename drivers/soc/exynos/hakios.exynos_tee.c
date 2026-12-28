@@ -2,8 +2,9 @@
 /*
  * hakios.exynos_tee.c: probes the Galaxy S9's secure OS (Kinibi) from XNU, one step per boot argument.
  *
- * Depends on the SMC path to EL3, the UFS partition reader (hakios_ufs_read_partition and hakios_partition_file)
- * for the TA files, and loader_log_line for the log. Nothing runs unless tee_probe is set to 1 through 4:
+ * Depends on the SMC path to EL3, the UFS partition reader (hakios_ufs_read_partition and hakios_partition_file,
+ * and hakios_partition_dir and hakios_partition_read for the listing of tee_probe=5) for the TA files, and
+ * loader_log_line for the log. Nothing runs unless tee_probe is set to 1 through 5:
  *
  *   tee_probe=1   one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
  *   tee_probe=2   that, then the start: MC_FC_INIT, the init values, one empty N-SIQ, then MC_FC_INFO and
@@ -12,12 +13,16 @@
  *                 from the phone's VENDOR partition
  *   tee_probe=4   that, then one keymaster test on TA ...3e: configure, generate or reuse an HMAC key (the
  *                 blob is kept in KM_TEST_BLOB), and HMAC a fixed test value twice
+ *   tee_probe=5   that, then GET_VERSION and a listing of /vendor/app/mcRegistry on the phone: every entry's
+ *                 name, and its first 56 bytes read and logged if they are an MCLF header (its uuid among
+ *                 them): what is on the phone, named by what its own header says, so the list below can one
+ *                 day name what to load. Nothing is loaded.
  *
  * Limits: no RPMB access. The only file written is the test blob at KM_TEST_BLOB under /private/var. Nothing
  * is written to EFS or any other partition. No TA attestation, and nothing from keymaster's key installers.
  * No TA other than those on the list is loaded.
  *
- * tee_probe=3 and 4 were written from the sources below and built. They have not been run on a device.
+ * tee_probe=3, 4 and 5 were written from the sources below and built. They have not been run on a device.
  *
  * Each call's four returned registers are logged. After TEE_LOG_CALLS calls, only a call whose answer differs
  * from the previous answer of that call is logged.
@@ -738,12 +743,11 @@ session_close(uint32_t session, uint8_t *ta, uint32_t ta_length)
 	}
 }
 
-/* Runs with the secure OS initialised, on core 0: GET_VERSION, then one TA opened and closed. */
+/* The secure OS's product: GET_VERSION, its 64 characters and version word logged. False: no usable answer. */
 static bool
-mcp_round(void)
+get_version(void)
 {
-	uint8_t *ta = NULL;
-	uint32_t ta_length = 0, result = 0, session, payload;
+	uint32_t result = 0;
 	char product[65];
 
 	time_now();
@@ -756,7 +760,72 @@ mcp_round(void)
 	}
 	product[64] = 0;
 	say("tee_probe: product \"%s\", MCI %#x\n", product, get32(MCI_MESSAGE + 8 + 64));
-	if (result != 0) {
+	return result == 0;
+}
+
+/*
+ * tee_probe=5: the phone's own Trusted Applications, named by what their own headers say. Every entry of the
+ * registry directory, and the first 56 bytes of every regular file there: an MCLF file's uuid (the name these
+ * files are kept under, in the secure OS's byte order), header version, flags, memory type, service type and
+ * instance count. Nothing is loaded or run, and nothing is kept: hakios_partition_read reads each header.
+ */
+#define TA_REGISTRY             "/app/mcRegistry"
+#define MCLF_HEAD               (0x28 + 16)          /* as ta_read asks: everything up to the uuid's end and past it */
+
+static unsigned ta_found;
+
+static int
+ta_listed(void *arg, const char *name, uint32_t number)
+{
+	uint8_t head[MCLF_HEAD];
+	char path[128], uuid[2 * 16 + 1];
+	uint64_t size = 0;
+	int error;
+
+	(void)arg; (void)number;
+	if (strlen(name) + strlen(TA_REGISTRY) + 1 >= sizeof(path)) {
+		say("tee_probe: %s/%s: the name is too long to ask for\n", TA_REGISTRY, name);
+		return 0;
+	}
+	snprintf(path, sizeof(path), "%s/%s", TA_REGISTRY, name);
+	error = hakios_partition_read("VENDOR", "/vendor", path, head, sizeof(head), &size);
+	if (error != 0) {
+		say("tee_probe: %s: %llu bytes there, read failed (%d)\n", path, size, error);
+		return 0;
+	}
+	if (size < sizeof(head) || memcmp(head, "MCLF", 4) != 0) {
+		say("tee_probe: %s: %llu bytes, not an MCLF file\n", path, size);
+		return 0;
+	}
+	ta_found++;
+	for (unsigned i = 0; i < 16; i++) {
+		snprintf(uuid + 2 * i, 3, "%02x", head[0x18 + i]);
+	}
+	say("tee_probe: %s: %llu bytes, MCLF header %u, flags %#x, memory %u, service %u, instances %u, uuid %s\n", path,
+	    size, *(const uint32_t *)(const void *)(head + 4), *(const uint32_t *)(const void *)(head + 8),
+	    *(const uint32_t *)(const void *)(head + 0xc), *(const uint32_t *)(const void *)(head + 0x10),
+	    *(const uint32_t *)(const void *)(head + 0x14), uuid);
+	return 0;
+}
+
+static void
+ta_inventory(void)
+{
+	int error;
+
+	say("tee_probe: what the phone has: a listing of %s, each file's header read, nothing loaded\n", TA_REGISTRY);
+	error = hakios_partition_dir("VENDOR", "/vendor", TA_REGISTRY, ta_listed, NULL);
+	say("tee_probe: %u Trusted Applications%s\n", ta_found, error != 0 ? " (the listing stopped early: see above)" : "");
+}
+
+/* Runs with the secure OS initialised, on core 0: GET_VERSION, then one TA opened and closed. */
+static bool
+mcp_round(void)
+{
+	uint8_t *ta = NULL;
+	uint32_t ta_length = 0, session, payload;
+
+	if (!get_version()) {
 		return false;
 	}
 	session = session_open(TA_BIO, &ta, &ta_length);
@@ -1200,8 +1269,13 @@ tee_thread(void *arg, __unused wait_result_t wr)
 	bind_to(core0);
 	if (call("INFO", MC_FC_INFO, EXT_MCI_VERSION, 0, 0, answer, NULL) && on >= 2) {
 		if (answer[1] == 0 && (answer[2] & 0xffffffffull) == STATE_NOT_INITIALIZED) {
-			if (start() && on >= 3 && mcp_round() && on == 4) {
-				keymaster_test();
+			if (start() && on >= 3) {
+				if (on == 5) {
+					get_version();
+					ta_inventory();
+				} else if (mcp_round() && on == 4) {
+					keymaster_test();
+				}
 			}
 		} else {
 			say("tee_probe: code %#llx, state %#llx, not (0, 0): NO INIT\n", answer[1], answer[2]);
@@ -1219,10 +1293,10 @@ hakios_exynos_tee_init(void)
 	uint32_t on = 0;
 	thread_t thread;
 
-	if (!PE_parse_boot_argn("tee_probe", &on, sizeof(on)) || (on < 1 || on > 4)) {
+	if (!PE_parse_boot_argn("tee_probe", &on, sizeof(on)) || (on < 1 || on > 5)) {
 		return;
 	}
-	say("tee_probe=%u: %s, once core 0 is the kernel's\n", on, on == 1 ? "one read-only MC_FC_INFO" : on == 2 ? "MC_FC_INFO, then the start" : on == 3 ? "the start, then one MCP round" : "the start, one MCP round, keymaster's test");
+	say("tee_probe=%u: %s, once core 0 is the kernel's\n", on, on == 1 ? "one read-only MC_FC_INFO" : on == 2 ? "MC_FC_INFO, then the start" : on == 3 ? "the start, then one MCP round" : on == 4 ? "the start, one MCP round, keymaster's test" : "the start, the product, then the phone's Trusted Applications listed");
 	if (kernel_thread_start(tee_thread, (void *)(uintptr_t)on, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	} else {
