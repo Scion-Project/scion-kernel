@@ -1017,6 +1017,9 @@ USB_GADGET_LDO	arg	usb_gadget_ldo	USB	k	hakios.dwc3.c	the glue puts the PHY's su
 USB_GADGET_POLL	arg	usb_gadget_poll	USB	k	hakios.dwc3.c	the poll period while a host is attached (1-50; 2)
 USB_GADGET_SOC	arg	usb_gadget_soc	USB	k	hakios.dwc3.c	
 USB_GADGET_SUSPHY	arg	usb_gadget_susphy	USB	k	hakios.dwc3.c	let the link suspend the 2.0 PHY when idle (GUSB2PHYCFG SUSPHY, as Linux does; off by default)
+USB_MSC	arg	usb_msc	USB	k	hakios.usb_msc.c	
+USB_MSC_MB	arg	usb_msc_mb	USB	k	hakios.usb_msc.c	
+USB_MSC_MEDIA	arg	usb_msc_media	USB	k	hakios.usb_msc.c	
 USB_MUIC	arg	usb_muic	User space	k	starlte_muic.c	
 USTACKS	arg	ustacks	Debugging	k	user_exception_trace.c	
 USTACKS_AT	arg	ustacks_at	Debugging	k	user_exception_trace.c	
