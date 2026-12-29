@@ -1145,7 +1145,7 @@ for f in $(cd root && find lib bin -type f -size +4M 2>/dev/null); do
 	mkdir -p big/$(dirname $f)
 	mv root/$f big/$f
 	ln -s /usr/local/redwood/$f root/$f
-	echo "build.sh: $f ($(stat -c %s big/$f) bytes) in the system image, /usr/local/redwood/$f"
+	echo "build.sh: $f ($(($(wc -c < big/$f))) bytes) in the system image, /usr/local/redwood/$f"
 done
 [ -d big ] && SYSTEM=1          # (the links point into it: it is made again with them)
 # the image: zlib where it saves room (a small file whole in its attribute, as Apple keeps them); fw/
@@ -1263,7 +1263,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	mkdir -p sysroot/System/Volumes/Darwin
 	# which system image this is: on a kept /private/var, init has lsd build its database again when it changes
 	# (src/init.c, forget_launchservices_on_new_image: every image is 20F66, so LaunchServices never sees one change)
-	cat /proc/sys/kernel/random/uuid > sysroot/.scion-system-stamp
+	{ cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen; } > sysroot/.scion-system-stamp
 	# the applications Darwin installs on its first boot are system applications here (see select-system.py)
 	if [ -d sysroot/private/var/staged_system_apps ]; then
 		mv sysroot/private/var/staged_system_apps/* sysroot/Applications/
