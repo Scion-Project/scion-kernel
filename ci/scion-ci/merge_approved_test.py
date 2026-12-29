@@ -54,5 +54,9 @@ for name, change, reviews, comments, status, want in CASES:
     if got[0] != want:
         bad += 1
         print(f"FAIL {name}: {got}, not {want}")
+xnu = dict(copy.deepcopy(PR), base={"ref": "scion/xnu-12377"})
+if decide(xnu, [ME], ASK, "success", OWNERS, "scion/xnu-12377")[0] != "merge" or decide(PR, [ME], ASK, "success", OWNERS, "scion/xnu-12377")[0] != "wait":
+    bad += 1
+    print("FAIL the base of another repository")
 print(f"merge_approved_test: {len(CASES) - bad} of {len(CASES)} as they should be")
 sys.exit(bad != 0)

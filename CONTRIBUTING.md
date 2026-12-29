@@ -1,5 +1,45 @@
 # Contributing
 
+Anyone can contribute. You don't need a phone, an invitation or write access, and a first pull request can be one line.
+
+## Your first change
+
+1. **Pick something.** A [good first issue](https://github.com/Scion-Project/scion-kernel/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+   needs no phone. Or fix what annoyed you: a wrong sentence in the documentation counts.
+2. **Fork, make a branch, change it.** For anything large, ask first in an issue or in
+   [Discussions](https://github.com/Scion-Project/scion-kernel/discussions), so that nobody does the same work twice.
+3. **Run what fits your change** (below) and open a pull request against `main`. A draft is fine if you want early comments.
+4. **We review it.** If something has to change, we say what. When it is approved, comment `/merge` and it goes in under your name
+   ([how that works](#merging-your-own-pull-request)).
+
+Using an AI tool is fine. You answer for the change: read it, and say in the pull request what you tested and what you did not.
+
+## What to run
+
+| You changed | Run |
+|---|---|
+| documentation | `python3 tools/docs-check.py` |
+| a driver or a header | `python3 tools/arch-check.py`, `python3 tools/extern-check.py`, and the driver's own test in `tools/` if it has one |
+| a boot argument | `python3 tools/boot-args.py --check` |
+| the loader or the kernel | `make doctor`, then `make qemu-open`: it boots in QEMU with nothing of Apple's |
+
+If you can't run one, open the pull request anyway and say so. The full checks run on our side.
+
+## Ways to help
+
+- **No phone:** documentation, translations (`README.zh.md`, `README.uk.md`), host tests, splitting large files, QEMU.
+- **A Galaxy S9, S9+ or Note9:** send a [tester report](https://github.com/Scion-Project/scion-kernel/issues/new?template=tester-report.yml), even when everything worked.
+- **Another phone:** [Port a device](docs/porting/index.md) starts from its device tree.
+
+## The two rules that get a change refused
+
+- **Nothing of Apple's or a phone maker's in the tree**: no firmware, no system files, no screenshots of iOS.
+- **Say what you saw.** "Not tried on a phone" is a good answer; claiming a test that was not run is not.
+
+## Conventions
+
+You don't have to know all of these for a small change; a reviewer will point out what matters.
+
 - One phone, one directory: anything that only one device needs goes to `devices/<name>/`; the
   kernel, loader and user space stay device-neutral and take their numbers from the device tree
   and the phone's own Android.
@@ -42,10 +82,8 @@
 
 ## CI
 
-`.github/workflows/check.yml` is the check workflow (Python compiles, scripts parse, no Apple
-files or pictures in the tree, the kernel patch applies to Apple's tag; run by `scion-ci` on
-every push and pull request, see [docs/CI.md](docs/CI.md)), and
-`.github/workflows/xnu-linux.yml` builds the kernel on every pull request.
+`.github/workflows/check.yml` lists the checks. They run on our own machines (`scion-ci`), not on GitHub's, so a pull request from a
+fork shows no checks at first: they start once an owner has read and approved the change. See [docs/CI.md](docs/CI.md).
 
 ## Merging your own pull request
 
@@ -57,9 +95,11 @@ alone. It is squashed into `main` with you as its author when:
 - `scion-ci/check-linux` has passed. It does not start by itself for a fork: the approval starts it, or an owner does.
 
 You can comment before all that is true: the bot answers with what is missing and merges when it is settled. The program is
-`ci/scion-ci/merge_approved.py`; it looks every minute and a half.
+`ci/scion-ci/merge_approved.py`; it looks every two minutes.
 
-## The regression gate (before a merge to main)
+## The regression gate (maintainers)
+
+You do not need to run this for your pull request.
 
 CI checks the tree; it does not check the phone. A change that touches what runs on the S9 is merged
 only after a full run of the regression gate on a phone for the merged state (the merge train's

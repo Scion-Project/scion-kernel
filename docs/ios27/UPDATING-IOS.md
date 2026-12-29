@@ -409,14 +409,14 @@ answered for the system calls, traps, sysctl names and fsctl numbers, and 8 is n
 
 | # | Step | Who | Disk on the Mac mini |
 |---|---|---|---|
-| 0 | Free disk (below). Decide which test phone carries 24B156. | Claudius; Dylan for the phone | — |
+| 0 | Free disk (below). Decide which test phone carries 24B156. | Claudius; the owner for the phone | — |
 | 1 | **Done 17 Nov.** Question 1 above: the kernelcache and the manifest only. If a new call or trap shows up: an xnu fork commit (APSL, like 0120), STARLTE and FRANKEL built. | an agent (download approved by Claudius) | < 200 MB |
 | 2 | **Done 17 Nov** (into an agent's folder, from the owner's download). The restore image from Apple, then `IOS27_BUILD=24B156 tools/ios27/s9/fetch-apple-inputs.sh IPSW inputs-24B156`; delete the IPSW. | an agent | 11 GB for the image, then about 25 GB free during the unpacking (the script's own figure); about 20 GB stays (three images and the tree) |
 | 3 | **Done 17 Nov** (second pass: the five words, sbca's table per build, the texture table, the Metal selectors, the cache pipeline; section "24B156: carried over offline"). Was: Questions 2 to 8 with the images mounted read-only. Write `patches-24B156.txt`, `sbca.c`'s `SBCA_IOS27` set for 24B156 (a second block chosen at build time, so 24A446 keeps its own), the texture table, the conf's image names. Draft PR, `STATUS` still `candidate`. | an agent; no phone | none beyond step 2 |
 | 4 | Userland for 24B156: `sbca`, `libsbgl`, the Metal bundle if needed, o/c/m dylibs. The overlay directory. | an agent | ~10 GB build tree (shared with 24A446's) |
 | 5 | `IOS27_BUILD=24B156 prepare-root-inputs.sh` into a SEPARATE private directory (`IOS27_PRIVATE=.../private-24B156`), then `sudo IOS27_PRIVATE=... tools/ios27/s9/build-root.sh inputs-24B156`, `OUT=.../root-24B156.img`. | an agent with `sudo` (or Claudius) | 62 GB free when it starts (`build-full-root.sh:60-61`); about 20 GB stays (the image); delete `work/` after |
 | 6 | `make-boot-image.sh` with the same kernel and the new root's `.inject` record. | an agent | < 100 MB |
-| 7 | Flash the root to the 24B156 phone's USERDATA, boot, read the USB console. Iterate on what step 1 and the first boots show. | Dylan, or an agent with the phone when that is allowed | — |
+| 7 | Flash the root to the 24B156 phone's USERDATA, boot, read the USB console. Iterate on what step 1 and the first boots show. | The owner, or an agent with the phone when that is allowed | — |
 | 8 | Parity with 24A446, feature by feature: picture and frame rate, touch, Settings icons, rotation, Wi-Fi, modem and bars, audio and Bluetooth, cameras, Control Centre. Then the launchd lists again. | agents with the phone | — |
 | 9 | When 24B156 is at least as good: `STATUS=supported`, `DEFAULT` → `24B156` (its own commit), `INSTALL-S9.md` updated. Keep `24A446.conf` and its patch list as long as a phone runs it. | Claudius merges | delete 24A446's inputs only when no phone or agent needs them |
 
