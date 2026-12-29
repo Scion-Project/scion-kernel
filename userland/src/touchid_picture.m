@@ -33,9 +33,10 @@ tid_two(uint32_t light, uint32_t dark)
 
 
 @implementation TIDPicture {
-	CALayer *_world, *_phone;
+	CALayer *_world, *_phone, *_whorl;
+	double _drawn;                                  /* the scale the phone and the finger are drawn for */
 	CAShapeLayer *_hint, *_ring, *_finger, *_nail, *_print;
-	NSMutableArray<CAShapeLayer *> *_shapes;        /* of the phone, then finger and nail: their lines keep their width */
+	NSMutableArray<CAShapeLayer *> *_shapes;        /* of the phone, and their lines' widths */
 	NSMutableArray<NSNumber *> *_widths;
 	NSMutableArray<CAShapeLayer *> *_bins;
 	NSMutableArray *_paint;                         /* a layer, its fill, its line */
@@ -84,8 +85,9 @@ tid_two(uint32_t light, uint32_t dark)
 	[self box:0 y:56 w:4 h:4 r:2 width:1.6 fill:GROUND line:LINE];
 	[self box:12.6 y:55 w:4.6 h:10.5 r:2.3 width:1.6 fill:GROUND line:LINE];
 	[self box:0 y:SCANNER w:11.8 h:6.6 r:2 width:1.6 fill:GLASS line:LINE];
-	_hint = [self box:0 y:SCANNER w:11.8 h:6.6 r:2 width:2.2 fill:nil line:RED];
-	_ring = [self shape:NULL fill:nil line:RED in:_phone];
+	_hint = [self shape:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(-5.9, -3.3, 11.8, 6.6) cornerRadius:2].CGPath fill:nil line:RED in:_world];
+	_hint.lineWidth = 2.2 / 5;
+	_ring = [self shape:NULL fill:nil line:RED in:_world];
 
 	/* the ridges, one path for all in grey, and the same cut in pieces, in the order they are saved */
 	UIBezierPath *all = [UIBezierPath bezierPath];
@@ -109,11 +111,14 @@ tid_two(uint32_t light, uint32_t dark)
 			last = bin;
 		}
 	}
-	_print = [self shape:all.CGPath fill:nil line:nil in:_world];
+	/* the print's layers in one of their own, which can beat without the film's scale being touched */
+	_whorl = [CALayer layer];
+	[_world addSublayer:_whorl];
+	_print = [self shape:all.CGPath fill:nil line:nil in:_whorl];
 	_print.lineWidth = PRINT * 0.05;
 	_bins = [NSMutableArray array];
 	for (UIBezierPath *p in cut) {
-		CAShapeLayer *l = [self shape:p.CGPath fill:nil line:RED in:_world];
+		CAShapeLayer *l = [self shape:p.CGPath fill:nil line:RED in:_whorl];
 		l.lineWidth = PRINT * 0.0525;
 		l.opacity = 0;
 		[_bins addObject:l];
@@ -131,6 +136,42 @@ tid_two(uint32_t light, uint32_t dark)
 	    fill:NAIL line:LINE in:_finger];
 	[self paint];
 	return self;
+}
+
+- (void)setHeld:(BOOL)held
+{
+	if (held == _held)
+		return;
+	_held = held;
+	CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"transform.scale"];
+	a.fromValue = [_whorl.presentationLayer ?: _whorl valueForKeyPath:@"transform.scale"];
+	a.toValue = @(held ? .94 : 1);
+	a.stiffness = 260;
+	a.damping = held ? 26 : 14;
+	a.duration = a.settlingDuration;
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	[_whorl setValue:a.toValue forKeyPath:@"transform.scale"];
+	[CATransaction commit];
+	[_whorl addAnimation:a forKey:@"held"];
+}
+
+- (void)cheer
+{
+	CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+
+	_held = NO;
+	a.values = @[ @1, @1.09, @.98, @1 ];
+	a.keyTimes = @[ @0, @.35, @.7, @1 ];
+	a.timingFunctions = @[ [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+	    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+	    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut] ];
+	a.duration = .6;
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	_whorl.transform = CATransform3DIdentity;
+	[CATransaction commit];
+	[_whorl addAnimation:a forKey:@"held"];
 }
 
 - (void)paint
@@ -161,6 +202,7 @@ tid_two(uint32_t light, uint32_t dark)
 	double t = _time, k = MIN(self.bounds.size.width / 360, self.bounds.size.height / 740);
 	double push = ease(t, .7, 1.6), zoom = ease(t, 3.7, 4.9), down = ease(t, 2.45, 2.65) - ease(t, 3.2, 3.4);
 	double s = 3.1 * pow(2, push) * pow(3, zoom), y = mix(mix(430 - SCANNER * 3.1, 480, push), 405, zoom);
+	double size = 6.2 * k * UIScreen.mainScreen.scale;
 	double away = 62 * (1 - ease_out(t, 1.6, 2.4)) + 66 * ease(t, 3.3, 4), ring = (t - 2.6) / .8;
 
 	[CATransaction begin];
@@ -169,9 +211,19 @@ tid_two(uint32_t light, uint32_t dark)
 	_world.transform = CATransform3DMakeScale(s * k, s * k, 1);
 	_phone.opacity = (float)(1 - ease(t, 3.7, 4.45));
 	_phone.hidden = t >= 4.45;
-	if (!_phone.hidden)
+	/*
+	 * Drawn once, as large as it is while the finger lies on it, and that picture scaled: to draw every line again for every frame is
+	 * what made the film stutter. The ring moves inside the phone's picture, so it is drawn apart.
+	 */
+	if (_drawn != size) {
+		_drawn = size;
 		for (NSUInteger i = 0; i < _shapes.count; i++)
-			_shapes[i].lineWidth = _widths[i].doubleValue / s;
+			_shapes[i].lineWidth = _widths[i].doubleValue / 5;
+		_finger.lineWidth = 2.5 / 5;
+		_nail.lineWidth = 1.6 / 5;
+		_phone.rasterizationScale = _finger.rasterizationScale = size;
+		_phone.shouldRasterize = _finger.shouldRasterize = YES;
+	}
 	_hint.opacity = (float)(clamp01((t - 1.1) / .3) * clamp01((2.65 - t) / .2));
 	_ring.hidden = ring <= 0 || ring >= 1;
 	if (!_ring.hidden) {
@@ -181,8 +233,6 @@ tid_two(uint32_t light, uint32_t dark)
 		_ring.opacity = (float)pow(1 - ring, 1.4);
 	}
 	_finger.hidden = t <= 1.6 || t >= 4;
-	_finger.lineWidth = 2.5 / s;
-	_nail.lineWidth = 1.6 / s;
 	_finger.transform = CATransform3DScale(CATransform3DMakeTranslation(0, away, 0), 1.07 - .07 * down, 1.07 - .07 * down, 1);
 	_print.hidden = t < 2.9;
 	/* red where the finger left it, grey once it is the picture to fill */

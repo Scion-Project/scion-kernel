@@ -7,7 +7,7 @@
  *   the setup   TIDEnrolController: the phone's back, a finger touching the reader, then the ridges that fill as the finger is saved
  *
  * WHERE THE PROGRESS COMES FROM. The kernel (drivers/soc/exynos/hakios.exynos_tee.c) saves the finger; this file writes
- * kern.hakios.fptest and reads kern.hakios.finger_status four times a second (hakios.fptest.h). With a kernel that has no such
+ * kern.hakios.fptest and reads kern.hakios.finger_status ten times a second (hakios.fptest.h). With a kernel that has no such
  * name, the page says that it can't be used and does nothing else.
  *
  * UNLOCKING is the lock screen's work, in SpringBoard. It says that it can by setting the state of the notification
@@ -202,15 +202,16 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 
 @implementation TIDEnrolController {
 	TIDPicture *_picture;
-	UILabel *_head, *_text;
+	UILabel *_head, *_text, *_part;         /* _part: how much is saved */
 	UIButton *_cancel, *_button;
 	UIActivityIndicatorView *_spin;
 	CADisplayLink *_link;
 	NSTimer *_timer;
 	NSString *_shown;                       /* the words on the screen */
 	tid_phase_t _phase;
+	BOOL _left;                             /* cancelled */
 	double _goal, _red;                     /* saved so far, and how much of it is drawn */
-	uint32_t _runs, _judged, _step;
+	uint32_t _runs, _judged, _step, _again;  /* _again: begun anew by itself, as something was on the scanner */
 	CFTimeInterval _last;
 }
 
@@ -249,6 +250,8 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 	[self.view addSubview:_picture];
 	_head = [self label:[UIFont systemFontOfSize:29 weight:UIFontWeightBold] color:[UIColor labelColor]];
 	_text = [self label:[UIFont systemFontOfSize:17] color:[UIColor secondaryLabelColor]];
+	_part = [self label:[UIFont monospacedDigitSystemFontOfSize:22 weight:UIFontWeightSemibold] color:[UIColor secondaryLabelColor]];
+	_part.alpha = 0;
 	_cancel = [self button:@"Cancel" action:@selector(cancel)];
 	_button = [self button:@"Continue" action:@selector(pressButton)];
 	_button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
@@ -270,6 +273,8 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 		[_text.topAnchor constraintEqualToAnchor:_head.bottomAnchor constant:6],
 		[_text.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:36],
 		[_text.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-36],
+		[_part.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+		[_part.bottomAnchor constraintEqualToAnchor:_button.topAnchor constant:-22],
 		[_spin.centerYAnchor constraintEqualToAnchor:_cancel.centerYAnchor],
 		[_spin.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
 		[_button.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
@@ -283,8 +288,10 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 - (void)viewDidAppear:(BOOL)animated
 {
 	[super viewDidAppear:animated];
-	if (!_timer)
+	if (!_timer) {
+		_again = 0;
 		[self begin];
+	}
 }
 
 - (void)viewDidDisappear:(BOOL)animated
@@ -312,11 +319,14 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 	_judged = _step = 0;
 	_picture.time = 0.65;
 	_picture.progress = 0;
+	_picture.held = NO;
+	_part.alpha = 0;
 	[_picture show];
 	_button.hidden = YES;
 	_cancel.hidden = NO;
 	[_spin startAnimating];
-	[self head:@"Getting Ready" text:@"Keep your finger off the scanner for a moment."];
+	[self head:_again ? @"Lift Your Finger" : @"Getting Ready" text:_again ? @"Something was on the scanner. Keep it clear for a moment." :
+	    @"Keep your finger off the scanner for a moment."];
 	int error = tid_ask(FPTEST_SAVE);
 	if (error || !tid_status(&s)) {
 		[self fail:error == EPIPE ? @"The scanner stopped answering. Restart the phone, then try again." :
@@ -331,7 +341,13 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 	_link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
 	[_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 	__weak TIDEnrolController *weakSelf = self;
-	_timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) { (void)timer; [weakSelf poll]; }];
+	_timer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) { (void)timer; [weakSelf poll]; }];
+}
+
+- (void)beginAgain
+{
+	if (!_left)
+		[self begin];
 }
 
 - (void)head:(NSString *)head text:(NSString *)text
@@ -361,6 +377,7 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 {
 	[self stopClocks];
 	_phase = TID_FAILED;
+	_picture.held = NO;
 	[self head:@"Fingerprint Not Saved" text:why];
 	[self offer:@"Try Again"];
 	[[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeError];
@@ -383,6 +400,7 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 	if (s.phase == FINGER_P_HOLD && _step != FINGER_P_HOLD) {
 		[[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 	}
+	_picture.held = _phase == TID_SAVE && s.phase == FINGER_P_HOLD && _picture.time >= INTRO;
 	_step = s.phase;
 	_judged = s.judged;
 	/* the last bit waits until the finger is really kept */
@@ -392,9 +410,19 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 			tid_changed();
 			_goal = 1;
 			_phase = TID_DONE;
+			_picture.held = NO;
 			[_timer invalidate];
 			[_spin stopAnimating];
 			return;                         /* (the words come when the last ridge is red: frame:) */
+		}
+		if (s.result == FINGER_R_NOT_QUIET && _again < 3) {
+			/* nothing to press: it only has to be let go of. A moment first, for the last try to be over */
+			_again++;
+			[self stopClocks];
+			[self head:@"Lift Your Finger" text:@"Something was on the scanner. Keep it clear for a moment."];
+			__weak TIDEnrolController *weakSelf = self;
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [weakSelf beginAgain]; });
+			return;
 		}
 		[self fail:s.result == FINGER_R_BROKEN ? @"The scanner stopped answering. Restart the phone, then try again." :
 		    s.result == FINGER_R_NOT_QUIET ? @"Something was touching the scanner while it got ready. Keep it clear, then try again." :
@@ -434,8 +462,16 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 		_red = _goal;
 	_picture.progress = _red;
 	[_picture show];
+	if (_picture.time >= INTRO) {
+		NSString *part = [NSString stringWithFormat:@"%d%%", (int)(_red * 100 + .5)];
+		if (![part isEqualToString:_part.text])
+			_part.text = part;
+		if (_part.alpha == 0)
+			[UIView animateWithDuration:.3 animations:^{ self->_part.alpha = 1; }];
+	}
 	if (_phase == TID_DONE && _red == 1) {
 		[self stopClocks];
+		[_picture cheer];
 		_cancel.hidden = YES;
 		[self head:@"Complete" text:tid_can_unlock() && tid_unlock_on() && tid_passcode() ? @"Your fingerprint is saved. Enter your passcode once at the lock screen, then your finger opens it." :
 				    tid_can_unlock() && tid_unlock_on() ? @"Your fingerprint is saved. Lock the screen and your finger opens it." :
@@ -448,14 +484,16 @@ typedef enum { TID_PREPARE, TID_SAVE, TID_DONE, TID_FAILED } tid_phase_t;
 
 - (void)pressButton
 {
-	if (_phase == TID_FAILED)
+	if (_phase == TID_FAILED) {
+		_again = 0;
 		[self begin];
-	else
+	} else
 		[self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)cancel
 {
+	_left = YES;
 	if (_phase == TID_PREPARE || _phase == TID_SAVE)
 		(void)tid_ask(FPTEST_STOP);
 	[self stopClocks];

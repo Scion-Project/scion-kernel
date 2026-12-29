@@ -16,7 +16,9 @@ UIColor *tid_two(uint32_t light, uint32_t dark);        /* a colour for the ligh
 @interface TIDPicture : UIView
 @property (nonatomic) double time;              /* of the film: 0 the phone's back .. INTRO only the print */
 @property (nonatomic) double progress;          /* 0 .. 1, how much of the print is red */
+@property (nonatomic) BOOL held;                /* a finger is on the reader now: the print gives a little */
 - (void)show;
+- (void)cheer;                                  /* the finger is saved: one beat */
 @end
 
 #endif
