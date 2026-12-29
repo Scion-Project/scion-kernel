@@ -468,6 +468,106 @@ ufshc_sync(void)
 }
 
 /*
+ * What the RPMB unit answered to the command just run in slot 0: 0, EAGAIN (a unit attention or busy: ask again) or EIO.
+ * Not hc_scsi_result(): Linux's ufshcd looks at no unit number and no residual in a response, and a difference there is no
+ * reason to throw an RPMB answer away, whose signature the secure world checks. They are only told.
+ */
+static int
+hc_rpmb_result(struct hc_slot *s, struct ufshc_rpmb_said *said)
+{
+	volatile const uint8_t *r = (volatile const uint8_t *)s->ucd + hc_soc->rsp_offset, *sense = r + 34;
+	uint32_t seg = (uint32_t)r[10] << 8 | r[11], sense_len;
+
+	for (uint32_t i = 0; i < sizeof(said->response); i++) {
+		said->response[i] = r[i];
+	}
+	said->ocs = s->utrd[2] & 0xff;
+	said->key = said->asc = said->ascq = 0;
+	if (said->ocs != OCS_SUCCESS || (r[0] & 0x3f) != UPIU_RESPONSE || r[3] != s->number) {
+		return EIO;
+	}
+	if (r[7] == 0) {
+		return r[6] == 0 ? 0 : EIO;
+	}
+	if (r[7] == 0x02 && seg >= 2 + 14 && seg <= hc_soc->rsp_length - 32) {
+		sense_len = (uint32_t)r[32] << 8 | r[33];
+		if (sense_len >= 14 && sense_len <= seg - 2) {
+			said->key = sense[2] & 0xf;
+			said->asc = sense[12];
+			said->ascq = sense[13];
+		}
+	}
+	/* CHECK CONDITION with a unit attention, BUSY, TASK SET FULL */
+	return (r[7] == 0x02 && said->key == 6) || r[7] == 0x08 || r[7] == 0x28 ? EAGAIN : EIO;
+}
+
+/*
+ * One read of the RPMB unit, for the secure world, which made the message and alone can tell whether the answer is genuine
+ * (hakios.exynos_srpmb.h): frame, 512 bytes, to the unit; `bytes` of its answer back. Only a message that reads: see
+ * hc_rpmb_refusal(). All under hc_ctl_lock, so that nothing else of this kernel comes between the commands at the unit.
+ *
+ * The commands are those of Samsung's kernel (scsi_ioctl.c srpmb_scsi_ioctl): REQUEST SENSE, whatever comes of it, then the
+ * message, then the answer. It sends no TEST UNIT READY to this unit, so neither does this. A read changes nothing, so all of
+ * it is done again after a unit attention.
+ */
+int
+ufshc_rpmb_read(const uint8_t *frame, uint8_t *answer, uint32_t bytes, struct ufshc_rpmb_said *said)
+{
+	static const uint8_t sense[6] = { 0x03, 0, 0, 0, 18, 0 };
+	struct hc_slot *s = &hc_slots[SLOT_CONTROL];
+	struct hc_cmd c;
+	int e = EAGAIN;
+
+	bzero(said, sizeof(*said));
+	if (hc_mode != HC_OWN || !hc_usable || !hc_in || hc_dead || hc_closed) {
+		return ENXIO;
+	}
+	if (bytes == 0 || bytes % RPMB_FRAME != 0 || bytes > RPMB_FRAMES_MAX * RPMB_FRAME || bytes > s->data_size) {
+		return EINVAL;
+	}
+	if (hc_rpmb_refusal(frame) != NULL) {
+		return EPERM;
+	}
+	lck_mtx_lock(&hc_ctl_lock);
+	hc_pol.rpmb = true;
+	while (e == EAGAIN && said->tries < 5) {
+		if (said->tries++ != 0) {
+			IOSleep(2);
+		}
+		said->command = 0x03;
+		hc_make_scsi(&c, LUN_RPMB, SLOT_CONTROL, sense, sizeof(sense), 18);
+		e = hc_run0(&c, 18, "RPMB: REQUEST SENSE");
+		if (e != 0) {
+			break;
+		}
+		(void)hc_rpmb_result(s, said);
+		said->command = 0xb5;
+		memcpy(s->data, frame, RPMB_FRAME);
+		hc_make_rpmb(&c, SLOT_CONTROL, true, RPMB_FRAME);
+		e = hc_run0(&c, RPMB_FRAME, "RPMB: a read's message");
+		if (e == 0) {
+			e = hc_rpmb_result(s, said);
+		}
+		if (e != 0) {
+			continue;
+		}
+		said->command = 0xa2;
+		bzero(s->data, bytes);
+		hc_make_rpmb(&c, SLOT_CONTROL, false, bytes);
+		e = hc_run0(&c, bytes, "RPMB: the answer");
+		if (e == 0) {
+			e = hc_rpmb_result(s, said);
+		}
+	}
+	if (e == 0) {
+		memcpy(answer, s->data, bytes);
+	}
+	hc_pol.rpmb = false;
+	lck_mtx_unlock(&hc_ctl_lock);
+	return e;
+}
+
+/*
  * The general logical units: each one's descriptor, then TEST UNIT READY (a unit attention or
  * not-ready answered by trying again) and READ CAPACITY(16), whose answer is what is used.
  */

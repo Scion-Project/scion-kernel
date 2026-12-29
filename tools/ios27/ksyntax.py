@@ -360,6 +360,24 @@ def conf_sources(tree):
     return out
 
 
+def switched_off(tree, objroot):
+    """The sources the pack's configuration leaves out: "FILE optional OPTION" in conf/files, and config wrote NOPTION 0 for it."""
+    zero = set()
+    for top, _, files in os.walk(objroot):
+        for f in files:
+            if f.startswith("hakios_") and f.endswith(".h"):
+                m = re.match(r"#define\s+N(\w+)\s+0\s*$", open(os.path.join(top, f), errors="replace").read())
+                if m and m.group(1).lower() == f[:-2]:
+                    zero.add(f[:-2])
+    out = set()
+    for top in os.listdir(tree):
+        p = os.path.join(tree, top, "conf", "files")
+        if os.path.isfile(p):
+            words = [line.split() for line in open(p, errors="replace")]
+            out |= {w[0] for w in words if len(w) == 3 and w[1] == "optional" and w[2] in zero}
+    return out
+
+
 def adopt(runs, dest_dir):
     """For each pack name (<device>-<profile>), move its newest published one (by run id, which starts with its time) to dest_dir;
     remove the others. Returns the packs taken."""
@@ -443,6 +461,7 @@ def check_locked(opt, repo, pk, work):
     tree_rel = meta.get("tree", "B/xnu")
     tree = os.path.join(view, tree_rel)
     conf_before = conf_sources(tree)
+    off = switched_off(tree, os.path.join(view, meta["objroot"]))
     if not lay_over(repo, meta, tree, work):
         return 1
     # what differs from the pack now (the object directory is the build's, not compared)
@@ -473,7 +492,7 @@ def check_locked(opt, repo, pk, work):
         f = prefix + t
         if f in known or not os.path.isfile(os.path.join(view, f)):
             continue
-        if t in conf_before and f not in changed:
+        if t in conf_before and (f not in changed or t in off):
             continue  # a file the build does not compile for this configuration (another machine's), unchanged
         ext = os.path.splitext(f)[1]
         ref = (next((u for u in units if os.path.dirname(u["file"]) == os.path.dirname(f) and u["file"].endswith(ext)
@@ -655,6 +674,15 @@ def selftest(_opt):
     ok = r.returncode == 1 and "FAIL bsd/dev/user.c" in r.stdout
     print(("ok   " if ok else "FAIL ") + "ios-16.5: a header checked out before the pack was built still reaches the compile" +
           ("" if ok else ": rc %d\n%s" % (r.returncode, r.stdout)))
+    fails += not ok
+    # a driver the pack's configuration leaves out is no new one, though it changed
+    d = os.path.join(t, "off")
+    for name, text in (("tree/bsd/conf/files", "bsd/dev/a.c optional hakios_a\nbsd/dev/b.c optional hakios_b\nbsd/dev/c.c standard\n"),
+                       ("obj/K/bsd/D/hakios_a.h", "#define NHAKIOS_A 0\n"), ("obj/K/bsd/D/hakios_b.h", "#define NHAKIOS_B 1\n")):
+        os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+        open(os.path.join(d, name), "w").write(text)
+    ok = switched_off(os.path.join(d, "tree"), os.path.join(d, "obj")) == {"bsd/dev/a.c"}
+    print(("ok   " if ok else "FAIL ") + "a driver the configuration leaves out is told from one it builds")
     fails += not ok
     # a new driver the build now compiles (16.5: in drivers/map, so in conf/files; ios-27: the copy list's build line;
     # the stub fork-conf-files.py writes nothing, so on ios-27 the conf line is added by hand below)

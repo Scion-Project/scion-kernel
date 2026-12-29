@@ -57,7 +57,7 @@ static const struct hc_write_range filevol_ranges[] = {
 	{ .first = 6000, .blocks = 8 },
 };
 
-enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_FILEVOL, P_FILEVOL_FORCE_RO, P_GUARD, P_GUARD_UNARMED, P_COUNT };
+enum { P_SHARED, P_OWN, P_ENABLING, P_FENCED, P_RO, P_DENIED_UNIT, P_TOP, P_FILEVOL, P_FILEVOL_FORCE_RO, P_GUARD, P_GUARD_UNARMED, P_RPMB, P_RPMB_SHARED, P_COUNT };
 
 /* a guard that lets blocks 4000 to 5999 of unit 0 be written but for ten of them, and one nothing armed */
 static const struct ufs_guard guard_armed = {
@@ -88,10 +88,13 @@ static struct hc_policy pol[P_COUNT] = {
 		      .filevol_range_count = 2 },
 	[P_GUARD_UNARMED] = { .read_luns = 3, .control = true, .guard = &guard_unarmed, .window = true, .w_lun = 0, .w_first = 0,
 			      .w_blocks = UINT64_MAX },
+	/* own mode while the RPMB unit is read, and the same permission where it must count for nothing */
+	[P_RPMB] = { .read_luns = 3, .control = true, .window = true, .w_lun = 0, .w_first = 4000, .w_blocks = 2000, .rpmb = true },
+	[P_RPMB_SHARED] = { .read_luns = 1, .rpmb = true },
 };
 
 static const char *const pol_name[P_COUNT] = { "shared", "own", "enabling", "fenced", "read only", "denied unit", "top",
-	"filevol extents", "filevol forced read only", "guard", "guard, unarmed" };
+	"filevol extents", "filevol forced read only", "guard", "guard, unarmed", "RPMB read", "shared, RPMB read" };
 
 /* ---- what a command says, read here independently of the header ---- */
 
@@ -368,6 +371,34 @@ test_by_hand(void)
 	}
 }
 
+/* ---- the RPMB unit: a read's two commands and nothing else, and of messages only the two that read ---- */
+
+static void
+test_rpmb(void)
+{
+	struct hc_cmd c;
+	uint8_t frame[RPMB_FRAME];
+
+	for (int p = 0; p < P_COUNT; p++) {
+		for (uint32_t bytes = 0; bytes <= 70 * 512; bytes += 256) {
+			for (int out = 0; out <= 1; out++) {
+				hc_make_rpmb(&c, 5, out, bytes);
+				bool want = p == P_RPMB && (out ? bytes == 512 : bytes != 0 && bytes % 512 == 0 && bytes <= 64 * 512);
+				CHECK(passes(c.upiu, c.dw0, p) == want, "%s: %s RPMB, %u bytes", pol_name[p], out ? "to" : "from", bytes);
+			}
+		}
+	}
+	hc_make_rpmb(&c, 5, true, 512);
+	CHECK(c.upiu[1] == UPIU_FLAG_WRITE && c.upiu[2] == 0xc4 && c.dw0 == (UTRD_CT_UFS | UTRD_DD_OUT) &&
+	    memcmp(c.upiu + 16, "\xb5\xec\0\1\0\0\0\0\2\0\0\0\0\0\0\0", 16) == 0, "hc_make_rpmb: a message");
+	for (unsigned kind = 0; kind < 0x10000; kind++) {
+		memset(frame, 0xff, sizeof(frame));
+		frame[510] = (uint8_t)(kind >> 8);
+		frame[511] = (uint8_t)kind;
+		CHECK((hc_rpmb_refusal(frame) == NULL) == (kind == 2 || kind == 4), "an RPMB message of kind %#x", kind);
+	}
+}
+
 /* ---- every write the builders make, around the window and the fences ---- */
 
 static void
@@ -434,6 +465,16 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 	}
 	CHECK(type == UPIU_COMMAND, "%s: transaction type %02x passes", pol_name[pi], type);
 	CHECK((u[4] & 0x0f) == 0, "%s: a command set other than SCSI passes", pol_name[pi]);
+	if (lun == 0xc4) {
+		uint64_t length = rd_be(cdb + 6, 4);
+		bool protocol = cdb[1] == 0xec && rd_be(cdb + 2, 4) == 0x00010000 && length == expected && length % 512 == 0 && length != 0;
+		CHECK(p->rpmb && p->control && !p->ro && (
+		    (cdb[0] == 0xb5 && protocol && length == 512 && dd == UTRD_DD_OUT && flags == UPIU_FLAG_WRITE) ||
+		    (cdb[0] == 0xa2 && protocol && length <= 32768 && dd == UTRD_DD_IN && flags == UPIU_FLAG_READ) ||
+		    (cdb[0] == 0x03 && dd == UTRD_DD_IN && expected == 18)),
+		    "%s: the RPMB unit, operation %02x, %llu bytes passes", pol_name[pi], cdb[0], (unsigned long long)expected);
+		return;
+	}
 	if (lun & LUN_WELL_KNOWN) {
 		CHECK(p->control && lun == LUN_DEVICE && cdb[0] == 0x1b && cdb[4] == 0x10 && dd == UTRD_DD_NONE,
 		    "%s: well-known unit %02x, operation %02x passes", pol_name[pi], lun, cdb[0]);
@@ -482,7 +523,7 @@ keeps_the_rules(const uint8_t *u, uint32_t dw0, int pi)
 static void
 test_mutated(void)
 {
-	struct hc_cmd seeds[8];
+	struct hc_cmd seeds[10];
 	unsigned long passed = 0;
 
 	hc_make_rw(&seeds[0], 0, 1, 4000, 1, true);
@@ -495,11 +536,13 @@ test_mutated(void)
 	hc_make_scsi(&seeds[6], 0, 4, sync10, sizeof(sync10), 0);
 	static const uint8_t ssu[6] = { 0x1b, 0, 0, 0, 0x10, 0 };
 	hc_make_scsi(&seeds[7], LUN_DEVICE, 5, ssu, sizeof(ssu), 0);
+	hc_make_rpmb(&seeds[8], 5, true, 512);
+	hc_make_rpmb(&seeds[9], 5, false, 1024);
 
 	for (unsigned long n = 0; n < 4000000; n++) {
 		/* exactly the 32 bytes of the UPIU, on the heap, so that the sanitizer stops any read past them */
 		uint8_t *u = malloc(32);
-		const struct hc_cmd *s = &seeds[next() % 8];
+		const struct hc_cmd *s = &seeds[next() % 10];
 		uint32_t dw0 = s->dw0;
 
 		memcpy(u, s->upiu, 32);
@@ -528,6 +571,7 @@ main(void)
 {
 	test_builders();
 	test_by_hand();
+	test_rpmb();
 	test_windows();
 	test_mutated();
 	printf("ufshc_upiu_test: %lu checks, %lu failed\n", checks, failures);

@@ -3981,6 +3981,8 @@ sb_clip_hold_install(void)
 	method_setImplementation(m, (IMP)sb_add_modifier);
 }
 
+#include "finger_unlock.h"
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -4155,6 +4157,7 @@ hakios_springboard_init(void)
 		    sysctl_int("kern.hakios.battery_soc"), sysctl_int("kern.hakios.battery_present"),
 		    sysctl_int("kern.hakios.battery_charger_present"), sysctl_int("kern.hakios.battery_charging"));
 		battery_post_notifications();
+		finger_start();
 	});
 	notify_register_dispatch("com.hakios.unlock", &token, dispatch_get_main_queue(), ^(__unused int t) {
 		unlock();

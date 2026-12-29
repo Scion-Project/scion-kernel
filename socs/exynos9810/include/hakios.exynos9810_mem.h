@@ -14,7 +14,8 @@
  *   0xCC000000 - 0xCD042FFF   the panel's framebuffer, UEFI's (1440 x 2960 x 4)
  *   0xD0000000 - 0xD3FFFFFF   the loader's moved payload and the panic log (xnuloader/loader.c, payload_home)
  *   0xD4000000 - 0xD6FFFFFF   the DECON's scan-out buffers: fb_flip's two, fb_dpp's three (hakios.exynos_dpu.c)
- *   0xD7000000 - 0xD7FFFFFF   the display's pool for fb_zc's surfaces, its first part: one slot of 12 MB
+ *   0xD7000000 - 0xD7FEFFFF   the display's pool for fb_zc's surfaces, its first part: one slot of 12 MB
+ *   0xD7FF0000 - 0xD7FFFFFF   the secure world's RPMB requests (hakios.exynos_srpmb.h): its own once given, until a restart
  *   0xD8000000 - 0xD9FFFFFF   the front camera's ring, still and picture (hakios.exynos_camera.c); its first 16 MB also
  *                             the iris camera's raw frame and picture (hakios.exynos_iris.c: the two never run together)
  *   0xDA000000 - 0xDA3FFFFF   UFS's own-mode list, descriptors and buffers (hakios.ufshc.c, ufs=3)
@@ -61,7 +62,9 @@
 #define EXYNOS9810_MEM_DPU_SCAN_PA      0xD4000000ULL   /* the scan-out buffers */
 #define EXYNOS9810_MEM_DPU_SCAN_END     0xD7000000ULL
 #define EXYNOS9810_MEM_DPU_POOL0_PA     0xD7000000ULL   /* fb_zc's surfaces: one slot */
-#define EXYNOS9810_MEM_DPU_POOL0_END    0xD8000000ULL
+#define EXYNOS9810_MEM_DPU_POOL0_END    0xD7FF0000ULL
+#define EXYNOS9810_MEM_SRPMB_PA         0xD7FF0000ULL   /* the secure world's RPMB requests */
+#define EXYNOS9810_MEM_SRPMB_END        0xD8000000ULL
 #define EXYNOS9810_MEM_CAMERA_PA        0xD8000000ULL   /* the camera's frames */
 #define EXYNOS9810_MEM_CAMERA_END       0xDA000000ULL
 #define EXYNOS9810_MEM_UFS_PA           0xDA000000ULL   /* UFS's own mode */
@@ -89,7 +92,8 @@ _Static_assert(EXYNOS9810_MEM_BEFORE(MFC, FB), "exynos9810 memory: the video dec
 _Static_assert(EXYNOS9810_MEM_BEFORE(FB, PAYLOAD), "exynos9810 memory: UEFI's framebuffer runs into the payload");
 _Static_assert(EXYNOS9810_MEM_BEFORE(PAYLOAD, DPU_SCAN), "exynos9810 memory: the payload runs into the display's buffers");
 _Static_assert(EXYNOS9810_MEM_BEFORE(DPU_SCAN, DPU_POOL0), "exynos9810 memory: the display's buffers run into its pool");
-_Static_assert(EXYNOS9810_MEM_BEFORE(DPU_POOL0, CAMERA), "exynos9810 memory: the display's pool runs into the camera's");
+_Static_assert(EXYNOS9810_MEM_BEFORE(DPU_POOL0, SRPMB), "exynos9810 memory: the display's pool runs into the RPMB requests'");
+_Static_assert(EXYNOS9810_MEM_BEFORE(SRPMB, CAMERA), "exynos9810 memory: the RPMB requests' runs into the camera's");
 _Static_assert(EXYNOS9810_MEM_BEFORE(CAMERA, UFS), "exynos9810 memory: the camera's runs into UFS's");
 _Static_assert(EXYNOS9810_MEM_BEFORE(UFS, DPU_POOL1), "exynos9810 memory: UFS's runs into the display's pool");
 _Static_assert(EXYNOS9810_MEM_BEFORE(DPU_POOL1, WIFI_DMA), "exynos9810 memory: the display's pool runs into Wi-Fi's");

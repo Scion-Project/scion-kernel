@@ -171,6 +171,16 @@ int ufshc_open_filevol_window(uint8_t lun, const struct hc_write_range *ranges, 
 int ufshc_write(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);
 int ufshc_write_through(uint8_t lun, uint64_t offset, const uint8_t *src, uint64_t len);        /* FUA: on the medium when it returns */
 int ufshc_sync(void);
+
+/* what the unit said to the last command of an ufshc_rpmb_read(), for the log: no byte of any message */
+struct ufshc_rpmb_said {
+	uint8_t command;                /* 0x03, 0xb5 or 0xa2: the last one sent; 0: none */
+	uint8_t tries;                  /* of the whole read */
+	uint8_t ocs;                    /* the controller's status */
+	uint8_t response[16];           /* the response's header: [2] unit, [6] response, [7] status, [12..15] residual */
+	uint8_t key, asc, ascq;         /* the sense, if any */
+};
+int ufshc_rpmb_read(const uint8_t *frame, uint8_t *answer, uint32_t bytes, struct ufshc_rpmb_said *said);
 int ufshc_selftest_refusal(uint8_t lun, uint64_t lba);
 
 /* own mode on a SoC whose flash holds another system: its write guard (hakios.ufshc_guard.c) */

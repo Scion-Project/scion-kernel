@@ -35,6 +35,15 @@ hc_place(struct hc_slot *s, const struct hc_cmd *c, uint32_t bytes)
 		hc_say("ufs: native: slot %u: %u bytes do not fit its buffer or its PRD table\n", s->number, bytes);
 		return EINVAL;
 	}
+	if (c->upiu[0] == UPIU_COMMAND && c->upiu[16] == 0xb5) {
+		const char *why = bytes == RPMB_FRAME ? hc_rpmb_refusal(s->data) : "a message to RPMB that is not one frame";
+
+		if (why != NULL) {
+			hc_refused++;
+			hc_say("ufs: native: REFUSED (%s); it goes into no slot\n", why);
+			return EPERM;
+		}
+	}
 	hc_put(s->ucd, c->upiu, sizeof(c->upiu));
 	for (uint32_t i = sizeof(c->upiu) / 4; i < soc->prdt_offset / 4; i++) {
 		s->ucd[i] = 0;
