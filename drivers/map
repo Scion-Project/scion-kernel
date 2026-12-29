@@ -415,7 +415,17 @@ soc/exynos bsd/dev/hakios.exynos_acpm.c
 soc/exynos bsd/dev/hakios.soc_runtime.c
 soc/exynos bsd/dev/hakios.exynos_m3.c
 soc/exynos bsd/dev/hakios.exynos_tee.c
+soc/exynos bsd/dev/hakios.exynos_tee_session.c
+soc/exynos bsd/dev/hakios.exynos_tee_keymaster.c
+soc/exynos bsd/dev/hakios.exynos_tee_reader.c
+soc/exynos bsd/dev/hakios.exynos_tee_finger.c
+soc/exynos bsd/dev/hakios.exynos_tee_unlock.c
+soc/exynos bsd/dev/hakios.exynos_tee_test.c
+soc/exynos bsd/dev/hakios.exynos_tee_priv.h
 soc/exynos bsd/dev/hakios.exynos_tee_der.h
+soc/exynos bsd/dev/hakios.exynos_tee_bio.h
+soc/exynos bsd/dev/hakios.exynos_srpmb.h
+soc/exynos bsd/dev/hakios.fptest.h
 soc/pci bsd/dev/hakios.pci_cfg.h
 soc/pci bsd/dev/hakios.dwc_pcie.h
 soc/pci bsd/dev/hakios.dwc_pcie_regs.h
@@ -674,6 +684,7 @@ power/battery   bsd/dev/hakios.battguard.c
 bluetooth bsd/dev/hakios.bt.c
 bluetooth/bcm4361 bsd/dev/hakios.bcm4361_bt.c
 bluetooth/bcm4361 bsd/dev/hakios.bcm4361_uart.h
+bluetooth/bcm4361 bsd/dev/hakios.pcal6524.h
 bluetooth/bcm iokit/Kernel/hakios.bt_node.cpp
 bluetooth/bcm bsd/dev/hakios.bcm_bt.c
 bluetooth/bcm bsd/dev/hakios.bcm_bt_scan.c

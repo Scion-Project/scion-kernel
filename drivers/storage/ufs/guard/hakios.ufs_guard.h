@@ -26,6 +26,7 @@
 #include <string.h>
 
 #define UFS_GUARD_UNITS         8               /* the general-purpose logical units, 0-7 */
+#define UFS_GUARD_RPMB_UNIT     0xc4            /* the RPMB well-known unit, which is read and never written */
 #define UFS_GUARD_NAME          40              /* a GPT name: 36 characters, and what C needs */
 #define UFS_GUARD_ALLOWED       4               /* partitions one run may write */
 #define UFS_GUARD_ENTRIES       256             /* partitions of one unit's table */
@@ -253,12 +254,29 @@ ufs_guard_be(const uint8_t *p, uint32_t bytes)
 }
 
 /*
- * A command as it would go to the device: the 32 bytes of its UPIU. UFS_GUARD_PASS for one that changes nothing (whether
- * it may be sent is the whitelist's to say) and for a write or a cache flush the guard lets through; else the rule. A
- * stopped guard still lets the cache be flushed: that writes nothing that was not let through before.
+ * SECURITY PROTOCOL OUT and IN: the two commands the RPMB unit is read with. They pass the guard only of that unit
+ * (0xc4), only while the whitelist's own-mode window has it being read (ufshc_rpmb_read(), whose caller is the secure
+ * world), and only of Samsung's protocol 0xEC: neither changes anything, and the message itself is checked where it
+ * would be placed (hc_place, hc_rpmb_refusal).
  */
 static inline enum ufs_guard_rule
-ufs_guard_command(const struct ufs_guard *g, const uint8_t *upiu)
+ufs_guard_security_protocol(uint8_t lun, const uint8_t *cdb, bool rpmb_read)
+{
+	if (rpmb_read && lun == UFS_GUARD_RPMB_UNIT && (cdb[0] == 0xb5 || cdb[0] == 0xa2) && cdb[1] == 0xec) {
+		return UFS_GUARD_PASS;
+	}
+	return UFS_GUARD_NEVER_SENT;
+}
+
+/*
+ * A command as it would go to the device: the 32 bytes of its UPIU. UFS_GUARD_PASS for one that changes nothing (whether
+ * it may be sent is the whitelist's to say) and for a write or a cache flush the guard lets through; else the rule. A
+ * stopped guard still lets the cache be flushed: that writes nothing that was not let through before. rpmb_read: the
+ * whitelist's own-mode window (hc_policy.rpmb) while ufshc_rpmb_read() reads the RPMB unit -- the guard is const, the
+ * window is not its state; only SECURITY PROTOCOL of that unit hinges on it, and only ever to read.
+ */
+static inline enum ufs_guard_rule
+ufs_guard_command(const struct ufs_guard *g, const uint8_t *upiu, bool rpmb_read)
 {
 	const uint8_t *cdb = upiu + 16;
 	uint8_t type = upiu[0] & 0x3f, lun = upiu[2];
@@ -290,6 +308,9 @@ ufs_guard_command(const struct ufs_guard *g, const uint8_t *upiu)
 	case 0x88:                              /* READ(16) */
 	case 0x9e:                              /* SERVICE ACTION IN(16) */
 		return UFS_GUARD_PASS;
+	case 0xb5:                              /* SECURITY PROTOCOL OUT */
+	case 0xa2:                              /* SECURITY PROTOCOL IN: RPMB's read; see ufs_guard_security_protocol */
+		return ufs_guard_security_protocol(lun, cdb, rpmb_read);
 	default:
 		return UFS_GUARD_NEVER_SENT;
 	}

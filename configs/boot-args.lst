@@ -1003,6 +1003,8 @@ touch_lat	ku
 touch_poll_us	k
 touch_rate	k
 touch_spi_hz	k
+touchid	u
+touchid_demo	u
 touchscreen	k
 trusty	k
 trusty_port	k

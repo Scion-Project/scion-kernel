@@ -13,4 +13,10 @@
 bool hakios_dark_saving(void);
 bool hakios_panel_asleep(void);
 
+/*
+ * The panel is about to wake (hakios.s6e3ha8.c, before its sleep-out): the fingerprint reader (hakios.exynos_tee.c) is
+ * prepared while the panel wakes, if the phone is locked. Without the driver (hakios.stubs.c) this asks for nothing.
+ */
+void hakios_exynos_finger_lit(void);
+
 #endif

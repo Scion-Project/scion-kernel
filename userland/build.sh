@@ -514,6 +514,10 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# program either as the one library the kernel inserts or opened by a library of ours
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.tweaks.dylib -framework CoreFoundation -lobjc \
 			-o obj/libhakios.tweaks.dylib src/inject_tweaks.c
+		# ... which opens this one in Settings: the fingerprint page, for the Galaxy S9's reader (src/touchid_settings.m)
+		$DYN -Wall -Wextra -dynamiclib -fobjc-arc -F${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks \
+			-install_name /redwood/lib/libhakios.touchid.dylib -framework Foundation -framework UIKit -framework CoreGraphics \
+			-framework QuartzCore -framework Preferences -lobjc -o obj/libhakios.touchid.dylib src/touchid_settings.m src/touchid_picture.m
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c
@@ -834,6 +838,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.media.dylib ] && cp obj/libhakios.media.dylib root/lib/     # (as with cpu_test)
 	[ -f obj/libhakios.app.dylib ] && cp obj/libhakios.app.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
+	if [ -f obj/libhakios.touchid.dylib ]; then cp obj/libhakios.touchid.dylib root/lib/; fi
 	[ -f obj/libhakios.locationd.dylib ] && cp obj/libhakios.locationd.dylib root/lib/
 	if [ -n "$BT" ]; then
 		[ -f obj/libhakios.bluetool.dylib ] && cp obj/libhakios.bluetool.dylib root/lib/
@@ -1140,7 +1145,7 @@ for f in $(cd root && find lib bin -type f -size +4M 2>/dev/null); do
 	mkdir -p big/$(dirname $f)
 	mv root/$f big/$f
 	ln -s /usr/local/redwood/$f root/$f
-	echo "build.sh: $f ($(stat -c %s big/$f) bytes) in the system image, /usr/local/redwood/$f"
+	echo "build.sh: $f ($(($(wc -c < big/$f))) bytes) in the system image, /usr/local/redwood/$f"
 done
 [ -d big ] && SYSTEM=1          # (the links point into it: it is made again with them)
 # the image: zlib where it saves room (a small file whole in its attribute, as Apple keeps them); fw/
@@ -1258,7 +1263,7 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	mkdir -p sysroot/System/Volumes/Darwin
 	# which system image this is: on a kept /private/var, init has lsd build its database again when it changes
 	# (src/init.c, forget_launchservices_on_new_image: every image is 20F66, so LaunchServices never sees one change)
-	cat /proc/sys/kernel/random/uuid > sysroot/.scion-system-stamp
+	{ cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen; } > sysroot/.scion-system-stamp
 	# the applications Darwin installs on its first boot are system applications here (see select-system.py)
 	if [ -d sysroot/private/var/staged_system_apps ]; then
 		mv sysroot/private/var/staged_system_apps/* sysroot/Applications/

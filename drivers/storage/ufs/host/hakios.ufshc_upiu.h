@@ -49,6 +49,11 @@
 #define UPIU_FLAG_WRITE     0x20
 #define LUN_WELL_KNOWN      0x80
 #define LUN_DEVICE          0xd0                /* the UFS device well-known unit */
+#define LUN_RPMB            0xc4                /* the RPMB well-known unit */
+#define RPMB_FRAME          512u                /* one RPMB message */
+#define RPMB_FRAMES_MAX     64u
+#define RPMB_ASK_COUNTER    0x0002u             /* a message's kind, its last two bytes: read the write counter */
+#define RPMB_ASK_READ       0x0004u             /* read data. (1: program the key, 3: write data, 5: a write's result: never sent) */
 #define QUERY_READ          0x01                /* query functions */
 #define QUERY_WRITE         0x81
 #define QOP_READ_DESC       0x01
@@ -72,6 +77,7 @@ struct hc_cmd {
 struct hc_policy {
 	uint32_t read_luns;                     /* the general units reads may go to */
 	bool control;                           /* own mode: NOP, query reads, START STOP UNIT (ACTIVE) to the device */
+	bool rpmb;                              /* own mode, while ufshc_rpmb_read() asks: a read's message to RPMB, and its answer */
 	bool device_init;                       /* own mode, enabling QEMU's controller: SET FLAG fDeviceInit */
 	bool window;                            /* own mode: writes into [w_first, w_first + w_blocks) of w_lun */
 	uint8_t w_lun;
@@ -188,6 +194,45 @@ hc_write_shape(const uint8_t *upiu, uint32_t dd, uint64_t blocks)
 	return blocks == 0 || be32(upiu + 12) != blocks * BLOCK ? "a write whose length is not what the UPIU expects" : NULL;
 }
 
+/*
+ * What an RPMB message asks. A read of RPMB also starts with a message to the unit, so the command alone does not tell a read
+ * from a write: the message does. Only the two that change nothing pass.
+ */
+static inline const char *
+hc_rpmb_refusal(const uint8_t *frame)
+{
+	uint32_t kind = (uint32_t)frame[RPMB_FRAME - 2] << 8 | frame[RPMB_FRAME - 1];
+
+	return kind == RPMB_ASK_COUNTER || kind == RPMB_ASK_READ ? NULL : "an RPMB message other than a read's";
+}
+
+/* SECURITY PROTOCOL OUT and IN as Samsung's kernel sends them to RPMB (protocol 0xEC, 0x0001), and what a unit attention needs */
+static inline const char *
+hc_rpmb_command_refusal(const uint8_t *upiu, uint32_t dd)
+{
+	const uint8_t *cdb = upiu + 16;
+	uint32_t expected = be32(upiu + 12), flags = upiu[1];
+
+	switch (cdb[0]) {
+	case 0xb5:
+	case 0xa2:
+		if (cdb[1] != 0xec || cdb[2] != 0 || cdb[3] != 1 || cdb[4] != 0 || cdb[5] != 0 || be32(cdb + 6) != expected ||
+		    be32(cdb + 10) != 0 || cdb[14] != 0 || cdb[15] != 0) {
+			return "not RPMB's security protocol";
+		}
+		if (cdb[0] == 0xb5) {
+			return dd == UTRD_DD_OUT && flags == UPIU_FLAG_WRITE && expected == RPMB_FRAME ? NULL :
+			       "a message to RPMB that is not one frame";
+		}
+		return dd == UTRD_DD_IN && flags == UPIU_FLAG_READ && expected != 0 && expected % RPMB_FRAME == 0 &&
+		       expected <= RPMB_FRAMES_MAX * RPMB_FRAME ? NULL : "an answer from RPMB that is not whole frames";
+	case 0x03:
+		return dd == UTRD_DD_IN && flags == UPIU_FLAG_READ && expected == 18 && cdb[4] == 18 ? NULL : "REQUEST SENSE of another length";
+	default:
+		return "a command RPMB is not sent";
+	}
+}
+
 static inline const char *
 hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool any_command_type)
 {
@@ -197,7 +242,7 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	uint8_t type = upiu[0] & 0x3f, flags = upiu[1], lun = upiu[2];
 
 	if (p->guard != NULL) {
-		enum ufs_guard_rule rule = ufs_guard_command(p->guard, upiu);
+		enum ufs_guard_rule rule = ufs_guard_command(p->guard, upiu, p->rpmb);
 
 		if (rule != UFS_GUARD_PASS) {
 			return ufs_guard_rule_name(rule);
@@ -247,6 +292,9 @@ hc_refusal(const uint8_t *upiu, uint32_t dw0, const struct hc_policy *p, bool an
 	if (lun == LUN_DEVICE && p->control && cdb[0] == 0x1b) {
 		return dd == UTRD_DD_NONE && flags == 0 && cdb[1] == 0 && cdb[2] == 0 && cdb[3] == 0 && cdb[4] == 0x10 &&
 		       cdb[5] == 0 ? NULL : "START STOP UNIT other than to ACTIVE";
+	}
+	if (lun == LUN_RPMB && p->rpmb && p->control) {
+		return hc_rpmb_command_refusal(upiu, dd);
 	}
 	if (lun & LUN_WELL_KNOWN) {
 		return "a well-known logical unit";
@@ -395,6 +443,20 @@ hc_make_scsi(struct hc_cmd *c, uint8_t lun, uint8_t tag, const uint8_t *cdb, uin
 	put_be32(c->upiu + 12, data_in);
 	memcpy(c->upiu + 16, cdb, cdb_len);
 	c->dw0 = UTRD_CT_UFS | (data_in ? UTRD_DD_IN : UTRD_DD_NONE);
+}
+
+/* RPMB's SECURITY PROTOCOL OUT (one frame to the unit) or IN (bytes from it) */
+static inline void
+hc_make_rpmb(struct hc_cmd *c, uint8_t tag, bool out, uint32_t bytes)
+{
+	uint8_t cdb[12] = { out ? 0xb5 : 0xa2, 0xec, 0, 1 };
+
+	put_be32(cdb + 6, bytes);
+	hc_make_scsi(c, LUN_RPMB, tag, cdb, sizeof(cdb), bytes);
+	if (out) {
+		c->upiu[1] = UPIU_FLAG_WRITE;
+		c->dw0 = UTRD_CT_UFS | UTRD_DD_OUT;
+	}
 }
 
 static inline void

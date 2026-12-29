@@ -23,7 +23,7 @@
  * Filter at all belongs in every program, as it does on a phone.
  *
  * Being the one library of ours in Settings, it also carries what Settings itself needs here
- * (location_services_row below).
+ * (location_services_row below), and opens the Touch ID page's library.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
@@ -340,6 +340,10 @@ hakios_tweaks_init(void)
 	done = true;
 	if (executable_name() != NULL && strcmp(executable_name(), "Preferences") == 0) {
 		location_services_row();
+		/* the "Fingerprints" page, for the Galaxy S9's reader (src/touchid_settings.m) */
+		if (dlopen("/redwood/lib/libhakios.touchid.dylib", RTLD_NOW) == NULL) {
+			say("hakios: tweaks: no Fingerprints page in Settings: %s\n", dlerror());
+		}
 	}
 	load_the_tweaks();
 }

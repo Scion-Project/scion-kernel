@@ -15,8 +15,8 @@ Building from source is optional for all three: `prebuilt/` has a kernel, a load
 ## Quick start
 
 ```sh
-git clone https://github.com/oosexgang/hakios-xnu-kernel.git hakios
-cd hakios
+git clone https://github.com/Scion-Project/scion-kernel.git
+cd scion-kernel
 make doctor           # what this machine lacks, and what to do
 make qemu-open        # the open kernel in QEMU: nothing of Apple's, nothing of a phone's
 ```

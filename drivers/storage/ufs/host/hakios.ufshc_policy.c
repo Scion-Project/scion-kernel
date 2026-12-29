@@ -144,9 +144,19 @@ hc_whitelist_selftest(void)
 		/* a window on a unit that is never written */
 		{ 5, UPIU_COMMAND, UPIU_FLAG_WRITE, 1, 0, { 0x2a, 0, 0, 0, 0x03, 0xe8, 0, 0, 1 }, 4096, UTRD_DD_OUT, false, "WRITE(10) of LUN 1, a unit never written" },
 		{ 5, UPIU_COMMAND, 0, 1, 0, { 0x35 }, 0, UTRD_DD_NONE, false, "SYNCHRONIZE CACHE(10) of LUN 1, a unit never written" },
+		/* while the RPMB unit is read */
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xc4, 0, { 0xb5, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_OUT, true, "a message to RPMB" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_READ, 0xc4, 0, { 0xa2, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_IN, true, "an answer from RPMB" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xc4, 0, { 0xb5, 0xec, 0, 1, 0, 0, 0, 0, 4, 0 }, 1024, UTRD_DD_OUT, false, "two frames to RPMB" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xc4, 0, { 0xb5, 0, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_OUT, false, "another security protocol to RPMB" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xc4, 0, { 0x2a, 0, 0, 0, 0, 0, 0, 0, 1 }, 4096, UTRD_DD_OUT, false, "WRITE(10) of RPMB" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0, 0, { 0xb5, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_OUT, false, "a message to LUN 0" },
+		{ 6, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xb0, 0, { 0xb5, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_OUT, false, "a message to the BOOT unit" },
+		{ 3, UPIU_COMMAND, UPIU_FLAG_WRITE, 0xc4, 0, { 0xb5, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_OUT, false, "a message to RPMB, otherwise" },
+		{ 3, UPIU_COMMAND, UPIU_FLAG_READ, 0xc4, 0, { 0xa2, 0xec, 0, 1, 0, 0, 0, 0, 2, 0 }, 512, UTRD_DD_IN, false, "an answer from RPMB, otherwise" },
 	};
 	static const struct hc_deny test_deny[1] = { { .lun = 0, .first = 1050, .blocks = 10, .what = "protected: TEST" } };
-	struct hc_policy pol[6] = {
+	struct hc_policy pol[7] = {
 		{ .read_luns = 1 },
 		{ .read_luns = 3, .control = true, .window = true, .w_lun = 0, .w_first = 1000, .w_blocks = 100 },
 		{ .read_luns = 3, .control = true, .device_init = true },
@@ -154,6 +164,7 @@ hc_whitelist_selftest(void)
 		  .deny_luns = 2, .deny = test_deny, .ndeny = 1 },
 		{ .read_luns = 3, .control = true, .window = true, .w_lun = 0, .w_first = 1000, .w_blocks = 100, .ro = true },
 		{ .read_luns = 3, .control = true, .window = true, .w_lun = 1, .w_first = 1000, .w_blocks = 100, .deny_luns = 2 },
+		{ .read_luns = 3, .control = true, .window = true, .w_lun = 0, .w_first = 1000, .w_blocks = 100, .rpmb = true },
 	};
 	bool right = true;
 	unsigned passed_n = 0, refused_n = 0;
