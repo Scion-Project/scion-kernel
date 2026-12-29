@@ -1,4 +1,4 @@
-# Legal review of HakiOS (and of funding it with a token)
+# Legal review of HakiOS
 
 Date: 2026-10-26. Author: an AI assistant reading the repository and public sources. **This is not
 legal advice and not a lawyer's opinion.** It is a risk map with evidence, meant to tell you what to
@@ -8,17 +8,15 @@ verify something, it says so.
 
 ## Verdict
 
-"Is it legal?" has no single answer, because the project is four different things:
+"Is it legal?" has no single answer, because the project is three different things:
 
 | Layer | Verdict | Why |
 |---|---|---|
 | The open code (kernel patch under APSL 2.0, our loader/tools/userland under MIT) | **Fine, with homework done well.** | `COMPLIANCE.md` is a solid checklist: source published, Apple's notices kept, XNU-derived code not relabelled MIT. |
 | **Running Darwin on non-Apple hardware** | **Grey, and a breach of Apple's licence for whoever does it.** | The licence grants use "on a single Apple-branded Device" and forbids copying/decrypting/modifying/deriving ([Darwin userland 16 licence](https://www.apple.com/legal/sla/docs/iOS16_iPadOS16.pdf), §2(a), §2(d)). Not distributing Darwin is the right mitigation and you do it. Courts split on the rest (below). |
 | **Four things in the repo that contradict its own legal statements** | **Fix before anything else.** | Vendor blobs tracked in git, Darwin screenshots still in history, App Store/FairPlay experiments plus an iPhone identity, "Darwin" emphasised in the brand. Details below. |
-| **The $HackiOS token** | **Separate, and the biggest risk of the whole thing.** | A token licenses nothing and cannot make the project "legal"; it can only fund it. But it turns a research project into one with a revenue stream, which changes how courts, Apple, platforms and regulators see it. |
 
-The single most useful sentence: **keep the token and the code completely apart, and never sell or
-gate anything that contains Apple's code behind it.**
+The single most useful sentence: **never sell anything that contains Apple's code, and never gate access to it.**
 
 ## 1. Apple: what the cases actually say
 
@@ -112,7 +110,7 @@ switch, and rewrite the sentence to say what is true.
 
 ### P1. The name and the logo emphasise "Darwin"
 
-The project is "HakiOS" in the repo, "HackiOS" in the token and site, and the brand rules write "HACK in
+The project is "HakiOS" in the repo, "HackiOS" on the site, and the brand rules write "HACK in
 white, Darwin in red". "Darwin" is Apple's mark; descriptive use ("works with Darwin") is fine, but a product name
 that embeds and highlights it is where confusion claims start, and `hackios.org` repeats it. This is a
 branding decision, not a legal emergency: at least stop highlighting "Darwin" in the logo, and use one
@@ -127,66 +125,16 @@ spelling everywhere. A rename is the clean fix if you expect to grow.
 - **The prebuilt XNU build:** `prebuilt/hakios-kernel` is a binary of APSL code, so APSL 2.3 needs
   corresponding source to be available. It is, in this repo plus Apple's tag; keep `apply.sh` pinned.
 
-## 4. The token
+## 4. What I could not check
 
-What I know comes from your earlier notes and may be out of date; correct me. $HackiOS on BNB Chain
-via [flap.sh](https://flap.sh), contract `0x5be8dca3…7777`, 1B supply, a 1% buy / 1% sell tax that funds
-the team; a community site with three holder tiers, Snapshot voting on devices and roadmap, and a stated
-fee split of 50% development / 30% growth / 20% community pot.
+The legal system you live in; Apple's current enforcement posture; whether the vendors would object to the
+UEFI binaries; what the website `hackios.org` says. A lawyer with IP experience should review §2 before the
+team acts on this.
 
-**I could not verify flap.sh's own terms or exactly how its creator-fee wallet works**: the sources I
-found are secondary. Read its official docs and terms, and check whether your tax wallet, "dividend"
-features and any token-gating are allowed.
-
-### Can a token fund the project? Yes, and here is where it bites
-
-1. **Securities risk (US).** The SEC staff's [February 2025 statement](https://www.winston.com/en/blogs-and-podcasts/non-fungible-insights-blockchain-decrypted/sec-staff-under-new-administration-issues-statement-declaring-that-meme-coins-are-not-securities)
-   said *typical* meme coins are not securities. It is non-binding, and it excludes coins designed to
-   evade the rules and projects whose economics point to profit from the team's efforts. A token whose
-   tax is earmarked for a development team, with holder governance over the roadmap and a pot paid to
-   holders, is closer to that line than a joke coin. **The "20% community pot" is the riskiest item:
-   if it is paid to holders in proportion to what they hold, it looks like profit-sharing.** Make it a
-   grant/bounty budget decided by vote, not a distribution to holders.
-2. **EU (MiCA).** ESMA's [Q&A](https://www.esma.europa.eu/node/222469) says the white-paper exemptions
-   can be lost depending on where the token is admitted to trading and that offers can still be public
-   offers; a DEX launch does not make the question go away. Whether you are an "offeror" at all, when a
-   bonding-curve contract sells the token, is for an EU lawyer.
-3. **Ukraine.** The 2022 law "On Virtual Assets" ([No. 2074-IX](https://aub.org.ua/en/virtualni-aktyvy-novyi-etap-rehuliuvannia-ta-opodatkuvannia-v-ukraini-2/))
-   is not yet in force because it waits for Tax Code amendments, and the tax bill (No. 10225-d) had
-   passed only a [first reading](https://www.ey.com/en_ua/it-tax-law-digest/the-draft-law-on-the-taxation-of-income-from-virtual-assets-approved-by-the-parliamentary-committee)
-   in what I found; check the Rada's site for the current state. "Not yet regulated" is not "approved".
-   Fee income that reaches the team is income wherever it is tax-resident: keep records now.
-4. **Consumer-protection and fraud exposure.** Statements like "revenue", "supports the price", "roadmap
-   will deliver" are the usual source of liability. Your own brand rule ("honest, no price promises") is
-   the right rule; put it in a published policy and hold every channel to it.
-5. **Apple exposure grows with money.** Commercial exploitation weighs against fair use. If holders can
-   obtain system images or Apple-derived artefacts through the token, you stop being a source project
-   and start looking like Psystar. **Rule: the token gates community perks and votes, never a file that
-   contains Apple code.**
-
-### Structure that lowers the risk (cheap to do now)
-
-- A legal entity (association/foundation, or a lawyer-advised wrapper) that owns the fee wallet, not
-  individuals; a multisig with at least two signers; a public treasury and a published budget.
-- Team vesting and a public statement of how fees are spent; no promise of returns, ever.
-- No revenue distribution to holders; tiers give access and a vote, not money.
-- Keep the token off the code repository entirely (it already is) and off the legal files.
-- Geo-fence marketing away from US persons until counsel signs off; no "investment" language.
-- A one-page disclaimer on the site: not affiliated with Apple; the token is not a licence; no
-  expectation of profit; no access to Apple software.
-
-## 5. What I could not check
-
-flap.sh's official terms and creator-fee mechanics; the legal system you live in; Apple's current
-enforcement posture; whether the vendors would object to the UEFI binaries; the current text of the
-Ukrainian bills; what the website `hackios.org` says. A lawyer with crypto and IP experience should
-review §2 and §4 before the team acts on this.
-
-## 6. Decisions I need from you (ranked)
+## 5. Decisions I need from you (ranked)
 
 1. Remove the vendor blobs and the built UEFI image from the tree (P0-a)? I can prepare the change.
 2. Purge the Darwin screenshots from history (P0-b)? This rewrites history; it needs the whole team.
 3. Move the App Store / FairPlay experiments off the public repository (P0-c)?
 4. Keep the "HackiOS" name, or rename before it grows (P1)?
-5. Change the community pot so it is never paid to holders pro rata (§4.1)?
-6. Hire a lawyer for one hour on §1 (jurisdiction) and §4 (the token).
+5. Hire a lawyer for one hour on §1 (jurisdiction).
