@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1256 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1259 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -295,7 +295,7 @@ CONFIG_HAKIOS_EXYNOS_SD=y
 # a file of the phone's own /vendor, where Android keeps it as a logical partition inside "super" (the Pixel 10), read ... [hakios.vendor_file.c; requires CONFIG_HAKIOS_UFS]
 # CONFIG_HAKIOS_VENDOR_FILE is not set
 
-# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_shot.c, hakios.usb_swipe.c]
+# a USB device link for phones with a DesignWare DWC3: the kernel's log streamed to a host over a CDC-ACM serial port ... [hakios.dwc3.c, hakios.dwc3_core.c, hakios.dwc3_ep.c, hakios.dwc3_ep0.c, hakios.dwc3_event.c, hakios.dwc3_link.c, hakios.usb_acm.c, hakios.usb_console.c, hakios.usb_devsh.c, hakios.usb_msc.c, hakios.usb_shot.c, hakios.usb_swipe.c]
 # CONFIG_HAKIOS_USB_GADGET is not set
 
 # a disk image that a computer serves over the USB cable (tools/usb-disk.py), only read, as the root: usb_disk=1 ... [hakios.usb_disk.c; requires CONFIG_HAKIOS_USB_GADGET, CONFIG_HAKIOS_RAM_ROOT]
@@ -3808,7 +3808,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_SHUB_STOP is not set
 
 #
-# USB (14)
+# USB (17)
 #
 
 # read by hakios.usb_devsh.c (kernel)
@@ -3852,4 +3852,13 @@ CONFIG_MODEM_AGAIN=y
 
 # let the link suspend the 2.0 PHY when idle (GUSB2PHYCFG SUSPHY, as Linux does; off by default)
 # CONFIG_USB_GADGET_SUSPHY is not set
+
+# read by hakios.usb_msc.c (kernel)
+# CONFIG_USB_MSC is not set
+
+# read by hakios.usb_msc.c (kernel)
+# CONFIG_USB_MSC_MB is not set
+
+# read by hakios.usb_msc.c (kernel)
+# CONFIG_USB_MSC_MEDIA is not set
 

@@ -78,7 +78,12 @@ dwc3_events(void)
 				if (p <= 1) {
 					dwc3_ep0_complete(p);
 				} else if (p >= PEP_DISK_OUT) {
-					usb_disk_complete(p);
+					/* the disk's and the storage function's endpoints are the same two; usb_msc=1 and usb_disk=1 are never on together */
+					if (usb_msc_on()) {
+						usb_msc_complete(p);
+					} else {
+						usb_disk_complete(p);
+					}
 				} else {
 					usb_acm_complete(p);
 				}

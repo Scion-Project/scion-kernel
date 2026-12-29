@@ -29,6 +29,13 @@
 #define DISK_ANSWER_OFF         (DMA_SIZE + 0x1000u)
 #define DISK_ANSWER_SIZE        (128u * 1024u + 512u)
 #define DMA_SIZE_DISK           (DMA_SIZE + 0x1000u + 0x21000u)
+/* and after it, only with the storage function (usb_msc=1, never beside the disk): the two wrappers and the data
+ * stage's chunk (hakios.usb_msc.c), which moves a read or a write through it piece by piece */
+#define MSC_CBW_OFF             (DMA_SIZE + 0x0000u)       /* a whole packet of room: 512 bytes */
+#define MSC_CSW_OFF             (DMA_SIZE + 0x0400u)
+#define MSC_DATA_OFF            (DMA_SIZE + 0x1000u)
+#define MSC_DATA_SIZE           (64u * 1024u)
+#define DMA_SIZE_MSC            (DMA_SIZE + 0x1000u + MSC_DATA_SIZE)
 #define EVT_OFF                 0x0000u
 #define EVT_SIZE                4096u
 #define TRB_OFF(slot)           (0x1000u + (slot) * 64u)       /* one TRB per cache line */

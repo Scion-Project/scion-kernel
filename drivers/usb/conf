@@ -11,6 +11,7 @@ driver USB_GADGET
 	file    bsd/dev/hakios.usb_acm.c
 	file    bsd/dev/hakios.usb_console.c
 	file    bsd/dev/hakios.usb_devsh.c
+	file    bsd/dev/hakios.usb_msc.c
 	file    bsd/dev/hakios.usb_shot.c
 	file    bsd/dev/hakios.usb_swipe.c
 	default n

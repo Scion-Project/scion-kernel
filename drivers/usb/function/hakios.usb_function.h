@@ -40,6 +40,13 @@ void usb_disk_down(void);
 void usb_disk_complete(int p);
 void usb_disk_pump(void);
 
+/* hakios.usb_msc.c: the file-drop volume on the cable's bulk endpoints; none without that driver, or without usb_msc=1 */
+bool usb_msc_on(void);
+void usb_msc_up(void);                  /* the host has configured the device */
+void usb_msc_down(void);
+void usb_msc_complete(int p);
+void usb_msc_pump(void);
+
 /* hakios.usb_shot.c: a picture on bulk IN, framed, between two parts of the log */
 enum usb_shot_phase { SHOT_OFF, SHOT_LOG, SHOT_HEAD, SHOT_PIXELS, SHOT_END, SHOT_PREP };
 
