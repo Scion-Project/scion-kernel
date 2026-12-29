@@ -102,7 +102,7 @@ usb_msc_on(void)
 	static int state = -1;         /* -1 not looked at, 0 off, 1 on, -2 no memory for it */
 	uint32_t v = 0, mb = 64, media = 0;
 
-	if (state < 0) {
+	if (state == -1) {             /* once: this is asked on every event, and a failure stays one */
 		if (!PE_parse_boot_argn("usb_msc", &v, sizeof(v)) || v == 0 || usb_disk_on()) {
 			state = 0;    /* off, or the boot disk has the endpoints: never both */
 		} else {
@@ -126,6 +126,9 @@ usb_msc_on(void)
 				}
 			}
 			if (va == 0 || !usbmsc_fat32_format((uint8_t *)va, size)) {
+				if (va != 0) {
+					kmem_free(kernel_map, va, size);
+				}
 				say("usb msc: %u MB for the volume: no memory, the function stays off\n", mb);
 				state = -2;
 			} else {
