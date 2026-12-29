@@ -4,10 +4,11 @@
 int main(int argc, char **argv)
 {
 	struct ipazip z;
-	int fd = argc == 3 ? open(argv[1], O_RDONLY) : -1;
+	int top, fd = argc == 3 ? open(argv[1], O_RDONLY) : -1;
 	if (fd < 0) return 2;
 	if (ipazip_open(&z, fd) != 0) { printf("open: %s\n", z.error); return 1; }
-	int r = ipazip_unpack(&z, argv[2]);
+	if ((top = open(argv[2], O_RDONLY | O_DIRECTORY)) < 0) return 2;
+	int r = ipazip_unpack(&z, top);
 	if (r == 0) printf("%s %llu\n", z.app, (unsigned long long)ipazip_total(&z)); else printf("unpack: %s\n", z.error);
 	ipazip_close(&z);
 	return r != 0;
