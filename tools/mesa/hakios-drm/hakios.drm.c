@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <sys/time.h>
 #include <time.h>
 #include <stdlib.h>
@@ -73,6 +74,20 @@ static int connection_fd = -1;
 
 static int noop_call(unsigned number, void *data, size_t size);
 static void *noop_map(uint32_t handle);
+
+/* HAKIOS_IMPORT is set by eagl.c for boot-arg glimport=1; no other run logs these lines. */
+static int
+import_logging(void)
+{
+	static int enabled = -1;
+	const char *value;
+
+	if (enabled < 0) {
+		value = getenv("HAKIOS_IMPORT");
+		enabled = value != NULL && strcmp(value, "0") != 0;
+	}
+	return enabled;
+}
 
 /* HAKIOS_DRM_NOOP=1: no kernel, a made-up Mali-G72 in this process (xf86drm.h; the end of this file) */
 int
@@ -499,13 +514,26 @@ hakios_drm_unmap(int fd, uint32_t handle, void *address)
 int
 hakios_drm_surface(int fd, struct hakios_drm_surface *surface)
 {
+	static unsigned logged;
 	int error;
+	int log = import_logging() && logged < 40;
 
 	(void)fd;
+	if (log) {
+		logged++;
+	}
 	surface->handle = HAKIOS_GPU_DESCRIBE;
 	error = call(HAKIOS_GPU_SURFACE, surface, sizeof(*surface));
 	if (error != 0) {
 		errno = error;
+	}
+	if (log) {
+		fprintf(stderr, "hakios-import: describe surface %u: error %d (%s), handle %#x size %llu offset %u row %u "
+		    "%ux%u format %#x planes %u\n", surface->surface, error, error != 0 ? strerror(error) : "0",
+		    surface->handle, surface->size, surface->offset, surface->row_bytes, surface->width, surface->height,
+		    surface->pixel_format, surface->planes);
+	}
+	if (error != 0) {
 		return -1;
 	}
 	return 0;
@@ -560,9 +588,18 @@ int
 drmPrimeFDToHandle(int fd, int surface, uint32_t *handle)
 {
 	struct hakios_drm_surface request = { .surface = (uint32_t)surface };
+	static unsigned logged;
+	int log = import_logging() && logged < 40;
 	int error = call(HAKIOS_GPU_SURFACE, &request, sizeof(request));
 
 	(void)fd;
+	if (log) {
+		logged++;
+		fprintf(stderr, "hakios-import: import surface %u: error %d (%s), handle %#x size %llu offset %u row %u "
+		    "%ux%u format %#x planes %u\n", request.surface, error, error != 0 ? strerror(error) : "0",
+		    request.handle, request.size, request.offset, request.row_bytes, request.width, request.height,
+		    request.pixel_format, request.planes);
+	}
 	if (error != 0) {
 		errno = error;
 		return -1;

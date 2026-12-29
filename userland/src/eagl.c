@@ -148,6 +148,7 @@ static int eagl_tracing;                /* this frame's calls are written down (
 static int frame_lines;                 /* boot-arg glframes=1: a line for every frame (see frame_end()) */
 static int latency_lines;               /* boot-arg touch_lat=1: when every frame began and ended (see frame_end()) */
 static uint64_t slow_calls_us;          /* boot-arg glslow=US: a line for every call that takes longer (eagl_leave()) */
+static int import_diagnostics;          /* boot-arg glimport=1: the IOSurface import path, for comparing copies */
 static uint64_t call_began_us;          /* (when the call in progress began) */
 static uint64_t now_us(void);
 static void eagl_trace(const char *format, ...) __attribute__((format(printf, 1, 2)));
@@ -937,6 +938,34 @@ mali_g71(void)
 }
 
 /*
+ * The same ways on the Galaxy S9's Mali-G72, whose driver in Mesa is the G71's (both are "v6"), as boot-arg glg72=BITS asks:
+ * 1: the mirror of a surface attached again is filled by the GPU, not by adding it up and uploading it (10 MB for a whole
+ * screen: 8 to 15 ms of a frame); 2: RGBA, half-float, A8, L8 and LA8 surfaces are shared too. 0, or none: as before.
+ */
+#define G72_MIRROR      1u
+#define G72_FORMATS     2u
+static unsigned g72_ways;                       /* boot-arg glg72 */
+static bool
+mali_way(unsigned way)
+{
+	static int g72 = -1;
+
+	if (mali_g71()) {
+		return true;
+	}
+	if ((g72_ways & way) == 0) {
+		return false;
+	}
+	if (g72 < 0) {
+		const char *renderer = (const char *)glGetString(GL_RENDERER);
+
+		g72 = renderer != NULL && strstr(renderer, "Mali-G72") != NULL;
+		say("hakios-gl: glg72=%u: %s\n", g72_ways, g72 ? "on" : "not a Mali-G72, left alone");
+	}
+	return g72 != 0;
+}
+
+/*
  * Make a texture, which is bound, of its IOSurface's own memory, if that is what is asked for
  * (the whole of a surface of blue-first pixels, the same way up; on the Mali-G71 also RGBA bytes,
  * RGBA half floats, A8, L8 and LA8, each in its own pixel format) and the library can do it.
@@ -946,7 +975,7 @@ surface_shared(struct eagl *e, struct image *image)
 {
 	IOSurfaceRef surface = image->surface;
 	uint32_t pf = IOSurfaceGetPixelFormat(surface);
-	bool fmt_ok = !mali_g71() ? image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE : (
+	bool fmt_ok = !mali_way(G72_FORMATS) ? image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE : (
 	    (image->format == GL_BGRA && image->type == GL_UNSIGNED_BYTE &&
 	    (pf == 0x42475241u /* BGRA */ || (pf == 0 && IOSurfaceGetBytesPerElement(surface) == 4))) ||
 	    (image->format == GL_RGBA && image->type == GL_UNSIGNED_BYTE && pf == 0x52474241u /* RGBA */) ||
@@ -1064,6 +1093,7 @@ surface_to_texture(struct eagl *e, struct image *image)
 	uint8_t *base, *flipped = NULL;
 	bool alpha_first = image->alpha_first && !planar && pixel == 4;
 	uint32_t seed = 0;
+	static unsigned import_uploads;
 
 	if (image->shared) {
 		return;
@@ -1141,6 +1171,14 @@ surface_to_texture(struct eagl *e, struct image *image)
 	    image->format, image->type, base);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+	if (import_diagnostics) {
+		if (import_uploads < 40) {
+			say("hakios-import: upload surface %u texture %u frame %u: %d x %d, format %#x/%#x, row %zu, %zu KB\n",
+			    IOSurfaceGetID(surface), image->texture, e->frames + 1, image->width, image->height, image->format,
+			    image->type, row, (row * (size_t)image->height) >> 10);
+		}
+		import_uploads++;
+	}
 	if (trace_placing) {
 		size_t set[4] = { 0, 0, 0, 0 }, size = row * (size_t)(image->height - 1) + (size_t)image->width * pixel;
 
@@ -1250,7 +1288,7 @@ mirror_to_texture(struct eagl *e, struct image *image)
 	GLint read = 0, draw = 0;
 
 	if (fill < 0) {
-		fill = strstr(hakios_gl_library(), "gfx") != NULL || mali_g71();
+		fill = strstr(hakios_gl_library(), "gfx") != NULL || mali_way(G72_MIRROR);
 	}
 	if (!fill || image->mirror == 0) {
 		return false;
@@ -4787,6 +4825,11 @@ install(void)
 
 	/* the kernel's boot-args are where a run is told things */
 	{
+		import_diagnostics = scion_boot_arg_is_in(arguments, "glimport", "1");
+		if (import_diagnostics) {
+			setenv("HAKIOS_IMPORT", "1", 1);
+			say("hakios-gl: IOSurface import diagnostics on (glimport=1)\n");
+		}
 		if ((argument = scion_boot_arg_in(arguments, "gltrace", NULL)) != NULL) {
 			trace_last = trace_first = (unsigned)strtoul(argument, (char **)&argument, 10);
 			if (*argument == '-') {
@@ -4876,6 +4919,9 @@ install(void)
 			}
 		}
 		share_surfaces = !scion_boot_arg_is_in(arguments, "glcopy", "1");
+		if ((argument = scion_boot_arg_in(arguments, "glg72", NULL)) != NULL) {
+			g72_ways = (unsigned)strtoul(argument, NULL, 0);
+		}
 		if ((argument = scion_boot_arg_in(arguments, "glsurfaces", NULL)) != NULL) {
 			images_most = (unsigned)strtoul(argument, NULL, 10);
 			images_most = images_most < 16 ? 16 : images_most;

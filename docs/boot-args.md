@@ -2,13 +2,13 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1155 arguments**: 1037 read by the kernel, 26 by the loader, 118 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **1159 arguments**: 1038 read by the kernel, 26 by the loader, 122 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
 Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl kern.bootargs`).
 
-## GPU and display (122)
+## GPU and display (124)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -59,7 +59,9 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `glerrors` | U | `eagl.c` | `CONFIG_GLERRORS` |  |
 | `glfetch` | U | `eagl.c` | `CONFIG_GLFETCH` |  |
 | `glframes` | U | `eagl.c` | `CONFIG_GLFRAMES` |  |
+| `glg72` | U | `eagl.c` | `CONFIG_GLG72` |  |
 | `glgroup` | U | `eagl.c` | `CONFIG_GLGROUP` |  |
+| `glimport` | KU | `eagl.c`, `hakios.mali.cpp` | `CONFIG_GLIMPORT` |  |
 | `glnumbers` | U | `eagl.c` | `CONFIG_GLNUMBERS` |  |
 | `glpace` | U | `eagl.c` | `CONFIG_GLPACE` |  |
 | `glplain` | U | `eagl.c` | `CONFIG_GLPLAIN` |  |
@@ -836,7 +838,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `ufs_probe` | L | `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `ufs_write_guid` | L | `loader.c` | `CONFIG_UFS_WRITE_GUID` |  |
 
-## User space (407)
+## User space (409)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1212,6 +1214,8 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `tel_sim` | U | `telephonyd.m` | `CONFIG_TEL_SIM` |  |
 | `torch_ma` | K | `starlte_torch.c` | `CONFIG_TORCH_MA` |  |
 | `touch_fault` | U | `inject.c` | `CONFIG_TOUCH_FAULT` |  |
+| `touchid` | U | `touchid_settings.m` | `CONFIG_TOUCHID` |  |
+| `touchid_demo` | U | `touchid_settings.m` | `CONFIG_TOUCHID_DEMO` |  |
 | `trusty` | K | `hakios.trusty.c` | `CONFIG_TRUSTY` |  |
 | `trusty_port` | K | `hakios.trusty.c` | `CONFIG_TRUSTY_PORT` |  |
 | `tu_debug` | U | `HakiosMetalCA.m` | `CONFIG_TU_DEBUG` |  |

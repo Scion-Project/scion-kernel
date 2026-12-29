@@ -353,6 +353,7 @@ HakiosMali::start(IOService * provider)
 }
 
 static IOBufferMemoryDescriptor * gMaliStatus;          /* kMaliStatusMemoryType's page */
+static int gMaliImportDiagnostics;                     /* boot-arg glimport=1: IOSurface import decisions */
 
 void
 HakiosMaliStart(void)
@@ -368,6 +369,7 @@ HakiosMaliStart(void)
 		hakios_mali_status_page((volatile uint64_t *) gMaliStatus->getBytesNoCopy());
 	}
 	(void)PE_parse_boot_argn("mali_flush", &gMaliFlush, sizeof(gMaliFlush));
+	(void)PE_parse_boot_argn("glimport", &gMaliImportDiagnostics, sizeof(gMaliImportDiagnostics));
 	gpu = OSTypeAlloc(HakiosMali);
 	if (gpu == NULL || provider == NULL || !gpu->init() || !gpu->attach(provider)) {
 		OSSafeReleaseNULL(gpu);
@@ -393,6 +395,7 @@ class HakiosMaliUserClient : public IOUserClient
 	uint32_t                fSubmits, fFailed, fRequests;
 	uint32_t                fOwner;                 /* its number among the clients, for the queue (hakios.mali.c) */
 	task_t                  fTask;
+	bool                    fImportRequest;         /* surfaceBuffer's newBuffer call, for glimport diagnostics */
 
 	struct mali_buffer * buffer(uint32_t handle);
 	void freeBuffer(struct mali_buffer * b);
@@ -427,6 +430,7 @@ HakiosMaliUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 
 		return false;
 	}
 	fTask = owningTask;
+	fImportRequest = false;
 	return true;
 }
 
@@ -484,6 +488,9 @@ HakiosMaliUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint
 
 	if (b == NULL) {
 		IOLog("HakiosMali: no handles left\n");
+		if (fImportRequest && gMaliImportDiagnostics) {
+			IOLog("HakiosMali: import newBuffer: no handles left for %llu bytes\n", size);
+		}
 		return NULL;
 	}
 	b->address = hakios_mali_address(size, !(flags & PANFROST_BO_NOEXEC));
@@ -499,6 +506,10 @@ HakiosMaliUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint
 	if (b->address == 0 || !mapped) {
 		if (b->address != 0) {
 			hakios_mali_unmap(b->address, size);
+		}
+		if (fImportRequest && gMaliImportDiagnostics) {
+			IOLog("HakiosMali: import newBuffer: address %#llx mapped %d, %llu bytes, flags %#x\n",
+			    b->address, mapped, size, flags);
 		}
 		bzero(b, sizeof(*b));
 		IOLog("HakiosMali: a buffer of %llu bytes cannot be entered into the GPU's address space\n", size);
@@ -554,11 +565,23 @@ HakiosMaliUserClient::surfaceBuffer(struct mali_surface * request)
 	struct mali_buffer * b = NULL;
 	IOMemoryDescriptor * memory;
 	uint64_t size;
+	static unsigned logged;
+	int log = gMaliImportDiagnostics && logged < 80;
 
+	if (log) {
+		logged++;
+	}
 	if (s == NULL) {
+		if (log) {
+			IOLog("HakiosMali: import surface %u: not found\n", request->surface);
+		}
 		return kIOReturnNotFound;
 	}
 	if (s->client != NULL) {                /* a program's own memory with a surface around it: not whole pages */
+		if (log) {
+			IOLog("HakiosMali: import surface %u: client-owned memory, %ux%u format %#x planes %u\n",
+			    request->surface, s->info.width, s->info.height, s->info.pixelFormat, s->info.planeCount);
+		}
 		MiniIOSurfaceDrop(s);
 		return kIOReturnUnsupported;
 	}
@@ -567,6 +590,11 @@ HakiosMaliUserClient::surfaceBuffer(struct mali_surface * request)
 	memory = s->scan != NULL ? IOSubMemoryDescriptor::withSubRange(s->scan, 0, size, kIODirectionInOut) :
 	    IOSubMemoryDescriptor::withSubRange(s->memory, PAGE_SIZE, size, kIODirectionInOut);
 	if (memory == NULL || size == 0 || size > MALI_BUFFER_MAX) {
+		if (log) {
+			IOLog("HakiosMali: import surface %u: memory %s, size %llu, %ux%u format %#x planes %u\n",
+			    request->surface, memory == NULL ? "missing" : "present", size, s->info.width, s->info.height,
+			    s->info.pixelFormat, s->info.planeCount);
+		}
 		OSSafeReleaseNULL(memory);
 		MiniIOSurfaceDrop(s);
 		return kIOReturnNoMemory;
@@ -580,6 +608,11 @@ HakiosMaliUserClient::surfaceBuffer(struct mali_surface * request)
 	request->planes = s->info.planeCount;
 	if (request->handle == kMaliDescribe) {
 		request->handle = 0;
+		if (log) {
+			IOLog("HakiosMali: import surface %u: describe, size %llu offset %u row %u %ux%u format %#x planes %u\n",
+			    request->surface, request->size, request->offset, request->rowBytes, request->width, request->height,
+			    request->pixelFormat, request->planes);
+		}
 		memory->release();
 		MiniIOSurfaceDrop(s);
 		return kIOReturnSuccess;
@@ -592,13 +625,24 @@ HakiosMaliUserClient::surfaceBuffer(struct mali_surface * request)
 		}
 	}
 	if (b != NULL) {
+		if (log) {
+			IOLog("HakiosMali: import surface %u: existing buffer %u, size %llu offset %u row %u\n",
+			    request->surface, request->handle, request->size, request->offset, request->rowBytes);
+		}
 		memory->release();
 		MiniIOSurfaceDrop(s);
 		return kIOReturnSuccess;
 	}
+	fImportRequest = log;
 	b = s->scan != NULL ? newBuffer(s->scan, 0, size, &request->handle, PANFROST_BO_NOEXEC) :
 	    newBuffer(s->memory, PAGE_SIZE, size, &request->handle, PANFROST_BO_NOEXEC);
+	fImportRequest = false;
 	if (b == NULL) {
+		if (log) {
+			IOLog("HakiosMali: import surface %u: newBuffer refused, size %llu offset %u row %u %ux%u format %#x planes %u\n",
+			    request->surface, request->size, request->offset, request->rowBytes, request->width, request->height,
+			    request->pixelFormat, request->planes);
+		}
 		memory->release();
 		MiniIOSurfaceDrop(s);
 		return kIOReturnNoMemory;
@@ -607,6 +651,11 @@ HakiosMaliUserClient::surfaceBuffer(struct mali_surface * request)
 	b->surface = s;
 	hakios_mali_tag(b->address, 2, s->info.width, s->info.height, s->info.bytesPerRow, s->info.pixelFormat,
 	    (uint32_t) s->info.offset);
+	if (log) {
+		IOLog("HakiosMali: import surface %u: buffer %u at %#llx, size %llu offset %u row %u %ux%u format %#x planes %u\n",
+		    request->surface, request->handle, b->address, request->size, request->offset, request->rowBytes,
+		    request->width, request->height, request->pixelFormat, request->planes);
+	}
 	return kIOReturnSuccess;
 }
 

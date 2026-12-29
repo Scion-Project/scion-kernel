@@ -10,6 +10,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -120,6 +121,20 @@ which_driver(void)
 	return DRIVER_OTHER;
 }
 
+/* HAKIOS_IMPORT is set by eagl.c for boot-arg glimport=1; no other run logs these lines. */
+static int
+import_logging(void)
+{
+	static int enabled = -1;
+	const char *value;
+
+	if (enabled < 0) {
+		value = getenv("HAKIOS_IMPORT");
+		enabled = value != NULL && strcmp(value, "0") != 0;
+	}
+	return enabled;
+}
+
 /*
  * OES_EGL_image, with the IOSurface's ID as the image (tools/mesa/freedreno-darwin.patch and
  * panfrost-darwin.patch: the kernel's GPU driver makes a buffer of the surface's memory). Only
@@ -130,22 +145,39 @@ hakios_gl_surface_texture(struct hakios_gl *gl, uint32_t surface)
 {
 	static void (*image_target)(unsigned target, void *image);
 	static int asked, shares;
+	static enum driver driver = DRIVER_OTHER;
+	static unsigned logged;
+	unsigned error;
+	int log = import_logging() && logged < 80;
 
 	(void)gl;
+	if (log) {
+		logged++;
+	}
 	if (!asked) {
-		enum driver driver = which_driver();
-
+		driver = which_driver();
 		asked = 1;
 		image_target = (void (*)(unsigned, void *))OSMesaGetProcAddress("glEGLImageTargetTexture2DOES");
 		shares = driver == DRIVER_FREEDRENO || driver == DRIVER_PANFROST;
 	}
+	if (log) {
+		fprintf(stderr, "hakios-import: surface %u: driver %d, image_target %s\n", surface, (int)driver,
+		    image_target != NULL ? "yes" : "no");
+	}
 	if (image_target == NULL || !shares) {
+		if (log) {
+			fprintf(stderr, "hakios-import: surface %u: no GPU import path\n", surface);
+		}
 		return 0;
 	}
 	while (glGetError() != 0) {
 	}
 	image_target(GL_TEXTURE_2D, (void *)(uintptr_t)surface);
-	return glGetError() == 0;
+	error = glGetError();
+	if (log) {
+		fprintf(stderr, "hakios-import: surface %u: image_target error %#x\n", surface, error);
+	}
+	return error == 0;
 }
 
 /* Mesa draws in this process: there is no host to show anything. */
