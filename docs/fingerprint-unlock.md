@@ -6,11 +6,11 @@ a convenience of this port, not Apple's Touch ID: Settings calls it *Fingerprint
 
 ## Who does what
 
-- `drivers/soc/exynos/hakios.exynos_tee.c` starts the phone's secure OS, powers the reader and asks Samsung's own fingerprint
+- `drivers/soc/exynos/hakios.exynos_tee.c` and its parts (`hakios.exynos_tee_priv.h` lists them) start the phone's secure OS, power the reader and ask Samsung's own fingerprint
   application, read from the phone's VENDOR partition, about each touch. Whose finger it is, is that application's answer alone.
 - `iokit/Kernel/MiniAppleKeyStore.cpp` (in the XNU fork, `scion/xnu-8796`) has the rules and the unlock. Only the driver can
   call it: no selector and no sysctl unlocks.
-- `userland/src/inject_sb.c` hears of it when it has happened, lights a dark screen and opens the lock screen.
+- `userland/src/finger_unlock.h` (in SpringBoard) hears of it when it has happened, lights a dark screen and opens the lock screen.
 - `userland/src/touchid_settings.m` is the page in Settings: save a finger, delete it, the switch.
 - `drivers/soc/exynos/hakios.exynos_srpmb.h`: the secure OS's reads of the flash's RPMB unit are passed on. Writes and key
   programming are refused, there and again in the flash driver. EFS is not touched.

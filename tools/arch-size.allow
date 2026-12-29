@@ -13,7 +13,7 @@ drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1238  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1296  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it; +58: a lock around the port expander, which the fingerprint reader's reset pin shares (hakios.pcal6524.h)
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
@@ -37,7 +37,6 @@ drivers/power/exynos/cpufreq/hakios.exynos_cpufreq.c               2238  # +118 
 drivers/power/max77705/hakios.max77705.c                  1249  # +5: the charger guard's hooks (max77705_chg=); the guard itself is hakios.max77705_guard.h. +119 (#897): the S8's MAX77865 gauge, charger and MUIC, read only (S8-iOS)
 drivers/soc/exynos/hakios.exynos_acpm.c                    1300  # +6: the S8's ACPM (#897). +410 (#892): MIF and INT in the dark, pd_off, video mode (cooblg, Note9). +3 (#917): two prototypes the build needed
 drivers/soc/exynos/hakios.exynos_m3.c                      1028  # +121 (#892): the M3s' PMU sequences around CPU_OFF for sleep_cores= (cooblg, Note9)
-drivers/soc/exynos/hakios.exynos_tee.c                    1232
 drivers/storage/hakios.apfs_check.c                       1872
 drivers/storage/ufs/host/hakios.ufshc.lga.h                     817
 drivers/virtio/hakios.virtio.c                            1032
@@ -103,7 +102,7 @@ userland/src/hakiosmetal_air.m                            6337
 userland/src/init.c                                       1858  # +7 (#738): explicit filevol read-write root mount, kept read-only for every other source
 userland/src/inject.c                                     2029  # +11 (#893): the S8's touch screen service tried again (+5), Darwin userland 16.7.16 beside 16.5 (+6)
 userland/src/inject_media.c                                1084
-userland/src/inject_sb.c                                  4187  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410) +34 (#893): the S8's display kept awake (+29), Darwin userland 16.7.16 beside 16.5 (+5); +3 (#1165): sideload_uninstall.h included and installed
+userland/src/inject_sb.c                                  4190  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410) +34 (#893): the S8's display kept awake (+29), Darwin userland 16.7.16 beside 16.5 (+5); +3 (#1165): sideload_uninstall.h included and installed; +3: finger_unlock.h the same
 userland/src/metal_drv_test.m                             7737
 userland/src/metal_stubdev.m                               877
 userland/src/metalvk/NativeBridgeMetalFrontend.mm         2664

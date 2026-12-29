@@ -1,6 +1,6 @@
 /*
  * The secure world's requests for the flash's RPMB unit: its reads are passed on, everything else is refused. Included by
- * hakios.exynos_tee.c only.
+ * hakios.exynos_tee_session.c only.
  *
  * The secure world keeps its rollback counters and the like in RPMB and cannot reach the flash itself: it writes a request
  * into a buffer the kernel gave it once, raises an interrupt, and the kernel does the transfer. Samsung's kernel does so
@@ -183,18 +183,18 @@ srpmb_tell(const char *when, bool all)
 		const struct srpmb_request *r = &srpmb.kept[i];
 
 		if (r->status == SRPMB_PASSED) {
-			say("tee_probe: PROTECTED STORAGE: %s: request %u, %s, %u bytes: read, the flash's result %#x (answer %#x)\n", when,
+			tee_say("tee_probe: PROTECTED STORAGE: %s: request %u, %s, %u bytes: read, the flash's result %#x (answer %#x)\n", when,
 			    i + 1, srpmb_kind(r->type), r->length, r->result, r->answered);
 		} else if (r->status == SRPMB_ASLEEP) {
-			say("tee_probe: PROTECTED STORAGE: %s: request %u, %s (type %u, %u bytes, message %#x): REFUSED, nothing sent to the "
+			tee_say("tee_probe: PROTECTED STORAGE: %s: request %u, %s (type %u, %u bytes, message %#x): REFUSED, nothing sent to the "
 			    "flash\n", when, i + 1, srpmb_kind(r->type), r->type, r->length, r->kind);
 		} else {
-			say("tee_probe: PROTECTED STORAGE: %s: request %u, %s, %u bytes: it did not work, status %#x, error %d\n", when,
+			tee_say("tee_probe: PROTECTED STORAGE: %s: request %u, %s, %u bytes: it did not work, status %#x, error %d\n", when,
 			    i + 1, srpmb_kind(r->type), r->length, r->status, r->error);
 			if (r->error != 0) {
 				const uint8_t *b = r->said.response;
 
-				say("tee_probe: PROTECTED STORAGE: the flash, to command %#x, try %u: controller %#x, sense %x/%02x/%02x, "
+				tee_say("tee_probe: PROTECTED STORAGE: the flash, to command %#x, try %u: controller %#x, sense %x/%02x/%02x, "
 				    "response %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
 				    r->said.command, r->said.tries, r->said.ocs, r->said.key, r->said.asc, r->said.ascq, b[0], b[1], b[2],
 				    b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
@@ -225,28 +225,28 @@ srpmb_give(void)
 	}
 	srpmb.tried = true;
 	if (pmap_valid_address(EXYNOS9810_MEM_SRPMB_PA) || pmap_valid_address(EXYNOS9810_MEM_SRPMB_END - 1)) {
-		say("tee_probe: PROTECTED STORAGE: its memory is XNU's: no buffer given\n");
+		tee_say("tee_probe: PROTECTED STORAGE: its memory is XNU's: no buffer given\n");
 		return;
 	}
 	srpmb.gicd = ml_io_map(SRPMB_GICD_PA, 0x1000);
 	srpmb.buffer = (volatile uint32_t *)hakios_physmap_wc(EXYNOS9810_MEM_SRPMB_PA, EXYNOS9810_MEM_SIZE(SRPMB));
 	if (srpmb.gicd == 0 || srpmb.buffer == NULL) {
-		say("tee_probe: PROTECTED STORAGE: its memory could not be mapped: no buffer given\n");
+		tee_say("tee_probe: PROTECTED STORAGE: its memory could not be mapped: no buffer given\n");
 		return;
 	}
 	for (uint32_t i = 0; i < SRPMB_BUFFER / 4; i++) {
 		srpmb.buffer[i] = 0;
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");
-	if (!call("SRPMB_WSM", SMC_SRPMB_WSM, EXYNOS9810_MEM_SRPMB_PA, SRPMB_IRQ, 0, answer, NULL)) {
+	if (!tee_call("SRPMB_WSM", SMC_SRPMB_WSM, EXYNOS9810_MEM_SRPMB_PA, SRPMB_IRQ, 0, answer, NULL)) {
 		return;
 	}
 	if (answer[0] != 0) {
-		say("tee_probe: PROTECTED STORAGE: the buffer was not taken (%#llx)\n", answer[0]);
+		tee_say("tee_probe: PROTECTED STORAGE: the buffer was not taken (%#llx)\n", answer[0]);
 		return;
 	}
 	__atomic_store_n(&srpmb.given, true, __ATOMIC_RELEASE);
-	say("tee_probe: PROTECTED STORAGE: the buffer was taken; its reads are passed on, its writes refused\n");
+	tee_say("tee_probe: PROTECTED STORAGE: the buffer was taken; its reads are passed on, its writes refused\n");
 }
 
 #endif /* _HAKIOS_EXYNOS_SRPMB_H_ */

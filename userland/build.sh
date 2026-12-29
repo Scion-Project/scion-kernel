@@ -517,7 +517,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# ... which opens this one in Settings: the fingerprint page, for the Galaxy S9's reader (src/touchid_settings.m)
 		$DYN -Wall -Wextra -dynamiclib -fobjc-arc -F${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks \
 			-install_name /redwood/lib/libhakios.touchid.dylib -framework Foundation -framework UIKit -framework CoreGraphics \
-			-framework QuartzCore -framework Preferences -lobjc -o obj/libhakios.touchid.dylib src/touchid_settings.m
+			-framework QuartzCore -framework Preferences -lobjc -o obj/libhakios.touchid.dylib src/touchid_settings.m src/touchid_picture.m
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c

@@ -23,6 +23,12 @@ driver EXYNOS_ACPM
 
 driver EXYNOS_TEE
 	file    bsd/dev/hakios.exynos_tee.c
+	file    bsd/dev/hakios.exynos_tee_session.c
+	file    bsd/dev/hakios.exynos_tee_keymaster.c
+	file    bsd/dev/hakios.exynos_tee_reader.c
+	file    bsd/dev/hakios.exynos_tee_finger.c
+	file    bsd/dev/hakios.exynos_tee_unlock.c
+	file    bsd/dev/hakios.exynos_tee_test.c
 	requires BCM4361_BT
 	default n
 	help    the Galaxy S9's secure OS asked whether it is there (tee_probe=1: the info fastcall on core 0, read only) and
