@@ -588,16 +588,20 @@ pcal_get(uint8_t reg, uint8_t *value)
 	return true;
 }
 
-/* bit 7 of port 0's DAT_OUT or CONFIG, and nothing else; read back */
+/* The expander is shared: the fingerprint reader's reset is on it too (hakios_pcal6524_p0). One read, change and write at a time. */
+static LCK_GRP_DECLARE(pcal_lock_group, "hakios-pcal6524");
+static LCK_MTX_DECLARE(pcal_lock, &pcal_lock_group);
+
+/* one bit of port 0's DAT_OUT or CONFIG, and nothing else; read back. With pcal_lock held */
 static bool
-pcal_bt_en_bit(uint8_t reg, bool on)
+pcal_p0_bit(uint8_t reg, unsigned bit, bool on)
 {
 	uint8_t now, want, back = 0, buf[2];
 
 	if ((reg != PCAL_DAT_OUT && reg != PCAL_CONFIG) || !pcal_get(reg, &now)) {
 		return false;
 	}
-	want = pcal_with_bit(now, BT_EN_BIT, on);
+	want = pcal_with_bit(now, bit, on);
 	buf[0] = reg;
 	buf[1] = want;
 	if (want != now && hakios_hsi2c_message(&bus, EXPANDER, false, buf, 2, true) != 0) {
@@ -612,15 +616,30 @@ pcal_bt_en_bit(uint8_t reg, bool on)
 }
 
 static bool
+pcal_bt_en_bit(uint8_t reg, bool on)
+{
+	bool ok;
+
+	lck_mtx_lock(&pcal_lock);
+	ok = pcal_p0_bit(reg, BT_EN_BIT, on);
+	lck_mtx_unlock(&pcal_lock);
+	return ok;
+}
+
+static bool
 look_expander(const char *when)
 {
 	uint8_t in[3], out[3], cfg[3];
+	bool ok = true;
 
-	for (unsigned p = 0; p < 3; p++) {
-		if (!pcal_get((uint8_t)(PCAL_INPUT + p), &in[p]) || !pcal_get((uint8_t)(PCAL_DAT_OUT + p), &out[p]) ||
-		    !pcal_get((uint8_t)(PCAL_CONFIG + p), &cfg[p])) {
-			return false;
-		}
+	lck_mtx_lock(&pcal_lock);
+	for (unsigned p = 0; ok && p < 3; p++) {
+		ok = pcal_get((uint8_t)(PCAL_INPUT + p), &in[p]) && pcal_get((uint8_t)(PCAL_DAT_OUT + p), &out[p]) &&
+		    pcal_get((uint8_t)(PCAL_CONFIG + p), &cfg[p]);
+	}
+	lck_mtx_unlock(&pcal_lock);
+	if (!ok) {
+		return false;
 	}
 	say("bt: %s: the expander: input %02x %02x %02x, output %02x %02x %02x, direction %02x %02x %02x (1 an input); "
 	    "BT_EN (P0_7) %s, driving %u, reads %u\n", when, in[0], in[1], in[2], out[0], out[1], out[2], cfg[0], cfg[1], cfg[2],
@@ -628,8 +647,9 @@ look_expander(const char *when)
 	return true;
 }
 
+/* with pcal_lock held */
 static bool
-expander_up(void)
+expander_bus_up(void)
 {
 	if (!i2c_up) {
 		say("bt: 2: the expander's bus: USI10_I2C's clocks on, USI10's mode I2C (Android's), gpp6-2/3 function 3, "
@@ -651,7 +671,42 @@ expander_up(void)
 		(void)hakios_exynos_gpio_out(GPIO_PERIC1_PA + BANK_GPG3, PIN_EXP_RESET, true);
 		sleep_ms(10);
 	}
-	return look_expander("2");
+	return true;
+}
+
+static bool
+expander_up(void)
+{
+	bool ok;
+
+	lck_mtx_lock(&pcal_lock);
+	ok = expander_bus_up();
+	lck_mtx_unlock(&pcal_lock);
+	return ok && look_expander("2");
+}
+
+/*
+ * For another driver: a pin of the expander's port 0 made an output at a level (the level first, so it never drives the other
+ * one). Not BT_EN's. Works with bt=0 too. False if the expander does not answer or is held in reset.
+ */
+extern bool hakios_pcal6524_p0(unsigned bit, bool high);
+
+bool
+hakios_pcal6524_p0(unsigned bit, bool high)
+{
+	bool ok;
+
+	if (bit >= BT_EN_BIT) {
+		return false;
+	}
+	lck_mtx_lock(&pcal_lock);
+	if (!peric1) {
+		peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
+	}
+	ok = peric1 && (bus.regs || hakios_hsi2c_map(&bus, say)) && expander_bus_up() && pcal_p0_bit(PCAL_DAT_OUT, bit, high) &&
+	    pcal_p0_bit(PCAL_CONFIG, bit, false);
+	lck_mtx_unlock(&pcal_lock);
+	return ok;
 }
 #endif
 
@@ -1151,6 +1206,7 @@ static void
 bt_thread(void *arg, wait_result_t wr_unused)
 {
 	uint32_t steps = (uint32_t)(uintptr_t)arg, keep = 0;
+	bool mapped;
 
 	(void)wr_unused;
 	PE_parse_boot_argn("bt_keep", &keep, sizeof(keep));
@@ -1162,7 +1218,10 @@ bt_thread(void *arg, wait_result_t wr_unused)
 	cmu = ml_io_map(CMU_PERIC1_PA, CMU_PERIC1_SIZE);
 	alive = ml_io_map(GPIO_ALIVE_PA, 0x1000);
 	peric0 = ml_io_map(GPIO_PERIC0_PA, 0x1000);
+	lck_mtx_lock(&pcal_lock);
 	peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
+	mapped = hakios_hsi2c_map(&bus, say);
+	lck_mtx_unlock(&pcal_lock);
 #ifdef EXYNOS_BT_EN_PIN
 	if (!uart || !cmu || !alive || !peric0 || !peric1) {
 		say("bt: a block could not be mapped: off\n");
@@ -1171,7 +1230,7 @@ bt_thread(void *arg, wait_result_t wr_unused)
 	say("bt: bt=%u: the BCM4361's Bluetooth on UART_BT (%#lx), BT_EN on pin %u of FSYS1's GPIO\n", steps, UART_PA,
 	    EXYNOS_BT_EN_PIN);
 #else
-	if (!uart || !cmu || !alive || !peric0 || !peric1 || !hakios_hsi2c_map(&bus, say)) {
+	if (!uart || !cmu || !alive || !peric0 || !peric1 || !mapped) {
 		say("bt: a block could not be mapped: off\n");
 		goto out;
 	}

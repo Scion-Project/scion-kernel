@@ -1,7 +1,7 @@
 /*
  * What the Galaxy S9's secure-OS probe (hakios.exynos_tee.c, tee_probe=6) says to Samsung's fingerprint
- * application and gatekeeper, and how it reads their answers: plain C with no kernel headers, so that tools/exynos_tee_bio_test.c checks
- * it on a computer (tools/exynos-tee-bio-test.sh). The answers come from the secure world through shared memory: every
+ * application and gatekeeper, and how it reads their answers: plain C with no kernel headers, so that it can be checked on a computer
+ * (github.com/jacobjjcc/s9-ios-fingerprint, where this file is from, has such a test). The answers come from the secure world through shared memory: every
  * length and code in them is taken as hostile, and nothing here reads outside the buffers' own sizes.
  *
  * Facts from reading the phone's own normal-world client libraries (libbauthtzcommon.so and libbauthserver.so of

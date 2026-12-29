@@ -2869,7 +2869,7 @@ let_it_run(uint32_t ms)
  * that nothing is ever said through, since its header does not have the flag for none (bit 1): without the page the secure OS
  * answers 8, a wrong length in the command (seen on the phone). The image and its tables are the secure OS's only during the call
  * (Android's driver frees them after it). One that is refused is logged and passed over.
- * The key manager's can ask for the phone's RPMB: this kernel does not answer that, so nothing is written there.
+ * The key manager's can ask for the phone's RPMB: its reads are answered, a write is refused (hakios.exynos_srpmb.h).
  */
 static void
 android_start(void)
