@@ -514,6 +514,10 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# program either as the one library the kernel inserts or opened by a library of ours
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.tweaks.dylib -framework CoreFoundation -lobjc \
 			-o obj/libhakios.tweaks.dylib src/inject_tweaks.c
+		# ... which opens this one in Settings: the fingerprint page, for the Galaxy S9's reader (src/touchid_settings.m)
+		$DYN -Wall -Wextra -dynamiclib -fobjc-arc -F${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk/System/Library/PrivateFrameworks \
+			-install_name /redwood/lib/libhakios.touchid.dylib -framework Foundation -framework UIKit -framework CoreGraphics \
+			-framework QuartzCore -framework Preferences -lobjc -o obj/libhakios.touchid.dylib src/touchid_settings.m
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c
@@ -834,6 +838,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.media.dylib ] && cp obj/libhakios.media.dylib root/lib/     # (as with cpu_test)
 	[ -f obj/libhakios.app.dylib ] && cp obj/libhakios.app.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
+	if [ -f obj/libhakios.touchid.dylib ]; then cp obj/libhakios.touchid.dylib root/lib/; fi
 	[ -f obj/libhakios.locationd.dylib ] && cp obj/libhakios.locationd.dylib root/lib/
 	if [ -n "$BT" ]; then
 		[ -f obj/libhakios.bluetool.dylib ] && cp obj/libhakios.bluetool.dylib root/lib/

@@ -155,6 +155,7 @@ const char *hakios_exynos_camera_shot(__unused uint32_t n, __unused int pattern)
 #endif
 #ifndef HAKIOS_EXYNOS_TEE
 void hakios_exynos_tee_init(void) {}
+void hakios_exynos_finger_lit(void) {}                              /* no fingerprint reader to prepare */
 #endif
 #ifndef HAKIOS_SHANNON
 void hakios_shannon_init(void);
