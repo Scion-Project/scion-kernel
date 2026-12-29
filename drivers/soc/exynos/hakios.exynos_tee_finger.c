@@ -631,7 +631,14 @@ tee_fp_touch(struct bio_link *link)
 		tee_say("tee_probe: FINGERPRINT: KEEP YOUR FINGER OFF: the calibration is checked\n");
 	}
 	while (!quiet && tries++ < 3 && !tee_fpt_stop) {
+		tee_fpt.code = 0;
 		if (!tee_fp_look(link, FP_TO_FEEL)) {
+			if (tee_fpt.code == FP_RET_NOT_CLEAR) {
+				/* a finger on it already: not a fault, and the calibration made with it is not kept */
+				tee_say("tee_probe: FINGERPRINT: something was on the reader while it was prepared\n");
+				tee_finger.result = FINGER_R_NOT_QUIET;
+				tee_fp_known.kept = false;
+			}
 			tee_fpt_step(FPTEST_S_QUIET, FPTEST_FAILED);
 			tee_fp_known.length = tee_fp_known.kept ? tee_fp_known.length : 0;
 			return;

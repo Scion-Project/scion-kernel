@@ -544,6 +544,30 @@ hakios_scanout_refreshes(void)
 	return probed > 0 ? rd(decon, FRAME_COUNT) : 0;
 }
 
+/*
+ * For a panel that has just woken (hakios.s6e3ha8.c): its own memory holds nothing worth showing, and fb_psr has long masked
+ * the trigger, so nothing would be sent until iOS draws. Three refreshes are waited
+ * for: the first may have been under way before the panel woke, and the count may go up as one begins.
+ */
+bool
+hakios_scanout_repaint(unsigned ms)
+{
+	uint32_t before;
+
+	if (probed <= 0) {
+		return false;
+	}
+	before = rd(decon, FRAME_COUNT);
+	psr_wake();
+	for (unsigned waited = 0; rd(decon, FRAME_COUNT) - before < 3; waited++) {
+		if (waited >= ms) {
+			return false;
+		}
+		delay(1000);
+	}
+	return true;
+}
+
 int
 hakios_scanout_latched(void)
 {

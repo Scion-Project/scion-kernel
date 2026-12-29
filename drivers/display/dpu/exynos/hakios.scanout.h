@@ -8,6 +8,7 @@
 #ifndef HAKIOS_SCANOUT_H
 #define HAKIOS_SCANOUT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 int hakios_scanout_probe(uint64_t fb_phys, uint32_t width, uint32_t height, uint32_t rowbytes);
@@ -18,6 +19,8 @@ int hakios_scanout_flip(unsigned index);
 int hakios_scanout_latched(void);                               /* 1: the DECON reads what was last asked for */
 void hakios_scanout_detach(const char *why);
 uint32_t hakios_scanout_refreshes(void);                        /* the DECON's frame count; 0 until it has been probed */
+/* the picture sent to the panel again, whole, though no new frame came: true once it has been, false after `ms` without */
+bool hakios_scanout_repaint(unsigned ms);
 int hakios_scanout_carve(uint64_t bytes, uint64_t *phys);
 void hakios_scanout_uncarve(uint64_t phys);
 int hakios_scanout_carved(uint64_t phys);

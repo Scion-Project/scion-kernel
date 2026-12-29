@@ -1205,7 +1205,6 @@ static void
 bt_thread(void *arg, wait_result_t wr_unused)
 {
 	uint32_t steps = (uint32_t)(uintptr_t)arg, keep = 0;
-	bool mapped;
 
 	(void)wr_unused;
 	PE_parse_boot_argn("bt_keep", &keep, sizeof(keep));
@@ -1217,11 +1216,8 @@ bt_thread(void *arg, wait_result_t wr_unused)
 	cmu = ml_io_map(CMU_PERIC1_PA, CMU_PERIC1_SIZE);
 	alive = ml_io_map(GPIO_ALIVE_PA, 0x1000);
 	peric0 = ml_io_map(GPIO_PERIC0_PA, 0x1000);
-	lck_mtx_lock(&pcal_lock);
-	peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
-	mapped = hakios_hsi2c_map(&bus, say);
-	lck_mtx_unlock(&pcal_lock);
 #ifdef EXYNOS_BT_EN_PIN
+	peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
 	if (!uart || !cmu || !alive || !peric0 || !peric1) {
 		say("bt: a block could not be mapped: off\n");
 		goto out;
@@ -1229,6 +1225,12 @@ bt_thread(void *arg, wait_result_t wr_unused)
 	say("bt: bt=%u: the BCM4361's Bluetooth on UART_BT (%#lx), BT_EN on pin %u of FSYS1's GPIO\n", steps, UART_PA,
 	    EXYNOS_BT_EN_PIN);
 #else
+	bool mapped;
+
+	lck_mtx_lock(&pcal_lock);
+	peric1 = ml_io_map(GPIO_PERIC1_PA, 0x1000);
+	mapped = hakios_hsi2c_map(&bus, say);
+	lck_mtx_unlock(&pcal_lock);
 	if (!uart || !cmu || !alive || !peric0 || !peric1 || !mapped) {
 		say("bt: a block could not be mapped: off\n");
 		goto out;

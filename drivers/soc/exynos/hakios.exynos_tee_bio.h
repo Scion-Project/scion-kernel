@@ -123,6 +123,7 @@
 #define FP_RET_CALIBRATION_HMAC 0x1cu
 #define FP_RET_POOR             0x27u
 #define FP_RET_NO_MATCH         0x20u
+#define FP_RET_NOT_CLEAR        0x30u           /* something is on the reader while it is calibrated */
 #define FP_RET_NO_ROOM          0x33u
 
 #define GK_TCI_LEN              0x50u

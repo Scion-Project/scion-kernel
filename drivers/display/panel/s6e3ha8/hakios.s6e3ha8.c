@@ -120,6 +120,7 @@
 #include <dev/hakios.drivers.h>
 #include "hakios.dev_strict.h"
 #include "hakios.dark.h"
+#include "hakios.scanout.h"
 
 extern int hakios_panel_register(const char *name, int (*set)(int level));     /* hakios.backlight.cpp */
 
@@ -668,7 +669,7 @@ hakios_s6e3ha8_power(bool on)
 {
 	static const uint8_t key1_on[] = { 0x9F, 0xA5, 0xA5 }, key1_off[] = { 0x9F, 0x5A, 0x5A };
 	static const uint8_t display_off[] = { 0x28 }, sleep_in[] = { 0x10 }, sleep_out[] = { 0x11 }, display_on[] = { 0x29 };
-	bool first, second;
+	bool first, second, painted = true;
 	int level;
 
 	if (!panel_sleep || dsim == 0 || panel_lock == NULL) {
@@ -702,15 +703,16 @@ hakios_s6e3ha8_power(bool on)
 		if (level >= 0) {
 			(void)panel_set(level);         /* (logs itself) */
 		}
+		/* the panel's memory is noise after its sleep: a picture goes into it before it is shown */
+		painted = hakios_scanout_repaint(100);
 		lck_mtx_lock(panel_lock);
-		delay(20 * 1000);
 		second = dsim_send(key1_on, sizeof(key1_on)) && dsim_send(display_on, sizeof(display_on));
 		second = dsim_send(key1_off, sizeof(key1_off)) && second;
 		lck_mtx_unlock(panel_lock);
 	}
-	say("s6e3ha8: panel_sleep: %s: %s %s, %s %s (brightness %d; FIFOCTRL %x, INTSRC %x)\n", on ? "screen on" : "screen off",
+	say("s6e3ha8: panel_sleep: %s: %s %s, %s %s%s (brightness %d; FIFOCTRL %x, INTSRC %x)\n", on ? "screen on" : "screen off",
 	    on ? "sleep-out (11)" : "display off (28)", first ? "sent" : "NOT SENT", on ? "display on (29)" : "sleep-in (10)",
-	    second ? "sent" : "NOT SENT", level, rd(DSIM_FIFOCTRL), rd(DSIM_INTSRC));
+	    second ? "sent" : "NOT SENT", painted ? "" : ", NO PICTURE SENT BEFORE IT", level, rd(DSIM_FIFOCTRL), rd(DSIM_INTSRC));
 	return first && second ? 0 : EIO;
 }
 
