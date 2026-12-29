@@ -49,6 +49,7 @@ computer <-USB-> kernel (usb_msc: a disk in RAM) <-sysctl-> usbdropd (root) <-> 
 xnu/apply.sh
 git -C "$(python3 tools/os-profile.py get src)" apply "$PWD/xnu/patches/s9-dev/xnu-core.patch"
 git -C "$(python3 tools/os-profile.py get src)" apply "$PWD/xnu/patches/s9-dev/var-apfs-name.patch"
+git -C "$(python3 tools/os-profile.py get src)" apply "$PWD/xnu/patches/s9-dev/finger-unlock.patch"   # the fingerprint and ext4: this branch does not link without it
 make kernel
 ```
 
