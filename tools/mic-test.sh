@@ -26,7 +26,7 @@ broken() {
 		exit 1
 	fi
 	build "$tmp/$1" "$tmp/$1/mic_test"
-	if "$tmp/$1/mic_test" >"$tmp/$1/out" 2>&1; then
+	if timeout 60 "$tmp/$1/mic_test" >"$tmp/$1/out" 2>&1; then
 		echo "mic-test: the broken header '$1' PASSED: the test does not notice that fault" >&2
 		exit 1
 	fi

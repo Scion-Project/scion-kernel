@@ -100,7 +100,7 @@ for broken in \
 	build "$d" "$d/t" 2>/dev/null || { echo "broken copy $n does not build" >&2; exit 1; }
 	failed=0
 	for c in $cases; do
-		"$d/t" "$c" >/dev/null 2>&1 || failed=1
+		timeout 60 "$d/t" "$c" >/dev/null 2>&1 || failed=1
 	done
 	if [ "$failed" = 0 ]; then
 		echo "broken copy $n ($broken) passed every case" >&2

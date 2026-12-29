@@ -41,7 +41,7 @@ mutant() { # NAME SED-ARGS...
 	cp tools/ios27/hevcenc/hevcenc_core.h "$tmp/"
 	build "$tmp/m.c" "$tmp/mutant"
 	rm -rf "$tmp/run"; mkdir "$tmp/run"
-	if "$tmp/mutant" "$FFMPEG" "$tmp/run" > "$tmp/m.out" 2>&1; then
+	if timeout 60 "$tmp/mutant" "$FFMPEG" "$tmp/run" > "$tmp/m.out" 2>&1; then
 		echo "hevcenc-test: the mutant '$name' passed the test" >&2; exit 1
 	fi
 	echo "hevcenc-test: mutant '$name' fails, as it must ($(grep -c '^FAIL' "$tmp/m.out") failed checks)"

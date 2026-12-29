@@ -28,7 +28,7 @@ while IFS='|' read -r file name expr; do
 		exit 1
 	fi
 	cc $flags "$tmp/tools/shub_hid_test.c" -o "$tmp/broken"
-	if "$tmp/broken" tools/shub-hid/recorded.txt > "$tmp/out" 2>&1; then
+	if timeout 60 "$tmp/broken" tools/shub-hid/recorded.txt > "$tmp/out" 2>&1; then
 		echo "shub-hid: the broken variant '$name' passed" >&2
 		exit 1
 	fi

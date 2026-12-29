@@ -38,7 +38,7 @@ for v in page size eagain tele lens first still; do
 		bad=1
 		continue
 	fi
-	if "$tmp/$v/t" > "$tmp/$v/out" 2>&1; then
+	if timeout 60 "$tmp/$v/t" > "$tmp/$v/out" 2>&1; then
 		echo "camera-pace-test: the broken copy '$v' PASSED"
 		bad=1
 	else

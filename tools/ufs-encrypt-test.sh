@@ -33,7 +33,7 @@ if text.count(sys.argv[3]) != 1:
 open(sys.argv[2], 'w').write(text.replace(sys.argv[3], sys.argv[4]))
 PY
 	build "$tmp/m" "$tmp/broken" || { echo "ufs-encrypt-test: broken copy $n ($from) does not compile"; exit 1; }
-	if FIRST_FAILURE=1 "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-encrypt-test: broken copy $n ($from -> $to) PASSED"; exit 1; fi
+	if FIRST_FAILURE=1 timeout 60 "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-encrypt-test: broken copy $n ($from -> $to) PASSED"; exit 1; fi
 	echo "ufs-encrypt-test: broken copy $n ($from): caught"
 done <<'M'
 ufs_encrypt@cdb[0] != 0x2a && !sixteen)@cdb[0] != 0x2a)

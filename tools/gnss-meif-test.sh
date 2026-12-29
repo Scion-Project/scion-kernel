@@ -27,7 +27,7 @@ while IFS='|' read -r what expr; do
 		exit 1
 	fi
 	if cc $flags -I "$tmp/m$n" tools/gnss_meif_test.c -o "$tmp/m$n/t" 2> "$tmp/m$n/cc.log" &&
-	    "$tmp/m$n/t" > "$tmp/m$n/run.log" 2>&1; then
+	    timeout 60 "$tmp/m$n/t" > "$tmp/m$n/run.log" 2>&1; then
 		echo "gnss-meif-test: fault $n ($what) PASSED the test: the test misses it" >&2
 		exit 1
 	fi

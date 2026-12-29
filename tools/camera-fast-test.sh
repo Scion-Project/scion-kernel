@@ -47,7 +47,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$tmp/bad" "$tmp/bad-test"
-	if "$tmp/bad-test" first > "$tmp/out" 2>&1 || ! grep -v 'one sum' "$tmp/out" | grep -q 'FAIL\|Sanitizer\|runtime error'; then
+	if timeout 60 "$tmp/bad-test" first > "$tmp/out" 2>&1 || ! grep -v 'one sum' "$tmp/out" | grep -q 'FAIL\|Sanitizer\|runtime error'; then
 		echo "camera-fast-test: NOT CAUGHT: $3"
 		exit 1
 	fi

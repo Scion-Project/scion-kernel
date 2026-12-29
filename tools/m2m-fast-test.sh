@@ -25,7 +25,7 @@ while IFS='@' read -r from to; do
 	sed "s@$from@$to@" "$R/$f" > "$m/$f"
 	if cmp -s "$R/$f" "$m/$f"; then echo "variant $n: '$from' not found"; exit 1; fi
 	if ! build "$m" "$m/t" 2> "$m/err"; then echo "variant $n ($from -> $to) does not build:"; cat "$m/err"; exit 1; fi
-	if "$m/t" 1500 > "$m/out" 2>&1; then echo "variant $n ($from -> $to): NOT caught"; else caught=$((caught + 1)); fi
+	if timeout 60 "$m/t" 1500 > "$m/out" 2>&1; then echo "variant $n ($from -> $to): NOT caught"; else caught=$((caught + 1)); fi
 	rm -rf "$m"
 done <<'VARIANTS'
 w->held\[slot\] != row@w->held[slot] < 0

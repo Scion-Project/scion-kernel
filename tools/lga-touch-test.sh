@@ -45,7 +45,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$m" "$m/test" "-Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-parameter" "$BOTH"
-	if "$m/test" >/dev/null 2>&1; then
+	if timeout 60 "$m/test" >/dev/null 2>&1; then
 		echo "lga-touch-test: NOT CAUGHT: $4" >&2
 		exit 1
 	fi

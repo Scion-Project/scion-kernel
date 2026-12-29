@@ -31,7 +31,7 @@ for v in 's/  @autoreleasepool {body();}/  body();/' \
          's/  body();$/  body();body();/'; do
 	total=$((total+1)); sed "$v" "$M/CallbackPool.h" > "$W/v/CallbackPool.h"
 	cmp -s "$W/v/CallbackPool.h" "$M/CallbackPool.h" && { echo "FAIL: variant did not apply: $v"; exit 1; }
-	if build "$W/v" "$W/v/t" "$D/callback_pool_test.mm" >/dev/null 2>&1 && "$W/v/t" >/dev/null 2>&1; then echo "NOT CAUGHT: $v"; else caught=$((caught+1)); fi
+	if build "$W/v" "$W/v/t" "$D/callback_pool_test.mm" >/dev/null 2>&1 && timeout 60 "$W/v/t" >/dev/null 2>&1; then echo "NOT CAUGHT: $v"; else caught=$((caught+1)); fi
 done
 echo "callback-pool-test: $caught of $total broken variants caught"
 [ "$caught" = "$total" ]

@@ -15,7 +15,7 @@ cc $CF -DANIM_FLOOR_BREAK=0 tools/anim_floor_test.c -o "$tmp/anim_floor_test"
 for n in 1 2 3 4 5 6 7; do
     # shellcheck disable=SC2086
     cc $CF -DANIM_FLOOR_BREAK=$n tools/anim_floor_test.c -o "$tmp/broken$n"
-    if "$tmp/broken$n" > "$tmp/out$n" 2>&1; then
+    if timeout 60 "$tmp/broken$n" > "$tmp/out$n" 2>&1; then
         echo "anim-floor-test: the wrong rule $n passed: the test does not see it"
         exit 1
     fi

@@ -22,7 +22,7 @@ broken() {
 	if cmp -s "$H" "$tmp/ios27/video/mfc27_frames.h"; then
 		echo "mfc-frames-test: the variant '$1' changes nothing"; exit 1
 	fi
-	if build -w "$tmp/mfc_frames_test.c" -o "$tmp/broken" 2>"$tmp/log" && "$tmp/broken" >"$tmp/log" 2>&1; then
+	if build -w "$tmp/mfc_frames_test.c" -o "$tmp/broken" 2>"$tmp/log" && timeout 60 "$tmp/broken" >"$tmp/log" 2>&1; then
 		echo "mfc-frames-test: the variant '$1' passes"; exit 1
 	fi
 	n=$((n + 1))

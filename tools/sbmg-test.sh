@@ -23,7 +23,7 @@ broken() {
 	sed "$1" "$h" > "$tmp/$h"
 	if cmp -s "$h" "$tmp/$h"; then echo "sbmg-test: broken copy $n ($2) did not change the header"; exit 1; fi
 	cc -std=c99 -O1 -w "$tmp/tools/sbmg_test.c" -o "$tmp/b$n"
-	if "$tmp/b$n" >/dev/null 2>&1; then echo "sbmg-test: broken copy $n ($2) passed"; exit 1; fi
+	if timeout 60 "$tmp/b$n" >/dev/null 2>&1; then echo "sbmg-test: broken copy $n ($2) passed"; exit 1; fi
 	echo "sbmg-test: broken copy $n fails as it should: $2"
 }
 broken 's/strcmp(key, sbmg_colour_keys\[i\]) == 0/strncmp(key, sbmg_colour_keys[i], strlen(sbmg_colour_keys[i])) == 0/' "a key matched by its start"

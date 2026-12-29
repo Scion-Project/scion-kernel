@@ -29,7 +29,7 @@ broken() {
 		exit 1
 	fi
 	cc -O1 -w "$tmp/tools/sweet_suspend_test.c" -o "$tmp/b$n"
-	if "$tmp/b$n" 50 2>/dev/null >/dev/null; then
+	if timeout 60 "$tmp/b$n" 50 2>/dev/null >/dev/null; then
 		echo "sweet-suspend-test: broken copy $n ($3) passed"
 		exit 1
 	fi

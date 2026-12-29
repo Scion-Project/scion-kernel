@@ -36,7 +36,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$tmp/bad" "$tmp/bad/test" -w
-	if "$tmp/bad/test" >/dev/null 2>&1; then
+	if timeout 60 "$tmp/bad/test" >/dev/null 2>&1; then
 		echo "camera-factory-test: NOT CAUGHT: $3" >&2
 		exit 1
 	fi

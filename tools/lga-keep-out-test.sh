@@ -20,7 +20,7 @@ if text.count(sys.argv[3]) != 1:
 open(sys.argv[2], "w").write(text.replace(sys.argv[3], sys.argv[4]))
 PY
 	build "$tmp/m$n" "$tmp/m$n/test"
-	if "$tmp/m$n/test" >/dev/null 2>&1; then echo "lga-keep-out-test: NOT CAUGHT: $3" >&2; exit 1; fi
+	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then echo "lga-keep-out-test: NOT CAUGHT: $3" >&2; exit 1; fi
 	echo "lga-keep-out-test: caught: $3"
 }
 mistake '0x8d200000, 0x03000000' '0x8d200000, 0x02000000' 'the always-on core 32 MiB and not 48'

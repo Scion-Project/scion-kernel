@@ -28,7 +28,7 @@ while IFS='|' read -r from to; do
 	sed "s/$from/$to/" "$M2/SampleCountTwo.h" > "$tmp/m$n/SampleCountTwo.h"
 	if cmp -s "$M2/SampleCountTwo.h" "$tmp/m$n/SampleCountTwo.h"; then echo "variant $n: '$from' not found"; exit 1; fi
 	build "$tmp/m$n" "$tmp/m$n/t"
-	if "$tmp/m$n/t" > "$tmp/m$n/out" 2>&1; then echo "variant $n ($from -> $to): NOT caught"; else caught=$((caught + 1)); fi
+	if timeout 60 "$tmp/m$n/t" > "$tmp/m$n/out" 2>&1; then echo "variant $n ($from -> $to): NOT caught"; else caught=$((caught + 1)); fi
 done <<'VARIANTS'
 value\[0\] == '0' \&\& value\[1\] == 0|value[0] == '0'
 return !(value|return (value

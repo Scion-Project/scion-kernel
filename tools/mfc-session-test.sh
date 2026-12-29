@@ -18,7 +18,7 @@ src=drivers/media/mfc
 run_all() { # the headers' directory
 	cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I "$1" -I tools \
 	    tools/mfc_session_test.c tools/mfc-session/model.c tools/mfc-session/frames.c -o "$tmp/mfc_session_test" || return 1
-	"$tmp/mfc_session_test" || return 1
+	timeout 60 "$tmp/mfc_session_test" || return 1
 }
 
 run_all "$src"

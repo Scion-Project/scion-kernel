@@ -17,7 +17,7 @@ while IFS='|' read -r name expr; do
 	sed "$expr" "$D/../AirStages.h" > "$T/AirStages.h"
 	if cmp -s "$D/../AirStages.h" "$T/AirStages.h"; then echo "air-stages: the broken variant '$name' changed nothing" >&2; exit 1; fi
 	$CXX -std=c++17 -O1 -w -o "$T/broken" "$T/tests/air-stages-test.cpp"
-	if "$T/broken" "$D/air-stages/expected.txt" > /dev/null 2>&1; then echo "air-stages: the broken variant '$name' passed" >&2; exit 1; fi
+	if timeout 60 "$T/broken" "$D/air-stages/expected.txt" > /dev/null 2>&1; then echo "air-stages: the broken variant '$name' passed" >&2; exit 1; fi
 	n=$((n + 1))
 done <<'BROKEN'
 an array is its element|s/if (count) {/if (0) {/

@@ -33,7 +33,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$tmp/m$n" "$tmp/m$n/test"
-	if "$tmp/m$n/test" >/dev/null 2>&1; then
+	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "pvr-fwshare-test: NOT CAUGHT: $4" >&2
 		exit 1
 	fi

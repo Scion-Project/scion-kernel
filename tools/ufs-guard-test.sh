@@ -31,7 +31,7 @@ if text.count(sys.argv[3]) != 1:
 open(sys.argv[2], 'w').write(text.replace(sys.argv[3], sys.argv[4]))
 PY
 	build "$tmp/m" "$tmp/broken" -w || { echo "ufs-guard-test: broken copy $n ($f: $from) does not compile"; exit 1; }
-	if "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-guard-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
+	if timeout 60 "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-guard-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
 	echo "ufs-guard-test: broken copy $n ($f: $from): caught"
 done <<'M'
 G@if (lun >= 0x80) {@if (lun >= 0xc0) {

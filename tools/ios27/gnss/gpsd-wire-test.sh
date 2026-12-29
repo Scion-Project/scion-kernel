@@ -20,7 +20,7 @@ while IFS='|' read -r file fault; do
 	rm -rf "$W/m"; mkdir -p "$W/m"; for f in $FILES; do cp "$HERE/$f" "$W/m/"; done
 	sed "$fault" "$HERE/$file" > "$W/m/$file"
 	if cmp -s "$W/m/$file" "$HERE/$file"; then echo "FAIL fault $i did not apply: $file: $fault"; fails=$((fails + 1)); continue; fi
-	if build "$W/m" "-w" 2>/dev/null && "$W/m/t" > "$W/m/out" 2>&1; then
+	if build "$W/m" "-w" 2>/dev/null && timeout 60 "$W/m/t" > "$W/m/out" 2>&1; then
 		echo "FAIL fault $i NOT caught: $file: $fault"; fails=$((fails + 1))
 	else
 		echo "ok   fault $i caught: $file: $fault"
