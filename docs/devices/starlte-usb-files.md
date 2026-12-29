@@ -41,6 +41,8 @@ computer <-USB-> kernel (usb_msc: a disk in RAM) <-sysctl-> usbdropd (root) <-> 
   roots (ioctls J 72 and J 74), where an error leaves the list empty.
 - **Remove App**, `userland/src/sideload_uninstall.h`: applications in `/var/jb/Applications` have no installer behind them, so iOS
   offered only to take the icon away. The library asks its own question and does the deletion (`uicache -u`, then the files).
+  Only bundles in that directory that SpringBoard may write to: one that belongs to root is the package manager's to remove. Nothing is
+  hooked when one of the six methods is not where Darwin userland 16.5 (20F66) has it.
 
 ## Using it
 
@@ -57,6 +59,6 @@ mtools and dosfstools) the way of files in both directions and the archives, hos
 - A file added on the phone while connected is on the disk at the next connection.
 - A file cut off while being copied is left out, the others arrive, and the phone says so when the disk closes.
 - A file of the phone's that is not on the disk is never written over: the computer's of the same name becomes `name 2.ext`.
-- App Store applications are encrypted for the device they were bought on: refused.
+- Encrypted App Store applications can't be installed.
 - The question can be answered on the lock screen without the passcode: whoever holds the phone can read and change the HAKIOS
   folder (nothing else).

@@ -103,7 +103,7 @@ userland/src/hakiosmetal_air.m                            6337
 userland/src/init.c                                       1858  # +7 (#738): explicit filevol read-write root mount, kept read-only for every other source
 userland/src/inject.c                                     2029  # +11 (#893): the S8's touch screen service tried again (+5), Darwin userland 16.7.16 beside 16.5 (+6)
 userland/src/inject_media.c                                1084
-userland/src/inject_sb.c                                  4187  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410) +34 (#893): the S8's display kept awake (+29), Darwin userland 16.7.16 beside 16.5 (+5); +3: sideload_uninstall.h included and installed
+userland/src/inject_sb.c                                  4187  # upstream sync 22 Nov (HakiOS dc1b071c, 6f56ed92), 9 Dec (229d893: the card clip held; the status bar switch #410) +34 (#893): the S8's display kept awake (+29), Darwin userland 16.7.16 beside 16.5 (+5); +3 (#1165): sideload_uninstall.h included and installed
 userland/src/metal_drv_test.m                             7737
 userland/src/metal_stubdev.m                               877
 userland/src/metalvk/NativeBridgeMetalFrontend.mm         2664

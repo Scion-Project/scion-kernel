@@ -21,6 +21,7 @@
 #include <zlib.h>
 
 #define IPAZIP_BUF      (256u * 1024u)
+#define IPAZIP_DEPTH    64                      /* directories in one another; tree_at.h has to be able to delete them */
 
 struct ipazip {
 	int             fd;
@@ -200,8 +201,14 @@ ipazip_path(struct ipazip *z, const struct ipazip_entry *e, char path[1024], boo
 	}
 	memcpy(path, e->name + skip, len);
 	path[len] = 0;
+	int depth = 0;
+
 	for (const char *p = path; len != 0;) {
 		size_t n = strcspn(p, "/");
+
+		if (++depth > IPAZIP_DEPTH) {
+			return ipazip_fail(z, "a path in it is too deep");
+		}
 
 		if (n == 0 || (n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.')) {
 			return ipazip_fail(z, "a path in it leads out: %.100s", path);
@@ -335,11 +342,16 @@ out:
 	return result;
 }
 
-/* does the target of a link at path stay in the bundle, whatever it goes through on the way? */
+/*
+ * Does the target of a link at path stay in the bundle, whatever it goes through on the way? Its ".." may only come first: there
+ * they climb the directories the link itself lies in, which are real ones. Behind a name, ".." would leave from wherever that
+ * name leads when it is a link too ("d/up/..", with d/up -> "..", is outside), so that is refused.
+ */
 static inline bool
 ipazip_link_ok(const char *path, const char *target)
 {
 	int depth = 0;
+	bool named = false;
 
 	if (target[0] == '/' || target[0] == 0) {
 		return false;
@@ -351,11 +363,11 @@ ipazip_link_ok(const char *path, const char *target)
 		size_t n = strcspn(p, "/");
 
 		if (n == 2 && p[0] == '.' && p[1] == '.') {
-			if (--depth < 0) {
+			if (named || --depth < 0) {
 				return false;
 			}
 		} else if (n != 0 && !(n == 1 && p[0] == '.')) {
-			depth++;
+			named = true;
 		}
 		if (p[n] == 0) {
 			return true;
@@ -364,14 +376,14 @@ ipazip_link_ok(const char *path, const char *target)
 	}
 }
 
-/* the bundle into dest/NAME.app; dest exists. What was unpacked before a failure stays: the caller removes dest */
+/* the bundle into NAME.app in the open directory top. What was unpacked before a failure stays: the caller removes it */
 static inline int
-ipazip_unpack(struct ipazip *z, const char *dest)
+ipazip_unpack(struct ipazip *z, int top)
 {
-	int top = open(dest, O_RDONLY | O_DIRECTORY | O_CLOEXEC), root = -1, result = -1;
+	int root = -1, result = -1;
 
-	if (top < 0 || (mkdirat(top, z->app, 0755) != 0) || (root = openat(top, z->app, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
-		(void)ipazip_fail(z, "%s: %s", dest, strerror(errno));
+	if ((mkdirat(top, z->app, 0755) != 0) || (root = openat(top, z->app, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		(void)ipazip_fail(z, "%s: %s", z->app, strerror(errno));
 		goto out;
 	}
 	for (int links = 0; links < 2; links++) {               /* the links after everything else */
@@ -437,9 +449,6 @@ ipazip_unpack(struct ipazip *z, const char *dest)
 out:
 	if (root >= 0) {
 		close(root);
-	}
-	if (top >= 0) {
-		close(top);
 	}
 	return result;
 }

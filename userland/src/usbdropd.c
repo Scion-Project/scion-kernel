@@ -239,7 +239,7 @@ find_folder(void)
 
 		if (de->d_name[0] == '.' ||
 		    snprintf(path, sizeof(path), "%s/%s/.com.apple.mobile_container_manager.metadata.plist", GROUPS, de->d_name) >= (int)sizeof(path) ||
-		    (d = plist_read(path)) == NULL) {
+		    (d = plist_read(AT_FDCWD, path)) == NULL) {
 			continue;
 		}
 		if (plist_string(d, CFSTR("MCMMetadataIdentifier"), id, sizeof(id)) && strcmp(id, "group.com.apple.FileProvider.LocalStorage") == 0) {
@@ -261,7 +261,7 @@ find_folder(void)
 		if (mkdir(folder, 0755) == 0) {
 			(void)lchown(folder, MOBILE, MOBILE);
 		}
-		found = lstat(folder, &st) == 0 && S_ISDIR(st.st_mode);
+		found = lstat(folder, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == MOBILE;
 	}
 	return found;
 }
@@ -379,7 +379,7 @@ offer_next(bool last)
 	while (question == NULL && n_arrived != 0) {
 		char text[900], *path = arrived[0];
 		struct ipazip z;
-		int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+		int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 		bool whole = fd >= 0 && ipazip_open(&z, fd) == 0;
 
 		if (fd >= 0) {
@@ -447,7 +447,7 @@ main(int argc, char **argv)
 		return 0;                       /* no usb_msc=1 */
 	}
 	signal(SIGPIPE, SIG_IGN);
-	if ((globals = plist_read("/private/var/mobile/Library/Preferences/.GlobalPreferences.plist")) != NULL) {
+	if ((globals = plist_read(AT_FDCWD, "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist")) != NULL) {
 		CFArrayRef a = CFDictionaryGetValue(globals, CFSTR("AppleLanguages"));
 
 		if (a != NULL && CFGetTypeID(a) == CFArrayGetTypeID() && CFArrayGetCount(a) > 0) {

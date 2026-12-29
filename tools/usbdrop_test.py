@@ -69,6 +69,24 @@ class Drop:
                 return came
             came.append(line[8:])
 
+    def entry(self, f, name):
+        """where the root directory's entry of this short name lies in the open image, and the first cluster it gives"""
+        f.seek(0)
+        boot = f.read(512)
+        reserved, = struct.unpack_from("<H", boot, 14)
+        fat, = struct.unpack_from("<I", boot, 36)
+        size, cluster = boot[13] * 512, 2
+        while cluster < 0x0ffffff8:             # the directory's clusters need not lie together, nor near the start
+            at = (reserved + 2 * fat) * 512 + (cluster - 2) * size
+            f.seek(at)
+            data = f.read(size)
+            for i in range(0, size, 32):
+                if data[i:i + 11] == name:
+                    return at + i, struct.unpack_from("<H", data, i + 26)[0] | struct.unpack_from("<H", data, i + 20)[0] << 16
+            f.seek(reserved * 512 + 4 * cluster)
+            cluster = struct.unpack("<I", f.read(4))[0] & 0x0fffffff
+        raise AssertionError(f"no {name} in the root directory")
+
     def end(self):
         self.phone.stdin.write("q\n")
         self.phone.stdin.close()
@@ -131,11 +149,7 @@ def share():
     with open(d.image, "r+b") as f:
         boot = f.read(512)
         reserved, = struct.unpack_from("<H", boot, 14)
-        fat, = struct.unpack_from("<I", boot, 36)
-        f.seek((reserved + 2 * fat) * 512)
-        data = f.read(1 << 20)
-        entry = data.index(b"CUT     BIN")
-        at = reserved * 512 + 4 * (struct.unpack_from("<H", data, entry + 26)[0] | struct.unpack_from("<H", data, entry + 20)[0] << 16)
+        at = reserved * 512 + 4 * d.entry(f, b"CUT     BIN")[1]
         f.seek(at)
         chain = f.read(4)
         f.seek(at)
@@ -149,6 +163,43 @@ def share():
     assert len(d.read("cut.bin")) == 50000 and not d.has("a.txt")
     print("a copy cut off: ok")
 
+    # the phone's folder is not root's alone: a link in a directory's place must not lead out of it, for writing or deleting
+    os.makedirs("outside/Sub", exist_ok=True)
+    with open("outside/Sub/b.bin", "wb") as f:
+        f.write(files["Dir/Sub/b.bin"])
+    real = f"{d.folder}/{d.real('Dir')}"
+    os.rename(real, "Dir.aside")
+    os.symlink(os.path.abspath("outside"), real)
+    d.put("Dir/new.bin", b"new")
+    d.sync(-2)
+    assert os.listdir("outside") == ["Sub"]
+    d.pc("mdeltree", "::Dir")
+    d.sync(0)
+    assert os.listdir("outside/Sub") == ["b.bin"] and os.path.islink(real)
+    os.unlink(real)
+    shutil.rmtree("Dir.aside")
+    print("a link where a directory was: not followed, ok")
+
+    # a directory that is inside itself, which a computer never makes
+    d.pc("mmd", "::loop")
+    d.put("loop/one", b"1")
+    with open(d.image, "r+b") as f:
+        at, first = d.entry(f, b"LOOP       ")
+        f.seek(at + 20)
+        f.write(bytes(2))
+        f.seek(at + 26)
+        f.write(struct.pack("<H", 2))
+    d.sync(-1)
+    assert d.has("b1.bin") and not d.has("loop/loop")
+    with open(d.image, "r+b") as f:
+        f.seek(at + 20)
+        f.write(struct.pack("<H", first >> 16))
+        f.seek(at + 26)
+        f.write(struct.pack("<H", first & 0xffff))
+    d.sync(0)
+    assert d.read("loop/one") == b"1"
+    print("a directory inside itself: ok")
+
     with open(d.image, "r+b") as f:
         f.seek(510)
         f.write(bytes(2))
@@ -156,6 +207,25 @@ def share():
     assert d.has("b1.bin")
     d.end()
     print("a volume that is none: nothing deleted, ok")
+
+
+def remove():
+    def run(*args):
+        return subprocess.run(["./usbdrop_share_test", "remove", "apps", *args], check=False).returncode
+
+    os.makedirs("kept/in")
+    for i in range(300):
+        os.makedirs(f"apps/A.app/d{i % 7}", exist_ok=True)
+        with open(f"apps/A.app/d{i % 7}/{i}", "wb"):
+            pass
+    os.makedirs("apps/B.app")
+    os.symlink(os.path.abspath("kept"), "apps/A.app/link")
+    os.symlink(os.path.abspath("kept"), "apps/L.app")
+    inode = os.stat("apps/A.app").st_ino
+    assert run("A.app", str(inode + 1)) == 1 and os.path.exists("apps/A.app/d0/0")          # another one is in its place
+    assert run("A.app", str(inode)) == 0 and run("L.app") == 0 and run("none") == 0
+    assert os.listdir("apps") == ["B.app"] and os.listdir("kept") == ["in"]
+    print("deleting a bundle: nothing outside it, ok")
 
 
 FILE, PROGRAM, LINK, DIRECTORY = 0o100644, 0o100755, 0o120777, 0o40755
@@ -194,6 +264,7 @@ def archives():
     A = "Payload/A.app/"
     bad = {"up": [(A + "../../e", b"x", FILE)], "absolute": [(A + "/etc/x", b"x", FILE)], "link out": [(A + "l", b"/etc", LINK)],
            "link up": [(A + "d/l", b"../../x", LINK)], "link through": [(A + "l", b"a/../../x", LINK)],
+           "link through a link": [(A + "d/up", b"..", LINK), (A + "l", b"d/up/../x", LINK)], "too deep": [(A + "d/" * 200 + "x", b"x", FILE)],
            "twice": [(A + "a", b"x", FILE), (A + "a", b"y", FILE)], "two bundles": [(A + "a", b"x", FILE), ("Payload/B.app/a", b"x", FILE)],
            "no bundle": [("foo", b"x", FILE)], "a pipe": [(A + "a", b"", 0o10644)],
            "through a link": [(A + "l", b"d", LINK), (A + "d/x", b"", FILE), (A + "l/y", b"x", FILE)]}
@@ -215,5 +286,6 @@ def archives():
 share()
 subprocess.run(["./usb_msc_test", "--image", "fuzz.img", "64"], check=True)
 subprocess.run(["./fatdrop_test", "fuzz.img", "fuzz", "3000"], check=True)
+remove()
 archives()
 print("usbdrop-test: ok")

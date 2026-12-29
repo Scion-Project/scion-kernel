@@ -2,8 +2,9 @@
 /*
  * usbdrop_install.h: an .ipa into /var/jb/Applications, for usbdropd.c, whose say() and T() it uses.
  *
- * Installing: the bundle into /var/jb/Applications, owned by mobile (SpringBoard
- * deletes it as mobile), registered with uicache. An application still under Apple's DRM or made for a later iOS is refused.
+ * Installing: the bundle into /var/jb/Applications, owned by mobile (SpringBoard deletes it as mobile), registered with uicache.
+ * That directory is mobile's too, so the bundle is unpacked, looked at and given to mobile inside one of root's own (0700, held
+ * open), and only a finished one is moved out of it. An application still under Apple's DRM or made for a later iOS is refused.
  */
 #ifndef _USBDROP_INSTALL_H_
 #define _USBDROP_INSTALL_H_
@@ -17,6 +18,7 @@
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include "ipazip.h"
+#include "tree_at.h"
 #include "usbdrop_share.h"
 
 #define APPS            "/private/var/jb/Applications"
@@ -25,18 +27,19 @@
 
 /* ---- property lists ---- */
 
+/* path from the open directory in (AT_FDCWD: a whole path) */
 static CFDictionaryRef
-plist_read(const char *path)
+plist_read(int in, const char *path)
 {
 	struct stat st;
 	CFPropertyListRef p = NULL;
 	uint8_t *raw;
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	int fd = openat(in, path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
 	if (fd < 0) {
 		return NULL;
 	}
-	if (fstat(fd, &st) == 0 && st.st_size > 0 && st.st_size < 4 << 20 && (raw = malloc((size_t)st.st_size)) != NULL) {
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < 4 << 20 && (raw = malloc((size_t)st.st_size)) != NULL) {
 		if (read(fd, raw, (size_t)st.st_size) == st.st_size) {
 			CFDataRef d = CFDataCreate(NULL, raw, st.st_size);
 
@@ -65,57 +68,40 @@ plist_string(CFDictionaryRef d, CFStringRef key, char *out, size_t cap)
 
 /* ---- installing ---- */
 
-/* rm -rf, and never through a link */
+/* name in the open directory in, and all below it, mobile's; never through a link */
 static int
-remove_tree(const char *path)
+own_tree(int in, const char *name)
 {
 	struct stat st;
 	struct dirent *de;
 	DIR *dir;
+	int fd, r = 0;
 
-	if (lstat(path, &st) != 0) {
-		return errno == ENOENT ? 0 : -1;
-	}
-	if (!S_ISDIR(st.st_mode)) {
-		return unlink(path);
-	}
-	if ((dir = opendir(path)) == NULL) {
+	if (fstatat(in, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
 		return -1;
 	}
-	while ((de = readdir(dir)) != NULL) {
-		char sub[PATH_MAX];
-
-		if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0 && share_join(sub, sizeof(sub), path, de->d_name)) {
-			(void)remove_tree(sub);
-		}
+	if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) {
+		return fchownat(in, name, MOBILE, MOBILE, AT_SYMLINK_NOFOLLOW);
 	}
-	closedir(dir);
-	return rmdir(path);
-}
-
-static int
-own_tree(const char *path)
-{
-	struct stat st;
-	struct dirent *de;
-	DIR *dir;
-	int r = 0;
-
-	if (lstat(path, &st) != 0 || lchown(path, MOBILE, MOBILE) != 0) {
+	if ((fd = openat(in, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
 		return -1;
 	}
-	if (!S_ISDIR(st.st_mode)) {
-		return S_ISREG(st.st_mode) ? chmod(path, st.st_mode & 0777) : 0;      /* chown took nothing off, but be sure */
+	if (S_ISREG(st.st_mode)) {
+		r = fchown(fd, MOBILE, MOBILE) != 0 || fchmod(fd, st.st_mode & 0777) != 0 ? -1 : 0;   /* chown took nothing off, but be sure */
+		close(fd);
+		return r;
 	}
-	if ((dir = opendir(path)) == NULL) {
+	if ((dir = fdopendir(fd)) == NULL) {
+		close(fd);
 		return -1;
 	}
 	while (r == 0 && (de = readdir(dir)) != NULL) {
-		char sub[PATH_MAX];
-
 		if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0) {
-			r = share_join(sub, sizeof(sub), path, de->d_name) ? own_tree(sub) : -1;
+			r = own_tree(fd, de->d_name);
 		}
+	}
+	if (r == 0) {
+		r = fchown(fd, MOBILE, MOBILE);
 	}
 	closedir(dir);
 	return r;
@@ -141,16 +127,13 @@ uicache(const char *verb, const char *path)
 
 /* 1: the program's code is encrypted (from the App Store, as Apple gives it out): it cannot run here. 0: not; -1: no arm64 program */
 static int
-encrypted(const char *path)
+encrypted(int fd)
 {
-	uint8_t head[4096];
+	uint8_t head[4096] = { 0 };
 	struct mach_header_64 *mh = (struct mach_header_64 *)(void *)head;
-	int fd = open(path, O_RDONLY | O_CLOEXEC), result = -1;
+	int result = -1;
 	off_t at = 0;
 
-	if (fd < 0) {
-		return -1;
-	}
 	if (pread(fd, head, sizeof(head), 0) >= (ssize_t)sizeof(struct fat_header) && OSSwapBigToHostInt32(*(uint32_t *)(void *)head) == FAT_MAGIC) {
 		uint32_t n = OSSwapBigToHostInt32(((struct fat_header *)(void *)head)->nfat_arch);
 		struct fat_arch *fa = (struct fat_arch *)(void *)(head + sizeof(struct fat_header));
@@ -185,7 +168,6 @@ encrypted(const char *path)
 		}
 		free(cmds);
 	}
-	close(fd);
 	return result;
 }
 
@@ -217,7 +199,7 @@ installed(const char *id, char *path, size_t cap)
 		CFDictionaryRef d;
 
 		if (de->d_name[0] == '.' || snprintf(plist, sizeof(plist), "%s/%s/Info.plist", APPS, de->d_name) >= (int)sizeof(plist) ||
-		    (d = plist_read(plist)) == NULL) {
+		    (d = plist_read(AT_FDCWD, plist)) == NULL) {
 			continue;
 		}
 		if (plist_string(d, CFSTR("CFBundleIdentifier"), other, sizeof(other)) && strcmp(other, id) == 0) {
@@ -235,15 +217,15 @@ installed(const char *id, char *path, size_t cap)
 static bool
 install(const char *ipa, char *name, size_t name_cap, char *why, size_t why_cap)
 {
-	static const char stage[] = APPS "/.usbdrop", old[] = APPS "/.usbdrop-old";
-	char bundle[PATH_MAX], path[PATH_MAX], target[PATH_MAX], id[256], exe[256], min[32], os[32] = "";
+	static const char stage[] = ".usbdrop", old[] = ".usbdrop-old";
+	char target[PATH_MAX], id[256], exe[256], min[32], os[32] = "";
 	size_t os_len = sizeof(os) - 1;
 	CFDictionaryRef info = NULL;
 	struct ipazip z;
 	struct statfs fs;
 	struct stat st;
 	bool ok = false, replaced = false;
-	int fd = open(ipa, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int fd = open(ipa, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC), apps = -1, in = -1, bundle = -1, program = -1;
 
 	snprintf(why, why_cap, "%s", fd < 0 ? strerror(errno) : "");
 	if (fd < 0) {
@@ -254,23 +236,34 @@ install(const char *ipa, char *name, size_t name_cap, char *why, size_t why_cap)
 		close(fd);
 		return false;
 	}
-	(void)remove_tree(stage);
-	(void)remove_tree(old);
-	if (mkdir(stage, 0755) != 0 || statfs(stage, &fs) != 0) {
+	if ((apps = open(APPS, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) {
 		snprintf(why, why_cap, "%s: %s", APPS, strerror(errno));
+		goto out;
+	}
+	(void)tree_remove_at(apps, stage, 0);
+	(void)tree_remove_at(apps, old, 0);
+	if (mkdirat(apps, stage, 0700) != 0 || (in = openat(apps, stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0 ||
+	    fstat(in, &st) != 0 || fstatfs(in, &fs) != 0) {
+		snprintf(why, why_cap, "%s: %s", APPS, strerror(errno));
+		goto out;
+	}
+	if (st.st_uid != geteuid() || (st.st_mode & 077) != 0) {
+		snprintf(why, why_cap, "%s: %s", APPS, strerror(EPERM));        /* not the one just made: exchanged */
 		goto out;
 	}
 	if ((uint64_t)fs.f_bavail * fs.f_bsize < ipazip_total(&z) + (200ull << 20)) {
 		snprintf(why, why_cap, "%s", T("za mało wolnego miejsca w telefonie", "not enough free space on the phone"));
 		goto out;
 	}
-	if (ipazip_unpack(&z, stage) != 0) {
+	if (ipazip_unpack(&z, in) != 0) {
 		snprintf(why, why_cap, "%s", z.error);
 		goto out;
 	}
-	snprintf(bundle, sizeof(bundle), "%s/%s", stage, z.app);
-	snprintf(path, sizeof(path), "%s/Info.plist", bundle);
-	info = plist_read(path);
+	if ((bundle = openat(in, z.app, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		snprintf(why, why_cap, "%s", strerror(errno));
+		goto out;
+	}
+	info = plist_read(bundle, "Info.plist");
 	if (!plist_string(info, CFSTR("CFBundleIdentifier"), id, sizeof(id)) || !plist_string(info, CFSTR("CFBundleExecutable"), exe, sizeof(exe)) ||
 	    strchr(id, '/') != NULL || id[0] == '.' || strchr(exe, '/') != NULL) {
 		snprintf(why, why_cap, "%s", T("brak poprawnego Info.plist", "no usable Info.plist"));
@@ -288,11 +281,11 @@ install(const char *ipa, char *name, size_t name_cap, char *why, size_t why_cap)
 		snprintf(why, why_cap, T("wymaga iOS %s, a telefon ma %s", "it needs iOS %s, the phone has %s"), min, os);
 		goto out;
 	}
-	snprintf(path, sizeof(path), "%s/%s", bundle, exe);
-	switch (encrypted(path)) {
+	program = openat(bundle, exe, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	switch (program >= 0 ? encrypted(program) : -1) {
 	case 1:
-		snprintf(why, why_cap, "%s", T("jest zaszyfrowana przez App Store (DRM); potrzebna jest wersja odszyfrowana",
-		    "it is encrypted by the App Store (DRM); a decrypted copy is needed"));
+		snprintf(why, why_cap, "%s", T("zaszyfrowanych aplikacji z App Store nie można zainstalować",
+		    "encrypted App Store apps can't be installed"));
 		goto out;
 	case 0:
 		break;
@@ -300,7 +293,7 @@ install(const char *ipa, char *name, size_t name_cap, char *why, size_t why_cap)
 		snprintf(why, why_cap, "%s", T("nie zawiera programu dla arm64", "there is no arm64 program in it"));
 		goto out;
 	}
-	if (chmod(path, 0755) != 0 || own_tree(bundle) != 0) {
+	if (fchmod(program, 0755) != 0 || own_tree(in, z.app) != 0) {
 		snprintf(why, why_cap, "%s", strerror(errno));
 		goto out;
 	}
@@ -308,26 +301,26 @@ install(const char *ipa, char *name, size_t name_cap, char *why, size_t why_cap)
 	replaced = installed(id, target, sizeof(target));
 	if (replaced) {
 		(void)uicache("-u", target);    /* it reads the bundle's Info.plist: before the files go */
-		if (rename(target, old) != 0) {
+		if (renameat(apps, strrchr(target, '/') + 1, apps, old) != 0) {
 			snprintf(why, why_cap, "%s", strerror(errno));
 			(void)uicache("-p", target);
 			goto out;
 		}
 	} else {
 		snprintf(target, sizeof(target), "%s/%s", APPS, z.app);
-		if (lstat(target, &st) == 0) {
+		if (fstatat(apps, z.app, &st, AT_SYMLINK_NOFOLLOW) == 0) {
 			snprintf(target, sizeof(target), "%s/%s.app", APPS, id);
 		}
 	}
-	if (rename(bundle, target) != 0) {
+	if (renameat(in, z.app, apps, strrchr(target, '/') + 1) != 0) {
 		snprintf(why, why_cap, "%s", strerror(errno));
 	} else if (uicache("-p", target) != 0) {
 		snprintf(why, why_cap, "%s", T("system nie przyjął rejestracji", "the system did not take the registration"));
-		(void)remove_tree(target);
+		(void)tree_remove_at(apps, strrchr(target, '/') + 1, 0);
 	} else {
 		ok = true;
 	}
-	if (!ok && replaced && rename(old, target) == 0) {
+	if (!ok && replaced && renameat(apps, old, apps, strrchr(target, '/') + 1) == 0) {
 		(void)uicache("-p", target);
 	}
 out:
@@ -336,8 +329,20 @@ out:
 	}
 	ipazip_close(&z);
 	close(fd);
-	(void)remove_tree(stage);
-	(void)remove_tree(old);
+	if (program >= 0) {
+		close(program);
+	}
+	if (bundle >= 0) {
+		close(bundle);
+	}
+	if (in >= 0) {
+		close(in);
+	}
+	if (apps >= 0) {
+		(void)tree_remove_at(apps, stage, 0);
+		(void)tree_remove_at(apps, old, 0);
+		close(apps);
+	}
 	return ok;
 }
 

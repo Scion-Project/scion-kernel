@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include "tree_at.h"
 
 #define SIDELOAD_APPS           "/var/jb/Applications"
 #define SIDELOAD_UICACHE        "/var/jb/usr/bin/uicache"
@@ -43,7 +44,8 @@ enum sideload_choice { SIDELOAD_KEEP, SIDELOAD_HIDE, SIDELOAD_DELETE };
 static CFMutableDictionaryRef sideload_deleted;
 static bool sideload_asking;
 
-/* the directory in SIDELOAD_APPS of the application with this identifier; the caller frees it. NULL: it is not one of these */
+/* the directory in SIDELOAD_APPS of the application with this identifier, if it is a real one that this process may delete (a
+ * package's, root's, is the package manager's to remove); the caller frees it. NULL: it is not one of these */
 static char *
 sideload_find(id bundle_id)
 {
@@ -56,8 +58,10 @@ sideload_find(id bundle_id)
 		CFURLRef url;
 		CFDictionaryRef info;
 		CFTypeRef name;
+		struct stat st;
 
 		if (entry->d_name[0] == '.' || snprintf(path, sizeof(path), "%s/%s", SIDELOAD_APPS, entry->d_name) >= (int)sizeof(path) ||
+		    lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || access(path, W_OK) != 0 ||
 		    (url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), true)) == NULL) {
 			continue;
 		}
@@ -133,36 +137,20 @@ application_icon_uninstallable(id self, SEL selector)
 
 /* ---- the deletion ---- */
 
-/* rm -rf, and never through a link; 0 or -1 */
+/* the bundle at path, if it still is that inode, and nothing outside SIDELOAD_APPS (tree_at.h); 0 or -1 */
 static int
-sideload_remove_tree(const char *path)
+sideload_remove(const char *path, uint64_t inode)
 {
-	struct stat st;
-	struct dirent *entry;
-	DIR *dir;
-	int result = 0;
+	int apps = open(SIDELOAD_APPS, O_RDONLY | O_DIRECTORY | O_CLOEXEC), result, error;
 
-	if (lstat(path, &st) != 0) {
+	if (apps < 0) {
 		return -1;
 	}
-	if (!S_ISDIR(st.st_mode)) {
-		return unlink(path);
-	}
-	if ((dir = opendir(path)) == NULL) {
-		return -1;
-	}
-	while ((entry = readdir(dir)) != NULL) {
-		char child[1024];
-
-		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-			continue;
-		}
-		if (snprintf(child, sizeof(child), "%s/%s", path, entry->d_name) >= (int)sizeof(child) || sideload_remove_tree(child) != 0) {
-			result = -1;
-		}
-	}
-	closedir(dir);
-	return result == 0 ? rmdir(path) : -1;
+	result = tree_remove_at(apps, strrchr(path, '/') + 1, inode);
+	error = errno;
+	close(apps);
+	errno = error;
+	return result;
 }
 
 static void
@@ -195,7 +183,7 @@ sideload_delete_later(CFStringRef bundle_id, const char *path)
 			say("hakios: uninstall: %s: %s\n", going, there != 0 ? "installed again meanwhile, kept" : "gone already");
 		} else {
 			sideload_unregister(going);
-			if (sideload_remove_tree(going) == 0) {
+			if (sideload_remove(going, inode) == 0) {
 				say("hakios: uninstall: %s: deleted\n", going);
 			} else {
 				say("hakios: uninstall: %s: not all of it could be deleted (%s)\n", going, strerror(errno));
@@ -362,34 +350,60 @@ source_uninstall(id self, SEL selector, id bundle_id, id options, id completion)
 	}
 }
 
-/* From the constructor, and again as images come: SpringBoardHome's classes may be later than this library */
+/*
+ * From the constructor, and again as images come: SpringBoardHome's classes may be later than this library. All six or none:
+ * what is known of the arguments and of the completion block is 20F66's, so another method in one of these places (another
+ * Darwin userland, a tweak) leaves Remove App as Apple made it.
+ */
 static void
 sideload_uninstall_install(void)
 {
-	static const char *const classes[] = { "SBApplication", "SBIconController", "SBLeafIcon", "SBSpringBoardApplicationIcon",
-		                               "SBApplicationController", "SBHApplicationDataSource" };
+	static const struct {
+		const char *class_name, *selector;
+		uintptr_t at;
+		IMP ours;
+	} methods[] = {
+		{ "SBApplication", "isUninstallSupported", 0x1c4b23b40UL, (IMP)application_uninstallable },
+		{ "SBIconController", "isUninstallSupportedForIcon:", 0x1c4be8084UL, (IMP)icon_uninstallable_for },
+		{ "SBLeafIcon", "isUninstallSupported", 0x1c4550844UL, (IMP)leaf_icon_uninstallable },
+		{ "SBSpringBoardApplicationIcon", "isUninstallSupported", 0x1c4f501d4UL, (IMP)application_icon_uninstallable },
+		{ "SBApplicationController", "requestUninstallApplicationWithBundleIdentifier:options:withCompletion:", 0x1c4c606c4UL,
+		  (IMP)request_uninstall },
+		{ "SBHApplicationDataSource", "uninstallApplicationWithBundleIdentifier:options:completion:", 0x1c45a6c40UL,
+		  (IMP)source_uninstall },
+	};
+	enum { METHODS = sizeof(methods) / sizeof(methods[0]) };
+	static bool looked;
+	IMP theirs[METHODS];
 
-	if (sideload_deleted != NULL) {
+	if (looked) {
 		return;
 	}
-	for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
-		if (objc_getClass(classes[i]) == NULL) {
+	for (size_t i = 0; i < METHODS; i++) {
+		if (objc_getClass(methods[i].class_name) == NULL) {
 			return;
 		}
 	}
+	looked = true;
+	for (size_t i = 0; i < METHODS; i++) {
+		Method method = class_getInstanceMethod(objc_getClass(methods[i].class_name), sel_registerName(methods[i].selector));
+
+		theirs[i] = method != NULL ? method_getImplementation(method) : NULL;
+		if (theirs[i] == NULL || (uintptr_t)theirs[i] != methods[i].at + slide) {
+			say("hakios: uninstall: -[%s %s] is not 20F66's: Remove App left as it is\n", methods[i].class_name, methods[i].selector);
+			return;
+		}
+	}
+	original_application_uninstallable = (BOOL (*)(id, SEL))theirs[0];
+	original_icon_uninstallable_for = (BOOL (*)(id, SEL, id))theirs[1];
+	original_leaf_icon_uninstallable = (BOOL (*)(id, SEL))theirs[2];
+	original_application_icon_uninstallable = (BOOL (*)(id, SEL))theirs[3];
+	original_request_uninstall = (void (*)(id, SEL, id, id, id))theirs[4];
+	original_source_uninstall = (void (*)(id, SEL, id, id, id))theirs[5];
 	sideload_deleted = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	original_application_uninstallable = (BOOL (*)(id, SEL))replace_method("SBApplication", "isUninstallSupported", 0x1c4b23b40UL,
-	    (IMP)application_uninstallable);
-	original_icon_uninstallable_for = (BOOL (*)(id, SEL, id))replace_method("SBIconController", "isUninstallSupportedForIcon:", 0x1c4be8084UL,
-	    (IMP)icon_uninstallable_for);
-	original_leaf_icon_uninstallable = (BOOL (*)(id, SEL))replace_method("SBLeafIcon", "isUninstallSupported", 0x1c4550844UL,
-	    (IMP)leaf_icon_uninstallable);
-	original_application_icon_uninstallable = (BOOL (*)(id, SEL))replace_method("SBSpringBoardApplicationIcon", "isUninstallSupported",
-	    0x1c4f501d4UL, (IMP)application_icon_uninstallable);
-	original_request_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBApplicationController",
-	    "requestUninstallApplicationWithBundleIdentifier:options:withCompletion:", 0x1c4c606c4UL, (IMP)request_uninstall);
-	original_source_uninstall = (void (*)(id, SEL, id, id, id))replace_method("SBHApplicationDataSource",
-	    "uninstallApplicationWithBundleIdentifier:options:completion:", 0x1c45a6c40UL, (IMP)source_uninstall);
+	for (size_t i = 0; i < METHODS; i++) {
+		(void)replace_method(methods[i].class_name, methods[i].selector, methods[i].at, methods[i].ours);
+	}
 }
 
 #endif /* _SIDELOAD_UNINSTALL_H_ */
