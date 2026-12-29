@@ -534,22 +534,22 @@ test_writes(void)
 						enum ufs_guard_rule got;
 
 						command(u, 1, 0, 0x8a, lba, lengths[l]);
-						got = ufs_guard_command(&g, u);
+						got = ufs_guard_command(&g, u, false);
 						CHECK((got == UFS_GUARD_PASS) == want, "WRITE(16) of %u at %llu: %s", lengths[l],
 						    (unsigned long long)lba, ufs_guard_rule_name(got));
 						if (lba <= UINT32_MAX && lengths[l] <= 0xffff) {
 							command(u, 1, 0, 0x2a, lba, lengths[l]);
-							CHECK(ufs_guard_command(&g, u) == got, "WRITE(10) and (16) differ");
+							CHECK(ufs_guard_command(&g, u, false) == got, "WRITE(10) and (16) differ");
 						}
 						command(u, 1, 1, 0x8a, lba, lengths[l]);
-						CHECK(ufs_guard_command(&g, u) == UFS_GUARD_OTHER_UNIT, "unit 1");
+						CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_OTHER_UNIT, "unit 1");
 					}
 				}
 			}
 		}
 	}
 	command(u, 1, 0, 0x8a, (1ull << 32) + 10240, 1);
-	CHECK(ufs_guard_command(&g, u) == UFS_GUARD_TABLE, "WRITE(16): all 64 bits of the block count");
+	CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_TABLE, "WRITE(16): all 64 bits of the block count");
 	/* which rule: the strongest */
 	CHECK(ufs_guard_write_rule(&g, 0, 0, 1) == UFS_GUARD_TABLE, "the MBR");
 	CHECK(ufs_guard_write_rule(&g, 0, 1, 1) == UFS_GUARD_TABLE, "the primary header");
@@ -602,7 +602,7 @@ test_writes(void)
 			enum ufs_guard_rule got, want;
 
 			command(u, 1, (uint8_t)lun, (uint8_t)op, 10240, 1);
-			got = ufs_guard_command(&g, u);
+			got = ufs_guard_command(&g, u, false);
 			want = reader ? UFS_GUARD_PASS : op != 0x2a && op != 0x8a && op != 0x35 ? UFS_GUARD_NEVER_SENT :
 			    lun >= 0x80 ? UFS_GUARD_WELL_KNOWN : lun != 0 ? UFS_GUARD_OTHER_UNIT : UFS_GUARD_PASS;
 			CHECK(got == want, "operation %02x of unit %02x: %s", op, lun, ufs_guard_rule_name(got));
@@ -611,27 +611,45 @@ test_writes(void)
 	for (unsigned type = 0; type < 0x40; type++) {
 		if (type != 0 && type != 1 && type != 0x16) {
 			command(u, (uint8_t)type, 0, 0x28, 0, 1);
-			CHECK(ufs_guard_command(&g, u) == UFS_GUARD_NEVER_SENT, "transaction type %02x", type);
+			CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_NEVER_SENT, "transaction type %02x", type);
 		}
 	}
 	for (unsigned fn = 0; fn < 256; fn++) {
 		command(u, 0x16, 0, 0, 0, 0);
 		u[5] = (uint8_t)fn;
-		CHECK((ufs_guard_command(&g, u) == UFS_GUARD_PASS) == (fn == 1), "query function %02x", fn);
+		CHECK((ufs_guard_command(&g, u, false) == UFS_GUARD_PASS) == (fn == 1), "query function %02x", fn);
+	}
+	/* RPMB's two security protocol commands: of no other unit, and only while its unit is read */
+	for (int out = 0; out <= 1; out++) {
+		uint8_t op = (uint8_t)(out ? 0xb5 : 0xa2);
+
+		command(u, 1, 0xc4, op, 0, 0);
+		CHECK(ufs_guard_command(&g, u, true) == UFS_GUARD_NEVER_SENT, "RPMB's %02x, another protocol", op);
+		u[17] = 0xec;
+		CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_NEVER_SENT, "RPMB's %02x, not while its unit is read", op);
+		CHECK(ufs_guard_command(&g, u, true) == UFS_GUARD_PASS, "RPMB's %02x, while its unit is read", op);
+		for (unsigned lun = 0; lun < 256; lun++) {
+			if (lun == 0xc4) {
+				continue;
+			}
+			command(u, 1, (uint8_t)lun, op, 0, 0);
+			u[17] = 0xec;
+			CHECK(ufs_guard_command(&g, u, true) == UFS_GUARD_NEVER_SENT, "%02x of unit %02x, while RPMB is read", op, lun);
+		}
 	}
 	/* stopped: no write, and the cache may still be flushed; read only and unarmed: neither */
 	g.stopped = true;
 	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_STOPPED, "a write, stopped");
 	CHECK(ufs_guard_write_rule(&g, 0, 15360, 1) == UFS_GUARD_DENIED, "userdata, stopped");
 	command(u, 1, 0, 0x35, 0, 0);
-	CHECK(ufs_guard_command(&g, u) == UFS_GUARD_PASS, "a flush, stopped");
+	CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_PASS, "a flush, stopped");
 	g.read_only = true;
-	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_READ_ONLY && ufs_guard_command(&g, u) == UFS_GUARD_READ_ONLY, "read only");
+	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_READ_ONLY && ufs_guard_command(&g, u, false) == UFS_GUARD_READ_ONLY, "read only");
 	memset(&g, 0, sizeof(g));
 	g.device = &ufs_guard_frankel;
-	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_DEFAULT_DENY && ufs_guard_command(&g, u) == UFS_GUARD_DEFAULT_DENY, "unarmed");
+	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_DEFAULT_DENY && ufs_guard_command(&g, u, false) == UFS_GUARD_DEFAULT_DENY, "unarmed");
 	command(u, 1, 0xd0, 0x1b, 0, 0);
-	CHECK(ufs_guard_command(&g, u) == UFS_GUARD_PASS, "the device woken before anything is armed");
+	CHECK(ufs_guard_command(&g, u, false) == UFS_GUARD_PASS, "the device woken before anything is armed");
 	CHECK(arm(&g, "scion") == NULL, "armed");
 	g.armed = false;                                /* the list filled in, and not yet in force */
 	CHECK(ufs_guard_write_rule(&g, 0, 10240, 1) == UFS_GUARD_DEFAULT_DENY, "a list that is not in force");

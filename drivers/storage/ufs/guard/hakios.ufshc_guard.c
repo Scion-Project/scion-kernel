@@ -71,7 +71,7 @@ ufshc_guard_stop(const char *why)
 void
 hc_guard_refused(const uint8_t *upiu)
 {
-	enum ufs_guard_rule rule = hc_pol.guard == NULL ? UFS_GUARD_PASS : ufs_guard_command(&hc_guard, upiu);
+	enum ufs_guard_rule rule = hc_pol.guard == NULL ? UFS_GUARD_PASS : ufs_guard_command(&hc_guard, upiu, hc_pol.rpmb);
 	uint64_t n;
 
 	if (rule == UFS_GUARD_PASS) {

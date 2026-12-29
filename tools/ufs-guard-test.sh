@@ -58,7 +58,7 @@ G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e:
 G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e: case 0x04:
 G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e: case 0x3b:
 G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e: case 0x93:
-G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e: case 0xb5:
+G@case 0x9e:                              /* SERVICE ACTION IN(16) */@case 0x9e: case 0xba:
 G@if (ufs_guard_never(d, name)) {@if (false && ufs_guard_never(d, name)) {
 G@if (!ufs_guard_listed(d->own, d->own_count, name)) {@if (false && !ufs_guard_listed(d->own, d->own_count, name)) {
 G@if (g->allowed_count == UFS_GUARD_ALLOWED) {@if (g->allowed_count > UFS_GUARD_ALLOWED) {
@@ -120,5 +120,8 @@ F@"frp*", @
 F@"devinfo*", @
 F@"scion*", "ios*",@"*", "ios*",
 F@.slots_are_theirs = true,@.slots_are_theirs = false,
+G@rpmb_read && lun == UFS_GUARD_RPMB_UNIT &&@lun == UFS_GUARD_RPMB_UNIT &&
+G@(cdb[0] == 0xb5 || cdb[0] == 0xa2)@(cdb[0] == 0xb5)
+G@cdb[1] == 0xec@cdb[1] != 0xec
 M
 echo "ufs-guard-test: ok ($n broken copies caught)"
