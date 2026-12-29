@@ -88,8 +88,12 @@ def approval(pr, reviews, owners):
 
 def decide(pr, reviews, comments, status, owners, base="main"):
     """(action, text): none, wait (text said once to the author), ci, tell, or merge."""
-    if pr["user"]["login"] in owners or pr["state"] != "open" or asked(pr, comments) is None:
+    if pr["user"]["login"] in owners or pr["state"] != "open":
         return "none", ""
+    if asked(pr, comments) is None:  # nothing to merge yet, but the approval starts the check, so the author can see it
+        who, why = approval(pr, reviews, owners)
+        ready = not why and CI_REVIEWER in who and pr["base"]["ref"] == base and not pr["draft"] and pr["mergeable"]
+        return ("ci", "") if ready and status is None else ("none", "")
     if pr["base"]["ref"] != base:
         return "wait", f"it is not against `{base}`"
     if pr["draft"]:
@@ -132,8 +136,8 @@ def look_in(repo, base, context, owners, state, dry):
             continue
         comments = every(f"/repos/{repo}/issues/{n}/comments")
         request = asked(item, comments)
-        if request is None:
-            continue
+        if request is None and context is None:
+            continue  # no check to start, nothing asked
         pr = api("GET", f"/repos/{repo}/pulls/{n}")
         sha = pr["head"]["sha"]
         action, text = decide(pr, every(f"/repos/{repo}/pulls/{n}/reviews"), comments, check_state(repo, sha, context), owners, base)
