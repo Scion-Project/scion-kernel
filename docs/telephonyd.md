@@ -1,9 +1,9 @@
-# telephonyd: CoreTelephony's server, saying "no SIM"
+# telephonyd: CoreTelephony's server
 
 `userland/src/telephonyd.m`, launchd job `userland/com.hakios.telephonyd.plist` (`/redwood/bin/telephonyd`, started on
 demand). It stands in for Apple's CommCenter, which stays out of the image (`userland/mkjobs.py`'s DENY: it needs an Apple
 baseband on PCIe). telephonyd serves CommCenter's two client services and gives every CoreTelephony client the answers of
-a device with no SIM and no service.
+a device with no SIM and no service, until the kernel's modem has registered on a network: then those of one subscription.
 
 ## Why
 
@@ -70,15 +70,16 @@ a handful of times per session. telephonyd leaves them alone.
 
 `modem_read()` reads the kernel's `kern.hakios.cellular_up`, `_registered`, `_bars`, `_dbm`, `_radio` and `_operator`
 (published by `drivers/modem/hakios.mpss.c` on redwood and by the Exynos 9810's Shannon driver, `drivers/modem/shannon/hakios.shannon_sysctl.c`,
-with `cp=N`; see [cellular.md](cellular.md)). `have_subscription()` decides whether there is a SIM to describe. It is
-false today, because the kernel publishes registration and signal but no SIM state. When the kernel publishes a SIM, the
-work goes in these places:
+with `cp=N`; see [cellular.md](cellular.md)). `have_subscription()` says yes once the modem is up and registered (it
+does not register without a SIM); boot-arg `tel_sim=0` keeps it at no. Then:
 
-- `have_subscription()`, to turn it on.
-- The `getSubscriptionInfo:` / `getActiveContexts:` answers in `answer_for()`, to describe the subscription.
-- `answer_for()` and `serve_ctserver()`, for that subscription's operator, MCC/MNC, registration and signal.
+- `telephonyd_sim.h`: the subscription, its network, MCC and MNC, registration and signal; the ISO country from the system's own country bundles. No ICCID or
+  phone number: the identifiers are made up.
+- `telephonyd_data.h`: the bytes used, kept across boots.
+- `serve_ctserver()`: the Mobile Data switch, `kern.hakios.cellular_data_on`.
+- `telephonyd_watch.h`: the clients told when something of this changes, looked at every 2 s.
 
-The status bar keeps getting its bars from `inject_sb.c` until then.
+The status bar's bars and the network's name in it come from `inject_sb.c`.
 
 ## Debugging
 

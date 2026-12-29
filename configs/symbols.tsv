@@ -101,6 +101,7 @@ APPSYNC	arg	appsync	CPU, memory and boot	k	(patch)
 AUTOUNLOCK	arg	autounlock	User space	u	inject_sb.c	
 AVF_EXIT	arg	avf_exit	CPU, memory and boot	k	loader_return.c	
 BACKLIGHT	arg	backlight	GPU and display	k	SweetBacklight.cpp,hakios.backlight.cpp	
+BASEBAND	arg	baseband	Loader	l	loader.c	the iPhone's /baseband node, its type and compatible alone (no IMEI, no functions): MobileGestalt's
 BATTERY	arg	battery	Audio and battery	kl	hakios.adsp.c,hakios.battery.c,hakios.scfb_battery.c,loader.c	
 BATTMGR	arg	battmgr	Audio and battery	k	hakios.adsp.c	every property once, for the log (which number is which on this phone's firmware)
 BB_MG	arg	bb_mg	User space	u	sbmg.c	
@@ -936,6 +937,7 @@ SYSTEM_APFS	arg	system_apfs	Storage and APFS	ku	hakios.filevol.c,hakios.ufs.c,in
 SYSTRACE	arg	systrace	Debugging	k	hakios.exec.c,hakios.systrace.c,user_exception_trace.c	
 SYSTRACE_NAME	arg	systrace_name	User space	k	hakios.systrace.c	
 TEE_PROBE	arg	tee_probe	User space	k	hakios.exynos_tee.c	one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
+TEL_SIM	arg	tel_sim	User space	u	telephonyd.m	
 THERMAL_LOG	arg	thermal_log	Chip, thermal and PMIC	k	hakios.thermal.c	a summary line this often (0: only on a rise; 60)
 THERMAL_TM0	arg	thermal_tm0	Chip, thermal and PMIC	k	hakios.thermal.c	
 THERMAL_TM1	arg	thermal_tm1	Chip, thermal and PMIC	k	hakios.thermal.c	

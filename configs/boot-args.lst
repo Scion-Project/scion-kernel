@@ -102,6 +102,7 @@ appsync	k
 autounlock	u
 avf_exit	k
 backlight	k
+baseband	l
 battery	kl
 battery_shared_pa	k
 battery_stop	k
@@ -964,6 +965,7 @@ system_apfs	ku
 systrace	k
 systrace_name	k
 tee_probe	k
+tel_sim	u
 thermal	k
 thermal_log	k
 thermal_poll	k

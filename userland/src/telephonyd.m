@@ -47,12 +47,11 @@
  * The other services in CommCenter's plist (cupolicy, carrierspace, atcs, the CellularPlan daemon, ...) are
  * asked for a handful of times a session and are left alone.
  *
- * The modem: this is meant to become the place where the phone's own modem state reaches CoreTelephony. The
- * kernel's modem drivers publish it as sysctl kern.hakios.cellular_* (drivers/modem/hakios.mpss.c on redwood;
- * the Exynos 9810's Shannon driver, drivers/modem/shannon/hakios.shannon.c, does not yet: docs/cellular.md), and
- * modem_read() below reads them. Today
- * nothing there says that a SIM is in, so have_subscription() is false and every answer is "no SIM"; that
- * function and the two subscription answers are where a real subscription goes once the kernel has one.
+ * The modem: the kernel's modem drivers publish it as sysctl kern.hakios.cellular_* (drivers/modem/hakios.mpss.c on
+ * redwood, drivers/modem/shannon/hakios.shannon_sysctl.c on the Exynos 9810), and modem_read() below reads them. Once it is
+ * registered on a network there is a SIM in it, and one subscription is described: its network, its signal, the Mobile Data
+ * switch and what was used. Without that, or with boot-arg tel_sim=0, every answer is "no SIM". No calls, no texts, no
+ * choice of the network by hand.
  *
  *   telephonyd            serve (launchd: com.hakios.telephonyd.plist)
  *   kill -USR1 <pid>      say the counts: every request and method asked so far, how often, and by whom
@@ -94,6 +93,15 @@ void xpc_release(xpc_object_t);
 xpc_object_t xpc_dictionary_create_reply(xpc_object_t);
 const char *xpc_dictionary_get_string(xpc_object_t, const char *);
 bool xpc_dictionary_apply(xpc_object_t, xpc_dictionary_applier_t);
+xpc_object_t xpc_dictionary_get_value(xpc_object_t, const char *);
+void xpc_dictionary_set_bool(xpc_object_t, const char *, bool);
+bool xpc_bool_get_value(xpc_object_t);
+void xpc_dictionary_set_value(xpc_object_t, const char *, xpc_object_t);
+xpc_object_t xpc_array_create(xpc_object_t *, size_t);
+int64_t xpc_int64_get_value(xpc_object_t);
+extern const struct _xpc_type_s _xpc_type_bool, _xpc_type_int64;
+#define XPC_TYPE_BOOL (&_xpc_type_bool)
+#define XPC_TYPE_INT64 (&_xpc_type_int64)
 
 /* libobjc's, as the runtime has it: a protocol method's types with the class names and the blocks' own signatures */
 const char *_protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
@@ -136,10 +144,16 @@ count(const char *service, NSString *what, pid_t pid)
 {
 	NSString *key = [NSString stringWithFormat:@"%s %@", service, what];
 	NSString *who = process_name(pid);
+	NSString *per = [NSString stringWithFormat:@"%@ %@", key, [who componentsSeparatedByString:@"["][0]];
+	static NSMutableSet<NSString *> *seen;  /* "service what process": the first of each process logged, not only the first of all */
 	bool first;
 
 	@synchronized(asked) {
-		first = asked[key] == nil;
+		if (seen == nil) {
+			seen = [NSMutableSet set];
+		}
+		first = ![seen containsObject:per];
+		[seen addObject:per];
 		asked[key] = @(asked[key].unsignedLongValue + 1);
 		if (askers[key] == nil) {
 			askers[key] = [NSMutableSet set];
@@ -175,6 +189,7 @@ struct modem {
 	bool published;                 /* the kernel has kern.hakios.cellular_* at all */
 	int up, registered, bars, dbm, radio;
 	char operator_[48];             /* "MCC MNC name" of the serving network, "" when none */
+	char plmn[12];                  /* its MCC and MNC, digits ("26006"), kern.hakios.cellular_plmn (the S9's driver) */
 };
 
 static int
@@ -204,6 +219,10 @@ modem_read(struct modem *m)
 	if (sysctlbyname("kern.hakios.cellular_operator", m->operator_, &size, NULL, 0) != 0) {
 		m->operator_[0] = '\0';
 	}
+	size = sizeof(m->plmn) - 1;
+	if (sysctlbyname("kern.hakios.cellular_plmn", m->plmn, &size, NULL, 0) != 0) {
+		m->plmn[0] = '\0';
+	}
 }
 
 /*
@@ -216,9 +235,19 @@ modem_read(struct modem *m)
 static bool
 have_subscription(const struct modem *m)
 {
-	(void)m;
-	return false;
+	static int wanted = -1;         /* boot-arg tel_sim=0: "no SIM" as before, whatever the modem says */
+
+	if (wanted < 0) {
+		char args[1024] = "";
+		size_t size = sizeof(args) - 1;
+
+		wanted = sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || strstr(args, "tel_sim=0") == NULL;
+	}
+	/* the Shannon driver's: the CP up and on a network means a SIM it registered with (it never registers without one) */
+	return wanted && m->published && m->up != 0 && m->registered != 0;
 }
+
+#include "telephonyd_data.h"     /* operator_parts, set_property, data_usage_record */
 
 /* ---- com.apple.commcenter.xpc: _CTServerConnection ---------------------------------------------------- */
 
@@ -226,12 +255,102 @@ have_subscription(const struct modem *m)
  * The answer to one request. Empty is "no value" for every property a request can ask for (see the top of
  * this file); requests that need more than that go here.
  */
+/*
+ * The packet properties (kPacketGetProperty / kPacketSetProperty / kPacketSetPropertyWithReply): the property is the
+ * request's own key ("kEnableCellularData": Settings' Mobile Data switch), its value a BOOL; the answer carries the same
+ * key. kEnableCellularData is the kernel's switch (data_switch_*); the others are kept here while telephonyd runs.
+ */
+static NSMutableDictionary<NSString *, NSNumber *> *packet_properties;
+
+/* the Mobile Data switch: the kernel's (kern.hakios.cellular_data_on, which takes the data off pdp_ip0), kept across boots in
+ * this program's defaults; -1: the kernel has no such switch */
+static int
+data_switch_read(void)
+{
+	int v = 0;
+	size_t size = sizeof(v);
+
+	return sysctlbyname("kern.hakios.cellular_data_on", &v, &size, NULL, 0) == 0 ? v : -1;
+}
+
+static void
+data_switch_write(bool on, bool remember)
+{
+	int v = on ? 1 : 0;
+
+	if (sysctlbyname("kern.hakios.cellular_data_on", NULL, NULL, &v, sizeof(v)) != 0) {
+		say("mobile data %s: the kernel's switch: %s", on ? "on" : "off", strerror(errno));
+	} else {
+		say("mobile data switched %s (the kernel's switch)", on ? "ON" : "OFF");
+	}
+	if (remember) {
+		[[NSUserDefaults standardUserDefaults] setBool:on forKey:@"MobileDataOn"];
+		[[NSUserDefaults standardUserDefaults] synchronize];
+	}
+}
+
+/* at the start: the switch as it was left */
+static void
+data_switch_restore(void)
+{
+	NSNumber *kept = [[NSUserDefaults standardUserDefaults] objectForKey:@"MobileDataOn"];
+
+	if (kept != nil && data_switch_read() >= 0 && (data_switch_read() != 0) != kept.boolValue) {
+		data_switch_write(kept.boolValue, false);
+	}
+}
+
 static void
 serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 {
-	(void)request;
-	(void)message;
-	(void)reply;
+	bool get = strcmp(request, "kPacketGetProperty") == 0;
+	bool set = strcmp(request, "kPacketSetProperty") == 0 || strcmp(request, "kPacketSetPropertyWithReply") == 0;
+
+	if (strcmp(request, "kSmsCopyCellBroadcastAlertTypesForAllSIMSlots") == 0 || strcmp(request, "kSmsCopyCellBroadcastAlertTypes") == 0) {
+		/* none: CoreTelephony gives NULL for a missing array, and Settings' page of Messages' notifications used it (SIGSEGV) */
+		xpc_object_t none = xpc_array_create(NULL, 0);
+
+		xpc_dictionary_set_value(reply, strcmp(request, "kSmsCopyCellBroadcastAlertTypes") == 0 ?
+		    "kSmsCellBroadcastAlertTypes" : "kSmsCellBroadcastAlertTypesForAllSIMSlots", none);
+		xpc_release(none);
+		return;
+	}
+	if (!get && !set) {
+		return;
+	}
+	if (packet_properties == nil) {
+		packet_properties = [NSMutableDictionary dictionaryWithDictionary:@{ @"kEnableCellularData": @YES,
+		    @"kEnableCellularDataEx": @YES }];
+	}
+	int kernel = data_switch_read();
+
+	if (kernel >= 0) {
+		packet_properties[@"kEnableCellularData"] = packet_properties[@"kEnableCellularDataEx"] = @(kernel != 0);
+	}
+	xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) {
+		NSString *name = @(key);
+
+		if (strcmp(key, "kRequest") == 0) {
+			return true;
+		}
+		if (set) {
+			bool on = xpc_get_type(value) == XPC_TYPE_BOOL ? xpc_bool_get_value(value) :
+			    xpc_get_type(value) == XPC_TYPE_INT64 ? xpc_int64_get_value(value) != 0 : true;
+
+			packet_properties[name] = @(on);
+			say("%s %s = %s", request, key, on ? "yes" : "no");
+			if (strcmp(key, "kEnableCellularData") == 0 || strcmp(key, "kEnableCellularDataEx") == 0) {
+				packet_properties[@"kEnableCellularData"] = packet_properties[@"kEnableCellularDataEx"] = @(on);
+				if (kernel >= 0 && (kernel != 0) != on) {
+					data_switch_write(on, true);
+				}
+			}
+		}
+		if (packet_properties[name] != nil) {
+			xpc_dictionary_set_bool(reply, key, packet_properties[name].boolValue);
+		}
+		return true;
+	});
 }
 
 static void
@@ -403,15 +522,20 @@ static int dual_sim_not_supported;
  * The answers that say "no SIM" in full. A method not named here is about a subscription, a carrier, a
  * network or a call, which this device has none of: no value and an error.
  */
+#include "telephonyd_sim.h"     /* subscription_answer */
+
 static struct answer
-answer_for(NSString *name, const struct modem *modem)
+answer_for(NSString *name, TelephonyMethod *method, const struct modem *modem)
 {
 	static id subscription_info, contexts, descriptors;
 	static dispatch_once_t once;
 	struct answer answer = { nil, 0, true };
 
 	if (have_subscription(modem)) {
-		/* never yet: a subscription's answers (its context, its SIM, its network) are to be written here */
+		answer = subscription_answer(name, method, modem);
+		if (!answer.failed || [name isEqualToString:@"getSubscriptionInfo:"] || [name isEqualToString:@"getActiveContexts:"]) {
+			return answer;
+		}
 	}
 	dispatch_once(&once, ^{
 		id info = [objc_getClass("CTXPCServiceSubscriptionInfo") new];
@@ -446,6 +570,8 @@ struct block_layout {
 	int flags, reserved;
 	void (*invoke)(void *, ...);
 };
+
+#include "telephonyd_watch.h"    /* start_watching */
 
 /*
  * CTXPCServiceInterface's exported object. It implements none of the methods itself: NSXPC decodes a message
@@ -488,7 +614,13 @@ struct block_layout {
 		return;
 	}
 	modem_read(&modem);
-	answer = answer_for(name, &modem);
+	if ([name hasPrefix:@"dataUsageForLastPeriods"]) {
+		unsigned long long periods = 0;
+
+		[invocation getArgument:&periods atIndex:2];
+		asked_periods = (unsigned long)periods;
+	}
+	answer = answer_for(name, m, &modem);
 	if (answer.failed) {
 		error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENODEV
 		                        userInfo:@{ NSLocalizedDescriptionKey: @"No cellular service on this device (telephonyd)" }];
@@ -549,8 +681,11 @@ struct block_layout {
 	});
 	connection.exportedInterface = exported;
 	connection.exportedObject = self;
-	connection.remoteObjectInterface = remote;    /* (never called: nothing is sent unasked) */
+	connection.remoteObjectInterface = remote;    /* (watch_modem: told of the modem's changes) */
 	[connection resume];
+	@synchronized(clients) {
+		[clients addObject:connection];
+	}
 	return YES;
 }
 
@@ -586,6 +721,8 @@ main(void)
 			return 1;
 		}
 		learn_protocol(protocol);
+		data_switch_restore();
+		start_watching();
 		/* kCTServerConnectionDualSimCapability* by number (CoreTelephony's, not in the SDK's stubs) */
 		const char *(*capability_name)(int) = dlsym(RTLD_DEFAULT, "CTServerConnectionDualSimCapabilityAsString");
 		for (int i = 0; capability_name != NULL && i < 8; i++) {
