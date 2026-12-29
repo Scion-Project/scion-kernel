@@ -53,6 +53,7 @@ struct shannon_state {
 	bool version_answered, bands_asked;
 	/* stage 5 */
 	int sim_status;                 /* the SIM's last status byte, -1 none yet */
+	bool sim_in;                    /* it has said "ready", and neither "no card", an error nor a lock since (kern.hakios.cellular_sim) */
 	int reg_state;                  /* the last registration state reported, -1 none yet */
 	bool normal_asked, back_asked;  /* "normal" was asked for; then "low power" again */
 	uint64_t normal_ms, registered_ms, back_ms, sim_ms;

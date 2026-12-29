@@ -91,6 +91,12 @@ cell_sb_int SYSCTL_HANDLER_ARGS
 	case 4:
 		v = cp.tech;
 		break;
+	case 5:                 /* the card, whatever the network */
+		v = cp.sim_in ? 1 : 0;
+		break;
+	case 6:                 /* the packet service's word first: it is the one mobile data goes by */
+		v = cp.ps_reg == 2 || cp.ps_reg == 6 ? cp.ps_reg == 6 : cp.reg_state == 6;
+		break;
 	}
 	return sysctl_handle_int(oidp, &v, 0, req);
 }
@@ -161,6 +167,10 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_data, CTLTYPE_INT | CTLFLAG_RD | CT
     "1: the data context up with an address on pdp_ip0");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_radio, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 4, cell_sb_int, "I",
     "the registration's technology (33: LTE)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_sim, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, NULL, 5, cell_sb_int, "I",
+    "1: a SIM is in and ready, with or without service");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_roaming, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, NULL, 6, cell_sb_int, "I",
+    "1: registered away from home");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_bytes, CTLTYPE_QUAD | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, cell_sb_bytes, "Q",
     "bytes through pdp_ip0 both ways");
 /* the Mobile Data switch in Settings (telephonyd's kEnableCellularData): 0 takes the data off pdp_ip0, 1 brings it back.

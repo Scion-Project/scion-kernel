@@ -42,14 +42,14 @@
  *                                             rest (each one about a SIM, a carrier, a network, a call) is
  *                                             answered as a device without cellular hardware would be:
  *                                             no value (nil, NO, 0) and an NSError, NSPOSIXErrorDomain
- *                                             ENODEV. Nothing is ever sent to the clients unasked.
+ *                                             ENODEV. The clients are told of changes (telephonyd_watch.h).
  *
  * The other services in CommCenter's plist (cupolicy, carrierspace, atcs, the CellularPlan daemon, ...) are
  * asked for a handful of times a session and are left alone.
  *
  * The modem: the kernel's modem drivers publish it as sysctl kern.hakios.cellular_* (drivers/modem/hakios.mpss.c on
- * redwood, drivers/modem/shannon/hakios.shannon_sysctl.c on the Exynos 9810), and modem_read() below reads them. Once it is
- * registered on a network there is a SIM in it, and one subscription is described: its network, its signal, the Mobile Data
+ * redwood, drivers/modem/shannon/hakios.shannon_sysctl.c on the Exynos 9810), and modem_read() below reads them. While the
+ * S9's says that a SIM is in it, one subscription is described: its network, its signal, the Mobile Data
  * switch and what was used. Without that, or with boot-arg tel_sim=0, every answer is "no SIM". No calls, no texts, no
  * choice of the network by hand.
  *
@@ -188,6 +188,7 @@ say_counts(void)
 struct modem {
 	bool published;                 /* the kernel has kern.hakios.cellular_* at all */
 	int up, registered, bars, dbm, radio;
+	int sim, roaming;               /* a SIM ready, with or without service; away from home (the S9's driver; 0 on redwood) */
 	char operator_[48];             /* "MCC MNC name" of the serving network, "" when none */
 	char plmn[12];                  /* its MCC and MNC, digits ("26006"), kern.hakios.cellular_plmn (the S9's driver) */
 };
@@ -216,6 +217,8 @@ modem_read(struct modem *m)
 	m->bars = sysctl_int("kern.hakios.cellular_bars", &m->published);
 	m->dbm = sysctl_int("kern.hakios.cellular_dbm", &m->published);
 	m->radio = sysctl_int("kern.hakios.cellular_radio", &m->published);
+	m->sim = sysctl_int("kern.hakios.cellular_sim", &m->published);
+	m->roaming = sysctl_int("kern.hakios.cellular_roaming", &m->published);
 	if (sysctlbyname("kern.hakios.cellular_operator", m->operator_, &size, NULL, 0) != 0) {
 		m->operator_[0] = '\0';
 	}
@@ -226,11 +229,9 @@ modem_read(struct modem *m)
 }
 
 /*
- * Whether there is a subscription (a SIM) to tell the clients about. The kernel publishes the modem's
- * registration and signal, not a SIM's identity or state, so the answer is no for now: every client sees a
- * device with no SIM. When the kernel publishes the SIM (and telephonyd can say its slot, its ICCID-less
- * context and its home network), this is the switch, and getSubscriptionInfo: / getActiveContexts: below
- * are where the subscription is described.
+ * Whether there is a subscription (a SIM) to tell the clients about: the kernel says so (kern.hakios.cellular_sim), apart from
+ * the registration, so that a phone without service still has its SIM. Only the S9's driver publishes it: on redwood the
+ * answer stays "no SIM". The subscription is described in telephonyd_sim.h.
  */
 static bool
 have_subscription(const struct modem *m)
@@ -243,8 +244,7 @@ have_subscription(const struct modem *m)
 
 		wanted = sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || strstr(args, "tel_sim=0") == NULL;
 	}
-	/* the Shannon driver's: the CP up and on a network means a SIM it registered with (it never registers without one) */
-	return wanted && m->published && m->up != 0 && m->registered != 0;
+	return wanted && m->sim != 0;
 }
 
 #include "telephonyd_data.h"     /* operator_parts, set_property, data_usage_record */
@@ -330,8 +330,8 @@ serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 	xpc_dictionary_apply(message, ^bool(const char *key, xpc_object_t value) {
 		NSString *name = @(key);
 
-		if (strcmp(key, "kRequest") == 0) {
-			return true;
+		if (strcmp(key, "kRequest") == 0 || strcmp(key, "kWhois") == 0) {
+			return true;            /* (no properties: the request's name and the asker's) */
 		}
 		if (set) {
 			bool on = xpc_get_type(value) == XPC_TYPE_BOOL ? xpc_bool_get_value(value) :
@@ -614,13 +614,14 @@ struct block_layout {
 		return;
 	}
 	modem_read(&modem);
-	if ([name hasPrefix:@"dataUsageForLastPeriods"]) {
+	if ([name hasPrefix:@"dataUsageForLastPeriods"] && have_subscription(&modem)) {
 		unsigned long long periods = 0;
 
 		[invocation getArgument:&periods atIndex:2];
-		asked_periods = (unsigned long)periods;
+		answer = (struct answer){ keep(data_usage_record((unsigned long)periods)), 0, false };
+	} else {
+		answer = answer_for(name, m, &modem);
 	}
-	answer = answer_for(name, m, &modem);
 	if (answer.failed) {
 		error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENODEV
 		                        userInfo:@{ NSLocalizedDescriptionKey: @"No cellular service on this device (telephonyd)" }];

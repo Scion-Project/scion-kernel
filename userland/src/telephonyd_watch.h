@@ -5,7 +5,7 @@
  */
 /*
  * The clients told when the modem changes (CoreTelephonyClientDelegateProxyInterface, their exported side): the SIM
- * appearing (it is described once the modem registers), the registration, the operator, the signal. Read every 2 s
+ * appearing or gone, the service lost, found, at home or roaming, the operator, the signal. Read every 2 s
  * from the kernel; a client that connected before a change asks again when it hears of it (Settings' Mobile Data).
  */
 static NSHashTable<NSXPCConnection *> *clients;
@@ -38,13 +38,19 @@ static void
 watch_modem(void)
 {
 	static bool had_subscription;
-	static int registered = -1, bars = -1;
+	static int service = -1, bars = -1;      /* 0 none, 1 at home, 2 roaming */
+	static unsigned ticks;
 	static char operator_name[48];
 	struct modem modem;
 
 	/* (from "nothing known": the first look after the start tells the clients once, harmless and a test of it) */
 	modem_read(&modem);
 	bool sub = have_subscription(&modem);
+	int service_now = modem.registered == 0 ? 0 : modem.roaming != 0 ? 2 : 1;
+
+	if (sub && ticks++ % 30 == 0) {
+		(void)data_used_total();        /* once a minute, written down when it changed */
+	}
 
 	id context = sub ? answer_for(@"getCurrentDataSubscriptionContext:", methods[@"getCurrentDataSubscriptionContext:"],
 	    &modem).object : nil;
@@ -61,17 +67,17 @@ watch_modem(void)
 		}
 	}
 	if (context == nil) {
-		registered = modem.registered;
+		service = service_now;
 		bars = modem.bars;
 		strlcpy(operator_name, modem.operator_, sizeof(operator_name));
 		return;
 	}
-	if (modem.registered != registered || strcmp(modem.operator_, operator_name) != 0) {
+	if (service_now != service || strcmp(modem.operator_, operator_name) != 0) {
 		id status = answer_for(@"copyRegistrationDisplayStatus:completion:", methods[@"copyRegistrationDisplayStatus:completion:"],
 		    &modem).object;
 		id name = answer_for(@"copyOperatorName:completion:", methods[@"copyOperatorName:completion:"], &modem).object;
 
-		registered = modem.registered;
+		service = service_now;
 		strlcpy(operator_name, modem.operator_, sizeof(operator_name));
 		if (status != nil) {
 			tell_clients("displayStatusChanged:status:", sel_registerName("displayStatusChanged:status:"), context, status, 2);

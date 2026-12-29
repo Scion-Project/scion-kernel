@@ -3,28 +3,30 @@
  * telephonyd: the network's name and codes, and the data used, from kern.hakios.cellular_*, as CoreTelephony's objects.
  * Included by telephonyd.m, once: it uses what stands above the include there.
  */
-/* the serving network from kern.hakios.cellular_operator ("MCC MNC name"): its parts, "" when not there */
+/*
+ * The serving network from kern.hakios.cellular_operator: "MCC MNC name", or the name alone ("Play", "T-Mobile PL") with the
+ * code in kern.hakios.cellular_plmn. Its parts, "" when not there.
+ */
 static void
 operator_parts(const struct modem *m, char *mcc, char *mnc, char *name, size_t size)
 {
-	const char *p = m->operator_, *sp1 = strchr(p, ' '), *sp2 = sp1 != NULL ? strchr(sp1 + 1, ' ') : NULL;
+	static const char digits[] = "0123456789";
+	const char *p = m->operator_;
+	size_t a = strspn(p, digits), b = a == 3 && p[a] == ' ' ? strspn(p + a + 1, digits) : 0;
+	const char *rest = p + a + 1 + b;
 
 	mcc[0] = mnc[0] = name[0] = '\0';
-	if (sp1 == NULL) {
-		strlcpy(name, p, size);         /* the S9's: the name alone, the code in kern.hakios.cellular_plmn */
-		if (strlen(m->plmn) >= 5) {
-			snprintf(mcc, size, "%.3s", m->plmn);
-			strlcpy(mnc, m->plmn + 3, size);
-		}
+	if ((b == 2 || b == 3) && (*rest == ' ' || *rest == '\0')) {
+		snprintf(mcc, size, "%.3s", p);
+		snprintf(mnc, size, "%.*s", (int)b, p + a + 1);
+		strlcpy(name, *rest == ' ' ? rest + 1 : "", size);
 		return;
 	}
-	snprintf(mcc, size, "%.*s", (int)(sp1 - p), p);
-	if (sp2 == NULL) {
-		strlcpy(mnc, sp1 + 1, size);
-		return;
+	strlcpy(name, p, size);
+	if (strlen(m->plmn) >= 5) {
+		snprintf(mcc, size, "%.3s", m->plmn);
+		strlcpy(mnc, m->plmn + 3, size);
 	}
-	snprintf(mnc, size, "%.*s", (int)(sp2 - sp1 - 1), sp1 + 1);
-	strlcpy(name, sp2 + 1, size);
 }
 
 /* a property set through key-value coding, by its declared type: an array or a set of `object`, or the value itself */
@@ -50,65 +52,63 @@ set_property(id target, const char *key, id value)
 	}
 }
 
-/* an object of `cls` with its collections empty and its numbers 0 (what "nothing yet" is for a usage record) */
-static id
-empty_object(const char *cls)
-{
-	Class c = objc_getClass(cls);
-	id o = c != Nil ? [c new] : nil;
-	unsigned n = 0;
-	objc_property_t *props = o != nil ? class_copyPropertyList(c, &n) : NULL;
-
-	for (unsigned k = 0; k < n; k++) {
-		const char *a = property_getAttributes(props[k]);
-		id v = strncmp(a, "T@\"NSArray\"", 11) == 0 ? @[] : strncmp(a, "T@\"NSMutableArray\"", 18) == 0 ? [NSMutableArray array] :
-		    strncmp(a, "T@\"NSDictionary\"", 16) == 0 ? @{} : strncmp(a, "T@\"NSMutableDictionary\"", 23) == 0 ?
-		    [NSMutableDictionary dictionary] : strncmp(a, "T@\"NSNumber\"", 12) == 0 ? @0 : nil;
-
-		if (v != nil && strstr(a, ",R") == NULL) {
-			@try {
-				[o setValue:v forKey:@(property_getName(props[k]))];
-			} @catch (NSException *e) {
-			}
-		}
-	}
-	free(props);
-	return o;
-}
-
 /*
  * The data used, for Settings' Mobile Data list: the bytes through pdp_ip0 (kern.hakios.cellular_bytes, from this boot),
  * added up across boots in this program's defaults. The kernel does not count by application: all of it is one entry
  * of the system services. Period 0 is the current one; the earlier ones are 0.
  */
-static unsigned long asked_periods = 1;         /* dataUsageForLastPeriods:'s argument, set before it is answered */
+/* What was counted before this boot, and this boot's count when last looked at */
+struct used {
+	unsigned long long base, last;
+	char boot[48];                  /* the boot `last` is of (kern.bootsessionuuid) */
+};
 
+/* The kernel's count is now `now`, in the boot `boot`: the total. A new boot is known by its name, not by a count that went down. */
+static unsigned long long
+used_add(struct used *u, unsigned long long now, const char *boot)
+{
+	if (strcmp(u->boot, boot) != 0 || now < u->last) {
+		u->base += u->last;
+		strlcpy(u->boot, boot, sizeof(u->boot));
+	}
+	u->last = now;
+	return u->base + now;
+}
+
+/* (from the clients' connections, and from the watcher so that a restart loses a minute's use at most) */
 static unsigned long long
 data_used_total(void)
 {
 	NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-	unsigned long long now = 0, last = [[d objectForKey:@"UsageLastSeen"] unsignedLongLongValue],
-	    base = [[d objectForKey:@"UsageBase"] unsignedLongLongValue];
-	size_t size = sizeof(now);
+	unsigned long long now = 0, total;
+	char boot[48] = "";
+	size_t size = sizeof(now), boot_size = sizeof(boot) - 1;
+	struct used u = { 0 }, before;
 
-	if (sysctlbyname("kern.hakios.cellular_bytes", &now, &size, NULL, 0) != 0) {
-		return base + last;
+	@synchronized(d) {
+		u.base = [[d objectForKey:@"UsageBase"] unsignedLongLongValue];
+		u.last = [[d objectForKey:@"UsageLastSeen"] unsignedLongLongValue];
+		strlcpy(u.boot, [d stringForKey:@"UsageBoot"].UTF8String ?: "", sizeof(u.boot));
+		if (sysctlbyname("kern.hakios.cellular_bytes", &now, &size, NULL, 0) != 0 ||
+		    sysctlbyname("kern.bootsessionuuid", boot, &boot_size, NULL, 0) != 0) {
+			return u.base + u.last;
+		}
+		before = u;
+		total = used_add(&u, now, boot);
+		if (u.base != before.base || u.last != before.last || strcmp(u.boot, before.boot) != 0) {
+			[d setObject:@(u.base) forKey:@"UsageBase"];
+			[d setObject:@(u.last) forKey:@"UsageLastSeen"];
+			[d setObject:@(u.boot) forKey:@"UsageBoot"];
+			[d synchronize];
+		}
 	}
-	if (now < last) {                       /* a new boot: what the last one counted goes into the base */
-		base += last;
-		[d setObject:@(base) forKey:@"UsageBase"];
-	}
-	if (now != last) {
-		[d setObject:@(now) forKey:@"UsageLastSeen"];
-		[d synchronize];
-	}
-	return base + now;
+	return total;
 }
 
 static id
-data_usage_record(void)
+data_usage_record(unsigned long periods)
 {
-	unsigned long periods = asked_periods > 0 && asked_periods <= 64 ? asked_periods : 1;
+	periods = periods > 0 && periods <= 64 ? periods : 1;
 	unsigned long long total = data_used_total();
 	id usage = [objc_getClass("CTDeviceDataUsage") new];
 	NSMutableArray *used = [NSMutableArray array];

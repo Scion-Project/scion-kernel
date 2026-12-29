@@ -3,7 +3,7 @@
 `userland/src/telephonyd.m`, launchd job `userland/com.hakios.telephonyd.plist` (`/redwood/bin/telephonyd`, started on
 demand). It stands in for Apple's CommCenter, which stays out of the image (`userland/mkjobs.py`'s DENY: it needs an Apple
 baseband on PCIe). telephonyd serves CommCenter's two client services and gives every CoreTelephony client the answers of
-a device with no SIM and no service, until the kernel's modem has registered on a network: then those of one subscription.
+a device with no SIM and no service, unless the kernel says that a SIM is in the modem: then those of one subscription.
 
 ## Why
 
@@ -70,12 +70,13 @@ a handful of times per session. telephonyd leaves them alone.
 
 `modem_read()` reads the kernel's `kern.hakios.cellular_up`, `_registered`, `_bars`, `_dbm`, `_radio` and `_operator`
 (published by `drivers/modem/hakios.mpss.c` on redwood and by the Exynos 9810's Shannon driver, `drivers/modem/shannon/hakios.shannon_sysctl.c`,
-with `cp=N`; see [cellular.md](cellular.md)). `have_subscription()` says yes once the modem is up and registered (it
-does not register without a SIM); boot-arg `tel_sim=0` keeps it at no. Then:
+with `cp=N`; see [cellular.md](cellular.md)). `have_subscription()` goes by `cellular_sim`, a SIM in the modem and ready,
+which does not change when the service is lost; `cellular_registered` and `cellular_roaming` say no service, home or roaming. Only the S9's driver publishes
+`cellular_sim`: redwood's does not, so there the answer is still "no SIM". Boot-arg `tel_sim=0` keeps it at no on the S9 too. With a SIM:
 
 - `telephonyd_sim.h`: the subscription, its network, MCC and MNC, registration and signal; the ISO country from the system's own country bundles. No ICCID or
   phone number: the identifiers are made up.
-- `telephonyd_data.h`: the bytes used, kept across boots.
+- `telephonyd_data.h`: the bytes used, written down once a minute and kept across boots, which are told apart by `kern.bootsessionuuid`.
 - `serve_ctserver()`: the Mobile Data switch, `kern.hakios.cellular_data_on`.
 - `telephonyd_watch.h`: the clients told when something of this changes, looked at every 2 s.
 

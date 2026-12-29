@@ -55,12 +55,33 @@ iso_for_mcc(const char *mcc)
 	return iso;
 }
 
+/* an answer's object is not retained by it: the last 64 are kept alive here */
+static id
+keep(id object)
+{
+	static NSMutableArray *kept;
+	static dispatch_once_t once;
+
+	dispatch_once(&once, ^{
+		kept = [NSMutableArray array];
+	});
+	if (object != nil) {
+		@synchronized(kept) {
+			[kept addObject:object];
+			if (kept.count > 64) {
+				[kept removeObjectAtIndex:0];
+			}
+		}
+	}
+	return object;
+}
+
 static struct answer
 subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *modem)
 {
 	static id context, info, all;
 	static dispatch_once_t once;
-	static char mcc[48], mnc[48], operator_name[48];
+	char mcc[48], mnc[48], operator_name[48];
 	struct answer answer = { nil, 0, true };
 	NSString *first = nil;
 	char first_type = 0;
@@ -107,11 +128,12 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 	id made = nil;      /* an answer made now, from the modem as it is */
 
 	if ([first isEqualToString:@"CTDeviceDataUsage"]) {
-		made = data_usage_record();
+		made = data_usage_record(1);
 	} else if ([first isEqualToString:@"CTRegistrationDisplayStatus"]) {
 		made = [objc_getClass("CTRegistrationDisplayStatus") new];
-		set_property(made, "registrationDisplayStatus", @"kCTRegistrationStatusRegisteredHome");
-		set_property(made, "isInHomeCountry", @YES);
+		set_property(made, "registrationDisplayStatus", modem->registered == 0 ? @"kCTRegistrationStatusNotRegistered" :
+		    modem->roaming != 0 ? @"kCTRegistrationStatusRegisteredRoaming" : @"kCTRegistrationStatusRegisteredHome");
+		set_property(made, "isInHomeCountry", @(modem->roaming == 0));
 	} else if ([first isEqualToString:@"CTSignalStrengthInfo"]) {
 		made = [objc_getClass("CTSignalStrengthInfo") new];
 		set_property(made, "bars", @(modem->bars));
@@ -125,7 +147,7 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 		made = [objc_getClass("CTDataStatusBasic") new];
 		set_property(made, "attached", @(modem->registered != 0));
 		set_property(made, "hasIndicator", @YES);
-		set_property(made, "inHomeCountry", @YES);
+		set_property(made, "inHomeCountry", @(modem->roaming == 0));
 		set_property(made, "cellularDataPossible", @YES);
 	} else if ([first isEqualToString:@"CTNetwork"] || [first isEqualToString:@"CTNetworkSelectionInfo"]) {
 		id network = [objc_getClass("CTNetwork") new];
@@ -143,18 +165,7 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 		}
 	}
 	if (made != nil) {
-		static NSMutableArray *made_kept;       /* (the answer is unretained: kept alive here a while) */
-
-		if (made_kept == nil) {
-			made_kept = [NSMutableArray array];
-		}
-		@synchronized(made_kept) {
-			[made_kept addObject:made];
-			if (made_kept.count > 64) {
-				[made_kept removeObjectAtIndex:0];
-			}
-		}
-		return (struct answer){ made, 0, false };
+		return (struct answer){ keep(made), 0, false };
 	}
 	if ([first isEqualToString:@"CTXPCServiceSubscriptionContext"]) {
 		answer = (struct answer){ context, 0, false };
@@ -179,18 +190,7 @@ subscription_answer(NSString *name, TelephonyMethod *m, const struct modem *mode
 			value = iso_for_mcc(mcc);
 		}
 		if (value != nil) {
-			static NSMutableArray *kept;    /* (the answer is unretained: kept alive here) */
-
-			if (kept == nil) {
-				kept = [NSMutableArray array];
-			}
-			@synchronized(kept) {
-				[kept addObject:value];
-				if (kept.count > 64) {
-					[kept removeObjectAtIndex:0];
-				}
-			}
-			answer = (struct answer){ value, 0, false };
+			answer = (struct answer){ keep(value), 0, false };
 		}
 	} else if (first_type == 'B') {
 		/* yes/no questions about the SIM: present, ready; the eSIM ones: no */

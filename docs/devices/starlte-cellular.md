@@ -19,10 +19,12 @@ Run again on 29 December from `main` (67bda38e), kernel, small root and system i
 
 - The signal bars are drawn from `kern.hakios.cellular_*` by `userland/src/inject_sb.c`. They stayed empty until its calls into the status
   bar were corrected: on 16.5 the setters take the value alone, not the data and the value. With that, 4 bars at -87 dBm.
-- The network's name beside them, and Settings > Mobile Data: `telephonyd` describes one subscription once the modem has registered
+- The network's name beside them, and Settings > Mobile Data: `telephonyd` describes one subscription while the modem has a SIM
   ([telephonyd.md](../telephonyd.md)), and `baseband=1` has the loader tell iOS that there is a modem. Before that iOS said "No SIM" with the SIM in use.
-  Seen on the phone with this repository's kernel, small root and loader: the name, the bars, the menu. The Mobile Data switch in it has not been tried in
-  this version. The use shown is all of `pdp_ip0`'s as one entry: the kernel does not count by application.
+  Seen on the phone with this repository's kernel, small root and loader: the name, the bars, the menu. The Mobile Data switch was tried with Wi-Fi off: a page loads, does not with it off,
+  loads again. With the radio put in low power (`kern.hakios.cp.go=2`) the menu and the SIM stay, and the status bar shows neither bars nor a name.
+  The use shown is all of `pdp_ip0`'s as one entry: the kernel does not count by application. It goes on
+  counting after a restart (19.3 MB before, 19.6 and then 23.0 MB after).
 - The modem looks for the SIM once, at the start: after putting one in, restart the phone. In the log `SIM status: 82` or `83` is ready, `80` is no card.
 - No calls, no texts, no choice of the network by hand.
 
@@ -57,7 +59,8 @@ encrypted. The reader now refuses an encrypted inode, not the file system.
 | `cp_pre=N` | written by the pre-stage: 1 accepted, 2 refused, 3 RADIO, 4 power, 5 a copy's CRC, 6 EFS. Not set by hand |
 
 `kern.hakios.cellular_data_on=0` takes the address and the route off `pdp_ip0` (the Mobile Data switch); 1 brings them back.
-`kern.hakios.cellular_{up,registered,bars,dbm,data,radio,bytes,operator,plmn}` are for the status bar.
+`kern.hakios.cellular_{up,registered,bars,dbm,data,radio,bytes,operator,plmn}` are for the status bar, `cellular_{sim,roaming}` for `telephonyd`: a phone
+that loses its service keeps its SIM, and one away from home is said to roam (roaming has not been tried).
 
 ## Building
 
