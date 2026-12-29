@@ -165,7 +165,19 @@ enum fp_doing { FP_NEITHER, FP_LOOKS, FP_JUDGED };
 enum fp_aim { FP_TO_FEEL, FP_TO_SAVE, FP_TO_KNOW };
 
 /* hakios.exynos_tee.c: the way to the secure OS and the threads that use it */
-extern uint8_t tee_mci[MCI_BYTES];
+/*
+ * The block shared with the secure OS. Its address is found when it is used: the kernel's link gives a global's section
+ * 4 KB of alignment, whatever the variable asks for, and the secure OS wants 16 KB.
+ */
+#define MCI_ALIGN               16384u
+extern uint8_t tee_mci_space[MCI_BYTES + MCI_ALIGN];
+
+static inline uint8_t *
+tee_mci(void)
+{
+	return tee_mci_space + (-(uintptr_t)tee_mci_space & (MCI_ALIGN - 1));
+}
+
 extern struct hakios_fptest_status tee_fpt;
 extern struct tee_unlock tee_unlock;
 extern volatile uint32_t tee_fpt_stop;
@@ -252,19 +264,19 @@ void tee_stages_off(void);
 static inline void
 tee_put32(uint32_t offset, uint32_t value)
 {
-	*(volatile uint32_t *)(void *)(tee_mci + offset) = value;
+	*(volatile uint32_t *)(void *)(tee_mci() + offset) = value;
 }
 
 static inline uint32_t
 tee_get32(uint32_t offset)
 {
-	return *(volatile uint32_t *)(void *)(tee_mci + offset);
+	return *(volatile uint32_t *)(void *)(tee_mci() + offset);
 }
 
 static inline void
 tee_put64(uint32_t offset, uint64_t value)
 {
-	*(volatile uint64_t *)(void *)(tee_mci + offset) = value;
+	*(volatile uint64_t *)(void *)(tee_mci() + offset) = value;
 }
 
 #endif

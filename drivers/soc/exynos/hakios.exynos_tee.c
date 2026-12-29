@@ -161,7 +161,7 @@ extern int thread_block(void *continuation);
 #define TEE_POLL_S              30      /* how long the state may take */
 #define TEE_YIELDS              10      /* N_YIELDs between two looks at the state, as Android's */
 
-uint8_t tee_mci[MCI_BYTES] __attribute__((aligned(16384)));
+uint8_t tee_mci_space[MCI_BYTES + MCI_ALIGN];
 
 volatile uint32_t tee_finished;           /* the last generation whose calls are over */
 static volatile uint64_t call_began;            /* mach_absolute_time of the call under way, 0: none */
@@ -403,16 +403,16 @@ halted(void)
 static bool
 start(void)
 {
-	uint64_t base = kvtophys((vm_offset_t)tee_mci), answer[4], last_info[4] = { 0 }, last_yield[4] = { 0 };
+	uint64_t base = kvtophys((vm_offset_t)tee_mci()), answer[4], last_info[4] = { 0 }, last_yield[4] = { 0 };
 	uint64_t deadline, span, yields = 0, looks = 0;
 	bool initialised = false;
 	clock_sec_t seconds;
 	clock_nsec_t nanos;
 
 	for (uint32_t offset = 16384; offset < MCI_BYTES; offset += 16384) {
-		if (kvtophys((vm_offset_t)tee_mci + offset) != base + offset) {
+		if (kvtophys((vm_offset_t)tee_mci() + offset) != base + offset) {
 			tee_say("tee_probe: the block is not contiguous at +%u (%#llx from %#llx): NO INIT\n", offset,
-			    kvtophys((vm_offset_t)tee_mci + offset), base);
+			    kvtophys((vm_offset_t)tee_mci() + offset), base);
 			tee_why(0x20, "the shared memory is not in one piece");
 			return false;
 		}
@@ -428,7 +428,7 @@ start(void)
 	tee_put64(MCI_TIME, (uint64_t)seconds);
 	tee_put64(MCI_TIME + 8, (uint64_t)nanos);
 	__asm__ volatile ("dsb sy" ::: "memory");
-	tee_say("tee_probe: the block at %#llx, %u bytes, kernel %p\n", base, MCI_BYTES, tee_mci);
+	tee_say("tee_probe: the block at %#llx, %u bytes, kernel %p\n", base, MCI_BYTES, tee_mci());
 
 	if (!tee_call("INIT", MC_FC_INIT, base & 0xffffffffull, ((base >> 32) << 16) | MCI_QUEUES_LEN,
 	    ((uint64_t)MCI_MCP << 16) | MCI_MCP_LEN, answer, NULL)) {

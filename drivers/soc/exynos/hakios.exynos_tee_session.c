@@ -313,7 +313,7 @@ tee_mcp_round(bool with_ta)
 		return false;
 	}
 	for (uint32_t i = 0; i < 64; i++) {
-		product[i] = (char)tee_mci[MCI_MESSAGE + 8 + i];
+		product[i] = (char)tee_mci()[MCI_MESSAGE + 8 + i];
 	}
 	product[64] = 0;
 	tee_say("tee_probe: product \"%s\", MCI %#x\n", product, tee_get32(MCI_MESSAGE + 8 + 64));
