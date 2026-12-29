@@ -467,7 +467,7 @@ static void (*original_update_signal_item)(id self, SEL sel, long item, void *da
 static id cellular_aggregator;
 static int cellular_last_bars = -2, cellular_said;
 
-/* The getters and setters are blocks (their type is "@?"): called through the block's own invoke pointer, with the block first. */
+/* The getters and setters are blocks ("@?"), called with the block first. They hold the data (16.5): a setter takes the value alone. */
 struct block_layout {
 	void *isa;
 	int flags, reserved;
@@ -526,7 +526,7 @@ update_signal_item(id self, SEL sel, long item, void *data, id sim, void *getter
 		shown = 5;
 	}
 	if ((up > 0 || registered > 0) && shown > 0 && setter != NULL && data != NULL) {
-		BLOCK_CALL(setter, void (*)(void *, void *, int), data, shown);
+		BLOCK_CALL(setter, void (*)(void *, int), shown);
 		((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
 		if (shown != cellular_last_bars) {
 			say("hakios: cellular: %d bars shown (item %ld; kernel bars %d, %d dBm, registered %d)\n", shown, item, bars, dbm, registered);
@@ -565,7 +565,7 @@ update_service_item(id self, SEL sel, long item, void *data, id sim, id other, v
 		CFStringRef string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
 
 		if (string != NULL) {
-			BLOCK_CALL(s1, void (*)(void *, void *, CFStringRef), data, string);
+			BLOCK_CALL(s1, void (*)(void *, CFStringRef), string);
 			((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
 			if (strcmp(shown, name) != 0) {
 				snprintf(shown, sizeof(shown), "%s", name);
