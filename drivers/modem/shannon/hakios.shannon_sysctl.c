@@ -110,7 +110,7 @@ cell_sb_operator SYSCTL_HANDLER_ARGS
 #pragma unused(arg1, arg2)
 	static const struct {
 		const char *code, *name;
-	} names[] = { { "26001", "Plus" }, { "26002", "T-Mobile" }, { "26003", "Orange" }, { "26006", "Play" } };
+	} names[] = { { "26001", "Plus" }, { "26002", "T-Mobile" }, { "26003", "Orange" }, { "26006", "Play" }, { "25501", "Vodafone UA" }, { "25502", "Kyivstar" }, { "25503", "Kyivstar" }, { "25504", "Intertelecom" }, { "25506", "lifecell" }, { "25507", "3Mob" }, { "25521", "PEOPLEnet" } };
 	char s[24] = "";
 
 	if (cell_sb_registered() && cp.oper[0] != 0) {
