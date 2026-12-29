@@ -129,6 +129,7 @@
 #include <pexpert/pexpert.h>
 #include <stdarg.h>
 #include <sys/hakios.input.h>
+#include <sys/hakios.keystore.h>
 #include <sys/param.h>
 #include <sys/random.h>
 #include <sys/fcntl.h>
@@ -144,6 +145,7 @@
 #include "hakios.fptest.h"
 #include "hakios.dev_strict.h"
 #include "hakios.dark.h"
+#include "hakios.pcal6524.h"
 extern int vsnprintf(char *, size_t, const char *, va_list) __printflike(3, 0);
 extern void IOSleep(unsigned milliseconds);
 extern bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
@@ -1178,6 +1180,7 @@ der_param(struct der *d, uint32_t tag, uint64_t value)
 }
 
 #include "hakios.exynos_tee_der.h"
+#include "hakios.pcal6524.h"
 
 struct km_answer {
 	int64_t err;
@@ -1555,8 +1558,6 @@ fingerprint_round(void)
 #define FP_CALIBRATION_FILE     "/private/var/hakios-fp-calibration"
 #define FP_FINGER_FILE          "/private/var/hakios-fp-finger"
 #define FP_TOUCHES              5u              /* enough of them, once it is saved */
-
-extern bool hakios_pcal6524_p0(unsigned bit, bool high);         /* hakios.bcm4361_bt.c */
 
 static const uint16_t fp_gates[] = { 0x200C, 0x2054, 0x20AC, 0x20B0 };  /* USI00: GATE_CLK, RSTNSYNC, IPCLK, PCLK */
 #define FP_GATES                (sizeof(fp_gates) / sizeof(fp_gates[0]))
@@ -2012,11 +2013,6 @@ static int fp_file_error;                       /* of the last time it was read,
 static uint32_t fp_file_length;
 
 /* MiniAppleKeyStore.cpp: whether a finger may unlock (enum finger_may), and what one does. Nothing outside the kernel reaches these. */
-extern int hakios_keystore_finger_may(void);
-extern bool hakios_keystore_finger_unlock(void);
-extern unsigned int hakios_keystore_finger_miss(void);
-extern void hakios_keystore_finger_set(bool on, bool saved, bool new_one);
-extern void hakios_keystore_finger_watch(void (*kick)(void));
 
 static bool
 fp_have(void)

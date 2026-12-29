@@ -35,19 +35,6 @@ def fork_added():
                           text=True).stdout.strip()
 
 
-def reader_header(tmp):
-    """The directory with hakios.ext4.h. Until the pinned fork lists directories, that part is a patch of this repository: put on a copy."""
-    name = "bsd/sys/hakios.ext4.h"
-    source = os.path.join(fork_added(), name)
-    with open(source) as f:
-        if "hakios_ext4_dir" in f.read():
-            return os.path.dirname(source)
-    os.makedirs(os.path.join(tmp, "bsd/sys"))
-    shutil.copy(source, os.path.join(tmp, name))
-    subprocess.run(["git", "apply", "--include=" + name, os.path.join(ROOT, "xnu/patches/s9-dev/finger-unlock.patch")], check=True, cwd=tmp)
-    return os.path.join(tmp, "bsd/sys")
-
-
 failed = []
 
 
@@ -166,7 +153,7 @@ def main():
         src = os.path.join(tmp, "ext4cat.c")
         with open(src, "w") as f:
             f.write(HARNESS)
-        cc = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", reader_header(tmp), src, "-o", exe],
+        cc = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-I", os.path.join(fork_added(), "bsd/sys"), src, "-o", exe],
                             capture_output=True, text=True)
         check("hakios.ext4.h compiles on the host" + (": " + cc.stderr.strip() if cc.returncode else ""), cc.returncode == 0)
         if cc.returncode:

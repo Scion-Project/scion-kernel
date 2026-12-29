@@ -256,10 +256,14 @@ drivers/soc/exynos/hakios.exynos_m3.c thread_block
 drivers/soc/exynos/hakios.exynos_m3.c thread_deallocate
 drivers/soc/exynos/hakios.exynos_tee.c IOFreeAligned
 drivers/soc/exynos/hakios.exynos_tee.c IOMallocAligned
+drivers/soc/exynos/hakios.exynos_tee.c IOSleep
+drivers/soc/exynos/hakios.exynos_tee.c assert_wait_timeout
+drivers/soc/exynos/hakios.exynos_tee.c clear_wait
 drivers/soc/exynos/hakios.exynos_tee.c cpu_to_processor
 drivers/soc/exynos/hakios.exynos_tee.c ml_cpu_idle_time
 drivers/soc/exynos/hakios.exynos_tee.c thread_bind
 drivers/soc/exynos/hakios.exynos_tee.c thread_block
+drivers/soc/exynos/hakios.exynos_tee.c thread_wakeup_prim
 drivers/soc/exynos/hakios.exynos_tee.c vfs_context_kernel
 drivers/soc/exynos/hakios.exynos_tee.c vsnprintf
 drivers/soc/exynos/hakios.soc_runtime.c ml_io_map

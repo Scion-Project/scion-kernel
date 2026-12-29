@@ -433,6 +433,6 @@ Fetched at build time, never committed:
 - s9-ios-fingerprint (github.com/jacobjjcc/s9-ios-fingerprint, by jacobjjcc, made for this kernel): the Galaxy S9's fingerprint
   reader. Ported from it, with changes: drivers/soc/exynos/hakios.exynos_tee.c (the fingerprint's part), hakios.exynos_tee_bio.h,
   hakios.exynos_srpmb.h and hakios.fptest.h, the RPMB read in drivers/storage/ufs/, hakios_pcal6524_p0() in
-  drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c and xnu/patches/s9-dev/finger-unlock.patch (Apple Public Source License 2.0,
+  drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c and, in the XNU fork, MiniAppleKeyStore.cpp's finger unlock (Apple Public Source License 2.0,
   LICENSE.APSL); userland/src/touchid_settings.m, touchid_ridges.h and the finger's part of userland/src/inject_sb.c (MIT, "Copyright
   (c) 2025-2026 the HakiOS authors", as its LICENSE sets). docs/fingerprint-unlock.md says what is different here.

@@ -147,6 +147,7 @@
 #include <sys/proc.h>
 #include <sys/hakios.exynos_soc.h>
 #include "hakios.bcm4361_uart.h"
+#include "hakios.pcal6524.h"
 #include "hakios.bcm_bt.h"
 #if __has_include(<vm/vm_kern_xnu.h>)   /* xnu-12377 (ios-27): vnode file reader */
 #include <sys/vnode.h>
@@ -689,8 +690,6 @@ expander_up(void)
  * For another driver: a pin of the expander's port 0 made an output at a level (the level first, so it never drives the other
  * one). Not BT_EN's. Works with bt=0 too. False if the expander does not answer or is held in reset.
  */
-extern bool hakios_pcal6524_p0(unsigned bit, bool high);
-
 bool
 hakios_pcal6524_p0(unsigned bit, bool high)
 {
