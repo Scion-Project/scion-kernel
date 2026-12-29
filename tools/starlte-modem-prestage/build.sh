@@ -33,6 +33,7 @@ assert len(s) == 176 and struct.unpack_from('<I', s, 0x84)[0] == 0xd2be0005, 'no
 struct.pack_into('<I', s, 0x84, (0xd2be0005 & ~(0xFFFF << 5)) | ((base >> 16) << 5))       # mov x5, #base
 open(sys.argv[2], 'wb').write(s)
 PY
+[ -f "$R/xnuloader/identity.h" ] || "$R/xnuloader/mkidentity.sh"     # (made from sysimage/, which the copy below is not next to)
 rm -rf "$W/ldr" && cp -a "$R/xnuloader" "$W/ldr" && rm -f "$W/ldr/loader.efi" "$W/ldr/loader.obj"
 python3 - "$W/ldr/loader.c" <<'PY'
 import os, sys

@@ -7,6 +7,23 @@ and roaming have not been tried. No SMS. Calls are not part of this.
 This branch was run on that phone on 26 December: registered, the data context active, Safari on mobile data, 4.4 MB down with no
 packet dropped. The data context was up about 6 s after the attach profile was sent, by the log's one-second lines. The log lines at the end are from one of those.
 
+Run again on 29 December from `main` (67bda38e), kernel, small root and system image all built from it:
+
+| boot arguments | seen |
+|---|---|
+| those below, with `cp_iaa=2` | registered on LTE, the context active, `pdp_ip0` up, web pages in Safari over mobile data; no panic |
+| the same without `cp_iaa` | registered; the context defined about 5 s later (the wait there is without `cp_iaa`), then the activation refused with 0x8005, as before: this network wants the attach profile. The modem goes back to low power; iOS runs on |
+| no modem arguments (the configuration's defaults) | iOS starts, the modem registers, no data context (no `cp_apn`) |
+
+## What iOS shows
+
+- The signal bars are drawn from `kern.hakios.cellular_*` by `userland/src/inject_sb.c`. They stayed empty until its calls into the status
+  bar were corrected: on 16.5 the setters take the value alone, not the data and the value. With that, 4 bars at -87 dBm.
+- Still not there: the network's name, "LTE" beside the bars, and the contents of Settings > Mobile Data. iOS says "No SIM" although the SIM is in
+  use, because `telephonyd` answers for CommCenter and describes no subscription ([telephonyd.md](../telephonyd.md)).
+- "No SIM" on the screen therefore says nothing about the SIM. The log does: `SIM status: 82` or `83` is ready, `80` is no card. The modem looks
+  for it once, at the start: after putting a SIM in, restart the phone.
+
 ## Two things were missing
 
 **1. The secure world refused the modem's image behind the UEFI.** The check (SMC 0x82000700, mode 0) answered 0x82001010 from

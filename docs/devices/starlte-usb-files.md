@@ -21,6 +21,9 @@ Files app's own storage, and an `.ipa` that has arrived is offered for installat
 | removing an application from the App Library | not tried |
 | macOS, Linux | not tried |
 
+Run again on 29 December from `main` (67bda38e) with its own root and system image: a picture and an `.ipa` copied to the phone, the picture
+copied back, the application installed from the disk, opened and then removed with Remove App. All of it worked.
+
 ## How it works
 
 ```
