@@ -689,6 +689,7 @@ hakios_s6e3ha8_power(bool on)
 		panel_asleep = true;
 		level = panel_level;
 	} else {
+		hakios_exynos_finger_lit();
 		first = dsim_send(key1_on, sizeof(key1_on)) && dsim_send(sleep_out, sizeof(sleep_out));
 		first = dsim_send(key1_off, sizeof(key1_off)) && first;
 		delay(30 * 1000);               /* Samsung's 10 ms, and a frame more */
