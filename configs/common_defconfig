@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1251 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1256 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -2530,7 +2530,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (394)
+# User space (399)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -2830,14 +2830,26 @@ CONFIG_MODEM_AGAIN=y
 # read by hakios.shannon.c (kernel)
 # CONFIG_CP is not set
 
+# the activation request in the layout the phone's own RIL sends (105 bytes); 0: 101 bytes, as before
+# CONFIG_CP_ACT is not set
+
 # the access point name stage 6 asks the data context for (the operator's published default; none: no stage 6)
 # CONFIG_CP_APN is not set
+
+# the data context's number, 1 to 8 (1: on LTE the attach's default bearer)
+# CONFIG_CP_CID is not set
 
 # seconds after the boot before the modem's driver does anything (30), so that its lines are in the log
 # CONFIG_CP_DELAY is not set
 
 # the dual SIM field told to the modem (0)
 # CONFIG_CP_DS is not set
+
+# before the data context: the CP asked (GET, no data) for its contexts (0x0D04) and its packet service
+# CONFIG_CP_GQ is not set
+
+# the same profile set in low power mode, just before normal mode: the first attach carries it, no 10 s wait
+# CONFIG_CP_IAA is not set
 
 # with cp=6 or 7 and cp_apn: the active data context becomes a network interface, pdp_ip0 (IPv4, point to point, the ...
 # CONFIG_CP_IF is not set
@@ -2850,6 +2862,9 @@ CONFIG_MODEM_AGAIN=y
 
 # the address stage 7 sends its one echo request to (none: the context's first DNS server)
 # CONFIG_CP_PING is not set
+
+# read by hakios.shannon.c (kernel)
+# CONFIG_CP_PRE is not set
 
 # the board's revision told to the modem (26, this phone's)
 # CONFIG_CP_REV is not set

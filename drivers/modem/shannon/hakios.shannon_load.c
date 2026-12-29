@@ -174,6 +174,23 @@ nv_from_efs(uint32_t size)
 	return true;
 }
 
+/* cp_pre (S-Boot pre-stage) = 1: the image, the VSS and the NV data were put in place and accepted by the secure world
+ * before the UEFI ran (tools/starlte-modem-prestage/cppre.c); that memory is the secure world's now. Nothing is copied or checked again;
+ * NV is read READ-ONLY into RAM once more, for the CP's RFS requests (cp_rfs). */
+bool
+load_pre_checked(void)
+{
+	say("cp: cp_pre=1: no second load and no second check (the pre-stage's passed)\n");
+	if (cp.nv_file == 2 && cp.nv != NULL) {
+		if (!nv_from_efs(cp.nv->size)) {
+			return false;
+		}
+		cp.nv_loaded = true;
+		say("cp: NV: EFS's nv_data.bin kept in RAM for the CP's file requests (the pre-stage put the same copy in place)\n");
+	}
+	return true;
+}
+
 static bool
 fill_nv(void)
 {

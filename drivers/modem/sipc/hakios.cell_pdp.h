@@ -28,6 +28,8 @@ struct cell_pdp {
 	uint8_t pkt[PDP_QUEUE][PDP_PACKET_MAX];
 	uint64_t in, in_bytes, out, out_bytes, dropped_in, dropped_out;
 	bool addressed, routed, capped;
+	bool user_off;                          /* the owner switched the data off (Settings): nothing goes through either way,
+	                                           and the driver takes the address and the route off; the context stays */
 	uint8_t address[4];                     /* on the interface, while `addressed` */
 };
 
