@@ -183,6 +183,8 @@ hakios_partition_file(const char *partition, const char *mount, const char *path
 /*
  * `each(arg, name, number)` for every entry of the directory `path` of the ext4 partition `partition` (the same
  * rules as hakios_partition_file). Not kept: a listing is asked once, and what it finds is read by name after.
+ * `each` runs without the driver's lock, so it may ask for a file of the same partition through
+ * hakios_partition_read, which takes the lock itself; reading the partition is the storage driver's to make safe.
  */
 int
 hakios_partition_dir(const char *partition, const char *mount, const char *path,
@@ -201,6 +203,8 @@ hakios_partition_dir(const char *partition, const char *mount, const char *path,
 		return error;
 	}
 	ext4_said(&fs, partition);
+	lck_mtx_unlock(&ext4_lock);           /* the listing is not under the lock: each() may read a file of this
+	                                       * partition through hakios_partition_read, which takes the lock itself */
 	error = hakios_ext4_dir(&fs, path, each, arg);
 	hakios_ext4_close(&fs);
 	clock_get_uptime(&end);
@@ -208,7 +212,6 @@ hakios_partition_dir(const char *partition, const char *mount, const char *path,
 	if (error != 0) {
 		ext4_say("ext4: %s:%s: %s (%d)\n", partition, path, ext4_error(error), error);
 	}
-	lck_mtx_unlock(&ext4_lock);
 	return error;
 }
 
