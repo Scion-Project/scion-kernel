@@ -1,8 +1,7 @@
 # Community
 
 HakiOS is built by whoever turns up and does the work: people who own a phone and a debugger, people who read
-Apple's open source, people who write drivers, tests and documents. This file says how to take part, and keeps the
-code and the money apart.
+Apple's open source, people who write drivers, tests and documents. This file says how to take part.
 
 ## Taking part
 
