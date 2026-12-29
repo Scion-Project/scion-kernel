@@ -36,6 +36,7 @@ REPOS.update({name: ("main", None) for name in (
     "scion-recovery", "scion-boot-exynos9810", "scion", "scion-avf", "scion-project.github.io", ".github")})
 HERE = os.path.expanduser("~/scion-ci")
 STATE = os.path.join(HERE, "state", "merge-approved.json")
+MIRROR = os.path.join(HERE, "repo", "scion-kernel.git")  # scion_ci.py's bare clone
 
 
 def api(method, path, data=None):
@@ -154,8 +155,8 @@ def look_in(repo, base, context, owners, state, dry):
                   f"{CONTEXT} has not run: read the change, then approve it or run scion_ci.py run {sha} --pr {n}", flush=True)
             said["tell"] = sha
         elif action == "ci" and said.get("ci") != sha:
-            said["ci"] = sha
-            subprocess.run(["git", "-C", os.path.join(HERE, "repo"), "fetch", "-q", "origin", f"refs/pull/{n}/head"], check=True)
+            subprocess.run(["git", "-C", MIRROR, "fetch", "-q", "origin", f"refs/pull/{n}/head"], check=True)
+            said["ci"] = sha  # after the fetch: one that failed is tried again at the next look
             print(f"PR {n}: {CONTEXT} started at {sha}", flush=True)
             subprocess.run([sys.executable, os.path.join(HERE, "scion_ci.py"), "run", sha, "--pr", str(n)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

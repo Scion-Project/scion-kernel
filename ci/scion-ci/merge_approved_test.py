@@ -3,9 +3,12 @@
 """merge_approved.py's decision, on made-up pull requests: nothing is merged without an owner's approval of that very commit."""
 import copy
 import os
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import merge_approved  # noqa: E402
 from merge_approved import decide  # noqa: E402
 
 OWNERS = {"dylanneve1", "claudiusthebot"}
@@ -63,5 +66,52 @@ xnu = dict(copy.deepcopy(PR), base={"ref": "scion/xnu-12377"})
 if decide(xnu, [ME], ASK, "success", OWNERS, "scion/xnu-12377")[0] != "merge" or decide(PR, [ME], ASK, "success", OWNERS, "scion/xnu-12377")[0] != "wait":
     bad += 1
     print("FAIL the base of another repository")
-print(f"merge_approved_test: {len(CASES) - bad} of {len(CASES)} as they should be")
+
+
+def starts():
+    """The ci action against a real bare clone laid out as scion_ci.py lays it out: a failed fetch is tried again, then the run starts once."""
+    ran, real = [], subprocess.run
+    pr = dict(copy.deepcopy(PR), number=7)
+    with tempfile.TemporaryDirectory() as d:
+        def git(*a):
+            return real(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+        src, mirror = os.path.join(d, "src"), os.path.join(d, "repo", os.path.basename(merge_approved.MIRROR))
+        git("init", "-q", src)
+        git("-C", src, "commit", "-q", "--allow-empty", "-m", "x")
+        git("clone", "-q", "--bare", src, mirror)
+        pr["head"]["sha"] = git("-C", src, "rev-parse", "HEAD")
+
+        def run(cmd, **kw):
+            if cmd[0] == "git":
+                return real(cmd, stderr=subprocess.DEVNULL, **kw)
+            ran.append(cmd[2:])
+
+        def api(method, path, data=None):
+            return {"statuses": []} if "/status" in path else pr
+        merge_approved.MIRROR = os.path.join(d, os.path.relpath(merge_approved.MIRROR, merge_approved.HERE))
+        merge_approved.api = api
+        merge_approved.every = lambda path: ([pr] if "/pulls?" in path else ASK if "/comments" in path else
+                                             [review("claudiusthebot", "APPROVED", pr["head"]["sha"])])
+        subprocess.run, state = run, {}
+        try:
+            try:
+                merge_approved.look_in("o/r", "main", merge_approved.CONTEXT, OWNERS, state, False)
+                return "a missing pull request head was not noticed"
+            except subprocess.CalledProcessError:
+                pass
+            if ran:
+                return "the check started without the commit"
+            git("-C", src, "update-ref", "refs/pull/7/head", "HEAD")
+            for _ in range(2):
+                merge_approved.look_in("o/r", "main", merge_approved.CONTEXT, OWNERS, state, False)
+        finally:
+            subprocess.run = real
+    return "" if ran == [["run", pr["head"]["sha"], "--pr", "7"]] else f"started {ran}"
+
+
+why = starts()
+if why:
+    bad += 1
+    print("FAIL starting the check:", why)
+print(f"merge_approved_test: {len(CASES) + 2 - bad} of {len(CASES) + 2} as they should be")
 sys.exit(bad != 0)
