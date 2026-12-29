@@ -74,6 +74,12 @@ If `/sdcard` isn't there, use `/external_sd`, or `/tmp` and `adb pull`. Then [re
 
 ---
 
+# Contribute
+
+Anyone can help, and you don't need a phone. Pick a [good first issue](https://github.com/Scion-Project/scion-kernel/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22),
+ask in [Discussions](https://github.com/Scion-Project/scion-kernel/discussions), or read [CONTRIBUTING.md](CONTRIBUTING.md).
+Once your pull request is approved you can merge it yourself.
+
 # For developers
 
 Everything below is about the kernel itself. Scion's code still uses HakiOS's names (`hakios_*`, `/dev/hakios-*`, `kern.hakios.*`) so that it keeps merging with upstream, so "HakiOS" below means this kernel.

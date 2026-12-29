@@ -127,7 +127,7 @@ Of the 69 rows above: works 7, partial 25, missing 22, unknown 15.
 
 ## Enable sweep, 18 December 2026
 
-Merged-but-default-off hardware turned on by default (Dylan's "merge all, enable stuff"), each with the way to turn it off.
+Merged-but-default-off hardware turned on by default (the owner's decision), each with the way to turn it off.
 On the S9's boot line (`tools/ios27/cmdline/starlte-rc.txt`, which is at XNU's 607-byte limit) unless said otherwise. A
 state here is the result on the main image both phones run; "on-but-unverified" = on by default, not yet seen working.
 

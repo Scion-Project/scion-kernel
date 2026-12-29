@@ -4,3 +4,6 @@ contact_links:
   - name: How to install, and known issues
     url: https://scion-project.github.io
     about: Check the website and the known issues in the README first.
+  - name: Questions and ideas
+    url: https://github.com/Scion-Project/scion-kernel/discussions
+    about: Not sure it is a bug, want to port a phone, or looking for something to work on? Ask here.
