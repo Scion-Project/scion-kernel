@@ -47,6 +47,18 @@ files or pictures in the tree, the kernel patch applies to Apple's tag; run by `
 every push and pull request, see [docs/CI.md](docs/CI.md)), and
 `.github/workflows/xnu-linux.yml` builds the kernel on every pull request.
 
+## Merging your own pull request
+
+You do not need write access. Once an owner of the organisation has approved your pull request, comment `/merge` on it, that word
+alone. It is squashed into `main` with you as its author when:
+
+- the approval is for your newest commit (a push after it needs a new approval) and no owner's request for changes is open;
+- it is not a draft and does not conflict with `main`;
+- `scion-ci/check-linux` has passed. It does not start by itself for a fork: the approval starts it, or an owner does.
+
+You can comment before all that is true: the bot answers with what is missing and merges when it is settled. The program is
+`ci/scion-ci/merge_approved.py`; it looks every minute and a half.
+
 ## The regression gate (before a merge to main)
 
 CI checks the tree; it does not check the phone. A change that touches what runs on the S9 is merged

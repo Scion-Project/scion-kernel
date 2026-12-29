@@ -48,6 +48,7 @@ Files (code; no secrets):
 |---|---|
 | `scion_ci.py` | runner, poller, GitHub statuses, run pages, rotation (`poll`, `run`, `page`, `rotate`, `builds`) |
 | `announce.py` | the "queued" / "not tested" statuses, beside the poll loop |
+| `merge_approved.py` | `/merge` by the author of an approved pull request (CONTRIBUTING.md); runs on the VPS, apart from the runner |
 | `claims.py` | two runners of one context: a head's statuses read as final / claimed by whom / free; the laptop's power guard (no state) |
 | `claimrun.py` | the claim a run holds (heartbeat, take-over, release), and which queued head a runner takes |
 | `diskuse.py` | the disk arithmetic |
