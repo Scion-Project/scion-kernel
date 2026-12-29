@@ -128,6 +128,18 @@
  *   cp_apn=NAME  the access point name stage 6 asks the data context for (the operator's published default; none: no stage 6)
  *   cp_nv=1      the phone's own NV data, a file nv_data.bin the image's builder put beside the kernel, is given to the modem (none: zeros, and no stage 4)
  *   cp_if=1      with cp=6 or 7 and cp_apn: the active data context becomes a network interface, pdp_ip0 (IPv4, point to point, the CP's address for it), and stays up: no deactivation, no return to low power, no two-minute limit; the modem runs until kern.hakios.cp.go=2. Off: the stages end as before
+ *   cp_cid=N     the data context's number, 1 to 8 (1: on LTE the attach's default bearer)
+ *   cp_iaa=1     before the data context: the LTE initial attach profile (0x0D14, SET, 194 bytes: mode 1, profile 1, IPv4 (2),
+ *                the access point name at byte 3, the roaming type 2 at byte 192: the layout the phone's own RIL sends). Without
+ *                it every activation on Play (260-06) was refused with 0x8005; with it the CP attaches again by itself
+ *                about 10 s later and the activation is accepted. The CP's NV writes stay in RAM
+ *   cp_iaa=2     the same profile set in low power mode, just before normal mode: the first attach carries it, no 10 s wait
+ *   cp_gq=1      before the data context: the CP asked (GET, no data) for its contexts (0x0D04) and its packet service
+ *                state (0x0D03); the first bytes of the answers logged
+ *   cp_act=2     the activation request in the layout the phone's own RIL sends (105 bytes); 0: 101 bytes, as before
+ *                (accepted on eir on 13 November, refused on Play)
+ *   cp_pre=N     written by the modem's pre-stage (tools/starlte-modem-prestage), never by hand: 1 the image was loaded and
+ *                accepted by the secure world before the UEFI ran, 2 and up it was not (the CP is then left alone)
  *   cp_if_kb=N   with cp_if=1: at most N KB through pdp_ip0 in a boot, both ways (2048 by default; the owner's mobile plan), then it drops
  *   cp_route=1   with cp_if=1: an IPv4 default route through pdp_ip0 (only when there is none yet: Wi-Fi's wins)
  *   cp_nv=2      the phone's own NV data read at boot from the EFS partition (/nv_data.bin, read-only, never mounted, never written), kept in RAM only; the CP's file requests for it (RFS NV read/write) are answered from that copy and its writes kept there for the run, never written back
@@ -178,6 +190,11 @@
 #include <net/kpi_interface.h>
 #include "hakios.cell_info.h"
 #include "hakios.shannon_internal.h"
+
+uint32_t shannon_data_cid = 1;          /* cp_cid= */
+uint32_t shannon_act_layout;            /* cp_act= */
+uint32_t shannon_gq;                    /* cp_gq= */
+uint32_t shannon_iaa;                   /* cp_iaa= */
 
 struct shannon_state cp;
 
@@ -302,6 +319,8 @@ poll_once(void)
 	}
 	return alive;
 }
+
+static uint32_t cp_pre;        /* cp_pre (S-Boot pre-stage) */
 
 static bool
 start(void)
@@ -446,7 +465,19 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 	{
 		uint32_t seq = rd(cp.pmu, PMU_RESET_SEQ_STAT) & 7, warm = 0;
 
-		if (seq != 0 && (!PE_parse_boot_argn("cp_warm", &warm, sizeof(warm)) || warm == 0)) {
+		/* cp_pre (S-Boot pre-stage): 1 = the image was loaded and accepted before the UEFI; 2.. = it failed there */
+		(void)PE_parse_boot_argn("cp_pre", &cp_pre, sizeof(cp_pre));
+		if (cp_pre >= 2) {
+			say("cp: cp_pre=%u: the S-Boot pre-stage did not get the image accepted (its log is in the pmsg ring): "
+			    "the CP is left alone\n", cp_pre);
+			set_state(102);
+			return;
+		}
+		if (cp_pre == 1) {
+			say("cp: cp_pre=1: the S-Boot pre-stage loaded the image and the secure world ACCEPTED it before the UEFI "
+			    "(RESET_SEQUENCER_STATUS %u); the CP's memory is the secure world's now and is not read\n", seq);
+		}
+		if (cp_pre != 1 && seq != 0 && (!PE_parse_boot_argn("cp_warm", &warm, sizeof(warm)) || warm == 0)) {
 			say("cp: the CP's power domain was started by an earlier kernel without a reset of the SoC "
 			    "(RESET_SEQUENCER_STATUS %u: a warm restart): its memory is the secure world's since that run's check, "
 			    "and touching it ended a run in an SError; the CP is left alone (a cold boot brings the modem; "
@@ -455,7 +486,9 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 			return;
 		}
 	}
-	look_mem();
+	if (cp_pre != 1) {
+		look_mem();
+	}
 	if (!read_toc()) {
 		set_state(101);
 		return;
@@ -466,7 +499,7 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 		return;
 	}
 
-	if (!load_and_check()) {
+	if (!(cp_pre == 1 ? load_pre_checked() : load_and_check())) {
 		set_state(102);
 		look_pmu("after the failed load");
 		return;
@@ -524,6 +557,7 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 			if ((cp.sim_status == 0x82 || cp.sim_status == 0x83) && now_ms() - cp.sim_ms > 2000) {
 				say("cp: STAGE 5: the SIM is ready (status %#x) and the CP is in low power mode: asking for NORMAL mode "
 				    "(the radio on; the phone will register on its network)\n", cp.sim_status);
+				attach_profile_early();         /* cp_iaa=2 */
 				cp.normal_asked = true;
 				cp.normal_ms = now_ms();
 				until = cp.normal_ms + 100000;          /* 100 s to register, at most */
@@ -690,6 +724,14 @@ hakios_shannon_init(void)
 	PE_parse_boot_argn("cp_route", &cp.route_on, sizeof(cp.route_on));
 	cp.if_kb = 2048;
 	PE_parse_boot_argn("cp_if_kb", &cp.if_kb, sizeof(cp.if_kb));
+	if (!PE_parse_boot_argn("cp_cid", &shannon_data_cid, sizeof(shannon_data_cid)) || shannon_data_cid < 1 ||
+	    shannon_data_cid > 8) {
+		shannon_data_cid = 1;
+	}
+	pdp.context = DATA_CID;
+	PE_parse_boot_argn("cp_act", &shannon_act_layout, sizeof(shannon_act_layout));
+	PE_parse_boot_argn("cp_gq", &shannon_gq, sizeof(shannon_gq));
+	PE_parse_boot_argn("cp_iaa", &shannon_iaa, sizeof(shannon_iaa));
 	pdp.budget_kb = cp.if_kb;
 	hakios_cell_info_from(cell_view);
 	PE_parse_boot_argn("cp_vss", &cp.vss_on, sizeof(cp.vss_on));
