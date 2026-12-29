@@ -219,7 +219,8 @@ data_stage(void)
 	bzero(d, sizeof(d));
 	switch (cp.data_step) {
 	case 0:
-		if (now - cp.registered_ms < 1000) {
+		/* cp_iaa: the packet service's own attach is waited for below; without it this wait is all there is */
+		if (now - cp.registered_ms < (shannon_iaa >= 1 ? 1000u : 5000u)) {
 			return NULL;
 		}
 		if (shannon_gq == 1 && !cp.gq_sent) {
