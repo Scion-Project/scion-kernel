@@ -96,6 +96,7 @@ dt_prop_padded(struct dt_writer *w, const char *name, const char *value, uint32_
  * what the framebuffer is: sRGB.
  */
 static int gamut_p3;    /* boot-arg gamut=p3 (a test): the iPhone's own "P3" left in place */
+static int dt_baseband; /* boot-arg baseband=1: the /baseband node (loader.c), so that Darwin takes this for a phone with a modem */
 /*
  * boot-arg adt_layer=s9: the kernel is an ios-27 one (xnu-12377) of the S9's machine layer, built for another board of it
  * (FRANKEL: the Pixel 10). That layer finds its platform expert, cores and display by other names than xnu-8796's HakiOS

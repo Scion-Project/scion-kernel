@@ -2,7 +2,7 @@
 # HakiOS common defconfig: every setting there is, with what it does.
 # Made by tools/hakios-config.py listing common -o <this file>; the values are the ones that file sets, and tests/CI check that it names every symbol.
 #
-# 1259 symbols in 20 groups; 58 are set, 49 of them drivers built in.
+# 1263 symbols in 20 groups; 58 are set, 49 of them drivers built in.
 #
 
 #
@@ -235,7 +235,7 @@ CONFIG_HAKIOS_EXYNOS_SPI=y
 # the Exynos 9810's power processor asked through its ACPM firmware: the S2MPS18 PMIC's registers and the clocks' DVFS ... [hakios.exynos_acpm.c]
 CONFIG_HAKIOS_EXYNOS_ACPM=y
 
-# the Galaxy S9's secure OS asked whether it is there (tee_probe=1: the info fastcall on core 0, read only) and ... [hakios.exynos_tee.c]
+# the Galaxy S9's secure OS asked whether it is there (tee_probe=1: the info fastcall on core 0, read only) and ... [hakios.exynos_tee.c, hakios.exynos_tee_session.c, hakios.exynos_tee_keymaster.c, hakios.exynos_tee_reader.c, hakios.exynos_tee_finger.c, hakios.exynos_tee_unlock.c, hakios.exynos_tee_test.c; requires CONFIG_HAKIOS_BCM4361_BT]
 # CONFIG_HAKIOS_EXYNOS_TEE is not set
 
 # the Galaxy S9's big cores (four Exynos M3s): the six CLUSTER1 fields of the PMU that Samsung's kernel writes before ... [hakios.exynos_m3.c; requires CONFIG_HAKIOS_EXYNOS_ACPM]
@@ -2493,11 +2493,14 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_USTACKS_TNAME is not set
 
 #
-# Loader (11)
+# Loader (12)
 #
 
 # read by loader.c (loader)
 # CONFIG_ADT_LAYER is not set
+
+# the iPhone's /baseband node, its type and compatible alone (no IMEI, no functions): MobileGestalt's
+# CONFIG_BASEBAND is not set
 
 # the kernel's box for this core (above), if it has one, and only with a kernel on another core to watch
 # CONFIG_CORE0 is not set
@@ -2530,7 +2533,7 @@ CONFIG_MODEM_AGAIN=y
 # CONFIG_UFS_WRITE_GUID is not set
 
 #
-# User space (399)
+# User space (402)
 #
 
 # Star2's primary rear camera (S5K2L3): 2 powers it up at boot as its stream would, reads its ID and revision, powers ...
@@ -3622,11 +3625,20 @@ CONFIG_MODEM_AGAIN=y
 # one read-only MC_FC_INFO (0xFF000002), extended id 0 (MCI_VERSION)
 # CONFIG_TEE_PROBE is not set
 
+# read by telephonyd.m (user space)
+# CONFIG_TEL_SIM is not set
+
 # read by starlte_torch.c (kernel)
 # CONFIG_TORCH_MA is not set
 
 # the touch screen first made answers no "PrimaryUsagePage" (tests the remake)
 # CONFIG_TOUCH_FAULT is not set
+
+# read by touchid_settings.m (user space)
+# CONFIG_TOUCHID is not set
+
+# the same, and as if the lock screen could unlock
+# CONFIG_TOUCHID_DEMO is not set
 
 # a look: Trusty's build, its API and FF-A's version said
 # CONFIG_TRUSTY is not set

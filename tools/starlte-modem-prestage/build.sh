@@ -33,6 +33,7 @@ assert len(s) == 176 and struct.unpack_from('<I', s, 0x84)[0] == 0xd2be0005, 'no
 struct.pack_into('<I', s, 0x84, (0xd2be0005 & ~(0xFFFF << 5)) | ((base >> 16) << 5))       # mov x5, #base
 open(sys.argv[2], 'wb').write(s)
 PY
+[ -f "$R/xnuloader/identity.h" ] || "$R/xnuloader/mkidentity.sh"     # (made from sysimage/, which the copy below is not next to)
 rm -rf "$W/ldr" && cp -a "$R/xnuloader" "$W/ldr" && rm -f "$W/ldr/loader.efi" "$W/ldr/loader.obj"
 python3 - "$W/ldr/loader.c" <<'PY'
 import os, sys
@@ -50,7 +51,8 @@ rm -rf "$T" && mkdir -p "$T/devices/starlte/prebuilt"
 cp "$R/mkxnuimg.py" "$T/"
 cp "$PRE/mkbootimg.py" "$PRE/ramdisk" "$W/BootShim.bin" "$W/SILICIUM_UEFI.fd" "$T/devices/starlte/prebuilt/"
 cd "$R"
-LINE="loader_return_after=0 epoch=$(date +%s) $(python3 tools/hakios-config.py args --with "$* cp_pre=0")"
+# cp_pre=0 first: the loader cuts a line that is too long at its end, and without cp_pre the modem is left alone
+LINE="loader_return_after=0 cp_pre=0 epoch=$(date +%s) $(python3 tools/hakios-config.py args --with "$*")"
 [ $(( ${#LINE} + 110 )) -le 607 ] || { echo "the command line is too long: ${#LINE} and about 110 of the loader's, 607 at most"; exit 1; }
 python3 xnuloader/mkpayload.py -o "$W/payload.bin" loader.efi="$W/ldr/loader.efi" kernel="$KERNEL" ramdisk="$ROOT" --cmdline "$LINE" > /dev/null
 UEFI_TARGET=starlte python3 "$T/mkxnuimg.py" -p "$W/payload.bin" -o "$W/inner.img" | tail -1

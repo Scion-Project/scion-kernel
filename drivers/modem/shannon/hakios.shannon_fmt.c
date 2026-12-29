@@ -180,6 +180,11 @@ fmt_received(const uint8_t *m, uint32_t n)
 		    n - 7);
 		if (index == 1 && n > 7) {
 			cp.sim_status = m[7];
+			if (m[7] == 0x82 || m[7] == 0x83) {
+				cp.sim_in = true;
+			} else if (m[7] != 0) {         /* (0, initialising, comes between two "ready"s when the radio goes on) */
+				cp.sim_in = false;
+			}
 			cp.sim_ms = now_ms();
 		}
 	} else if (group == 0x05 && index == 0x05 && type == 2 && cp.sim_asked && n >= 7 + 3) {

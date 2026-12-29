@@ -1444,6 +1444,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	int front_camera = 0;
 	/* (the loader stays for run after run: what the last run's arguments said must not hold for this one) */
 	gamut_p3 = 0;
+	dt_baseband = 0;
 	adt_layer_s9 = 0;
 	/* a run that does not ask for writes does not get them, whatever an earlier run of this
 	 * loader asked for (the loader stays resident across runs) */
@@ -1493,6 +1494,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			ufs3 |= starts_with(c, "ufs=3") && (c[5] == 0 || c[5] == ' ');
 		}
 		gamut_p3 |= starts_with(c, "gamut=p3") && (c == pi.cmdline || c[-1] == ' ');
+		dt_baseband |= starts_with(c, "baseband=1") && (c == pi.cmdline || c[-1] == ' ') && (c[10] == 0 || c[10] == ' ');
 		adt_layer_s9 |= starts_with(c, "adt_layer=s9") && (c == pi.cmdline || c[-1] == ' ') && (c[12] == 0 || c[12] == ' ');
 		/*
 		 * ufs=3: served as ufs=2. The kernel reads its references through this service, then its own driver takes
@@ -1883,6 +1885,18 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		dt_prop_u32(&w, "serial-device", ADT_UART_PHANDLE);
 	}
 	dt_end(&w);
+
+	/*
+	 * baseband=1: the iPhone's /baseband node, its type and compatible alone (no IMEI, no functions): MobileGestalt's
+	 * HasBaseband, telephony and cellular-data come from it, and with it Settings shows "Cellular" and "Phone". Nothing in
+	 * this kernel matches it; the modem is the Shannon's (drivers/modem/shannon), reached through telephonyd.
+	 */
+	if (dt_baseband) {
+		dt_begin(&w, "baseband");
+		dt_prop_str(&w, "device_type", "baseband");
+		dt_prop_str(&w, "compatible", "baseband,n41");
+		dt_end(&w);
+	}
 
 	/* the product: screen class, artwork scale, name ... as on the real phone */
 	dt_begin(&w, "product");
