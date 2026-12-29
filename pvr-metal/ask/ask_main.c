@@ -25,7 +25,7 @@
 #define MAIN_ALIVE_N    3u
 #define MAIN_LOST       3
 
-static const struct ask_questions *const main_all[] = { &ask_about_numbers, &ask_about_memory, &ask_about_textures, &ask_about_triangles, &ask_about_pixels, &ask_about_time };
+static const struct ask_questions *const main_all[] = { &ask_about_numbers, &ask_about_memory, &ask_about_textures, &ask_about_triangles, &ask_about_pixels, &ask_about_samples, &ask_about_time };
 
 const struct ask_question *
 ask_numbered(unsigned number)

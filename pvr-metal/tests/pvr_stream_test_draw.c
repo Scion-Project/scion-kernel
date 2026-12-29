@@ -38,7 +38,7 @@ pipelines_make(void)
 
 		fake_make(&vertices[i], 10 * i + 3, words[i]);
 		fake_make(&fragments[i], 10 * i + 5, words[(i * 5 + 1) % PIPELINES]);
-		fake_link(&vertices[i], &fragments[i], i % 3 * 4 + (i == 4), i % 4, i % 5 / 2 * 3);
+		fake_link(&vertices[i], &fragments[i], i % 3 * 8 + (i == 4), i % 4, i % 5 / 2 * 3);
 		v->bases = i % 2 != 0;
 		v->clips = i == 6 ? 5 : 0;
 		v->gives_size = i == 7;
@@ -250,6 +250,47 @@ look_numbers(const struct seen *s, const struct pvr_draw *d)
 	CHECK(!d->indexed || s->numbers[4] == d->numbers.first_instance);
 }
 
+/* a fragment's coefficients: each word is made once, in its own way and out of its place behind the vertex's position. Places are in
+ * halves, 1 / w first; the last step says that it is the last */
+static void
+look_coefficients(uint32_t record, const struct pvr_vertex_program *v, const struct pvr_fragment_program *f)
+{
+	uint32_t from[128][2] = { 0 }, i = 0;
+	const uint32_t *w;
+
+	CHECK(f->n_inputs != 0 || record == 0);
+	if (f->n_inputs == 0) {
+		return;
+	}
+	do {
+		w = memory_in(PVR_ROOM_PROGRAMS, record + 8 * i++, 2);
+		for (uint32_t k = 0; k <= (w[0] >> 18 & 3); k++) {
+			const uint32_t to = (w[1] >> 22 & 0x1ff) + k;
+
+			CHECK(to < 128 && from[to][1]++ == 0);
+			from[to][0] = (w[0] & 0xffff00ffu & ~(3u << 18)) + 2 * k;
+		}
+	} while ((w[1] & 1u << 31) == 0);
+	for (i = 0; i < f->n_inputs; i++) {
+		const struct pvr_input *in = &f->input[i];
+		const uint32_t kind = in->kind == PVR_INPUT_SMOOTH ? 0x03010000u : in->kind == PVR_INPUT_LINEAR ? 0x03000000u : 0;
+		uint32_t at = 0;
+
+		for (uint32_t k = 0; k < v->n_outputs; k++) {
+			at = v->output[k].slot == in->slot ? v->output[k].at : at;
+		}
+		for (uint32_t k = 0; k < in->parts; k++) {
+			CHECK(from[in->at + k][1]-- == 1);
+			if (in->kind == PVR_INPUT_SMOOTH || in->kind == PVR_INPUT_LINEAR || in->kind == PVR_INPUT_FLAT) {
+				CHECK(from[in->at + k][0] == kind + 2 * (at + k - 3));
+			}
+		}
+	}
+	for (i = 0; i < 128; i++) {
+		CHECK(from[i][1] == 0);
+	}
+}
+
 static void
 look_draw(const struct seen *s, uint32_t n, void *with)
 {
@@ -284,20 +325,7 @@ look_draw(const struct seen *s, uint32_t n, void *with)
 	}
 	fake_bindings(&b, a->fragment_seed);
 	fake_look(&s->fragment, &fragments[a->pipe], &fragment[a->pipe], &b);
-	/* each coefficient from its place behind the position; where, in halves, 1 / w first */
-	w = f->n_inputs != 0 ? memory_in(PVR_ROOM_PROGRAMS, s->record[3], f->n_inputs * 2) : NULL;
-	CHECK(w != NULL || s->record[3] == 0);
-	for (uint32_t i = 0; i < f->n_inputs; i++) {
-		CHECK((w[2 * i + 1] >> 22 & 0x1ff) == f->input[i].at);
-		if (f->input[i].kind == PVR_INPUT_SMOOTH || f->input[i].kind == PVR_INPUT_LINEAR || f->input[i].kind == PVR_INPUT_FLAT) {
-			uint32_t at = 0;
-
-			for (uint32_t k = 0; k < v->n_outputs; k++) {
-				at = v->output[k].slot == f->input[i].slot ? v->output[k].at : at;
-			}
-			CHECK((w[2 * i] & 0xff) == 2 * (at - 3) && (w[2 * i] >> 18 & 3) == f->input[i].parts - 1u);
-		}
-	}
+	look_coefficients(s->record[3], v, f);
 }
 
 static void

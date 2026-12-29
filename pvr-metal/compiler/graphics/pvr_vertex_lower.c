@@ -124,7 +124,7 @@ pvr_vertex_link(nir_builder *b, struct pvr_vertex_outputs *all, const struct pvr
 			*order[k].words += to->input[i].parts;
 		}
 	}
-	for (unsigned slot = VARYING_SLOT_VAR0; slot <= VARYING_SLOT_VAR31; slot++) {
+	for (unsigned slot = VARYING_SLOT_VAR0; slot < NUM_TOTAL_VARYING_SLOTS; slot++) {
 		all->parts[slot] = 0;
 	}
 	return true;
@@ -146,7 +146,7 @@ pvr_vertex_give(nir_shader *nir, const struct pvr_fragment_program *to, struct p
 	program->gives_viewport = all.parts[VARYING_SLOT_VIEWPORT] != 0;
 	program->gives_layer = all.parts[VARYING_SLOT_LAYER] != 0;
 	program->clips = (uint8_t)((1u << all.parts[VARYING_SLOT_CLIP_DIST0]) - 1u) | (uint8_t)(((1u << all.parts[VARYING_SLOT_CLIP_DIST1]) - 1u) << 4);
-	for (unsigned slot = VARYING_SLOT_VAR0; slot <= VARYING_SLOT_VAR31 && good; slot++) {
+	for (unsigned slot = VARYING_SLOT_VAR0; slot < NUM_TOTAL_VARYING_SLOTS && good; slot++) {
 		good = pvr_vertex_slot(&b, &all, slot, program, wrong);
 	}
 	for (unsigned i = 0; i < ARRAY_SIZE(behind) && good; i++) {

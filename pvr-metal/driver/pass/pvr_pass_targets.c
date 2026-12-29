@@ -346,10 +346,31 @@ pvr_pass_starts(struct mm_pass *pass, const struct mm_pass_desc *desc, struct pv
 	return b->sampler_fetch != 0 && pvr_pass_start(pass, state, false, b, &state->start) && pvr_pass_start(pass, state, true, b, &state->again);
 }
 
+/* A pass that does not say how wide or how high it is (renderTargetWidth, renderTargetHeight: only CoreAnimation does) is as its
+ * smallest attachment. 0: it has none either */
+static uint32_t
+pvr_pass_side(const struct mm_pass_desc *desc, bool down)
+{
+	uint32_t least = down ? desc->height : desc->width, side[2];
+
+	if (least != 0) {
+		return least;
+	}
+	for (unsigned i = 0; i < MM_MAX_COLORS + 2; i++) {
+		const struct mm_image *image = i < MM_MAX_COLORS ? desc->colors[i].image : i == MM_MAX_COLORS ? desc->depth.image : desc->stencil.image;
+
+		if (image != NULL) {
+			mm_image_level(image, 0, &side[0], &side[1], NULL, NULL);
+			least = least == 0 ? side[down] : MIN2(least, side[down]);
+		}
+	}
+	return least;
+}
+
 bool
 pvr_pass_targets(struct mm_pass *pass, const struct mm_pass_desc *desc)
 {
-	struct pvr_picture_state state = { .width = desc->width, .height = desc->height };
+	struct pvr_picture_state state = { .width = pvr_pass_side(desc, false), .height = pvr_pass_side(desc, true) };
 	struct pvr_bindings bindings = { 0 };
 	struct pvr_say say = { 0 };
 	enum pvr_result result;
@@ -359,8 +380,8 @@ pvr_pass_targets(struct mm_pass *pass, const struct mm_pass_desc *desc)
 		return false;
 	}
 	state.samples_log2 = pass->samples_log2;
-	pass->width = desc->width;
-	pass->height = desc->height;
+	pass->width = state.width;
+	pass->height = state.height;
 	for (unsigned i = 0; i < MM_MAX_COLORS; i++) {
 		if (desc->colors[i].image != NULL && !pvr_pass_color(pass, desc, i, &state.target[i])) {
 			return false;

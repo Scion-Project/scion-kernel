@@ -199,6 +199,17 @@ pvr_texture_level_there(nir_builder *b, nir_tex_instr *tex)
 	b->cursor = nir_before_instr(&tex->instr);
 }
 
+/* a texel of a cube, x, y and the side: of an array of all the sides there are */
+static void
+pvr_texture_sides(nir_tex_instr *tex)
+{
+	if (tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE) {
+		tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
+		tex->is_array = true;
+		tex->backend_flags |= PVR_TEXTURE_SIDES;
+	}
+}
+
 /* a fragment's own level, but no lower than another one: with gradients nir_lower_tex can do that. And that of a texture that is
  * chosen, which not all of a quad look at together (pvr_nir_lower_chosen.c) */
 static bool
@@ -273,6 +284,7 @@ pvr_texture_lower(nir_builder *b, nir_tex_instr *tex)
 		break;
 	case nir_texop_txf:
 		pvr_texture_level_there(b, tex);
+		pvr_texture_sides(tex);
 		break;
 	case nir_texop_txd:
 	case nir_texop_tg4:
@@ -304,7 +316,7 @@ pvr_image_known(nir_intrinsic_instr *in)
 	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
 
 	return nir_src_is_const(in->src[0]) && nir_src_as_uint(in->src[0]) < PVR_TEXTURES_MOST &&
-	    (dim == GLSL_SAMPLER_DIM_1D || dim == GLSL_SAMPLER_DIM_2D || dim == GLSL_SAMPLER_DIM_3D);
+	    (dim == GLSL_SAMPLER_DIM_1D || dim == GLSL_SAMPLER_DIM_2D || dim == GLSL_SAMPLER_DIM_3D || dim == GLSL_SAMPLER_DIM_CUBE);
 }
 
 static unsigned
@@ -312,7 +324,11 @@ pvr_image_axes(nir_intrinsic_instr *in)
 {
 	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
 
-	return (dim == GLSL_SAMPLER_DIM_3D ? 3 : dim == GLSL_SAMPLER_DIM_2D ? 2 : 1) + nir_intrinsic_image_array(in);
+	/* a cube's third says which side, of all the cubes of an array too */
+	if (dim == GLSL_SAMPLER_DIM_3D || dim == GLSL_SAMPLER_DIM_CUBE) {
+		return 3;
+	}
+	return (dim == GLSL_SAMPLER_DIM_2D ? 2 : 1) + nir_intrinsic_image_array(in);
 }
 
 /* an image is read as a texture that is not filtered; `shared`: the shader writes it as well */
@@ -330,6 +346,7 @@ pvr_image_load(nir_builder *b, nir_intrinsic_instr *in, bool shared)
 	tex->dest_type = type | 32;
 	tex->texture_index = nir_src_as_uint(in->src[0]);
 	tex->backend_flags = shared ? PVR_TEXTURE_SHARED : 0;
+	pvr_texture_sides(tex);
 	tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_trim_vector(b, in->src[1].ssa, tex->coord_components));
 	tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, in->src[3].ssa);
 	nir_def_init(&tex->instr, &tex->def, 4, 32);

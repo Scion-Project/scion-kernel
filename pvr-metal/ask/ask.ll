@@ -23,45 +23,63 @@ define void @ask_store(ptr addrspace(1) noundef readonly "air-buffer-no-alias" %
   ret void
 }
 
-define void @ask_where(ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %0, <3 x i32> noundef %1, <3 x i32> noundef %2, <3 x i32> noundef %3, <3 x i32> noundef %4, i32 noundef %5) {
-  %7 = extractelement <3 x i32> %1, i64 0
-  %8 = extractelement <3 x i32> %2, i64 0
-  %9 = extractelement <3 x i32> %1, i64 1
-  %10 = extractelement <3 x i32> %2, i64 1
-  %11 = extractelement <3 x i32> %1, i64 2
-  %12 = mul i32 %10, %11
-  %13 = add i32 %12, %9
-  %14 = mul i32 %13, %8
-  %15 = add i32 %14, %7
-  %16 = shl i32 %15, 3
-  %17 = zext i32 %16 to i64
-  %18 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 %17
-  %19 = extractelement <3 x i32> %3, i64 0
-  store i32 %19, ptr addrspace(1) %18, align 4
-  %20 = extractelement <3 x i32> %3, i64 1
-  %21 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 1
-  store i32 %20, ptr addrspace(1) %21, align 4
-  %22 = extractelement <3 x i32> %3, i64 2
-  %23 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 2
+define void @ask_where(ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %0, <3 x i32> noundef %1, <3 x i32> noundef %2, <3 x i32> noundef %3, <3 x i32> noundef %4, i32 noundef %5, <3 x i32> noundef %6, <3 x i32> noundef %7) {
+  %9 = extractelement <3 x i32> %1, i64 0
+  %10 = extractelement <3 x i32> %2, i64 0
+  %11 = extractelement <3 x i32> %1, i64 1
+  %12 = extractelement <3 x i32> %2, i64 1
+  %13 = extractelement <3 x i32> %1, i64 2
+  %14 = mul i32 %12, %13
+  %15 = add i32 %14, %11
+  %16 = mul i32 %15, %10
+  %17 = add i32 %16, %9
+  %18 = mul i32 %17, 10
+  %19 = zext i32 %18 to i64
+  %20 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 %19
+  %21 = extractelement <3 x i32> %3, i64 0
+  store i32 %21, ptr addrspace(1) %20, align 4
+  %22 = extractelement <3 x i32> %3, i64 1
+  %23 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 1
   store i32 %22, ptr addrspace(1) %23, align 4
-  %24 = extractelement <3 x i32> %4, i64 0
-  %25 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 3
+  %24 = extractelement <3 x i32> %3, i64 2
+  %25 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 2
   store i32 %24, ptr addrspace(1) %25, align 4
-  %26 = extractelement <3 x i32> %4, i64 1
-  %27 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 4
+  %26 = extractelement <3 x i32> %4, i64 0
+  %27 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 3
   store i32 %26, ptr addrspace(1) %27, align 4
-  %28 = extractelement <3 x i32> %4, i64 2
-  %29 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 5
+  %28 = extractelement <3 x i32> %4, i64 1
+  %29 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 4
   store i32 %28, ptr addrspace(1) %29, align 4
-  %30 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 6
-  store i32 %5, ptr addrspace(1) %30, align 4
-  %31 = shl i32 %8, 16
-  %32 = shl i32 %10, 8
-  %33 = extractelement <3 x i32> %2, i64 2
-  %34 = or i32 %32, %33
-  %35 = or i32 %34, %31
-  %36 = getelementptr inbounds i32, ptr addrspace(1) %18, i64 7
-  store i32 %35, ptr addrspace(1) %36, align 4
+  %30 = extractelement <3 x i32> %4, i64 2
+  %31 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 5
+  store i32 %30, ptr addrspace(1) %31, align 4
+  %32 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 6
+  store i32 %5, ptr addrspace(1) %32, align 4
+  %33 = shl i32 %10, 16
+  %34 = shl i32 %12, 8
+  %35 = extractelement <3 x i32> %2, i64 2
+  %36 = or i32 %34, %35
+  %37 = or i32 %36, %33
+  %38 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 7
+  store i32 %37, ptr addrspace(1) %38, align 4
+  %39 = extractelement <3 x i32> %6, i64 0
+  %40 = shl i32 %39, 16
+  %41 = extractelement <3 x i32> %6, i64 1
+  %42 = shl i32 %41, 8
+  %43 = extractelement <3 x i32> %6, i64 2
+  %44 = or i32 %42, %43
+  %45 = or i32 %44, %40
+  %46 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 8
+  store i32 %45, ptr addrspace(1) %46, align 4
+  %47 = extractelement <3 x i32> %7, i64 0
+  %48 = shl i32 %47, 16
+  %49 = extractelement <3 x i32> %7, i64 1
+  %50 = shl i32 %49, 8
+  %51 = extractelement <3 x i32> %7, i64 2
+  %52 = or i32 %50, %51
+  %53 = or i32 %52, %48
+  %54 = getelementptr inbounds i32, ptr addrspace(1) %20, i64 9
+  store i32 %53, ptr addrspace(1) %54, align 4
   ret void
 }
 
@@ -497,31 +515,39 @@ define void @ask_atomics(ptr addrspace(1) noundef "air-buffer-no-alias" %0, ptr 
   ret void
 }
 
-define void @ask_meets(ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %0, ptr addrspace(3) noundef "air-buffer-no-alias" %1, i32 noundef %2, i32 noundef %3, i32 noundef %4) {
-  %6 = mul i32 %2, 3
-  %7 = add i32 %6, 1
-  %8 = zext i32 %3 to i64
-  %9 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %8
-  store i32 %7, ptr addrspace(3) %9, align 4
+define void @ask_meets(ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %0, ptr addrspace(3) noundef "air-buffer-no-alias" %1, <2 x i32> noundef %2, <2 x i32> noundef %3, i32 noundef %4, <2 x i32> noundef %5) {
+  %7 = extractelement <2 x i32> %2, i64 0
+  %8 = extractelement <2 x i32> %3, i64 0
+  %9 = extractelement <2 x i32> %2, i64 1
+  %10 = mul i32 %8, %9
+  %11 = add i32 %10, %7
+  %12 = extractelement <2 x i32> %5, i64 0
+  %13 = extractelement <2 x i32> %5, i64 1
+  %14 = mul i32 %12, %13
+  %15 = mul i32 %11, 3
+  %16 = add i32 %15, 1
+  %17 = zext i32 %4 to i64
+  %18 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %17
+  store i32 %16, ptr addrspace(3) %18, align 4
   tail call void @air.wg.barrier(i32 2, i32 1)
-  %10 = add i32 %3, 1
-  %11 = urem i32 %10, %4
-  %12 = zext i32 %11 to i64
-  %13 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %12
-  %14 = load i32, ptr addrspace(3) %13, align 4
+  %19 = add i32 %4, 1
+  %20 = urem i32 %19, %14
+  %21 = zext i32 %20 to i64
+  %22 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %21
+  %23 = load i32, ptr addrspace(3) %22, align 4
   tail call void @air.wg.barrier(i32 2, i32 1)
-  %15 = xor i32 %14, 1515870810
-  store i32 %15, ptr addrspace(3) %9, align 4
+  %24 = xor i32 %23, 1515870810
+  store i32 %24, ptr addrspace(3) %18, align 4
   tail call void @air.wg.barrier(i32 2, i32 1)
-  %16 = add i32 %3, -1
-  %17 = add i32 %16, %4
-  %18 = urem i32 %17, %4
-  %19 = zext i32 %18 to i64
-  %20 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %19
-  %21 = load i32, ptr addrspace(3) %20, align 4
-  %22 = zext i32 %2 to i64
-  %23 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 %22
-  store i32 %21, ptr addrspace(1) %23, align 4
+  %25 = add i32 %4, -1
+  %26 = add i32 %25, %14
+  %27 = urem i32 %26, %14
+  %28 = zext i32 %27 to i64
+  %29 = getelementptr inbounds i32, ptr addrspace(3) %1, i64 %28
+  %30 = load i32, ptr addrspace(3) %29, align 4
+  %31 = zext i32 %11 to i64
+  %32 = getelementptr inbounds i32, ptr addrspace(1) %0, i64 %31
+  store i32 %30, ptr addrspace(1) %32, align 4
   ret void
 }
 
@@ -675,6 +701,33 @@ define void @ask_sides(ptr addrspace(1) readonly %0, ptr addrspace(2) readonly %
   store <4 x float> %11, ptr addrspace(1) %12, align 16
   ret void
 }
+
+define void @ask_side_texels(ptr addrspace(1) %0, ptr addrspace(1) noundef readonly "air-buffer-no-alias" %1, ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %2, i32 noundef %3) {
+  %5 = zext i32 %3 to i64
+  %6 = getelementptr inbounds <4 x i32>, ptr addrspace(1) %1, i64 %5
+  %7 = load <4 x i32>, ptr addrspace(1) %6, align 16
+  %8 = shufflevector <4 x i32> %7, <4 x i32> poison, <2 x i32> <i32 0, i32 1>
+  %9 = extractelement <4 x i32> %7, i64 2
+  %10 = tail call { <4 x float>, i8 } @air.read_texture_cube.v4f32(ptr addrspace(1) readonly %0, <2 x i32> %8, i32 %9, i32 0, i32 1)
+  %11 = extractvalue { <4 x float>, i8 } %10, 0
+  %12 = getelementptr inbounds <4 x float>, ptr addrspace(1) %2, i64 %5
+  store <4 x float> %11, ptr addrspace(1) %12, align 16
+  ret void
+}
+
+define void @ask_sides_written(ptr addrspace(1) %0, <3 x i32> noundef %1) {
+  %3 = tail call <3 x float> @air.convert.f.v3f32.u.v3i32(<3 x i32> %1)
+  %4 = fmul <3 x float> %3, splat (float 1.600000e+01)
+  %5 = fdiv <3 x float> %4, splat (float 2.550000e+02)
+  %6 = shufflevector <3 x float> %5, <3 x float> poison, <4 x i32> <i32 0, i32 1, i32 2, i32 poison>
+  %7 = insertelement <4 x float> %6, float 1.000000e+00, i64 3
+  %8 = shufflevector <3 x i32> %1, <3 x i32> poison, <2 x i32> <i32 0, i32 1>
+  %9 = extractelement <3 x i32> %1, i64 2
+  tail call void @air.write_texture_cube.v4f32(ptr addrspace(1) %0, <2 x i32> %8, i32 %9, <4 x float> %7, i32 0, i32 2)
+  ret void
+}
+
+declare <3 x float> @air.convert.f.v3f32.u.v3i32(<3 x i32>)
 
 define void @ask_deep(ptr addrspace(1) readonly %0, ptr addrspace(2) readonly %1, ptr addrspace(1) noundef readonly "air-buffer-no-alias" %2, ptr addrspace(1) noundef writeonly "air-buffer-no-alias" %3, i32 noundef %4) {
   %6 = zext i32 %4 to i64
@@ -866,6 +919,22 @@ define <4 x float> @ask_place(<4 x float> returned %0, <4 x float> %1, <2 x floa
   ret <4 x float> %0
 }
 
+define <4 x float> @ask_place_shown(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32 %3) {
+  %5 = shufflevector <2 x float> %2, <2 x float> poison, <4 x i32> <i32 0, i32 poison, i32 poison, i32 poison>
+  %6 = shufflevector <4 x float> %0, <4 x float> poison, <2 x i32> <i32 0, i32 1>
+  %7 = tail call <2 x i32> @air.convert.u.v2i32.f.v2f32(<2 x float> %6)
+  %8 = mul <2 x i32> %7, splat (i32 3)
+  %9 = and <2 x i32> %8, splat (i32 255)
+  %10 = tail call <2 x float> @air.convert.f.v2f32.u.v2i32(<2 x i32> %9)
+  %11 = fdiv <2 x float> %10, splat (float 2.550000e+02)
+  %12 = shufflevector <2 x float> %11, <2 x float> poison, <4 x i32> <i32 0, i32 1, i32 poison, i32 poison>
+  %13 = insertelement <4 x float> %12, float 1.000000e+00, i64 3
+  %14 = shufflevector <4 x float> %13, <4 x float> %5, <4 x i32> <i32 0, i32 1, i32 4, i32 3>
+  ret <4 x float> %14
+}
+
+declare <2 x i32> @air.convert.u.v2i32.f.v2f32(<2 x float>)
+
 define <4 x float> @ask_number(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32 %3, i1 noundef %4) {
   %6 = tail call float @air.convert.f.f32.u.i32(i32 %3)
   %7 = zext i1 %4 to i32
@@ -919,8 +988,6 @@ define <4 x float> @ask_slopes_of_some(<4 x float> %0, <4 x float> %1, <2 x floa
   ret <4 x float> %24
 }
 
-declare <2 x i32> @air.convert.u.v2i32.f.v2f32(<2 x float>)
-
 define <4 x float> @ask_textured(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32 %3, ptr addrspace(1) readonly %4, ptr addrspace(2) readonly %5) {
   %7 = tail call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) readonly %4, ptr addrspace(2) readonly %5, <2 x float> %2, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.000000e+00, float 0.000000e+00, i32 0)
   %8 = extractvalue { <4 x float>, i8 } %7, 0
@@ -966,6 +1033,19 @@ define <4 x float> @ask_over(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32
 }
 
 declare <3 x float> @llvm.fmuladd.v3f32(<3 x float>, <3 x float>, <3 x float>)
+
+define <4 x float> @ask_counted(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32 %3, <4 x float> noundef %4) {
+  %6 = extractelement <4 x float> %4, i64 0
+  %7 = tail call float @llvm.fmuladd.f32(float %6, float 2.550000e+02, float -5.000000e+00)
+  %8 = tail call float @air.fabs.f32(float %7)
+  %9 = fcmp olt float %8, 5.000000e-01
+  %10 = extractelement <4 x float> %1, i64 0
+  %11 = fmul float %10, 2.550000e+02
+  %12 = select i1 %9, float %11, float 0.000000e+00
+  %13 = insertelement <4 x float> poison, float %12, i64 0
+  %14 = shufflevector <4 x float> %13, <4 x float> poison, <4 x i32> zeroinitializer
+  ret <4 x float> %14
+}
 
 define <{ <4 x float>, <4 x float>, <4 x float> }> @ask_several(<4 x float> %0, <4 x float> %1, <2 x float> %2, i32 %3) {
   %5 = shufflevector <2 x float> %2, <2 x float> poison, <4 x i32> <i32 0, i32 1, i32 poison, i32 poison>
@@ -1153,6 +1233,10 @@ declare { <4 x float>, i8 } @air.sample_texture_2d_grad.v4f32(ptr addrspace(1) r
 
 declare { <4 x float>, i8 } @air.sample_texture_cube.v4f32(ptr addrspace(1) readonly, ptr addrspace(2) readonly, <3 x float>, i1, float, float, i32)
 
+declare { <4 x float>, i8 } @air.read_texture_cube.v4f32(ptr addrspace(1) readonly, <2 x i32>, i32, i32, i32)
+
+declare void @air.write_texture_cube.v4f32(ptr addrspace(1), <2 x i32>, i32, <4 x float>, i32, i32)
+
 declare { <4 x float>, i8 } @air.sample_texture_3d.v4f32(ptr addrspace(1) readonly, ptr addrspace(2) readonly, <3 x float>, i1, <3 x i32>, i1, float, float, i32)
 
 declare { float, i8 } @air.sample_compare_depth_2d.f32(ptr addrspace(1) readonly, ptr addrspace(2) readonly, i32, <2 x float>, float, i1, <2 x i32>, i1, float, float, i32)
@@ -1165,12 +1249,12 @@ declare void @air.write_texture_2d.v4f32(ptr addrspace(1), <2 x i32>, <4 x float
 
 declare i32 @air.atomic.global.load.i32(ptr addrspace(1), i32, i32, i1)
 
-!air.kernel = !{!0, !6, !14, !18, !19, !21, !24, !27, !34, !37, !38, !46, !51, !55, !56, !61, !64, !70, !71, !74, !77, !80, !81, !85, !88, !92, !95, !99}
-!air.vertex = !{!102, !114, !119}
-!air.fragment = !{!122, !130, !133, !137, !141, !144, !146, !150, !152, !157, !160}
-!air.sampler_states = !{!165, !166}
-!air.version = !{!167}
-!air.language_version = !{!168}
+!air.kernel = !{!0, !6, !16, !20, !21, !23, !26, !29, !36, !39, !40, !48, !55, !59, !60, !65, !68, !74, !75, !78, !81, !84, !87, !90, !91, !95, !98, !102, !105, !109}
+!air.vertex = !{!112, !124, !129}
+!air.fragment = !{!132, !140, !143, !147, !150, !154, !156, !157, !161, !163, !168, !171, !172}
+!air.sampler_states = !{!177, !178}
+!air.version = !{!179}
+!air.language_version = !{!180}
 !0 = !{ptr @ask_store, !1, !2}
 !1 = !{}
 !2 = !{!3, !4, !5}
@@ -1178,165 +1262,177 @@ declare i32 @air.atomic.global.load.i32(ptr addrspace(1), i32, i32, i1)
 !4 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"out"}
 !5 = !{i32 2, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
 !6 = !{ptr @ask_where, !1, !7}
-!7 = !{!8, !9, !10, !11, !12, !13}
+!7 = !{!8, !9, !10, !11, !12, !13, !14, !15}
 !8 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"out"}
 !9 = !{i32 1, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint3", !"air.arg_name", !"at"}
 !10 = !{i32 2, !"air.threads_per_grid", !"air.arg_type_name", !"uint3", !"air.arg_name", !"all"}
 !11 = !{i32 3, !"air.threadgroup_position_in_grid", !"air.arg_type_name", !"uint3", !"air.arg_name", !"group"}
 !12 = !{i32 4, !"air.thread_position_in_threadgroup", !"air.arg_type_name", !"uint3", !"air.arg_name", !"in_group"}
 !13 = !{i32 5, !"air.thread_index_in_threadgroup", !"air.arg_type_name", !"uint", !"air.arg_name", !"index"}
-!14 = !{ptr @ask_exact, !1, !15}
-!15 = !{!16, !17, !5}
-!16 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"float2", !"air.arg_name", !"in"}
-!17 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"out"}
-!18 = !{ptr @ask_close, !1, !15}
-!19 = !{ptr @ask_halves, !1, !20}
-!20 = !{!16, !4, !5}
-!21 = !{ptr @ask_converted, !1, !22}
-!22 = !{!23, !4, !5}
-!23 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"in"}
-!24 = !{ptr @ask_whole, !1, !25}
-!25 = !{!26, !4, !5}
-!26 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"uint2", !"air.arg_name", !"in"}
-!27 = !{ptr @ask_bytes, !1, !28}
-!28 = !{!29, !30, !31, !32, !33}
-!29 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 12, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"packed_float3", !"air.arg_name", !"in"}
-!30 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 1, !"air.arg_type_align_size", i32 1, !"air.arg_type_name", !"uchar", !"air.arg_name", !"bytes"}
-!31 = !{i32 2, !"air.buffer", !"air.location_index", i32 2, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 2, !"air.arg_type_align_size", i32 2, !"air.arg_type_name", !"ushort", !"air.arg_name", !"shorts"}
-!32 = !{i32 3, !"air.buffer", !"air.location_index", i32 3, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"sums"}
-!33 = !{i32 4, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
-!34 = !{ptr @ask_askew, !1, !35}
-!35 = !{!36, !4, !5}
-!36 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 1, !"air.arg_type_align_size", i32 1, !"air.arg_type_name", !"uchar", !"air.arg_name", !"in"}
-!37 = !{ptr @ask_scratch, !1, !2}
-!38 = !{ptr @ask_atomics, !1, !39}
-!39 = !{!40, !42, !43, !45}
-!40 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !41, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"all"}
-!41 = !{i32 0, i32 4, i32 0, !"uint", !"__s"}
-!42 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"in"}
-!43 = !{i32 2, !"air.buffer", !"air.location_index", i32 2, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !44, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"sum"}
-!44 = !{i32 0, i32 4, i32 0, !"float", !"__s"}
-!45 = !{i32 3, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
-!46 = !{ptr @ask_meets, !1, !47}
-!47 = !{!8, !48, !5, !49, !50}
-!48 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 3, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"shared"}
-!49 = !{i32 3, !"air.thread_index_in_threadgroup", !"air.arg_type_name", !"uint", !"air.arg_name", !"at"}
-!50 = !{i32 4, !"air.threads_per_threadgroup", !"air.arg_type_name", !"uint", !"air.arg_name", !"n"}
-!51 = !{ptr @ask_together, !1, !52}
-!52 = !{!3, !4, !5, !53, !54}
-!53 = !{i32 3, !"air.thread_index_in_simdgroup", !"air.arg_type_name", !"ushort", !"air.arg_name", !"lane"}
-!54 = !{i32 4, !"air.threads_per_simdgroup", !"air.arg_type_name", !"ushort", !"air.arg_name", !"lanes"}
-!55 = !{ptr @ask_apart, !1, !2}
-!56 = !{ptr @ask_texels, !1, !57}
-!57 = !{!58, !59, !60, !45}
-!58 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.read", !"air.arg_type_name", !"texture2d<float, read>", !"air.arg_name", !"t"}
-!59 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"uint4", !"air.arg_name", !"at"}
-!60 = !{i32 2, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"out"}
-!61 = !{ptr @ask_layers, !1, !62}
-!62 = !{!63, !59, !60, !45}
-!63 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d_array<float, sample>", !"air.arg_name", !"t"}
-!64 = !{ptr @ask_samples, !1, !65}
-!65 = !{!66, !67, !68, !69, !33}
-!66 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
-!67 = !{i32 1, !"air.sampler", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
-!68 = !{i32 2, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
-!69 = !{i32 3, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"out"}
-!70 = !{ptr @ask_slanted, !1, !65}
-!71 = !{ptr @ask_sides, !1, !72}
-!72 = !{!73, !67, !68, !69, !33}
-!73 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texturecube<float, sample>", !"air.arg_name", !"t"}
-!74 = !{ptr @ask_deep, !1, !75}
-!75 = !{!76, !67, !68, !69, !33}
-!76 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture3d<float, sample>", !"air.arg_name", !"t"}
-!77 = !{ptr @ask_shadows, !1, !78}
-!78 = !{!79, !67, !68, !69, !33}
-!79 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"depth2d<float, sample>", !"air.arg_name", !"t"}
-!80 = !{ptr @ask_gathers, !1, !65}
-!81 = !{ptr @ask_chosen, !1, !82}
-!82 = !{!83, !67, !84, !69, !33}
-!83 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 4, !"air.sample", !"air.arg_type_name", !"array<texture2d<float, sample>, 4>", !"air.arg_name", !"t"}
-!84 = !{i32 2, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"which"}
-!85 = !{ptr @ask_cubic, !1, !86}
-!86 = !{!66, !87, !60, !45}
-!87 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
-!88 = !{ptr @ask_written, !1, !89}
-!89 = !{!90, !91}
-!90 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.write", !"air.arg_type_name", !"texture2d<float, write>", !"air.arg_name", !"t"}
-!91 = !{i32 1, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint2", !"air.arg_name", !"at"}
-!92 = !{ptr @ask_long, !1, !93}
-!93 = !{!8, !94, !5}
-!94 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 4, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"turns"}
-!95 = !{ptr @ask_endless, !1, !96}
-!96 = !{!97, !98}
-!97 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !41, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"out"}
-!98 = !{i32 1, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i", !"air.arg_unused"}
-!99 = !{ptr @ask_nowhere, !1, !100}
-!100 = !{!8, !101, !5}
-!101 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 8, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"ulong", !"air.arg_name", !"far"}
-!102 = !{ptr @ask_corners, !103, !108}
-!103 = !{!104, !105, !106, !107}
-!104 = !{!"air.position", !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
-!105 = !{!"air.vertex_output", !"generated(5colorDv4_f)", !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
-!106 = !{!"air.vertex_output", !"generated(5placeDv2_f)", !"air.arg_type_name", !"float2", !"air.arg_name", !"place"}
-!107 = !{!"air.vertex_output", !"generated(6numberj)", !"air.arg_type_name", !"uint", !"air.arg_name", !"number"}
-!108 = !{!109, !111, !112, !113}
-!109 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.struct_type_info", !110, !"air.arg_type_size", i32 48, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"ask_corner", !"air.arg_name", !"corners"}
-!110 = !{i32 0, i32 16, i32 0, !"float4", !"at", i32 16, i32 16, i32 0, !"float4", !"color", i32 32, i32 16, i32 0, !"float4", !"more"}
-!111 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"move"}
-!112 = !{i32 2, !"air.vertex_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
-!113 = !{i32 3, !"air.instance_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"n"}
-!114 = !{ptr @ask_dots, !115, !117}
-!115 = !{!104, !105, !116}
-!116 = !{!"air.point_size", !"air.arg_type_name", !"float", !"air.arg_name", !"size"}
-!117 = !{!109, !118}
-!118 = !{i32 1, !"air.vertex_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
-!119 = !{ptr @ask_mosaic, !103, !120}
-!120 = !{!121, !118}
-!121 = !{i32 0, !"air.buffer", !"air.buffer_size", i32 8, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"uint2", !"air.arg_name", !"grid"}
-!122 = !{ptr @ask_color, !123, !125}
-!123 = !{!124}
-!124 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}
-!125 = !{!126, !127, !128, !129}
-!126 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"at", !"air.arg_unused"}
-!127 = !{i32 1, !"air.fragment_input", !"generated(5colorDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
-!128 = !{i32 2, !"air.fragment_input", !"generated(5placeDv2_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float2", !"air.arg_name", !"place", !"air.arg_unused"}
-!129 = !{i32 3, !"air.fragment_input", !"generated(6numberj)", !"air.flat", !"air.arg_type_name", !"uint", !"air.arg_name", !"number", !"air.arg_unused"}
-!130 = !{ptr @ask_dot, !123, !131}
-!131 = !{!126, !127, !132}
-!132 = !{i32 2, !"air.point_coord", !"air.arg_type_name", !"float2", !"air.arg_name", !"at"}
-!133 = !{ptr @ask_place, !123, !134}
-!134 = !{!135, !136, !128, !129}
-!135 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
-!136 = !{i32 1, !"air.fragment_input", !"generated(5colorDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"color", !"air.arg_unused"}
-!137 = !{ptr @ask_number, !123, !138}
-!138 = !{!126, !136, !128, !139, !140}
-!139 = !{i32 3, !"air.fragment_input", !"generated(6numberj)", !"air.flat", !"air.arg_type_name", !"uint", !"air.arg_name", !"number"}
-!140 = !{i32 4, !"air.front_facing", !"air.arg_type_name", !"bool", !"air.arg_name", !"front"}
-!141 = !{ptr @ask_slopes, !123, !142}
-!142 = !{!126, !136, !143, !129}
-!143 = !{i32 2, !"air.fragment_input", !"generated(5placeDv2_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float2", !"air.arg_name", !"place"}
-!144 = !{ptr @ask_slopes_of_some, !123, !145}
-!145 = !{!135, !136, !143, !129}
-!146 = !{ptr @ask_textured, !123, !147}
-!147 = !{!126, !127, !143, !129, !148, !149}
-!148 = !{i32 4, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
-!149 = !{i32 5, !"air.sampler", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
-!150 = !{ptr @ask_holes, !123, !151}
-!151 = !{!135, !127, !128, !129}
-!152 = !{ptr @ask_own_depth, !153, !156}
-!153 = !{!154, !155}
-!154 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
-!155 = !{!"air.depth", !"air.depth_qualifier", !"air.any", !"air.arg_type_name", !"float", !"air.arg_name", !"depth"}
-!156 = !{!126, !127, !143, !129}
-!157 = !{ptr @ask_over, !123, !158}
-!158 = !{!126, !127, !128, !129, !159}
-!159 = !{i32 4, !"air.render_target", i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"before"}
-!160 = !{ptr @ask_several, !161, !156}
-!161 = !{!162, !163, !164}
-!162 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"a"}
-!163 = !{!"air.render_target", i32 1, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"b"}
-!164 = !{!"air.render_target", i32 2, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"c"}
-!165 = !{!"air.sampler_state", ptr addrspace(2) @__air_sampler_state}
-!166 = !{!"air.sampler_state", ptr addrspace(2) @__air_sampler_state.1}
-!167 = !{i32 2, i32 7, i32 0}
-!168 = !{!"Metal", i32 3, i32 2, i32 0}
+!14 = !{i32 6, !"air.threads_per_threadgroup", !"air.arg_type_name", !"uint3", !"air.arg_name", !"size"}
+!15 = !{i32 7, !"air.threadgroups_per_grid", !"air.arg_type_name", !"uint3", !"air.arg_name", !"groups"}
+!16 = !{ptr @ask_exact, !1, !17}
+!17 = !{!18, !19, !5}
+!18 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"float2", !"air.arg_name", !"in"}
+!19 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"out"}
+!20 = !{ptr @ask_close, !1, !17}
+!21 = !{ptr @ask_halves, !1, !22}
+!22 = !{!18, !4, !5}
+!23 = !{ptr @ask_converted, !1, !24}
+!24 = !{!25, !4, !5}
+!25 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"in"}
+!26 = !{ptr @ask_whole, !1, !27}
+!27 = !{!28, !4, !5}
+!28 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"uint2", !"air.arg_name", !"in"}
+!29 = !{ptr @ask_bytes, !1, !30}
+!30 = !{!31, !32, !33, !34, !35}
+!31 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 12, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"packed_float3", !"air.arg_name", !"in"}
+!32 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 1, !"air.arg_type_align_size", i32 1, !"air.arg_type_name", !"uchar", !"air.arg_name", !"bytes"}
+!33 = !{i32 2, !"air.buffer", !"air.location_index", i32 2, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 2, !"air.arg_type_align_size", i32 2, !"air.arg_type_name", !"ushort", !"air.arg_name", !"shorts"}
+!34 = !{i32 3, !"air.buffer", !"air.location_index", i32 3, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"float", !"air.arg_name", !"sums"}
+!35 = !{i32 4, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
+!36 = !{ptr @ask_askew, !1, !37}
+!37 = !{!38, !4, !5}
+!38 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 1, !"air.arg_type_align_size", i32 1, !"air.arg_type_name", !"uchar", !"air.arg_name", !"in"}
+!39 = !{ptr @ask_scratch, !1, !2}
+!40 = !{ptr @ask_atomics, !1, !41}
+!41 = !{!42, !44, !45, !47}
+!42 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !43, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"all"}
+!43 = !{i32 0, i32 4, i32 0, !"uint", !"__s"}
+!44 = !{i32 1, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"in"}
+!45 = !{i32 2, !"air.buffer", !"air.location_index", i32 2, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !46, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"sum"}
+!46 = !{i32 0, i32 4, i32 0, !"float", !"__s"}
+!47 = !{i32 3, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
+!48 = !{ptr @ask_meets, !1, !49}
+!49 = !{!8, !50, !51, !52, !53, !54}
+!50 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 3, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"shared"}
+!51 = !{i32 2, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint2", !"air.arg_name", !"place"}
+!52 = !{i32 3, !"air.threads_per_grid", !"air.arg_type_name", !"uint2", !"air.arg_name", !"all"}
+!53 = !{i32 4, !"air.thread_index_in_threadgroup", !"air.arg_type_name", !"uint", !"air.arg_name", !"at"}
+!54 = !{i32 5, !"air.threads_per_threadgroup", !"air.arg_type_name", !"uint2", !"air.arg_name", !"size"}
+!55 = !{ptr @ask_together, !1, !56}
+!56 = !{!3, !4, !5, !57, !58}
+!57 = !{i32 3, !"air.thread_index_in_simdgroup", !"air.arg_type_name", !"ushort", !"air.arg_name", !"lane"}
+!58 = !{i32 4, !"air.threads_per_simdgroup", !"air.arg_type_name", !"ushort", !"air.arg_name", !"lanes"}
+!59 = !{ptr @ask_apart, !1, !2}
+!60 = !{ptr @ask_texels, !1, !61}
+!61 = !{!62, !63, !64, !47}
+!62 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.read", !"air.arg_type_name", !"texture2d<float, read>", !"air.arg_name", !"t"}
+!63 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"uint4", !"air.arg_name", !"at"}
+!64 = !{i32 2, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"out"}
+!65 = !{ptr @ask_layers, !1, !66}
+!66 = !{!67, !63, !64, !47}
+!67 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d_array<float, sample>", !"air.arg_name", !"t"}
+!68 = !{ptr @ask_samples, !1, !69}
+!69 = !{!70, !71, !72, !73, !35}
+!70 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
+!71 = !{i32 1, !"air.sampler", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
+!72 = !{i32 2, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
+!73 = !{i32 3, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"out"}
+!74 = !{ptr @ask_slanted, !1, !69}
+!75 = !{ptr @ask_sides, !1, !76}
+!76 = !{!77, !71, !72, !73, !35}
+!77 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texturecube<float, sample>", !"air.arg_name", !"t"}
+!78 = !{ptr @ask_side_texels, !1, !79}
+!79 = !{!80, !63, !64, !47}
+!80 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.read", !"air.arg_type_name", !"texturecube<float, read>", !"air.arg_name", !"t"}
+!81 = !{ptr @ask_sides_written, !1, !82}
+!82 = !{!83, !9}
+!83 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.write", !"air.arg_type_name", !"texturecube<float, write>", !"air.arg_name", !"t"}
+!84 = !{ptr @ask_deep, !1, !85}
+!85 = !{!86, !71, !72, !73, !35}
+!86 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture3d<float, sample>", !"air.arg_name", !"t"}
+!87 = !{ptr @ask_shadows, !1, !88}
+!88 = !{!89, !71, !72, !73, !35}
+!89 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"depth2d<float, sample>", !"air.arg_name", !"t"}
+!90 = !{ptr @ask_gathers, !1, !69}
+!91 = !{ptr @ask_chosen, !1, !92}
+!92 = !{!93, !71, !94, !73, !35}
+!93 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 4, !"air.sample", !"air.arg_type_name", !"array<texture2d<float, sample>, 4>", !"air.arg_name", !"t"}
+!94 = !{i32 2, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"which"}
+!95 = !{ptr @ask_cubic, !1, !96}
+!96 = !{!70, !97, !64, !47}
+!97 = !{i32 1, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
+!98 = !{ptr @ask_written, !1, !99}
+!99 = !{!100, !101}
+!100 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.write", !"air.arg_type_name", !"texture2d<float, write>", !"air.arg_name", !"t"}
+!101 = !{i32 1, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint2", !"air.arg_name", !"at"}
+!102 = !{ptr @ask_long, !1, !103}
+!103 = !{!8, !104, !5}
+!104 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 4, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint", !"air.arg_name", !"turns"}
+!105 = !{ptr @ask_endless, !1, !106}
+!106 = !{!107, !108}
+!107 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.struct_type_info", !43, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"metal::_atomic", !"air.arg_name", !"out"}
+!108 = !{i32 1, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"i", !"air.arg_unused"}
+!109 = !{ptr @ask_nowhere, !1, !110}
+!110 = !{!8, !111, !5}
+!111 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 8, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"ulong", !"air.arg_name", !"far"}
+!112 = !{ptr @ask_corners, !113, !118}
+!113 = !{!114, !115, !116, !117}
+!114 = !{!"air.position", !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
+!115 = !{!"air.vertex_output", !"generated(5colorDv4_f)", !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
+!116 = !{!"air.vertex_output", !"generated(5placeDv2_f)", !"air.arg_type_name", !"float2", !"air.arg_name", !"place"}
+!117 = !{!"air.vertex_output", !"generated(6numberj)", !"air.arg_type_name", !"uint", !"air.arg_name", !"number"}
+!118 = !{!119, !121, !122, !123}
+!119 = !{i32 0, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 1, !"air.struct_type_info", !120, !"air.arg_type_size", i32 48, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"ask_corner", !"air.arg_name", !"corners"}
+!120 = !{i32 0, i32 16, i32 0, !"float4", !"at", i32 16, i32 16, i32 0, !"float4", !"color", i32 32, i32 16, i32 0, !"float4", !"more"}
+!121 = !{i32 1, !"air.buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4", !"air.arg_name", !"move"}
+!122 = !{i32 2, !"air.vertex_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
+!123 = !{i32 3, !"air.instance_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"n"}
+!124 = !{ptr @ask_dots, !125, !127}
+!125 = !{!114, !115, !126}
+!126 = !{!"air.point_size", !"air.arg_type_name", !"float", !"air.arg_name", !"size"}
+!127 = !{!119, !128}
+!128 = !{i32 1, !"air.vertex_id", !"air.arg_type_name", !"uint", !"air.arg_name", !"i"}
+!129 = !{ptr @ask_mosaic, !113, !130}
+!130 = !{!131, !128}
+!131 = !{i32 0, !"air.buffer", !"air.buffer_size", i32 8, !"air.location_index", i32 1, i32 1, !"air.read", !"air.address_space", i32 2, !"air.arg_type_size", i32 8, !"air.arg_type_align_size", i32 8, !"air.arg_type_name", !"uint2", !"air.arg_name", !"grid"}
+!132 = !{ptr @ask_color, !133, !135}
+!133 = !{!134}
+!134 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}
+!135 = !{!136, !137, !138, !139}
+!136 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"at", !"air.arg_unused"}
+!137 = !{i32 1, !"air.fragment_input", !"generated(5colorDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
+!138 = !{i32 2, !"air.fragment_input", !"generated(5placeDv2_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float2", !"air.arg_name", !"place", !"air.arg_unused"}
+!139 = !{i32 3, !"air.fragment_input", !"generated(6numberj)", !"air.flat", !"air.arg_type_name", !"uint", !"air.arg_name", !"number", !"air.arg_unused"}
+!140 = !{ptr @ask_dot, !133, !141}
+!141 = !{!136, !137, !142}
+!142 = !{i32 2, !"air.point_coord", !"air.arg_type_name", !"float2", !"air.arg_name", !"at"}
+!143 = !{ptr @ask_place, !133, !144}
+!144 = !{!145, !146, !138, !139}
+!145 = !{i32 0, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"at"}
+!146 = !{i32 1, !"air.fragment_input", !"generated(5colorDv4_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float4", !"air.arg_name", !"color", !"air.arg_unused"}
+!147 = !{ptr @ask_place_shown, !133, !148}
+!148 = !{!145, !146, !149, !139}
+!149 = !{i32 2, !"air.fragment_input", !"generated(5placeDv2_f)", !"air.center", !"air.perspective", !"air.arg_type_name", !"float2", !"air.arg_name", !"place"}
+!150 = !{ptr @ask_number, !133, !151}
+!151 = !{!136, !146, !138, !152, !153}
+!152 = !{i32 3, !"air.fragment_input", !"generated(6numberj)", !"air.flat", !"air.arg_type_name", !"uint", !"air.arg_name", !"number"}
+!153 = !{i32 4, !"air.front_facing", !"air.arg_type_name", !"bool", !"air.arg_name", !"front"}
+!154 = !{ptr @ask_slopes, !133, !155}
+!155 = !{!136, !146, !149, !139}
+!156 = !{ptr @ask_slopes_of_some, !133, !148}
+!157 = !{ptr @ask_textured, !133, !158}
+!158 = !{!136, !137, !149, !139, !159, !160}
+!159 = !{i32 4, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"t"}
+!160 = !{i32 5, !"air.sampler", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"s"}
+!161 = !{ptr @ask_holes, !133, !162}
+!162 = !{!145, !137, !138, !139}
+!163 = !{ptr @ask_own_depth, !164, !167}
+!164 = !{!165, !166}
+!165 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"color"}
+!166 = !{!"air.depth", !"air.depth_qualifier", !"air.any", !"air.arg_type_name", !"float", !"air.arg_name", !"depth"}
+!167 = !{!136, !137, !149, !139}
+!168 = !{ptr @ask_over, !133, !169}
+!169 = !{!136, !137, !138, !139, !170}
+!170 = !{i32 4, !"air.render_target", i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"before"}
+!171 = !{ptr @ask_counted, !133, !169}
+!172 = !{ptr @ask_several, !173, !167}
+!173 = !{!174, !175, !176}
+!174 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"a"}
+!175 = !{!"air.render_target", i32 1, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"b"}
+!176 = !{!"air.render_target", i32 2, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"c"}
+!177 = !{!"air.sampler_state", ptr addrspace(2) @__air_sampler_state}
+!178 = !{!"air.sampler_state", ptr addrspace(2) @__air_sampler_state.1}
+!179 = !{i32 2, i32 7, i32 0}
+!180 = !{!"Metal", i32 3, i32 2, i32 0}

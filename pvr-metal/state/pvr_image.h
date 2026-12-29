@@ -17,6 +17,11 @@
  * one of level L is L states behind the first, and tells of the image as a view that starts there.
  */
 #define PVR_IMAGE_HANDLES       2u
+/*
+ * No instruction finds a texel of a cube by its number. Behind the state it is filtered by, a cube has those of an array of all its
+ * sides, one for each level as above: so many states on is the first.
+ */
+#define PVR_IMAGE_SIDES         1u
 #define PVR_SAMPLES_LOG2_MOST   3u
 #define PVR_SAMPLES_ALIGN       4096u   /* bytes: where an image of several samples may start */
 
@@ -44,5 +49,8 @@ struct pvr_image {
 
 /* false: nothing the core can be told, and no word is written */
 bool pvr_image_state(const struct pvr_image *image, uint32_t word[PVR_IMAGE_WORDS]);
+/* how many states shaders find behind an image's handle, and state `n` of them. false: as above */
+uint32_t pvr_image_states(const struct pvr_image *image);
+bool pvr_image_state_of(const struct pvr_image *image, uint32_t n, uint32_t word[PVR_IMAGE_WORDS]);
 
 #endif /* PVR_IMAGE_H */

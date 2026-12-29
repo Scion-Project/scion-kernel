@@ -167,3 +167,25 @@ pvr_image_state(const struct pvr_image *i, uint32_t word[PVR_IMAGE_WORDS])
 	pvr_state_put(word, PVR_IMAGE_ASTC, info->astc);
 	return true;
 }
+
+uint32_t
+pvr_image_states(const struct pvr_image *i)
+{
+	return i->level_count + (i->type == PVR_IMAGE_CUBE ? PVR_IMAGE_SIDES : 0);
+}
+
+bool
+pvr_image_state_of(const struct pvr_image *i, uint32_t n, uint32_t word[PVR_IMAGE_WORDS])
+{
+	struct pvr_image from = *i;
+
+	if (i->type == PVR_IMAGE_CUBE && n >= PVR_IMAGE_SIDES) {
+		from.type = PVR_IMAGE_2D;
+		from.array = true;
+		from.layers *= PVR_CUBE_SIDES;
+		n -= PVR_IMAGE_SIDES;
+	}
+	from.first_level += n;
+	from.level_count -= n;
+	return n < i->level_count && pvr_image_state(&from, word);
+}

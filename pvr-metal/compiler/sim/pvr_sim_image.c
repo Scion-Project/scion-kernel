@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT-0 */
 #include "pvr_sim_image.h"
+#include "pvr_sim_samples.h"
 
 #include <math.h>
 
@@ -22,7 +23,10 @@ static const struct pvr_sim_format pvr_sim_formats[] = {
 };
 
 /* those whose components are not as wide as each other: so many bits for each from the lowest on */
+#define PVR_SIM_4444            0x02u
+#define PVR_SIM_5551            0x04u
 #define PVR_SIM_565             0x05u
+#define PVR_SIM_1555            0x35u
 #define PVR_SIM_RGB10A2         0x0eu
 #define PVR_SIM_RGB9E5          0x1au
 #define PVR_SIM_RG11B10         0x3du
@@ -89,19 +93,6 @@ pvr_sim_image_fields(const uint32_t word[PVR_IMAGE_WORDS], struct pvr_sim_image 
 	image->samples_log2 = pvr_sim_field(word, 134, 2);
 }
 
-/* the texels there are if each sample is one */
-static struct pvr_size
-pvr_sim_image_samples(const struct pvr_sim_image *image)
-{
-	struct pvr_size size = image->size;
-
-	if (image->samples_log2 != 0) {
-		size.width <<= 1;
-		size.height <<= image->samples_log2 - 1u;
-	}
-	return size;
-}
-
 bool
 pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr_sim_image *image)
 {
@@ -120,7 +111,7 @@ pvr_sim_image_get(struct pvr_sim *sim, uint32_t bank, uint32_t index, struct pvr
 	largest = image->size.depth > largest ? image->size.depth : largest;
 	levels = pvr_sim_field(word, 125, 1) != 0 ? 32u - (uint32_t)__builtin_clz(largest) : 1u;
 	if (image->type > PVR_IMAGE_LINEAR || image->first_level + image->levels > levels ||
-	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), pvr_sim_image_samples(image), image->type == PVR_IMAGE_3D, levels)) {
+	    !pvr_layout_make(&image->layout, pvr_sim_pixel(image->code), image->size, image->type == PVR_IMAGE_3D, levels)) {
 		return pvr_sim_stop(sim, "the state of an image that is not known");
 	}
 	return true;
@@ -146,7 +137,7 @@ pvr_sim_image_texel(const struct pvr_sim_image *image, uint32_t level, uint32_t 
 uint64_t
 pvr_sim_image_sample(const struct pvr_sim_image *image, uint32_t x, uint32_t y, uint32_t sample)
 {
-	return image->address + pvr_layout_texel(&image->layout, 0, x * 2u + sample % 2u, (y << (image->samples_log2 - 1u)) + sample / 2u, 0);
+	return image->address + pvr_sim_sample_index(image->size.width, image->samples_log2, x, y, sample) * image->layout.bytes;
 }
 
 static uint32_t
@@ -167,17 +158,27 @@ pvr_sim_small_float(uint32_t bits, unsigned mantissa)
 	return pvr_sim_as_bits(pvr_sim_from_half((uint16_t)(bits << (10u - mantissa))));
 }
 
+/* a texel of two bytes: so many bits for each component, from the lowest on */
+static bool
+pvr_sim_image_small(uint32_t word, const uint8_t bits[4], uint32_t to[4])
+{
+	for (unsigned i = 0; i < 4 && bits[i] != 0; i++) {
+		to[i] = pvr_sim_normal(word & ((1u << bits[i]) - 1u), bits[i], PVR_SIM_UNSIGNED);
+		word >>= bits[i];
+	}
+	return true;
+}
+
 static bool
 pvr_sim_image_uneven(uint32_t code, uint32_t word, bool as_float, uint32_t to[4])
 {
 	static const uint8_t place[4] = { 0, 10, 20, 30 };
 
 	switch (code) {
-	case PVR_SIM_565:
-		to[0] = pvr_sim_normal(word & 31u, 5, PVR_SIM_UNSIGNED);
-		to[1] = pvr_sim_normal(word >> 5 & 63u, 6, PVR_SIM_UNSIGNED);
-		to[2] = pvr_sim_normal(word >> 11 & 31u, 5, PVR_SIM_UNSIGNED);
-		return as_float;
+	case PVR_SIM_565: return pvr_sim_image_small(word, (const uint8_t[4]){ 5, 6, 5, 0 }, to) && as_float;
+	case PVR_SIM_5551: return pvr_sim_image_small(word, (const uint8_t[4]){ 5, 5, 5, 1 }, to) && as_float;
+	case PVR_SIM_1555: return pvr_sim_image_small(word, (const uint8_t[4]){ 1, 5, 5, 5 }, to) && as_float;
+	case PVR_SIM_4444: return pvr_sim_image_small(word, (const uint8_t[4]){ 4, 4, 4, 4 }, to) && as_float;
 	case PVR_SIM_RGB10A2:
 		for (unsigned i = 0; i < 4; i++) {
 			unsigned width = i < 3 ? 10 : 2;

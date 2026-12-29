@@ -54,31 +54,47 @@ put_store(struct ask_gpu *gpu, struct ask_answer *a)
 	return out != NULL;
 }
 
+/* a grid of `all` threads in groups of 4 x 3 x 2; those at its ends are smaller when `all` does not divide */
 static bool
-put_where(struct ask_gpu *gpu, struct ask_answer *a)
+numbers_grid(struct ask_gpu *gpu, struct ask_answer *a, const char *name, const uint32_t all[3])
 {
-	enum { X = 12, Y = 6, Z = 6, N = X * Y * Z };
-	struct NmbBuffer *out = ask_buffer(gpu, NULL, 4 * 8 * N);
-	const struct ask_kernel k = { .name = "ask_where", .buffers = { out }, .threads = { X, Y, Z }, .group = { 4, 3, 2 } };
-	static uint32_t should[8 * N];
+	enum { W = 10, MOST = 512 };
+	static const uint32_t whole[3] = { 4, 3, 2 };
+	const uint32_t n = all[0] * all[1] * all[2];
+	struct NmbBuffer *out = ask_buffer(gpu, NULL, 4 * W * MOST);
+	const struct ask_kernel k = { .name = "ask_where", .buffers = { out }, .threads = { all[0], all[1], all[2] }, .group = { whole[0], whole[1], whole[2] } };
+	uint32_t should[W * MOST];
 
-	for (uint32_t i = 0; i < N; i++) {
-		const uint32_t at[3] = { i % X, i / X % Y, i / X / Y }, size[3] = { 4, 3, 2 };
-		uint32_t *s = should + 8 * i, index = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		const uint32_t at[3] = { i % all[0], i / all[0] % all[1], i / all[0] / all[1] };
+		uint32_t *s = should + W * i, index = 0, size[3], groups[3];
 
-		for (int k3 = 2; k3 >= 0; k3--) {
-			s[k3] = at[k3] / size[k3];
-			s[3 + k3] = at[k3] % size[k3];
-			index = index * size[k3] + s[3 + k3];
+		for (int side = 2; side >= 0; side--) {
+			const uint32_t left = all[side] - at[side] / whole[side] * whole[side];
+
+			groups[side] = (all[side] + whole[side] - 1) / whole[side];
+			size[side] = left < whole[side] ? left : whole[side];
+			s[side] = at[side] / whole[side];
+			s[3 + side] = at[side] % whole[side];
+			index = index * size[side] + s[3 + side];
 		}
 		s[6] = index;
-		s[7] = X << 16 | Y << 8 | Z;
+		s[7] = all[0] << 16 | all[1] << 8 | all[2];
+		s[8] = size[0] << 16 | size[1] << 8 | size[2];
+		s[9] = groups[0] << 16 | groups[1] << 8 | groups[2];
 	}
 	if (!ask_kernel(gpu, &k)) {
 		return false;
 	}
-	ask_words_known(a, "group, place in it, index, size", ask_bytes_of(out), should, 8 * N);
+	ask_words_known(a, name, ask_bytes_of(out), should, W * n);
 	return true;
+}
+
+static bool
+put_where(struct ask_gpu *gpu, struct ask_answer *a)
+{
+	return numbers_grid(gpu, a, "in whole groups", (const uint32_t[]){ 12, 6, 6 }) && numbers_grid(gpu, a, "in groups that are smaller at the end", (const uint32_t[]){ 10, 7, 3 }) &&
+	    numbers_grid(gpu, a, "in one group that is smaller", (const uint32_t[]){ 3, 2, 1 });
 }
 
 /* -- floats -- */
@@ -177,7 +193,8 @@ put_whole(struct ask_gpu *gpu, struct ask_answer *a)
 static const struct ask_question numbers_questions[] = {
 	{ "store", "a shader reads a buffer and writes one: 1024 threads",
 	    "nothing below can be right. Zeroes everywhere: the job ran without its registers, or the writes stay in the GPU's cache. The first 32 or 128 right: the grid", put_store, 0 },
-	{ "where", "each thread is told its own place, group and index, in groups of 4 x 3 x 2", "the special registers or the grid's words (stream/pvr_grid.c)", put_where, 0 },
+	{ "where", "each thread is told its own place, group and index, in groups of 4 x 3 x 2, and in a grid whose last groups are smaller",
+	    "the special registers or the grid's words (stream/pvr_grid.c)", put_where, 0 },
 	{ "exact", "sums, products, the least and most, and roundings of floats, with NaN, infinity and numbers next to 0",
 	    "one unit off: how the chip rounds. Only the 1e-39 pair: numbers next to 0 are taken as 0, which Metal allows. NaN: min and max choose another side", put_exact, 0 },
 	{ "close", "divisions, roots, powers and sines", "up to 1e-3 is only less careful; more is a wrong lowering (compiler/nir/pvr_nir_numbers.c)", put_close, 0 },

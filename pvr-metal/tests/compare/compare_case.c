@@ -19,7 +19,7 @@ compare_texel(uint64_t format)
 {
 	switch (format) {
 	case 1: case 10: case 11: case 12: case 13: case 14: case 253: return 1;
-	case 20: case 22: case 23: case 24: case 25: case 30: case 31: case 32: case 33: case 34: case 40: case 43: case 250: return 2;
+	case 20: case 22: case 23: case 24: case 25: case 30: case 31: case 32: case 33: case 34: case 40: case 41: case 42: case 43: case 250: return 2;
 	case 53: case 54: case 55: case 60: case 62: case 63: case 64: case 65: case 70: case 71: case 72: case 73: case 74: case 80: case 81:
 	case 90: case 91: case 92: case 93: case 94: case 252: case 554: case 555: return 4;
 	case 103: case 104: case 105: case 110: case 112: case 113: case 114: case 115: case 552: case 553: return 8;

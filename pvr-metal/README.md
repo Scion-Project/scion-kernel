@@ -21,7 +21,7 @@ What there is:
 | Starts of tiles: clearing and loading as small fragment shaders | `compiler/graphics/pvr_start.h` | all formats, one sample a pixel or several |
 | Pictures and grids of compute: the lists the GPU reads, state, bindings, the ends of tiles, both jobs | `stream/` | plain, numbered and indirect draws, several samples, discarded and loaded targets, compute with barriers, threadgroup memory and indirect sizes, scratch memory. Refused: several viewports or layers, more than eight words a pixel, visibility tests |
 | The Metal driver under the object layer all GPUs share ([native-metal](../native-metal)) | `driver/` | the device, memory, textures, samplers, render pipelines, kernels, passes of both kinds, blits and conversions as passes, waits between jobs, compiled shaders kept on the disk, the phone's kernel under it (`driver/kernel/`), a GPU of the process's own memory for tests. Passes of four samples a pixel, which live in the tiles and leave as their average, are off unless `MM_MSAA=1`. Refused by name: other numbers of samples, textures of several samples read by a shader, alpha to coverage. Not run yet: any of it on a phone; the side to the kernel has only met a kernel of the test's own |
-| The questions for the first day with a real chip, answered by the simulated core and by the chip, and compared | `ask/` | 53, all of them answered as they should be by the simulated core but for six it cannot be asked; how to run them on the phone: [docs/pixel10-gpu.md](../docs/pixel10-gpu.md) |
+| The questions for the first day with a real chip, answered by the simulated core and by the chip, and compared | `ask/` | 60, all of them answered as they should be by the simulated core but for four it cannot be asked; how to run them on the phone: [docs/pixel10-gpu.md](../docs/pixel10-gpu.md) |
 
 Nothing here has run on a phone.
 
@@ -50,6 +50,13 @@ went in and what came out, `corners.py` and `switches.py` make the vertex functi
 same work over and says same, nearly, different, refused or crashed. A front end's journal of pipelines (`native-metal/tools/mm_journal.h`)
 can be drawn too. What the numbers are and which shaders differ for no fault of either side is a matter of reading the shader: noise made of
 the last bits of a sine, and inputs that a made-up switch leaves out. `sh pvr-metal/tests/pvr-compare-test.sh` tests the tool.
+
+`python3 pvr-metal/tests/compositor/build.py MESA_OUT TO` makes `TO/pvr-compositor` on a Mac, and
+`pvr-metal/tests/compositor/on-mac.sh TO/pvr-compositor PICTURES` runs it: 30 scenes of layers, among them shadows, backdrops, 36 blends,
+CoreAnimation's own filters, Liquid Glass, particles, video and bitmaps of every depth, are drawn by the Mac's CoreAnimation twice, once with the Mac's GPU and once with the phone's
+front end and this driver over the software core. `look.py` says how far the two pictures are apart and in `ALLOWED` why a few are. The Mac's
+GPU has to say that it is of the family ours says it is (`compositor_pose`), or CoreAnimation draws another way. What it does not show: what
+a real core does, how long that takes, and iOS's own CoreAnimation, which can ask for what the Mac's does not.
 
 How the instructions were found is said in `compiler/isa/pvr_isa.h`: the vendor's compiler was given instructions with
 one field changed at a time, and the words were compared. A field that is not understood is called `PVR_X` and a number.

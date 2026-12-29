@@ -71,7 +71,7 @@ air_metallib_parse(void *mem_ctx, const void *data, size_t size, struct air_meta
    const uint8_t *b = data;
    if (size >= 8 && rd32be(b) == 0xcafebabeu) {
       uint32_t n = rd32be(b + 4);
-      if (n == 0 || n > 16 || 8 + (uint64_t)n * 20 > size) {
+      if (n == 0 || 8 + (uint64_t)n * 20 > size) { /* the Mac's own QuartzCore has 21 slices */
          memset(lib, 0, sizeof(*lib));
          *error = "fat metallib header runs past the file";
          return false;

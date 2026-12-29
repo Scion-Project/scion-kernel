@@ -26,7 +26,7 @@ pvr_picture_place(const struct pvr_target_place *place, uint32_t width, uint32_t
 	if (place->address == 0) {
 		return pvr_no(say, "a target without memory");
 	}
-	if ((place->address & (place->stride != 0 ? 255 : 3)) != 0 || (place->stride & 1) != 0) {
+	if ((place->address & (place->stride != 0 ? PVR_ROWS_ALIGN - 1 : 3)) != 0 || (place->stride & 1) != 0) {
 		return pvr_no(say, "a target that is not aligned");
 	}
 	if ((place->width != 0 && place->width < width) || (place->height != 0 && place->height < height)) {

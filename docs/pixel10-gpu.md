@@ -73,7 +73,7 @@ and another program can ask (`PVR_USER_DRAWN`). `drawing` in the status page is 
 
 ## The first day: `pvr-ask`
 
-Between step 13 and a compositor that draws with the GPU, one program ([`pvr-metal/ask/`](../pvr-metal/ask/)) puts 53 small questions to it through our own
+Between step 13 and a compositor that draws with the GPU, one program ([`pvr-metal/ask/`](../pvr-metal/ask/)) puts 60 small questions to it through our own
 driver: kernels, textures, triangles and pictures of our own. The same work is done by the simulated core the driver was written against, and where the two differ a
 line says so, with what the chip said and which file is to blame. The order is from what everything needs to what can hang.
 
@@ -96,7 +96,9 @@ line says so, with what the chip said and which file is to blame. The order is f
 right. Then the compositor: `ENABLE_PVR_METAL=1`.
 
 **What stops the rest.** `store`, `where`, `exact` or `clear` wrong: nothing drawn can be right, stop there. `texels` or `levels` wrong: the pictures' layout in memory. `edges`, `weights`
-or `solids` wrong: small differences in pictures, go on. `samples` wrong: leave `MM_MSAA` off, as it is.
+or `solids` wrong: small differences in pictures, go on. `rows` wrong: small layers come out torn; `MM_LINEAR_ALIGN` of
+`pvr-metal/driver/include/mm_driver.h` can be made 256, which costs a copy here and there. `bands`: only the soft edges of turned layers differ, go on. `samples`, `blended4` or `many4`
+wrong: leave `MM_MSAA` off, as it is; all three right: put `MM_MSAA=1` into step `79-pvr-metal`.
 
 ## When it goes wrong
 

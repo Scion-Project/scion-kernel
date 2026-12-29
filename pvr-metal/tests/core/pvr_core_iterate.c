@@ -33,7 +33,7 @@ pvr_core_word(const struct pvr_core_triangle *t, const uint32_t *corner[3], cons
 {
 	struct pvr_core_plane p = { 0 };
 
-	if (t->whole) {
+	if (t->square) {
 		p.at = pvr_core_float(corner[0][word]) / (by_w ? w[0] : 1);
 		return p;
 	}

@@ -30,6 +30,11 @@ static const struct pvr_pixel_info pvr_pixel_list[PVR_PIXELS] = {
 	[PVR_PIXEL_RG8_UINT] = { 2, 1, 1, { 0, 1, ZERO, ONE }, 0, 2, false, 0x07, RGBA_ORDER | 0x58 },
 	[PVR_PIXEL_RG8_SINT] = { 2, 1, 1, { 0, 1, ZERO, ONE }, 0, 2, false, 0x08, RGBA_ORDER | 0x45 },
 	[PVR_PIXEL_B5G6R5_UNORM] = { 2, 1, 1, { 2, 1, 0, ONE }, 0, 3, false, 0x05, BGRA_ORDER | 0x3a },
+	/* the three below by the numbers in Mesa's volcanic/texstate.xml: A1R5G5B5, R5G5B5A1 and A4R4G4B4 there, from the highest bit
+	 * on. Metal has no stores to them, and the vendor's driver was not seen with them */
+	[PVR_PIXEL_B5G5R5A1_UNORM] = { 2, 1, 1, { 2, 1, 0, 3 }, 0, 1, false, 0x04, PVR_PACK_NONE },
+	[PVR_PIXEL_A1B5G5R5_UNORM] = { 2, 1, 1, { 3, 2, 1, 0 }, 0, 0, false, 0x35, PVR_PACK_NONE },
+	[PVR_PIXEL_A4B4G4R4_UNORM] = { 2, 1, 1, { 3, 2, 1, 0 }, 0, 0, false, 0x02, PVR_PACK_NONE },
 	[PVR_PIXEL_R32_UINT] = { 4, 1, 1, { 0, ZERO, ZERO, ONE }, 0, 1, false, 0x18, RGBA_ORDER | 0x00 },
 	[PVR_PIXEL_R32_SINT] = { 4, 1, 1, { 0, ZERO, ZERO, ONE }, 0, 1, false, 0x19, RGBA_ORDER | 0x00 },
 	[PVR_PIXEL_R32_FLOAT] = { 4, 1, 1, { 0, ZERO, ZERO, ONE }, 0, 1, false, 0x12, RGBA_ORDER | 0x00 },

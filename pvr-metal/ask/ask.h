@@ -89,7 +89,7 @@ struct ask_questions {
 };
 
 /* in the order to ask them: what the next ones build on first, what can hang last */
-extern const struct ask_questions ask_about_numbers, ask_about_memory, ask_about_textures, ask_about_triangles, ask_about_pixels, ask_about_time;
+extern const struct ask_questions ask_about_numbers, ask_about_memory, ask_about_textures, ask_about_triangles, ask_about_pixels, ask_about_samples, ask_about_time;
 /* by the number a line has, from 1 on; NULL: no more */
 const struct ask_question *ask_numbered(unsigned number);
 /* 0: there is none called so */

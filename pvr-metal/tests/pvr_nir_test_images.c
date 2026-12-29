@@ -20,6 +20,8 @@ const struct test_format test_formats[] = {
 	{ PVR_PIXEL_R16_SNORM, PIPE_FORMAT_R16_SNORM }, { PVR_PIXEL_R16_UINT, PIPE_FORMAT_R16_UINT }, { PVR_PIXEL_R16_SINT, PIPE_FORMAT_R16_SINT },
 	{ PVR_PIXEL_R16_FLOAT, PIPE_FORMAT_R16_FLOAT }, { PVR_PIXEL_RG8_UNORM, PIPE_FORMAT_R8G8_UNORM }, { PVR_PIXEL_RG8_SNORM, PIPE_FORMAT_R8G8_SNORM },
 	{ PVR_PIXEL_RG8_UINT, PIPE_FORMAT_R8G8_UINT }, { PVR_PIXEL_RG8_SINT, PIPE_FORMAT_R8G8_SINT }, { PVR_PIXEL_B5G6R5_UNORM, PIPE_FORMAT_B5G6R5_UNORM },
+	{ PVR_PIXEL_B5G5R5A1_UNORM, PIPE_FORMAT_B5G5R5A1_UNORM }, { PVR_PIXEL_A1B5G5R5_UNORM, PIPE_FORMAT_A1B5G5R5_UNORM },
+	{ PVR_PIXEL_A4B4G4R4_UNORM, PIPE_FORMAT_A4B4G4R4_UNORM },
 	{ PVR_PIXEL_R32_UINT, PIPE_FORMAT_R32_UINT }, { PVR_PIXEL_R32_SINT, PIPE_FORMAT_R32_SINT }, { PVR_PIXEL_R32_FLOAT, PIPE_FORMAT_R32_FLOAT },
 	{ PVR_PIXEL_RG16_UNORM, PIPE_FORMAT_R16G16_UNORM }, { PVR_PIXEL_RG16_SNORM, PIPE_FORMAT_R16G16_SNORM },
 	{ PVR_PIXEL_RG16_UINT, PIPE_FORMAT_R16G16_UINT }, { PVR_PIXEL_RG16_SINT, PIPE_FORMAT_R16G16_SINT }, { PVR_PIXEL_RG16_FLOAT, PIPE_FORMAT_R16G16_FLOAT },
@@ -409,6 +411,11 @@ test_images(void)
 	for (unsigned i = 0; i < test_formats_n; i++) {
 		bool floats = format_type(test_formats[i].format) == nir_type_float32;
 
+		if (pvr_pixel_info(test_formats[i].pixel)->pack == PVR_PACK_NONE) {
+			test_format_load(test_formats[i].pixel, test_formats[i].format, i % 2 != 0, false);
+			test_format_load(test_formats[i].pixel, test_formats[i].format, i % 2 == 0, true);
+			continue;
+		}
 		test_format_store(test_formats[i].pixel, test_formats[i].format, false);
 		test_format_load(test_formats[i].pixel, test_formats[i].format, i % 2 != 0, false);
 		if (floats) {

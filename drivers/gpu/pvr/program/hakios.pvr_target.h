@@ -20,9 +20,12 @@
 #define PVR_STORES_MOST         8u              /* images one pass can store to */
 #define PVR_IMAGE_JOB_WORDS     6u              /* what the fragment job says of each */
 
-/* how the core packs a pixel */
+/* how the core packs a pixel: the bits of each part, from the lowest on */
 enum pvr_pack {
 	PVR_PACK_8_8_8_8 = 0x00,
+	PVR_PACK_5_5_5_1 = 0x02,                /* this one and the next two were not seen in the stock driver's shaders */
+	PVR_PACK_1_5_5_5 = 0x03,
+	PVR_PACK_4_4_4_4 = 0x04,
 	PVR_PACK_16_16_16_16 = 0x06,            /* whole numbers */
 	PVR_PACK_F16_F16_F16_F16 = 0x08,
 	PVR_PACK_32_32_32_32 = 0x09,
@@ -39,8 +42,12 @@ enum pvr_pack {
 	PVR_PACK_32 = 0x2d,
 };
 
+/* bytes: how iOS lays out what others see, and the least that is asked of here. The core's own words for it count bytes, and
+ * nothing is known that asks for more: https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/imagination, csbgen/rogue/pbestate.xml */
+#define PVR_ROWS_ALIGN          64u
+
 struct pvr_store {
-	uint64_t va;                    /* a multiple of 256 for an image in rows, of 4 for one in the core's order: its small levels are packed */
+	uint64_t va;                    /* a multiple of PVR_ROWS_ALIGN for an image in rows, of 4 for one in the core's order: its small levels are packed */
 	enum pvr_pack pack;
 	bool normalised;                /* 0 to 1 becomes 0 to the most there is */
 	bool halves;                    /* the pixel is kept as half floats; bytes and words as they are, else */

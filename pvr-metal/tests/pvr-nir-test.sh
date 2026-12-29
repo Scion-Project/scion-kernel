@@ -42,7 +42,9 @@ done
 python3 tests/air/make.py "$tmp"
 python3 tests/air/sets.py "$tmp"
 python3 tests/air/locals.py "$tmp"
-for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches; do
+python3 tests/air/calls.py "$tmp"
+python3 tests/air/sides.py "$tmp"
+for k in more slots levels depths tallies samplers bicubic returned sets unnamed_sets arrays locals branches calls sides; do
 	"$LLVM_AS" "$tmp/pvr_${k}_cs.ll" -o "$tmp/pvr_${k}_cs.bc"
 done
 "$LLVM_AS" "$tmp/pvr_module_mm_tint_fs.ll" -o "$tmp/pvr_module_mm_tint_fs.bc"
@@ -72,6 +74,8 @@ def link(objects, to, extra):
 def run(test, programs, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
+    # a mistake that never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch them all
+    calm = ["sh", "-c", 'ulimit -t "$0" && exec "$@"', "600" if programs == 400 else "120"] + calm
     return subprocess.run(calm + [test, str(programs)] + sorted(glob.glob(tmp + "/*.bc")), **more).returncode
 
 checked = ["-O1", "-g", "-Werror"] + sanitizers
@@ -144,8 +148,11 @@ mistakes = [
     ("nir/pvr_nir_numbers.c", "nir_umin(b, whole, pvr_numbers_all(b, whole, u_uintN_max(bits)))", "whole", "a colour over 1 that starts again at 0"),
     ("nir/pvr_nir_numbers.c", "whole = nir_imin(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_max(bits)));", "", "a number too big for its half"),
     ("nir/pvr_nir_numbers.c", "nir_imax(b, whole, pvr_numbers_all(b, whole, (uint32_t)u_intN_min(bits)))", "whole", "a number too small for its half"),
-    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "x", "no powers of what is below 0"),
-    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, whole, nir_fabs(b, x), x)", "nir_fabs(b, x)", "a root of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, nir_ior(b, whole, pvr_numbers_unsigned(b, y)), nir_fabs(b, x), x)", "x", "no powers of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_bcsel(b, nir_ior(b, whole, pvr_numbers_unsigned(b, y)), nir_fabs(b, x), x)", "nir_fabs(b, x)", "a root of what is below 0"),
+    ("nir/pvr_nir_numbers.c", "nir_ior(b, whole, pvr_numbers_unsigned(b, y))", "whole", "black behind a gamma curve"),
+    ("nir/pvr_nir_numbers.c", "size != 0.5 && size != 0.25 && ", "", "a square root of what is below 0"),
+    ("nir/pvr_nir_numbers.c", " && fmod(trunc(size), 2.0) == 0.0", "", "a power of 1.5 of what is below 0"),
     ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "odd", "every odd power below 0"),
     ("nir/pvr_nir_numbers.c", "nir_iand(b, odd, nir_flt_imm(b, x, 0))", "nir_flt_imm(b, x, 0)", "even powers below 0 too"),
     ("nir/pvr_nir_lower.c", "\tNIR_PASS(_, nir, pvr_nir_lower_align);\n", "", "halves taken for words"),
@@ -218,7 +225,14 @@ mistakes = [
     ("nir/pvr_nir_lower_texture.c", "nir_bcsel(b, there, texel, nir_imm_int(b, -1))", "texel", "what is behind a texture buffer"),
     ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, nir_ieq(b, turn, level));", "nir_push_if(b, nir_imm_true(b));", "one level for all instances"),
     ("nir/pvr_nir_lower_texture.c", "nir_push_if(b, there);", "nir_push_if(b, nir_imm_true(b));", "a texel stored to a level there is none of"),
-    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, of, number, half, PVR_ZERO", "PVR_TYPE_U32, of, PVR_ZERO, half, PVR_ZERO", "states half as far apart"),
+    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, whole, states, half, PVR_ZERO", "PVR_TYPE_U32, whole, PVR_ZERO, half, PVR_ZERO", "states half as far apart"),
+    ("nir/pvr_nir_texture.c", "PVR_TYPE_U32, states, pvr_nir_word(c, level, 0), sides, PVR_ZERO", "PVR_TYPE_U32, states, PVR_ZERO, sides, PVR_ZERO", "every level of a cube stored to the first"),
+    ("nir/pvr_nir_texture.c", "return pvr_nir_handle_behind(c, image, sides);", "return image;", "a texel of a cube, not of its sides"),
+    ("nir/pvr_nir_lower_texture.c", "tex->backend_flags |= PVR_TEXTURE_SIDES;", "", "... and with nobody told"),
+    (AIR + "air_more.c", "nir_imul_imm(&c->b, part[1], 6)", "nir_imul_imm(&c->b, part[1], 4)", "cubes of four sides"),
+    (AIR + "air_more.c", "part[0] = nir_iadd(&c->b, nir_imul_imm", "part[1] = nir_iadd(&c->b, nir_imul_imm", "always the first of the cubes"),
+    (AIR + "air_intrinsics.c", "read_with_sampler && !t.is_ms && !t.no_offset", "read_with_sampler && !t.is_ms", "a cube's level taken for an offset"),
+    (AIR + "air_to_nir.c", "sv == AIR_SV_AMPLIFICATION_COUNT)", "sv != AIR_SV_AMPLIFICATION_ID)", "a second viewport"),
     (AIR + "air_more.c", "nir_ushr(b, nir_ushr_imm(b, lo, 1), rest)", "nir_ushr(b, lo, rest)", "a funnel shift one place short"),
     (AIR + "air_more.c", "nir_u2u32(b, x)), 32 - bits), bits)", "nir_u2u32(b, x)), 0), bits)", "sixteen bits turned round in a word"),
     (AIR + "air_more.c", "op[0] == 'r'", "false", "a mean that is rounded the other way"),
@@ -230,7 +244,13 @@ mistakes = [
     (AIR + "air_samplers.c", "there = r->inline_sampler && r->sampler_state == word;", "there = r->inline_sampler;", "one slot for all of a shader's own samplers"),
     (AIR + "air_to_nir.c", "pl->binding = (unsigned)slot;", "pl->binding = c->global_bindings[0].slot;", "one binding for all of a module's"),
     (AIR + "air_to_nir.c", "nir_store_deref(&c->b, c->ret_fields[i], d[i],", "nir_store_deref(&c->b, c->ret_fields[i], d[i < 3 ? 2 - i : i],", "the columns of a returned matrix the wrong way round"),
-    (AIR + "air_to_nir.c", "return !air_type_holds_pointer(t) && !type_is_padding(t);", "return t->kind != AIR_TYPE_STRUCT && t->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(t);", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "if (!air_type_holds_pointer(rt->members[i])) {\n            agg", "if (rt->members[i]->kind != AIR_TYPE_ARRAY && !air_type_holds_pointer(rt->members[i])) {\n            agg", "a returned matrix nobody hears of"),
+    (AIR + "air_to_nir.c", "const bool constant = in->operands[k]->kind == AIR_VALUE_CONSTANT;", "const bool constant = false;", "a table of the shader's own nobody chose"),
+    (AIR + "air_choice.c", "nir_goto_if(&c->b, a, nir_i2b(&c->b, v->def), b);", "nir_goto_if(&c->b, b, nir_i2b(&c->b, v->def), a);", "the function that was not chosen"),
+    (AIR + "air_choice.c", "   if (after)\n      nir_goto(&c->b, after);\n", "", "the next function of a table called as well"),
+    (AIR + "air_intrinsics.c", "bytes % 2 ? 0 : bytes % 4 ? 1 : 2;", "2;", "a struct of halves copied in words"),
+    (AIR + "air_intrinsics.c", "bytes % 2 ? 0 : bytes % 4 ? 1 : 2;", "bytes % 4 ? 1 : 2;", "a byte too many copied"),
+    (AIR + "air_more.c", "return nir_load_subgroup_id(b);", "return nir_load_num_subgroups(b);", "how many SIMD-groups there are for which one it is"),
     (AIR + "air_to_nir.c", "p.binding = index + i;", "p.binding = index;", "an array of textures that is one"),
     (AIR + "air_slots.c", "nir_ieq_imm(&c->b, p->ptr.offset, at)", "nir_ieq_imm(&c->b, p->ptr.offset, at + 8)", "the texture before the one chosen"),
     (AIR + "air_choice.c", "p.offset, air_table_index(c, &b->ptr));", "air_table_index(c, &b->ptr), p.offset);", "the texture that is not chosen"),
@@ -315,10 +335,7 @@ def one(n):
     open(source, "w").write(text.replace(was, bad))
     o = compile_one(source, d + "/changed.o", plain + ["-Icompiler/" + path.split("/")[0], "-Icompiler/" + AIR])
     link([o] + [x for x in objects if not x.endswith("/" + os.path.basename(path) + ".o")], d + "/test", [])
-    try:
-        r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "PVR_FIRST": "1"})
-    except subprocess.TimeoutExpired:
-        r = 1
+    r = run(d + "/test", 150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "PVR_FIRST": "1"})
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 mistakes = [m for m in mistakes if os.environ.get("PVR_ONLY", "") in m[0] + m[3]]

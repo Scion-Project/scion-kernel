@@ -255,9 +255,12 @@ test_compute_abi(void)
    CHECK(!pipeline_of(dev, mm_ballot_cs_bc, mm_ballot_cs_bc_size, "mm_ballot_cs") && cs_refusal.calls == 2 &&
             strstr(cs_refusal.reason, "SIMD-group"),
          "a SIMD-group function is refused by name: %s", cs_refusal.reason);
+   CHECK(!pipeline_of(dev, mm_cubetexel_cs_bc, mm_cubetexel_cs_bc_size, "mm_cubetexel_cs") && cs_refusal.calls == 3 &&
+            strstr(cs_refusal.reason, "a texel of a cube"),
+         "a cube's texel is refused by name: %s", cs_refusal.reason);
    NmbLibrary *vl = mmd_library_new(dev, mm_tri_vs_bc, mm_tri_vs_bc_size, true);
    NmbFunction *vf = vl ? mmd_function_new(vl, "mm_tri_vs") : NULL;
-   CHECK(vf && !mmd_compute_pipeline_new(dev, vf) && cs_refusal.calls == 3 && strstr(cs_refusal.reason, "not a kernel"),
+   CHECK(vf && !mmd_compute_pipeline_new(dev, vf) && cs_refusal.calls == 4 && strstr(cs_refusal.reason, "not a kernel"),
          "a vertex function is not a kernel: %s", cs_refusal.reason);
    mmd_function_release(vf);
    mmd_library_release(vl);
@@ -268,7 +271,7 @@ test_compute_abi(void)
    CHECK(cp64 && mmd_compute_pipeline_max_threads(cp64) == 64, "maxTotalThreadsPerThreadgroup 64: %s",
          mmd_last_error());
    desc.indirect = 1;
-   CHECK(!mmd_compute_pipeline_new_with_descriptor(dev, &desc, NULL) && cs_refusal.calls == 4 &&
+   CHECK(!mmd_compute_pipeline_new_with_descriptor(dev, &desc, NULL) && cs_refusal.calls == 5 &&
             strstr(cs_refusal.reason, "indirect command buffers"),
          "indirect command buffers refused by name");
    NmbBinaryArchive *ar = mmd_binary_archive_new(dev, NULL);

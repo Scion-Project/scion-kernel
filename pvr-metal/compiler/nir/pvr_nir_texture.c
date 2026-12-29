@@ -178,12 +178,38 @@ pvr_nir_texture_handle(struct pvr_nir *c, nir_tex_instr *tex, nir_tex_src_type s
 	return chosen != NULL ? pvr_nir_word(c, chosen, 0) : pvr_ir_shared(&c->ir, kind, index, 1);
 }
 
+/* the handle of the state that is `states` behind an image's own (PVR_IMAGE_HANDLES) */
+static struct pvr_register
+pvr_nir_handle_behind(struct pvr_nir *c, struct pvr_register image, struct pvr_register states)
+{
+	struct pvr_register half = pvr_ir_value(&c->ir, 1), whole = pvr_ir_value(&c->ir, 1);
+
+	static_assert(PVR_IMAGE_HANDLES == 2, "they are added that many times");
+	pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, half, states, image, PVR_ZERO));
+	pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, whole, states, half, PVR_ZERO));
+	return whole;
+}
+
+/* the handle for the texels of a cube's level, or of the first: its sides' (PVR_IMAGE_SIDES) */
+static struct pvr_register
+pvr_nir_handle_sides(struct pvr_nir *c, struct pvr_register image, const nir_def *level)
+{
+	struct pvr_register sides = pvr_ir_number(&c->ir, PVR_IMAGE_SIDES), states;
+
+	if (level == NULL) {
+		return pvr_nir_handle_behind(c, image, sides);
+	}
+	states = pvr_ir_value(&c->ir, 1);
+	pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, states, pvr_nir_word(c, level, 0), sides, PVR_ZERO));
+	return pvr_nir_handle_behind(c, image, states);
+}
+
 bool
 pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 {
 	unsigned axes = pvr_nir_texture_axes(tex), parts = 32u - (unsigned)__builtin_clz(nir_def_components_read(&tex->def) | 1u);
 	enum pvr_texture_op op = tex->op == nir_texop_tg4 ? PVR_TEXTURE_GATHER : PVR_TEXTURE_SAMPLE;
-	struct pvr_register to, words[4], sampler;
+	struct pvr_register to, words[4], image, sampler;
 	struct pvr_instruction in;
 
 	if (!pvr_nir_texture_fits(c, tex, axes)) {
@@ -191,8 +217,9 @@ pvr_nir_texture(struct pvr_nir *c, nir_tex_instr *tex)
 	}
 	sampler = pvr_nir_texture_fetches(tex) ? pvr_ir_shared(&c->ir, PVR_SHARED_SAMPLER_FETCH, 0, 1) :
 	    pvr_nir_texture_handle(c, tex, nir_tex_src_sampler_handle, PVR_SHARED_SAMPLER, tex->sampler_index);
+	image = pvr_nir_texture_handle(c, tex, nir_tex_src_texture_handle, PVR_SHARED_TEXTURE, tex->texture_index);
 	in = pvr_make_texture(op, PVR_NOWHERE, PVR_NOWHERE,
-	    pvr_nir_texture_handle(c, tex, nir_tex_src_texture_handle, PVR_SHARED_TEXTURE, tex->texture_index), sampler);
+	    (tex->backend_flags & PVR_TEXTURE_SIDES) != 0 ? pvr_nir_handle_sides(c, image, NULL) : image, sampler);
 	to = pvr_nir_texture_source(c, tex, axes, &in);
 	in.field[PVR_SRC_BANK] = to.bank;
 	in.field[PVR_SRC] = to.index;
@@ -222,7 +249,8 @@ static struct pvr_nir_place
 pvr_nir_texel(struct pvr_nir *c, nir_intrinsic_instr *in, const nir_def *level)
 {
 	enum glsl_sampler_dim dim = nir_intrinsic_image_dim(in);
-	bool array = nir_intrinsic_image_array(in), deep = dim == GLSL_SAMPLER_DIM_3D, flat = dim == GLSL_SAMPLER_DIM_2D;
+	const bool cube = dim == GLSL_SAMPLER_DIM_CUBE, deep = dim == GLSL_SAMPLER_DIM_3D, flat = dim == GLSL_SAMPLER_DIM_2D || cube;
+	const bool array = nir_intrinsic_image_array(in) || cube;
 	struct pvr_nir_place place = { pvr_ir_value(&c->ir, 2), PVR_NOWHERE, true };
 	struct pvr_nir_row row = { 0 };
 	struct pvr_register image;
@@ -232,13 +260,10 @@ pvr_nir_texel(struct pvr_nir *c, nir_intrinsic_instr *in, const nir_def *level)
 		return place;
 	}
 	image = pvr_ir_shared(&c->ir, PVR_SHARED_TEXTURE, (uint32_t)nir_src_as_uint(in->src[0]), 1);
-	if (level != NULL) {
-		struct pvr_register half = pvr_ir_value(&c->ir, 1), of = pvr_ir_value(&c->ir, 1), number = pvr_nir_word(c, level, 0);
-
-		static_assert(PVR_IMAGE_HANDLES == 2, "a level is added that many times");
-		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, half, number, image, PVR_ZERO));
-		pvr_ir_put(&c->ir, pvr_make_integer(PVR_INTEGER_ADD, PVR_TYPE_U32, of, number, half, PVR_ZERO));
-		image = of;
+	if (cube) {
+		image = pvr_nir_handle_sides(c, image, level);
+	} else if (level != NULL) {
+		image = pvr_nir_handle_behind(c, image, pvr_nir_word(c, level, 0));
 	}
 	pvr_nir_row_add(c, &row, in->src[1].ssa, 0, (deep ? 3u : flat ? 2u : 1u) + array);
 	pvr_ir_put(&c->ir, pvr_make_texel(1u | (uint32_t)(flat || deep) << 1 | (uint32_t)(deep || array) << 2, place.address,

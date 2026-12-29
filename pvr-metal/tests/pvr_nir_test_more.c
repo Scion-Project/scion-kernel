@@ -144,6 +144,7 @@ more_of_one(const uint32_t *in, unsigned thread)
 	more_whole("get_simdgroup_size", 32);
 	more_whole("get_local_size", run.local[0]);
 	more_whole("get_thread_index_in_simdgroup", thread % run.local[0] % 32u);
+	more_whole("get_simdgroup_index_in_threadgroup", thread % run.local[0] / 32u);
 	more_of_quads(in, thread, in[3]);
 	more_pixels(a, x);
 }
@@ -159,8 +160,7 @@ more_sums(nir_builder *b)
 {
 	uint32_t *in = (uint32_t *)run.buffer[1];
 
-	run.groups[0] = 2;
-	run.local[0] = MORE_THREADS / 2u;
+	run.local[0] = MORE_THREADS;            /* two SIMD-groups */
 	for (unsigned i = 0; i < MORE_THREADS; i++) {
 		float *x = (float *)in + 8u * i + 4;
 

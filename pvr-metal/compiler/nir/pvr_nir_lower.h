@@ -22,9 +22,10 @@ const char *pvr_nir_lower_meetings(nir_shader *nir);
 
 /*
  * Textures and images (pvr_nir_lower_texture.c). Behind it an image_size of four components is PVR_SHARED_TEXTURE_SIZE, an
- * image_format whether an image is sRGB, and a texture instruction with this flag looks at an image the shader writes.
+ * image_format whether an image is sRGB, and a texture instruction may have these flags in backend_flags.
  */
-#define PVR_TEXTURE_SHARED      1u
+#define PVR_TEXTURE_SHARED      1u      /* looks at an image the shader writes */
+#define PVR_TEXTURE_SIDES       2u      /* wants a texel of a cube: an array of its sides (PVR_IMAGE_SIDES) */
 void pvr_nir_lower_textures(nir_shader *nir);
 
 /* textures that are chosen when the shader runs (pvr_nir_lower_chosen.c): how many there can be of them and of samplers */

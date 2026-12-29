@@ -24,7 +24,8 @@ def compiled(source, to, extra):
     return out
 def linked(objects, to):
     subprocess.run(["cc", *flags, *objects, "-lm", "-o", to], check=True)
-    return subprocess.run([to], capture_output=True, text=True, timeout=120)
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    return subprocess.run(["sh", "-c", 'ulimit -t 60 && exec "$0"', to], capture_output=True, text=True)
 
 os.mkdir(tmp + "/o")
 objects = dict(zip(stream + others, pool.map(lambda s: compiled(s, tmp + "/o", ["-Ipvr-metal/stream", "-Werror"]), stream + others)))
@@ -64,6 +65,10 @@ mistake("pipeline", "program->scratch_bytes > PVR71_SCRATCH_MOST", "false", "too
 mistake("pipeline", "out->at - PVR_POSITION_WORDS;", "out->at;", "the position taken for what is behind it")
 mistake("pipeline", "out == NULL || out->parts < in->parts", "false", "two shaders that do not fit")
 mistake("pipeline", "vertex->vertex.output[k].slot == in->slot", "k == i", "outputs taken in their order")
+mistake("pipeline", "last->from + last->count == next->from && ", "", "coefficients joined that are not neighbours in the vertex")
+mistake("pipeline", "last->what == next->what && ", "", "coefficients of two kinds made in one step")
+mistake("pipeline", "last->count + next->count <= 4", "last->count + next->count <= 5", "a step of more words than there are")
+mistake("pipeline", "\t\tlast->count += next->count;\n", "", "a coefficient that no step makes")
 mistake("pipeline", "r.decides = fragment->fragment.gives_result;", "r.decides = fragment->fragment.kills || fragment->fragment.gives_samples;", "a shader that says how deep a fragment is, and a record that does not say so")
 mistake("pipeline", "v->gives_viewport || v->gives_layer", "v->gives_layer", "a viewport from a shader")
 mistake("pipeline", "vertex->temps, vertex->vertex.bases", "vertex->temps, false", "a vertex shader without the draw's first numbers")
@@ -112,7 +117,7 @@ mistake("picture", "(pass->depth.depth.stores && s->depth.starts == PVR_START_CL
 mistake("picture", "clear >= 1 ? (uint32_t)most", "clear > 1 ? (uint32_t)most + 1", "a depth over 1")
 mistake("picture", "(double)clear * most + 0.5", "(double)clear * most", "a depth rounded down")
 mistake("picture", "stores > PVR_STORES_MOST", "stores > PVR_STORES_MOST + 1", "one image too many")
-mistake("picture", "(place->stride != 0 ? 255 : 3)", "3", "rows where none can start")
+mistake("picture", "(place->stride != 0 ? PVR_ROWS_ALIGN - 1 : 3)", "3", "rows where none can start")
 mistake("picture", "store->width = place->width;", "", "the order of a level taken for the picture's")
 mistake("picture", "place->width < width", "false", "a picture wider than its image")
 mistake("picture", "s->depth_height < s->height", "false", "... higher than its depth")
@@ -163,8 +168,6 @@ def caught(number, path, text):
     try:
         ran = linked([o for s, o in objects.items() if s != path] + [compiled(source, mine, ["-Ipvr-metal/stream", "-w"])], mine + "/test")
         return ran.returncode != 0
-    except subprocess.TimeoutExpired:
-        return True
     finally:
         shutil.rmtree(mine)
 missed = 0

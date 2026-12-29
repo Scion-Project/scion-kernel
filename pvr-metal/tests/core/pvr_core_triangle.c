@@ -1,15 +1,20 @@
 /* SPDX-License-Identifier: MIT-0 */
 /*
- * Which pixels a triangle or a point has. The corners are taken as they are, before the division by w (Olano and Greer,
+ * Which pixels a triangle or a point has (a line: pvr_core_line.c). The corners are taken as they are, before the division by w (Olano and Greer,
  * "Triangle scan conversion using 2D homogeneous coordinates"): so nothing has to be cut off at the eye, and what a corner
  * counts at a pixel, over w there, is a plane.
  */
 #include "pvr_core_parts.h"
 
+#include "hakios.pvr_pass.h"
+
 #include <math.h>
 #include <string.h>
 
-#define PVR_CORE_NEAR_EDGE      1e-6    /* pixels: this near to an edge a pixel's middle is on it */
+#define PVR_CORE_NEAR_EDGE      1e-6    /* pixels: this near to an edge a place is on it */
+/* Corners are at whole steps of so much of a pixel. Apple's M1 has 256, seen on particles that turn; Mesa says 256 of the larger PowerVR
+ * cores and 16 of the smallest */
+#define PVR_CORE_STEPS          256.0
 
 /* corner[i] is (x * w, y * w, w) in pixels; the inverse, a column a corner. The sign says which way round they go: with
  * y down, above zero is clockwise as it is seen */
@@ -33,7 +38,7 @@ pvr_core_edges(struct pvr_core_plane edge[3], const double c[3][3])
 }
 
 /* a plane from its values at the corners, each over its w already */
-static struct pvr_core_plane
+struct pvr_core_plane
 pvr_core_blend(const struct pvr_core_plane edge[3], double a, double b, double c)
 {
 	return (struct pvr_core_plane){ a * edge[0].x + b * edge[1].x + c * edge[2].x, a * edge[0].y + b * edge[1].y + c * edge[2].y,
@@ -41,9 +46,9 @@ pvr_core_blend(const struct pvr_core_plane edge[3], double a, double b, double c
 }
 
 static double
-pvr_core_at(const struct pvr_core_plane *p, uint32_t x, uint32_t y)
+pvr_core_at(const struct pvr_core_plane *p, const double place[2])
 {
-	return p->x * (x + 0.5) + p->y * (y + 0.5) + p->at;
+	return p->x * place[0] + p->y * place[1] + p->at;
 }
 
 static uint32_t
@@ -59,7 +64,7 @@ pvr_core_least(uint32_t a, uint32_t b)
 }
 
 /* the rectangles nothing is drawn outside of. The tiles are the state's, the last one with */
-static void
+void
 pvr_core_rectangles(struct pvr_core_triangle *t, const struct pvr_core_picture *p)
 {
 	const struct pvr_core_draw *d = t->draw;
@@ -82,7 +87,7 @@ pvr_core_from(double at, uint32_t low, uint32_t high)
 }
 
 /* a box around corners that are all in front of the eye; else any pixel could be in it */
-static void
+void
 pvr_core_around(struct pvr_core_triangle *t, const double c[3][3])
 {
 	double low[2] = { INFINITY, INFINITY }, high[2] = { -INFINITY, -INFINITY };
@@ -106,7 +111,7 @@ pvr_core_around(struct pvr_core_triangle *t, const double c[3][3])
 	}
 }
 
-static void
+void
 pvr_core_bias(struct pvr_core_triangle *t, const struct pvr_core_picture *p, double most)
 {
 	const float *b = t->draw->bias;
@@ -121,7 +126,7 @@ pvr_core_bias(struct pvr_core_triangle *t, const struct pvr_core_picture *p, dou
 }
 
 /* the words of the clip distances are a vertex's last */
-static void
+void
 pvr_core_clips(struct pvr_core_triangle *t, const uint32_t *corner[3])
 {
 	const struct pvr_core_state *s = &t->draw->state;
@@ -148,6 +153,9 @@ pvr_core_triangle(struct pvr_core_triangle *t, const struct pvr_core_picture *pi
 		z[i] = pvr_core_float(corner[i][2]) * (double)s->depth + w[i] * s->near;
 		if (!isfinite(c[i][0]) || !isfinite(c[i][1]) || !isfinite(z[i]) || !isfinite(w[i])) {
 			return false;
+		}
+		for (unsigned k = 0; k < 2 && w[i] > 0; k++) {
+			c[i][k] = floor(c[i][k] / w[i] * PVR_CORE_STEPS + 0.5) / PVR_CORE_STEPS * w[i];
 		}
 		deepest = w[i] > 0 ? fmax(deepest, z[i] / w[i]) : deepest;
 	}
@@ -186,11 +194,13 @@ pvr_core_point(struct pvr_core_triangle *t, const struct pvr_core_picture *pictu
 
 		middle[i] = pvr_core_float(corner[i]) / w * s->half[i] + s->middle[i];
 		if (from < to) {
-			t->box[i] = pvr_core_from(middle[i] - size / 2, from, to);
-			t->box[2 + i] = pvr_core_from(middle[i] + size / 2, from, to);
+			t->box[i] = pvr_core_from(middle[i] - size / 2 - 1, from, to);
+			t->box[2 + i] = pvr_core_from(middle[i] + size / 2 + 1, from, to);
 		}
+		t->side[i] = middle[i] - size / 2;
+		t->side[2 + i] = middle[i] + size / 2;
 	}
-	t->whole = true;
+	t->square = true;
 	t->over_w.at = 1 / w;
 	t->depth.at = pvr_core_float(corner[2]) / w * s->depth + s->near;
 	t->clips = (uint32_t)__builtin_popcount(s->clips);
@@ -203,12 +213,12 @@ pvr_core_point(struct pvr_core_triangle *t, const struct pvr_core_picture *pictu
 	return true;
 }
 
-/* which side of an edge. A pixel's middle on the edge itself is in the triangle that is to its right, or below it: so of
- * two triangles with one edge between them one has it, and the other has not */
+/* which side of an edge. A place on the edge itself is in the triangle that is to its right, or below it: so of two
+ * triangles with one edge between them one has it, and the other has not */
 static bool
-pvr_core_side_of(const struct pvr_core_plane *e, uint32_t x, uint32_t y)
+pvr_core_side_of(const struct pvr_core_plane *e, const double place[2])
 {
-	const double at = pvr_core_at(e, x, y), slope = fabs(e->x) + fabs(e->y);
+	const double at = pvr_core_at(e, place), slope = fabs(e->x) + fabs(e->y);
 
 	if (fabs(at) > slope * PVR_CORE_NEAR_EDGE) {
 		return at > 0;
@@ -217,21 +227,38 @@ pvr_core_side_of(const struct pvr_core_plane *e, uint32_t x, uint32_t y)
 }
 
 bool
-pvr_core_inside(const struct pvr_core_triangle *t, uint32_t x, uint32_t y, float *depth)
+pvr_core_inside(const struct pvr_core_triangle *t, const double place[2], float *depth)
 {
-	const double z = pvr_core_at(&t->depth, x, y);
+	const double z = pvr_core_at(&t->depth, place);
 
-	for (unsigned i = 0; i < 3 && !t->whole; i++) {
-		if (!pvr_core_side_of(&t->edge[i], x, y)) {
+	for (unsigned i = 0; i < 3 && !t->square && !t->line; i++) {
+		if (!pvr_core_side_of(&t->edge[i], place)) {
 			return false;
 		}
 	}
+	for (unsigned i = 0; i < 2 && t->square; i++) {
+		if (place[i] < t->side[i] || place[i] >= t->side[2 + i]) {
+			return false;
+		}
+	}
+	if (t->line && !pvr_core_leaves(t, place)) {
+		return false;
+	}
 	for (unsigned i = 0; i < t->clips; i++) {
-		if (pvr_core_at(&t->clip[i], x, y) < 0) {
+		if (pvr_core_at(&t->clip[i], place) < 0) {
 			return false;
 		}
 	}
 	*depth = (float)fmin(fmax(z, 0), 1);
 	/* a hair over the end is rounding */
-	return pvr_core_at(&t->over_w, x, y) > 0 && (!t->draw->state.clips_depth || (z > -1e-7 && z < 1 + 1e-7));
+	return pvr_core_at(&t->over_w, place) > 0 && (!t->draw->state.clips_depth || (z > -1e-7 && z < 1 + 1e-7));
+}
+
+void
+pvr_core_sample_place(uint32_t n, uint32_t sample, double place[2])
+{
+	const uint64_t all = pvr_pass_samples((uint32_t)__builtin_ctz(n));
+
+	place[0] = (double)(all >> (8 * sample) & 0xf) / 16;
+	place[1] = (double)(all >> (8 * sample + 4) & 0xf) / 16;
 }

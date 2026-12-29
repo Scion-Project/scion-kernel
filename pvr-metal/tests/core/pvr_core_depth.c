@@ -6,9 +6,9 @@
 #include "hakios.pvr_user.h"
 #include "pvr_fake.h"
 #include "pvr_layout.h"
+#include "pvr_sim_samples.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
 enum pvr_core_compare {
@@ -19,32 +19,32 @@ enum pvr_core_stencil_op {
 	PVR_CORE_KEEP, PVR_CORE_ZERO, PVR_CORE_REPLACE, PVR_CORE_UP_TO, PVR_CORE_DOWN_TO, PVR_CORE_INVERT, PVR_CORE_UP, PVR_CORE_DOWN
 };
 
-/* one of the two images, every pixel of the picture: into memory, or from there */
+/* one of the two images, every sample of the picture: into memory, or from there */
 static void
-pvr_core_plane_copy(struct pvr_core_picture *p, uint64_t gpu, enum pvr_pixel pixel, uint8_t *cpu, uint32_t apart, bool store)
+pvr_core_plane_copy(struct pvr_core_picture *p, uint64_t gpu, enum pvr_pixel pixel, uint8_t *cpu, uint32_t apart, bool store, bool all)
 {
 	const struct pvr_user_pass *pass = p->pass;
 	const struct pvr_size size = { pass->depth_width != 0 ? pass->depth_width : pass->width,
 		pass->depth_height != 0 ? pass->depth_height : pass->height, 1 };
+	const uint32_t log2 = pass->samples_log2;
 	struct pvr_layout layout;
 
 	if (size.width < p->width || size.height < p->height || !pvr_layout_make(&layout, pixel, size, false, 1)) {
 		pvr_core_stop("a depth or stencil image that cannot be", gpu);
 	}
-	for (uint32_t y = 0; y < p->height; y++) {
-		for (uint32_t x = 0; x < p->width; x++) {
-			const uint32_t tile = y / PVR_CORE_TILE * p->tiles_x + x / PVR_CORE_TILE;
-			const uint64_t texel = gpu + pvr_layout_texel(&layout, 0, x, y, 0);
-			uint8_t *in_core = cpu + (size_t)(y * p->width + x) * apart, *at;
+	for (uint32_t i = 0; i < pvr_core_storage(p, 0, p->height, 0); i++) {
+		const uint32_t x = i / p->samples % p->width, y = i / p->samples / p->width;
+		const uint64_t texel = gpu + (log2 == 0 ? pvr_layout_texel(&layout, 0, x, y, 0) :
+		    pvr_sim_sample_index(size.width, log2, x, y, i % p->samples) * layout.bytes);
+		uint8_t *in_core = cpu + (size_t)i * apart, *at;
 
-			if (store && !p->drawn[tile] && (pass->flags & PVR_USER_EVERYWHERE) == 0) {
-				continue;
-			}
-			if ((at = pvr_fake_at(p->job.core->fake, texel, layout.bytes)) == NULL) {
-				pvr_core_stop("a depth or stencil image where there is no memory", texel);
-			}
-			memcpy(store ? at : in_core, store ? in_core : at, layout.bytes);
+		if (store && !all && !p->drawn[y / PVR_CORE_TILE * p->tiles_x + x / PVR_CORE_TILE]) {
+			continue;
 		}
+		if ((at = pvr_fake_at(p->job.core->fake, texel, layout.bytes)) == NULL) {
+			pvr_core_stop("a depth or stencil image where there is no memory", texel);
+		}
+		memcpy(store ? at : in_core, store ? in_core : at, layout.bytes);
 	}
 }
 
@@ -59,41 +59,28 @@ pvr_core_depth_pixel(const struct pvr_user_pass *pass)
 }
 
 void
-pvr_core_depth_begin(struct pvr_core_picture *p)
+pvr_core_depth_clear(struct pvr_core_picture *p)
 {
 	const struct pvr_user_pass *pass = p->pass;
-	const size_t n = (size_t)p->width * p->height;
+	const size_t n = pvr_core_storage(p, 0, p->height, 0);
 
-	p->depth = calloc(n, sizeof(p->depth[0]));
-	p->stencil = malloc(n);
-	if (p->depth == NULL || p->stencil == NULL) {
-		pvr_core_stop("no memory for a picture's depth", n);
-	}
 	for (size_t i = 0; i < n; i++) {
 		p->depth[i] = pass->depth_clear;
 	}
 	memset(p->stencil, (int)pass->stencil_clear, n);
-	if ((pass->flags & PVR_USER_DEPTH_LOADS) != 0) {
-		pvr_core_plane_copy(p, pass->depth, pvr_core_depth_pixel(pass), (uint8_t *)p->depth, sizeof(p->depth[0]), false);
-	}
-	if ((pass->flags & PVR_USER_STENCIL_LOADS) != 0) {
-		pvr_core_plane_copy(p, pass->stencil, PVR_PIXEL_STENCIL8, p->stencil, 1, false);
-	}
 }
 
 void
-pvr_core_depth_end(struct pvr_core_picture *p)
+pvr_core_depth_move(struct pvr_core_picture *p, bool depth, bool stencil, bool store, bool all)
 {
 	const struct pvr_user_pass *pass = p->pass;
 
-	if ((pass->flags & PVR_USER_DEPTH_STORES) != 0) {
-		pvr_core_plane_copy(p, pass->depth, pvr_core_depth_pixel(pass), (uint8_t *)p->depth, sizeof(p->depth[0]), true);
+	if (depth) {
+		pvr_core_plane_copy(p, pass->depth, pvr_core_depth_pixel(pass), (uint8_t *)p->depth, sizeof(p->depth[0]), store, all);
 	}
-	if ((pass->flags & PVR_USER_STENCIL_STORES) != 0) {
-		pvr_core_plane_copy(p, pass->stencil, PVR_PIXEL_STENCIL8, p->stencil, 1, true);
+	if (stencil) {
+		pvr_core_plane_copy(p, pass->stencil, PVR_PIXEL_STENCIL8, p->stencil, 1, store, all);
 	}
-	free(p->depth);
-	free(p->stencil);
 }
 
 static bool
@@ -142,7 +129,7 @@ pvr_core_depth_value(const struct pvr_user_pass *pass, uint32_t bits)
 }
 
 bool
-pvr_core_seen(struct pvr_core_picture *p, const struct pvr_core_state *state, bool back, uint32_t at, float depth, bool acts)
+pvr_core_seen(struct pvr_core_picture *p, const struct pvr_core_state *state, bool back, size_t at, float depth, bool acts)
 {
 	const struct pvr_core_side *side = &state->side[back];
 	const struct pvr_core_stencil *s = &side->stencil;

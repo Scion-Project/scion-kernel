@@ -83,3 +83,21 @@ if [ "$(cut -d' ' -f1 "$tmp/said" | tr '\n' ' ')" != "same nearly different same
 	exit 1
 fi
 echo "pvr-compare-test: a picture and a kernel as they have to be, and three that are not"
+# how far two pictures are apart, as pvr-compositor's look.py says it: the same, one part of a pixel 2 off, 9 off, and half a picture
+python3 - "$tmp/looked" <<'PY'
+import os, subprocess, sys
+to, row = sys.argv[1], 512 * 4
+os.mkdir(to)
+apple = bytes(range(256)) * (row * 512 // 256)
+at = 100 * row + 7 * 4 + 1  # the green of the pixel at 7, 100
+def off(by):
+    return apple[:at] + bytes([(apple[at] + by) % 256]) + apple[at + 1:]
+CASES = {"same": (apple, 0, "same 262144"), "near": (off(2), 0, "1-2      1"), "far": (off(9), 1, "most   9 at 7,100"), "half": (apple[:row * 256], 1, "no picture of ours")}
+for name, (ours, end, says) in CASES.items():
+    for who, picture in (("apple", apple), ("ours", ours)):
+        open("%s/%s.%s" % (to, name, who), "wb").write(picture)
+    done = subprocess.run([sys.executable, "-I", "pvr-metal/tests/compositor/look.py", to, name], capture_output=True, text=True)
+    if done.returncode != end or says not in done.stdout:
+        sys.exit("pvr-compare-test: look.py about %s: %s%s" % (name, done.stdout, done.stderr))
+print("pvr-compare-test: look.py says how far pictures are apart")
+PY

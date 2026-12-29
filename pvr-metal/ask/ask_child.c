@@ -35,6 +35,8 @@ ask_connect(struct ask_gpu *gpu, const char *device)
 		}
 		pvr_core_begin(core, (struct pvr_fake *)mm_objects_gpu(gpu->device), &mm_objects_mm_device(gpu->device)->parts);
 		core->may = true;
+		/* and has no room for more draws than that, which the chip runs into with `many` triangles only */
+		core->aside_each = 3;
 	}
 	gpu->library = mmd_library_new(gpu->device, ask_air, sizeof(ask_air), false);
 	gpu->queue = mmd_queue_new(gpu->device);

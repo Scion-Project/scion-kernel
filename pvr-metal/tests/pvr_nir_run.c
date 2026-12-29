@@ -51,9 +51,6 @@ run_memory(struct run *run, uint64_t address, unsigned bytes)
 static bool
 run_state(const struct run *run, uint32_t handle, uint32_t *word, unsigned bytes)
 {
-	struct pvr_image image;
-	uint32_t level;
-
 	if (handle == RUN_FETCH_HANDLE) {
 		return bytes == PVR_SAMPLER_WORDS * 4u && pvr_sampler_state(&pvr_sampler_fetch, word);
 	}
@@ -64,14 +61,7 @@ run_state(const struct run *run, uint32_t handle, uint32_t *word, unsigned bytes
 		return false;
 	}
 	handle = (handle - RUN_IMAGE_HANDLE(0)) / PVR_IMAGE_HANDLES;
-	image = run->image[handle / RUN_LEVELS];
-	level = handle % RUN_LEVELS;
-	if (level != 0 && level >= image.level_count) {
-		return false;
-	}
-	image.first_level += level;
-	image.level_count -= level;
-	return pvr_image_state(&image, word);
+	return pvr_image_state_of(&run->image[handle / RUN_LEVELS], handle % RUN_LEVELS, word);
 }
 
 static bool

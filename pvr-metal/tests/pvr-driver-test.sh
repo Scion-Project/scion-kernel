@@ -31,7 +31,9 @@ done
 mkdir "$tmp/ll"
 python3 pvr-metal/tests/air/sets.py "$tmp/ll"
 python3 pvr-metal/tests/air/grid.py "$tmp/ll"
-for k in sets_cs set_tint_fs last_texture_cs past_texture_cs grid_cs; do
+python3 pvr-metal/tests/air/links.py "$tmp/ll"
+python3 pvr-metal/tests/air/four.py "$tmp/ll"
+for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs four_vs four_fs four_number_fs four_mask_fs four_inside_fs grid_cs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
 python3 - "$tmp" "$OUT" <<'PY'
@@ -78,7 +80,8 @@ def run(d, **more):
     # a large mmap randomisation can stop the sanitizers before main
     calm = ["setarch", platform.machine(), "-R"] if shutil.which("setarch") else []
     os.mkdir(d + "/cache")
-    return subprocess.run([*calm, d + "/test", tmp + "/air", d + "/cache"], timeout=300, **more).returncode
+    # what never ends is stopped by the processor time it takes: by the clock, a busy computer would seem to catch every mistake
+    return subprocess.run(["sh", "-c", 'ulimit -t 300 && exec "$@"', "sh", *calm, d + "/test", tmp + "/air", d + "/cache"], timeout=1800, **more).returncode
 
 checked = ["-O1", "-g"] + sanitizers
 os.mkdir(tmp + "/c")
@@ -118,6 +121,12 @@ mistake("compile/pvr_builtin.c", "builtin->solid[0], builtin->solid[1], builtin-
 mistake("pipeline/pvr_render_object.c", "if ((desc->vs_air == NULL) != (desc->fs_air == NULL)) {", "if (false) {", "half a pipeline of the driver's own")
 mistake("compile/pvr_builtin.c", "_mesa_blake3_update(b, builtin->conv, sizeof(*builtin->conv));", "", "one conversion taken for another")
 # images
+mistake("stream/pvr_picture.c", "PVR_ROWS_ALIGN - 1", "255", "a surface that starts on 64 bytes and is not drawn to", "pvr-metal/")
+mistake("image/pvr_image_new.c", ".stride = row / bytes }", ".stride = s->width }", "rows read as if they were as long as the picture is wide")
+mistake("pass/pvr_pass_targets.c", ".width = pvr_pass_side(desc, false)", ".width = desc->width", "a pass that has to say how wide it is")
+mistake("pass/pvr_pass_targets.c", "least == 0 ? side[down] : MIN2(least, side[down])", "MAX2(least, side[down])", "a pass as large as its largest attachment")
+mistake("pass/pvr_pass_targets.c", ".stride = image->row / pvr_pixel_info(image->seen.pixel)->bytes }", ".stride = (image->seen.width + 1) & ~1u }", "rows drawn as long as the picture is wide")
+mistake("tests/core/pvr_core_store.c", "PVR_ROWS_ALIGN - 1 : 3", "0xff : 3", "a core that wants 256 bytes of a surface", "pvr-metal/")
 mistake("image/pvr_texels.c", "return (at - bits) & bits;", "return (at + 1) & bits;", "the next texel along one side")
 mistake("image/pvr_texels.c", "uint64_t z = first & bits.z;", "uint64_t z = 0;", "a box that does not start at the first slice")
 mistake("image/pvr_texels.c", "uint64_t y = first & bits.y;", "uint64_t y = 0;", "a box that does not start at the first row")
@@ -127,7 +136,8 @@ mistake("image/pvr_image_facts.c", "(box->width + w - 1) / w", "box->width / w",
 mistake("image/pvr_image_view.c", "image->base + image->first_layer * image->layout.layer;", "image->base;", "a view of a layer that shows the first one")
 mistake("image/pvr_image_view.c", "from[asks - MTL_SWIZZLE_RED]", "i", "a swizzle that is not looked at")
 mistake("image/pvr_image_view.c", "\timage->seen.first_level += first_level;\n", "", "a view that starts at the first level")
-mistake("image/pvr_image_view.c", "\t\tfrom.first_level += level;\n", "", "a state of level 0 for every level")
+mistake("image/pvr_image_view.c", "pvr_image_state_of(&image->seen, n, word[n])", "pvr_image_state_of(&image->seen, 0, word[n])", "a state of level 0 for every level")
+mistake("image/pvr_image_view.c", "memcpy(state->slot.words, word, states * sizeof(word[0]));", "memcpy(state->slot.words, word, image->seen.level_count * sizeof(word[0]));", "the last state of a cube's sides missing")
 mistake("image/pvr_image_view.c", "\t\tpvr_slot_give(&image->device->states, &state->slot);\n", "", "states of images that are gone")
 mistake("image/pvr_image_new.c", "s->type == PVR_IMAGE_CUBE ? s->layers * PVR_CUBE_SIDES : s->layers", "s->layers", "a cube with one side")
 mistake("image/pvr_image_new.c", "row != 0 ? PVR_IMAGE_LINEAR : s->type", "s->type", "an image in rows that is told as another")
@@ -276,6 +286,25 @@ mistake("nir/pvr_nir_lower.c", "first = nir_load_base_global_invocation_id(b, 32
 mistake("nir/pvr_nir_lower.c", "in->intrinsic != nir_intrinsic_load_global_size", "true", "a grid's size the analysis has never heard of", "pvr-metal/compiler/")
 mistake("nir/pvr_nir_intrinsic.c", "&in->def, PVR_SHARED_GRID, 0", "&in->def, PVR_SHARED_GROUPS, 0", "groups taken for the grid's threads", "pvr-metal/compiler/")
 mistake("compile/pvr_compile.c", "buffers > MM_MAX_BUFFERS || textures > MM_MAX_TEXTURES || samplers > MM_MAX_SAMPLERS", "false", "a texture behind the last there can be")
+# several samples a pixel, and pictures put aside: from the shader to the end of a tile
+def under_it(name, was, bad, what):
+    mistake(name, was, bad, what, "pvr-metal/")
+under_it("compiler/graphics/pvr_fragment_colors.c", "program->each_sample |= state->samples_log2 != 0 &&", "program->each_sample |= false &&", "samples blended with the colour of one of them")
+under_it("compiler/graphics/pvr_select_fragment.c", "nir_intrinsic_load_barycentric_centroid ? PVR_PLACE_CENTROID :", "nir_intrinsic_load_barycentric_centroid ? PVR_PLACE_MIDDLE :", "an input outside of its triangle")
+under_it("compiler/graphics/pvr_start.c", "nir_load_sample_id(b)) :", "nir_imm_int(b, 0)) :", "all samples loaded from the first")
+under_it("stream/pvr_pipeline.c", "many && (fragment->fragment.reads_pixel ||", "many && (false ||", "a shader that reads one of a pixel's samples")
+under_it("stream/pvr_picture.c", "\t\tif (all || t->stores) {", "\t\tif (t->stores) {", "a picture put aside without what is not stored in the end")
+under_it("stream/pvr_picture.c", "\t\t\tone.averages = true;\n", "", "samples where their average belongs")
+under_it("stream/pvr_draw.c", "primitive == PVR_LINE_STRIP ? PVR_SHAPE_LINE", "primitive == PVR_LINE_STRIP ? PVR_SHAPE_TRIANGLE", "lines drawn as triangles")
+under_it("tests/core/pvr_core_line.c", "place, part) && part[1] < 1", "place, part)", "a line with the pixel it ends in")
+under_it("tests/core/pvr_core_line.c", "(1 - t->edge[1].at * w[1]) / w[0]", "1 / w[0]", "colours that do not go along a line")
+under_it("stream/pvr_draw.c", "(1u << (1u << list->samples_log2)) - 1", "1", "only the first sample is drawn to")
+under_it("state/pvr_pixel.c", "{ 2, 1, 0, 3 }, 0, 1, false, 0x04,", "{ 2, 1, 0, 3 }, 0, 1, false, 0x35,", "BGR5A1 read as A1BGR5")
+under_it("state/pvr_pixel.c", "{ 3, 2, 1, 0 }, 0, 0, false, 0x02,", "{ 0, 1, 2, 3 }, 0, 0, false, 0x02,", "ABGR4 from the wrong end")
+under_it("stream/pvr_pixel_store.c", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_1_5_5_5", "[PVR_PIXEL_A1B5G5R5_UNORM] = { PVR_PACK_5_5_5_1", "A1BGR5 stored as BGR5A1")
+under_it("stream/pvr_pixel_store.c", "!pvr_pixel_packed[pixel].here && ", "", "what no shader stores is not drawn to")
+mistake("pass/pvr_pass_targets.c", "\tstate.samples_log2 = pass->samples_log2;\n", "", "a start that takes a pixel for one sample")
+mistake("pass/pvr_pass_targets.c", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, pass->samples_log2);", "pvr_layout_samples_bytes(image->seen.pixel, pass->width, pass->height, 0);", "memory for one of four samples")
 plain = ["-O1", "-w"]
 objects = build(tmp + "/plain", plain)
 def one(n):
@@ -289,7 +318,7 @@ def one(n):
     try:
         r = run(d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        r = 1
+        return "waits for ever, which is no answer: " + what
     shutil.rmtree(d)
     return None if r else "NOT CAUGHT: " + what
 missed = [m for m in pool.map(one, range(len(mistakes))) if m]

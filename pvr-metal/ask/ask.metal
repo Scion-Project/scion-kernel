@@ -14,14 +14,17 @@ kernel void ask_store(device const uint *in [[buffer(0)]], device uint *out [[bu
 }
 
 kernel void ask_where(device uint *out [[buffer(0)]], uint3 at [[thread_position_in_grid]], uint3 all [[threads_per_grid]], uint3 group [[threadgroup_position_in_grid]],
-    uint3 in_group [[thread_position_in_threadgroup]], uint index [[thread_index_in_threadgroup]])
+    uint3 in_group [[thread_position_in_threadgroup]], uint index [[thread_index_in_threadgroup]], uint3 size [[threads_per_threadgroup]],
+    uint3 groups [[threadgroups_per_grid]])
 {
-	device uint *o = out + 8 * (at.x + all.x * (at.y + all.y * at.z));
+	device uint *o = out + 10 * (at.x + all.x * (at.y + all.y * at.z));
 
 	o[0] = group.x; o[1] = group.y; o[2] = group.z;
 	o[3] = in_group.x; o[4] = in_group.y; o[5] = in_group.z;
 	o[6] = index;
 	o[7] = all.x << 16 | all.y << 8 | all.z;
+	o[8] = size.x << 16 | size.y << 8 | size.z;
+	o[9] = groups.x << 16 | groups.y << 8 | groups.z;
 }
 
 #define ASK_EXACT       12
@@ -133,9 +136,10 @@ kernel void ask_atomics(device atomic_uint *all [[buffer(0)]], device const uint
 /* -- groups -- */
 
 /* each thread leaves a number for the next one, twice: a wait that does not hold gives an old one */
-kernel void ask_meets(device uint *out [[buffer(0)]], threadgroup uint *shared [[threadgroup(0)]], uint i [[thread_position_in_grid]], uint at [[thread_index_in_threadgroup]],
-    uint n [[threads_per_threadgroup]])
+kernel void ask_meets(device uint *out [[buffer(0)]], threadgroup uint *shared [[threadgroup(0)]], uint2 place [[thread_position_in_grid]], uint2 all [[threads_per_grid]],
+    uint at [[thread_index_in_threadgroup]], uint2 size [[threads_per_threadgroup]])
 {
+	const uint i = place.x + all.x * place.y, n = size.x * size.y;
 	uint got;
 
 	shared[at] = i * 3 + 1;
@@ -203,6 +207,17 @@ kernel void ask_slanted(texture2d<float> t [[texture(0)]], sampler s [[sampler(0
 kernel void ask_sides(texturecube<float> t [[texture(0)]], sampler s [[sampler(0)]], device const float4 *at [[buffer(0)]], device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]])
 {
 	out[i] = t.sample(s, at[i].xyz, level(0));
+}
+
+/* a side is told by its number: no direction, no filter */
+kernel void ask_side_texels(texturecube<float, access::read> t [[texture(0)]], device const uint4 *at [[buffer(0)]], device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]])
+{
+	out[i] = t.read(at[i].xy, at[i].z);
+}
+
+kernel void ask_sides_written(texturecube<float, access::write> t [[texture(0)]], uint3 at [[thread_position_in_grid]])
+{
+	t.write(float4(float3(at) * 16.0f / 255.0f, 1), at.xy, at.z);
 }
 
 kernel void ask_deep(texture3d<float> t [[texture(0)]], sampler s [[sampler(0)]], device const float4 *at [[buffer(0)]], device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]])
@@ -305,6 +320,12 @@ fragment float4 ask_place(ask_out in [[stage_in]])
 	return in.at;
 }
 
+/* the same in a picture of bytes: no two pixels next to each other are alike */
+fragment float4 ask_place_shown(ask_out in [[stage_in]])
+{
+	return float4(float2(uint2(in.at.xy) * 3 & 255) / 255.0f, in.place.x, 1);
+}
+
 fragment float4 ask_number(ask_out in [[stage_in]], bool front [[front_facing]])
 {
 	return float4(in.number, front ? 1 : 0, 0, 1);
@@ -355,6 +376,13 @@ fragment ask_deeper ask_own_depth(ask_out in [[stage_in]])
 fragment float4 ask_over(ask_out in [[stage_in]], float4 before [[color(0)]])
 {
 	return float4(before.bgr * 0.5f + in.color.rgb * 0.5f, 1);
+}
+
+#define ASK_LAYERS      5
+/* whether every layer of a mosaic is in the pixel once. It reads the pixel, so it runs for each sample */
+fragment float4 ask_counted(ask_out in [[stage_in]], float4 before [[color(0)]])
+{
+	return float4(abs(before.r * 255.0f - ASK_LAYERS) < 0.5f ? in.color.r * 255.0f : 0.0f);
 }
 
 struct ask_three {

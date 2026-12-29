@@ -225,7 +225,7 @@ test_refused(void)
 	REFUSED(s.samples_log2 = 4);
 	REFUSED(s.target[0].image.address = 0);
 	REFUSED(s.target[0].image.address += 2);
-	REFUSED((s.target[0].image.stride = 304, s.target[0].image.address += 128));
+	REFUSED((s.target[0].image.stride = 304, s.target[0].image.address += 32));
 	REFUSED(s.target[0].image.stride = 301);
 	REFUSED(s.target[0].image.width = 299);
 	REFUSED(s.target[0].image.height = 199);
