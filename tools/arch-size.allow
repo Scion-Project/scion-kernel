@@ -13,11 +13,11 @@ drivers/audio/hakios.adsp.c                               3295
 drivers/audio/hakios.mic.c                                1734
 drivers/audio/hakios.sound.c                              1543  # #936: +11, a period the DSP did not take is sent again
 drivers/audio/hakios.speaker.c                            1237
-drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1296  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it; +58: a lock around the port expander, which the fingerprint reader's reset pin shares (hakios.pcal6524.h)
+drivers/bluetooth/bcm4361/hakios.bcm4361_bt.c             1298  # split: the shared half is drivers/bluetooth/bcm; the head's table of facts is 130 lines of it; +60 (#1176): a lock around the port expander, which the fingerprint reader's reset pin shares (hakios.pcal6524.h)
 drivers/camera/exynos/starlte/hakios.ak737x.c              991  # 901 today, and the growth of open pull request #334
 drivers/camera/exynos/hakios.exynos_iris.c                1721
 drivers/camera/hakios.camera.c                            4754
-drivers/display/dpu/exynos/hakios.exynos_dpu.c                   1226  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte)
+drivers/display/dpu/exynos/hakios.exynos_dpu.c                   1250  # +196 (#900): the Exynos 8895's DPU differences: VGF0, scaler, IDMA, fixed window, recovery (S8-iOS, scion-greatlte); +24 (#1176): hakios_scanout_repaint(), a picture for a panel that has just woken
 drivers/display/panel/s6e3ha8/hakios.s6e3ha8_gamma.h               915  # +2 (#1126): the S9+'s panel told by its ID
 drivers/gpu/adreno/hakios.adreno.c                        4114
 drivers/gpu/hakios.gpu.cpp                                1372

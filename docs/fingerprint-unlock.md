@@ -48,6 +48,8 @@ The boot arguments need `ufs=3` and `panel_sleep=1`: without the second the driv
 | | |
 |---|---|
 | saving a finger in Settings, one SM-G960F | works |
-| opening with it, no passcode, the screen on and dark | works |
-| opening with a passcode set | not tried on a phone yet |
+| opening with it, no passcode, the screen on | works |
+| opening with it, the screen dark | not seen on this tree yet |
+| another finger | refused |
+| opening with a passcode set, once it was entered | works |
 | the pop-up for applications, the test application of the original | not ported |
