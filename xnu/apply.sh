@@ -7,7 +7,7 @@
 # env:   XNU_FORK_URL  where to fetch the fork from (default the profile's xnu_fork; a clone that has the commit will do:
 #                      XNU_FORK_URL=file:///path/to/xnu)
 # The result is a git tree on the branch "hakios", the fork's commit checked out; the drivers and the configuration are not committed.
-# A directory that already exists is left alone.
+# A directory that already exists is left alone (xnu/update-tree.sh moves it when the profile's commit has changed).
 set -e
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 python3 "$HERE/../tools/os-profile.py" require || exit 1

@@ -58,6 +58,7 @@ Every `make` target is a script below it; run the script itself for its options 
 
 | Script | Does |
 |---|---|
+| `xnu/update-tree.sh` | moves an existing kernel tree to the profile's commit when that has changed; `make kernel` runs it. Commits and edits of yours are kept |
 | `xnu/apply.sh` | the fork of XNU at the profile's commit (Apple's tag with Scion's changes), with the drivers and the drivers' choice laid over it, into `xnu-src/` |
 | `xnu/sync-drivers.sh` | the drivers edited in `drivers/` (and the SoC's and device's) into the tree |
 | `tools/xnu-tree.py` | a cached checkout of the profile's fork commit (no drivers), for the tools that read the kernel's sources |

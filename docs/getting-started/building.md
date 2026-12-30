@@ -11,6 +11,9 @@ make redwood_defconfig   # or any device's defconfig; without a .config every dr
 make kernel              # xnu/apply.sh (once), xnu-deps/setup.sh (once), then the build
 ```
 
+After a `git pull` that moved the kernel's commit (`fork_commit` in `profiles/`), `make kernel` moves your kernel tree to it
+(`xnu/update-tree.sh`). A tree with commits of your own is left where it is, and the build says so.
+
 `make kernel` is `tools/make-kernel.sh`: it copies the drivers you edited into the tree (`xnu/sync-drivers.sh`), puts the
 configuration's choice of drivers where XNU's build reads it (`tools/hakios-config.py kernel`), builds, and judges the result by
 what failed rather than by the exit status (the last steps of XNU's own build always fail on this machine configuration, for kext
