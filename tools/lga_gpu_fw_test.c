@@ -97,6 +97,7 @@ files(void)
 	const uint32_t info = 4 + IMAGE - 0x1000, foot = 4 + IMAGE - 0x800;
 	uint8_t *f = image(IMAGE);
 	struct lga_gpu_fw fw = { 0 };
+	const char *why;
 
 	CHECK(lga_gpu_fw_check(f, FILE_LEN, &fw) == NULL);
 	CHECK(fw.hdr == f + 4 && fw.hdr_size == 0x1000 && fw.body == f + 4 + 0x1000 && fw.body_size == IMAGE - 0x1000);
@@ -111,7 +112,12 @@ files(void)
 	wrong(info, 2, "another kind of description");
 	wrong(info + 4, 0x2c, "a description's head too short");
 	wrong(info + 4, 0x1000 - 24, "entries past the image's end");
-	wrong(info + 4, 0xfffffff0, "a head that wraps");
+	/* refused before anything is read where it points: 4 GiB on there may be memory, which another check then refuses */
+	f = image(IMAGE);
+	p32(f + info + 4, 0xfffffff0);
+	why = lga_gpu_fw_check(f, FILE_LEN, &fw);
+	CHECK(why != NULL && strstr(why, "description of itself") != NULL);
+	free(f);
 	wrong(info + 8, 0, "no sections");
 	wrong(info + 8, 9, "too many sections");
 	wrong(info + 12, 32, "entries of another size");
