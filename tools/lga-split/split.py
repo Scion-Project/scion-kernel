@@ -145,6 +145,8 @@ def act(cmd, a, place):
         print('Android\'s data can NOT be opened after this: everything in Android is lost, and /data is made again.')
     if cmd == 'restore':
         print('If Android has made its data on the split table already, that data is lost with this, and is made again.')
+        if any(w.split()[:2] == ['gone', layout.IOS] for w in words):
+            print('iOS\'s partition goes: its system and everything on it are LOST, unless they were saved first.')
     if a.yes is None:
         print('Nothing was written. This is plan %s; to do it, the same command with:  --yes %s' % (plan, plan))
         return

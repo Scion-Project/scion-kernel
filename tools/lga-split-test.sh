@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT-0
 # Dual boot on the Pixel 10 (tools/lga-split): the partition table's change and the f2fs volume's growing, on made-up disks, cut after
-# every write (tools/lga_split_test.py); and split.py as the owner runs it, against a phone made of files (tools/lga_split_phone_test.py).
+# every write (tools/lga_split_test.py); and split.py as the owner runs it, against a phone made of files (tools/lga_split_phone_test.py);
+# and every state that commands cut again and again can leave (tools/lga_split_closure_test.py).
 # Then the same with one mistake in each copy of the tool: every one has to fail, or the
 # test would not have caught that mistake. No phone, no image of one, no network.
 # usage: tools/lga-split-test.sh
@@ -11,6 +12,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 python3 lga_split_test.py lga-split
 python3 lga_split_phone_test.py lga-split
+python3 lga_split_closure_test.py lga-split
 n=0
 mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is> [<part of the phone's test>]
 	n=$((n + 1))
