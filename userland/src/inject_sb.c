@@ -525,7 +525,7 @@ update_signal_item(id self, SEL sel, long item, void *data, id sim, void *getter
 	if (shown > 5) {
 		shown = 5;
 	}
-	if ((up > 0 || registered > 0) && shown > 0 && setter != NULL && data != NULL) {
+	if (item != 5 /* a second SIM's bars, 4 is the first's */ && (up > 0 || registered > 0) && shown > 0 && setter != NULL && data != NULL) {
 		BLOCK_CALL(setter, void (*)(void *, int), shown);
 		((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
 		if (shown != cellular_last_bars) {
@@ -541,7 +541,8 @@ static void (*original_update_service_item)(id self, SEL sel, long item, void *d
 /*
  * The service item ("No SIM", the network's name): once the kernel's modem is registered, the
  * network's name (sysctl kern.hakios.cellular_operator) goes in through the item's string setter
- * and the item is switched on.
+ * and the item is switched on. Its content type is made 0, a network in use: SpringBoard has it as 7, a
+ * bootstrap SIM (seen on the S9), and the status bar leaves out such a SIM's name (16.5).
  */
 static void
 update_service_item(id self, SEL sel, long item, void *data, id sim, id other, void *g1, void *s1, void *g2, void *s2, void *g3, void *s3,
@@ -561,15 +562,21 @@ update_service_item(id self, SEL sel, long item, void *data, id sim, id other, v
 		say("hakios: cellular: service item %ld: data %p, SIM info %p, other %p; string getter %p setter %p, content type getter %p "
 		    "setter %p; the kernel's network \"%s\"\n", item, data, (void *)sim, (void *)other, g1, s1, g3, s3, name);
 	}
-	if (registered > 0 && name[0] != 0 && s1 != NULL && data != NULL) {
+	if (item != 7 /* a second SIM's name */ && registered > 0 && name[0] != 0 && s1 != NULL && data != NULL) {
 		CFStringRef string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
 
 		if (string != NULL) {
+			int type = g3 != NULL ? ((int (*)(void *))((struct block_layout *)g3)->invoke)(g3) : -1;
+
 			BLOCK_CALL(s1, void (*)(void *, CFStringRef), string);
+			if (s3 != NULL) {
+				BLOCK_CALL(s3, void (*)(void *, int), 0);
+			}
 			((void (*)(id, SEL, long, BOOL))objc_msgSend)(self, sel_registerName("_setItem:enabled:"), item, YES);
+			((void (*)(id, SEL, long))objc_msgSend)(self, sel_registerName("_notifyItemChanged:"), item);
 			if (strcmp(shown, name) != 0) {
 				snprintf(shown, sizeof(shown), "%s", name);
-				say("hakios: cellular: service \"%s\" shown (item %ld)\n", name, item);
+				say("hakios: cellular: service \"%s\" shown (item %ld; its content type was %d)\n", name, item, type);
 			}
 			CFRelease(string);
 		}
