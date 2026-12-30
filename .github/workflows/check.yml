@@ -109,6 +109,8 @@ jobs:
         run: python3 tools/ios27/fullroot/pipeline/cache/aot/dsc_header_test.py
       - name: The LSE rewrite of the Mach-O files outside the shared cache (macho-lse.py, made-up thin and fat files) and the LSE stub generator/liveness checks (lse-stubs-test.py, broken variants)
         run: |
+          # macho-lse-test.py runs the tool with python3 -I, which does not see pip's user site-packages: apt's numpy first
+          python3 -I -c 'import numpy' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy; } || true
           python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --quiet numpy
           python3 tools/ios27/lse/macho-lse-test.py
           python3 tools/ios27/lse/lse-stubs-test.py
