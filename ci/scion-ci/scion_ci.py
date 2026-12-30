@@ -640,7 +640,9 @@ def rotate():
 
 # ---------------------------------------------------------------- poller
 def fetch():
-    git("fetch", "-q", "--prune", "origin")
+    # --update-head-ok: without it git refuses the whole fetch while any worktree of the mirror has one of the fetched
+    # branches checked out, and no new commit is seen until that worktree is gone (30 Dec 2026: four hours)
+    git("fetch", "-q", "--prune", "--update-head-ok", "origin")
 
 
 def plan():
