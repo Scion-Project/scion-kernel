@@ -36,6 +36,7 @@ REPOS.update({name: ("main", None) for name in (
     "scion-recovery", "scion-boot-exynos9810", "scion", "scion-avf", "scion-project.github.io", ".github")})
 HERE = os.path.expanduser("~/scion-ci")
 STATE = os.path.join(HERE, "state", "merge-approved.json")
+MIRROR = os.path.join(HERE, "repo", "scion-kernel.git")  # scion_ci.py's bare clone
 
 
 def api(method, path, data=None):
@@ -88,8 +89,12 @@ def approval(pr, reviews, owners):
 
 def decide(pr, reviews, comments, status, owners, base="main"):
     """(action, text): none, wait (text said once to the author), ci, tell, or merge."""
-    if pr["user"]["login"] in owners or pr["state"] != "open" or asked(pr, comments) is None:
+    if pr["user"]["login"] in owners or pr["state"] != "open":
         return "none", ""
+    if asked(pr, comments) is None:  # nothing to merge yet, but the approval starts the check, so the author can see it
+        who, why = approval(pr, reviews, owners)
+        ready = not why and CI_REVIEWER in who and pr["base"]["ref"] == base and not pr["draft"] and pr["mergeable"]
+        return ("ci", "") if ready and status is None else ("none", "")
     if pr["base"]["ref"] != base:
         return "wait", f"it is not against `{base}`"
     if pr["draft"]:
@@ -132,8 +137,8 @@ def look_in(repo, base, context, owners, state, dry):
             continue
         comments = every(f"/repos/{repo}/issues/{n}/comments")
         request = asked(item, comments)
-        if request is None:
-            continue
+        if request is None and context is None:
+            continue  # no check to start, nothing asked
         pr = api("GET", f"/repos/{repo}/pulls/{n}")
         sha = pr["head"]["sha"]
         action, text = decide(pr, every(f"/repos/{repo}/pulls/{n}/reviews"), comments, check_state(repo, sha, context), owners, base)
@@ -150,8 +155,8 @@ def look_in(repo, base, context, owners, state, dry):
                   f"{CONTEXT} has not run: read the change, then approve it or run scion_ci.py run {sha} --pr {n}", flush=True)
             said["tell"] = sha
         elif action == "ci" and said.get("ci") != sha:
-            said["ci"] = sha
-            subprocess.run(["git", "-C", os.path.join(HERE, "repo"), "fetch", "-q", "origin", f"refs/pull/{n}/head"], check=True)
+            subprocess.run(["git", "-C", MIRROR, "fetch", "-q", "origin", f"refs/pull/{n}/head"], check=True)
+            said["ci"] = sha  # after the fetch: one that failed is tried again at the next look
             print(f"PR {n}: {CONTEXT} started at {sha}", flush=True)
             subprocess.run([sys.executable, os.path.join(HERE, "scion_ci.py"), "run", sha, "--pr", str(n)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
