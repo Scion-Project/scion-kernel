@@ -533,6 +533,26 @@ json.dump({"pick": x and x["sha"], "calls": calls, "results": ci.results()}, ope
     check("claims: a host that is not ready (on battery, paused, low disk) takes nothing and asks GitHub nothing",
           isinstance(r, dict) and r["pick"] is None and r["calls"] == [], r)
 
+# fetch(): a worktree someone left in the mirror, on a branch that moved since, must not stop the fetch
+with tempfile.TemporaryDirectory() as t:
+    def g(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+    src, mirror = os.path.join(t, "src"), os.path.join(t, "repo", "scion-kernel.git")
+    g("init", "-q", "-b", "main", src)
+    g("-C", src, "commit", "-q", "--allow-empty", "-m", "one")
+    g("-C", src, "branch", "topic")
+    g("clone", "-q", "--mirror", src, mirror)
+    g("-C", mirror, "worktree", "add", "-q", os.path.join(t, "left"), "topic")
+    g("-C", src, "commit", "-q", "--allow-empty", "-m", "two")
+    g("-C", src, "branch", "-f", "topic", "main")
+    json.dump({"name": "t", "publish_dir": os.path.join(t, "pub")}, open(os.path.join(t, "config.json"), "w"))
+    p = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import scion_ci; scion_ci.fetch()", H],
+                       capture_output=True, text=True, env=dict(os.environ, SCION_CI_HOME=t))
+    want = g("-C", src, "rev-parse", "main")
+    got = [g("-C", mirror, "rev-parse", b) for b in ("main", "topic")]
+    check("fetch: a worktree left in the mirror on a branch that moved does not stop main and the branch from being fetched",
+          p.returncode == 0 and got == [want] * 2, (want, got, p.stderr[-400:]))
+
 # the metal bundle's bridge cache: its digest moves with the bridge's own sources, so a changed descriptor layout rebuilds it
 import builds
 br_line = [l for l in builds.METAL.splitlines() if l.startswith("d_br=")]
