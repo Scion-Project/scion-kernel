@@ -26,7 +26,7 @@ while IFS= read -r fault; do
 	mkdir -p "$W/m"; sed "$fault" "$HERE/gnss_report.h" > "$W/m/gnss_report.h"
 	if cmp -s "$W/m/gnss_report.h" "$HERE/gnss_report.h"; then echo "FAIL fault $i did not apply: $fault"; fails=$((fails + 1)); continue; fi
 	cp "$HERE/gnss_report_test.c" "$W/m/"
-	if $CC -std=c11 -D_DEFAULT_SOURCE -w -O1 $SAN -I"$W/m" -o "$W/m/t" "$W/m/gnss_report_test.c" 2>/dev/null && "$W/m/t" > "$W/m/out" 2>&1; then
+	if $CC -std=c11 -D_DEFAULT_SOURCE -w -O1 $SAN -I"$W/m" -o "$W/m/t" "$W/m/gnss_report_test.c" 2>/dev/null && timeout 60 "$W/m/t" > "$W/m/out" 2>&1; then
 		echo "FAIL fault $i NOT caught: $fault"; fails=$((fails + 1))
 	else
 		echo "ok   fault $i caught: $fault"

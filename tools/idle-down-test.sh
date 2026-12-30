@@ -32,7 +32,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, now))
 PY
 	build "$tmp/wrong" -w
-	if "$tmp/wrong/test" > /dev/null 2>&1; then
+	if timeout 60 "$tmp/wrong/test" > /dev/null 2>&1; then
 		echo "idle-down-test: mistake $n was not caught: $4"
 		exit 1
 	fi

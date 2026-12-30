@@ -33,7 +33,7 @@ wrong() {
     fi
     # shellcheck disable=SC2086
     cc $CF -Wno-unused-function -DWATCH_HEADER="\"$tmp/watch$n.h\"" tools/torch_watch_test.c -o "$tmp/torch_watch_test$n"
-    if "$tmp/torch_watch_test$n" > "$tmp/out$n" 2>&1; then
+    if timeout 60 "$tmp/torch_watch_test$n" > "$tmp/out$n" 2>&1; then
         echo "torch-watch-test: wrong rule $n ($what) PASSED: the test does not see it"
         exit 1
     fi

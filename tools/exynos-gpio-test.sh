@@ -43,7 +43,7 @@ for n in 1 2 3 4 5 6 7 8; do
     fi
     # shellcheck disable=SC2086
     cc $CF -DGPIO_BREAK=$b -DRMW_HEADER="\"$h\"" tools/exynos_gpio_test.c -o "$tmp/broken$n"
-    if "$tmp/broken$n" > "$tmp/out$n" 2>&1; then
+    if timeout 60 "$tmp/broken$n" > "$tmp/out$n" 2>&1; then
         echo "exynos-gpio-test: the wrong rule $n passed: the test does not see it"
         exit 1
     fi

@@ -38,7 +38,7 @@ if text.count(was) != 1:
 open(path, "w").write(text.replace(was, bad))
 PY
 	build "$tmp/m$n/test" "$tmp/m$n"
-	if "$tmp/m$n/test" >/dev/null 2>&1; then
+	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "dc9x00-test: NOT CAUGHT: $4" >&2
 		exit 1
 	fi

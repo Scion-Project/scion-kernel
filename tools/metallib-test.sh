@@ -17,7 +17,7 @@ find "$1" -name '*.metallib' -type f > "$tmp/files"
 while IFS= read -r f; do
 	if ! python3 tools/metallib.py list "$f" > "$tmp/py.all" 2>/dev/null; then
 		# not an MTLB container (the GPU driver's own runtime libraries are another format): the C reading must refuse it too
-		if "$tmp/metallib_test" list "$f" > "$tmp/c"; then
+		if timeout 60 "$tmp/metallib_test" list "$f" > "$tmp/c"; then
 			echo "metallib-test: $f: tools/metallib.py cannot read it and the C reading took it"
 			exit 1
 		fi

@@ -25,7 +25,7 @@ while IFS='|' read -r what from to; do
 		exit 1
 	fi
 	build "$tmp/b$n" "$tmp/b$n/test"
-	if "$tmp/b$n/test" > /dev/null 2>&1; then
+	if timeout 60 "$tmp/b$n/test" > /dev/null 2>&1; then
 		echo "exynos-camera-math-test: broken copy $n ($what) PASSED: the test does not catch it" >&2
 		exit 1
 	fi

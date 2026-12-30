@@ -12,7 +12,7 @@ cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recov
 "$tmp/t0"
 for m in 1 2 3 4; do
 	cc -O1 -Wall -Wextra -DHA8_STATE_MUTATION=$m tools/s6e3ha8_state_test.c -o "$tmp/t$m"
-	if "$tmp/t$m" > "$tmp/out$m"; then
+	if timeout 60 "$tmp/t$m" > "$tmp/out$m"; then
 		echo "broken variant $m NOT caught"; exit 1
 	fi
 	echo "broken variant $m caught: $(tail -1 "$tmp/out$m")"

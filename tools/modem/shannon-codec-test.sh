@@ -31,7 +31,7 @@ while IFS='|' read -r file what expr; do
 	# (a wrong copy may leave a parameter unused: warnings are not errors there)
 	# shellcheck disable=SC2086
 	cc $CF -Wno-error -w -I "$tmp/w$n" tools/modem/shannon_codec_test.c -o "$tmp/w$n/t"
-	if "$tmp/w$n/t" > "$tmp/w$n/out" 2>&1; then
+	if timeout 60 "$tmp/w$n/t" > "$tmp/w$n/out" 2>&1; then
 		echo "shannon-codec-test: wrong copy $n ($what) passed: the test does not see it"
 		exit 1
 	fi

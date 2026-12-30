@@ -23,7 +23,7 @@ broken() {
 	sed "$1" "$h" > "$tmp/$h"
 	if cmp -s "$h" "$tmp/$h"; then echo "sweetbl-policy-test: broken copy $n ($2) did not change the header"; exit 1; fi
 	cc -O1 -w "$tmp/tools/sweetbl_policy_test.c" -o "$tmp/b$n" -lm
-	if "$tmp/b$n" 50 2>/dev/null >/dev/null; then echo "sweetbl-policy-test: broken copy $n ($2) passed"; exit 1; fi
+	if timeout 60 "$tmp/b$n" 50 2>/dev/null >/dev/null; then echo "sweetbl-policy-test: broken copy $n ($2) passed"; exit 1; fi
 	echo "sweetbl-policy-test: broken copy $n fails as it should: $2"
 }
 broken 's/{ "lMinPanel", SBL_FIX(SBL_NITS_MIN) },//' "a calibration key missing"

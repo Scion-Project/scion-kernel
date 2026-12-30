@@ -16,7 +16,7 @@ while IFS='|' read -r name expr; do
 	sed "$expr" "$D/../ArgumentLayout.h" > "$T/ArgumentLayout.h"
 	if cmp -s "$D/../ArgumentLayout.h" "$T/ArgumentLayout.h"; then echo "argument-layout: the broken variant '$name' changed nothing" >&2; exit 1; fi
 	$CXX -std=c++17 -O0 -w -o "$T/broken" "$T/tests/argument-layout-test.cpp"
-	if "$T/broken" > /dev/null 2>&1; then echo "argument-layout: the broken variant '$name' passed" >&2; exit 1; fi
+	if timeout 60 "$T/broken" > /dev/null 2>&1; then echo "argument-layout: the broken variant '$name' passed" >&2; exit 1; fi
 	n=$((n + 1))
 done <<'BROKEN'
 the ids of a struct do not go on in an array|s/ + i \* one.ids//

@@ -27,7 +27,7 @@ if text.count(was) != 1:
 open(out, "w").write(text.replace(was, bad))
 PY
 	build "$tmp/m$n" "$tmp/m$n/test"
-	if "$tmp/m$n/test" >/dev/null 2>&1; then
+	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
 		echo "key-state-test: NOT CAUGHT: $3" >&2
 		exit 1
 	fi

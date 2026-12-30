@@ -39,7 +39,7 @@ PY
 		cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -I "$tmp/bad" -c "$tmp/bad/camera_isp.c" -o "$isp"
 	fi
 	build "$tmp/bad" "$tmp/bad/test" "$isp"
-	if "$tmp/bad/test" "$tmp/files" >/dev/null 2>&1; then
+	if timeout 60 "$tmp/bad/test" "$tmp/files" >/dev/null 2>&1; then
 		echo "camera-sensor-test: NOT CAUGHT: $4" >&2
 		exit 1
 	fi

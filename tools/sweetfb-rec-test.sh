@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all tools/sweetfb_rec_test.c -o "$tmp/t"
 "$tmp/t" "${1:-300}"
 cc -O1 -g -Wall -Wextra -DSFR_TEST_SKIP tools/sweetfb_rec_test.c -o "$tmp/skip"
-if "$tmp/skip" 20 > "$tmp/skip.out"; then echo "FAIL: unconverted 24C69 records passed"; exit 1; fi
+if timeout 60 "$tmp/skip" 20 > "$tmp/skip.out"; then echo "FAIL: unconverted 24C69 records passed"; exit 1; fi
 grep -q 'build 3' "$tmp/skip.out" || { echo "FAIL: the unconverted run failed, but not on 24C69's records"; cat "$tmp/skip.out" | head; exit 1; }
 ! grep -qE 'build [012]:' "$tmp/skip.out" || { echo "FAIL: the unconverted run failed on a record the kernel already reads"; exit 1; }
 echo "sweetfb-rec-test: unconverted, 24C69's records fail as on the phone (and only they)"

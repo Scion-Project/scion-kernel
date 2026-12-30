@@ -15,7 +15,7 @@ fault() {       # fault NAME SED-EXPRESSION : the test must fail on the header w
 	cmp -s "$S/clock_floor.h" "$T/m/clock_floor.h" && { echo "clock-floor-test: fault '$1' changed nothing"; exit 1; }
 	cp "$S/clock_floor_test.c" "$T/m/"     # beside the changed header: "clock_floor.h" is looked for there first
 	$CC -std=c11 -o "$T/tm" "$T/m/clock_floor_test.c" 2>/dev/null
-	if "$T/tm" >/dev/null 2>&1; then echo "clock-floor-test: fault '$1' was NOT caught"; exit 1; fi
+	if timeout 60 "$T/tm" >/dev/null 2>&1; then echo "clock-floor-test: fault '$1' was NOT caught"; exit 1; fi
 	n=$((n + 1))
 }
 fault "lowers the clock" 's/floor > 0 \&\& now < floor ? floor : 0/floor > 0 ? floor : 0/'

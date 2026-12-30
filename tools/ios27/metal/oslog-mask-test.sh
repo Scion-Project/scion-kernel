@@ -125,12 +125,12 @@ if build "$M/sbmtlc.c" now && "$T/now"; then echo "  ok"; else echo "  FAILED"; 
 echo "twin 1: without the mask rule (must fail)"
 sed 's/ || args\[ai\].type == T_MASK)/ || 0)/' "$M/sbmtlc.c" > "$T/nomask.c"
 cmp -s "$M/sbmtlc.c" "$T/nomask.c" && { echo "  the twin is the same as the source: the mask rule is not where this test looks"; fail=1; }
-if build "$T/nomask.c" twin1 && "$T/twin1" > "$T/twin1.out" 2>&1; then echo "  the twin passes: the checks check nothing"; fail=1; else sed 's/^/  | /' "$T/twin1.out" | head -6; echo "  fails, as it must"; fi
+if build "$T/nomask.c" twin1 && timeout 60 "$T/twin1" > "$T/twin1.out" 2>&1; then echo "  the twin passes: the checks check nothing"; fail=1; else sed 's/^/  | /' "$T/twin1.out" | head -6; echo "  fails, as it must"; fi
 
 echo "twin 2: %@ follows whatever the item holds (must fail)"
 sed 's/if (a->type != T_OBJECT) {/if (0) {/' "$M/sbmtlc.c" > "$T/noobj.c"
 cmp -s "$M/sbmtlc.c" "$T/noobj.c" && { echo "  the twin is the same as the source: the object rule is not where this test looks"; fail=1; }
-if build "$T/noobj.c" twin2 && "$T/twin2" > "$T/twin2.out" 2>&1; then echo "  the twin passes: the checks check nothing"; fail=1; else sed 's/^/  | /' "$T/twin2.out" | head -6; echo "  fails, as it must"; fi
+if build "$T/noobj.c" twin2 && timeout 60 "$T/twin2" > "$T/twin2.out" 2>&1; then echo "  the twin passes: the checks check nothing"; fail=1; else sed 's/^/  | /' "$T/twin2.out" | head -6; echo "  fails, as it must"; fi
 
 [ $fail = 0 ] && echo "oslog-mask-test: all passed" || echo "oslog-mask-test: FAILED"
 exit $fail

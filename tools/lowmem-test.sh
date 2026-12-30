@@ -26,7 +26,7 @@ while IFS='|' read -r name expr; do
 		exit 1
 	fi
 	cc $flags "$tmp/tools/lowmem_test.c" -o "$tmp/broken"
-	if "$tmp/broken" > "$tmp/out" 2>&1; then
+	if timeout 60 "$tmp/broken" > "$tmp/out" 2>&1; then
 		echo "lowmem: the broken variant '$name' passed" >&2
 		exit 1
 	fi

@@ -23,6 +23,10 @@ jobs:
       - name: Shell scripts parse
         run: |
           git ls-files '*.sh' xl | xargs -r -n1 bash -n
+      - name: "Every broken variant a host test runs has a time limit, and timeout itself works (a fault that loops for ever ran for hours; without timeout every variant looks caught)"
+        run: |
+          python3 tools/mutant-limit-check.py --self-test
+          python3 tools/mutant-limit-check.py
       - name: "Scripts that start with #! are executable in git (a Windows commit with a pathspec records 644)"
         run: |
           bad=$(git ls-files -s | awk '$1=="100644"{print $4}' | while read -r f; do

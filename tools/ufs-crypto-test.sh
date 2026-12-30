@@ -28,7 +28,7 @@ if text.count(sys.argv[3]) != 1:
 open(sys.argv[2], 'w').write(text.replace(sys.argv[3], sys.argv[4]))
 PY
 	build "$tmp/m" "$tmp/broken" || { echo "ufs-crypto-test: broken copy $n ($from) does not compile"; exit 1; }
-	if "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-crypto-test: broken copy $n ($from -> $to) PASSED"; exit 1; fi
+	if timeout 60 "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-crypto-test: broken copy $n ($from -> $to) PASSED"; exit 1; fi
 	echo "ufs-crypto-test: broken copy $n ($from): caught"
 done <<'M'
 (0x104 + 4 * (n))@(0x100 + 4 * (n))

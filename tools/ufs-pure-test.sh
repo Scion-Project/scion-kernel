@@ -37,7 +37,7 @@ for m in \
 	sed "s/$from/$to/" "$tmp/src/$f" > "$tmp/m/$f"
 	if cmp -s "$tmp/src/$f" "$tmp/m/$f"; then echo "ufs-pure-test: broken copy $n ($f: $from) changed nothing"; exit 1; fi
 	build "$tmp/m" "$tmp/broken"
-	if "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-pure-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
+	if timeout 60 "$tmp/broken" > "$tmp/out" 2>&1; then echo "ufs-pure-test: broken copy $n ($f: $from -> $to) PASSED"; exit 1; fi
 	echo "ufs-pure-test: broken copy $n ($f: $from -> $to): caught ($(grep -c FAIL "$tmp/out") checks failed$(grep -q Sanitizer "$tmp/out" && echo ", the sanitizer stopped it"))"
 done
 echo "ufs-pure-test: ok ($n broken copies caught)"
