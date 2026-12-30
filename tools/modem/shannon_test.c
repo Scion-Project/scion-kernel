@@ -1000,6 +1000,8 @@ radio_toc(uint32_t iterations)
 	memset(&cp, 0, sizeof(cp));
 }
 
+#include "shannon_sms_test.h"
+
 int
 main(int argc, char **argv)
 {
@@ -1012,6 +1014,7 @@ main(int argc, char **argv)
 	fmt_lengths();
 	data_path(iterations);
 	test_detach();
+	test_sms();
 	rings_noise(iterations);
 	boot_queue(iterations / 10);
 	radio_toc(iterations / 3);

@@ -183,6 +183,9 @@ void rings_receive(void) SHANNON_SYM(rings_receive);
 bool fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16_t n) SHANNON_SYM(fmt_send);
 void ask_phone_state(int state) SHANNON_SYM(ask_phone_state);
 void ask_bands(void) SHANNON_SYM(ask_bands);
+/* hakios.shannon_sms.c: a message of group 0x04 (m: after the header), and what waits to be sent */
+void sms_received(uint8_t index, uint8_t type, const uint8_t *m, uint32_t k) SHANNON_SYM(sms_received);
+void sms_tick(void) SHANNON_SYM(sms_tick);
 void ask_version(void) SHANNON_SYM(ask_version);
 void print_text(const char *what, const uint8_t *p, uint32_t n) SHANNON_SYM(print_text);
 void fmt_received(const uint8_t *m, uint32_t n) SHANNON_SYM(fmt_received);
