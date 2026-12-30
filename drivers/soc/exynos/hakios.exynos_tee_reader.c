@@ -27,6 +27,7 @@
 #include <sys/hakios.exynos_soc.h>
 #include <sys/hakios.physmap.h>
 #include <sys/hakios.xnu.h>
+#include "hakios.exynos_gpio.h"
 #include "hakios.exynos_tee_priv.h"
 #include "hakios.pcal6524.h"
 
@@ -63,12 +64,14 @@ tee_fingerprint_round(void)
  * tee_probe=6: the reader's power, clocks and interrupt pin. Everything found is put back by fp_power(false).
  */
 #define FP_ALIVE_PA             EXYNOS_GPIO_ALIVE_PA
-#define FP_GPA1                 0x040u          /* CON, +4 DAT, +8 PUD, +0xc DRV */
+#define FP_GPA1                 0x040u          /* CON, +4 DAT, +8 PUD, +0xc DRV: written through hakios.exynos_gpio.h only */
+#define FP_GPA1_PA              (FP_ALIVE_PA + FP_GPA1)
 #define FP_GPA1_EINT_CON        0x704u          /* four bits a pin, 2 a falling edge */
 #define FP_GPA1_EINT_PEND       0xA04u          /* a bit a pin, cleared by writing it */
 #define FP_IRQ_PIN              3u
 #define FP_CMGP_GPIO_PA         0x14220000UL
 #define FP_GPM43                0x260u          /* pin 0: the supply */
+#define FP_GPM43_PA             (FP_CMGP_GPIO_PA + FP_GPM43)
 #define FP_RESET_BIT            6u              /* PCAL6524, port 0 */
 #define FP_CMU_PA               EXYNOS_CMU_PERIC0_PA
 #define FP_CMU_DIV              0x1804u
@@ -101,11 +104,12 @@ reg_put(vm_offset_t base, uint32_t offset, uint32_t value)
 	__asm__ volatile ("dsb sy" ::: "memory");
 }
 
-/* a four-bit field of a pin */
+/* what the interrupt pin answers to: not one of its bank's registers, so not hakios.exynos_gpio.h's */
 static void
-pin_field(vm_offset_t base, uint32_t offset, unsigned int pin, uint32_t value)
+fp_irq_type(uint32_t type)
 {
-	reg_put(base, offset, (reg_get(base, offset) & ~(0xfu << (4 * pin))) | (value << (4 * pin)));
+	reg_put(fp_alive, FP_GPA1_EINT_CON,
+	    (reg_get(fp_alive, FP_GPA1_EINT_CON) & ~(0xfu << (4 * FP_IRQ_PIN))) | (type << (4 * FP_IRQ_PIN)));
 }
 
 static void
@@ -117,23 +121,22 @@ fp_clock_divider(uint32_t ratio)
 	}
 }
 
-static void
+static bool
 fp_supply(bool on)
 {
-	uint32_t dat = reg_get(fp_cmgp, FP_GPM43 + 4);
-
-	reg_put(fp_cmgp, FP_GPM43 + 4, on ? dat | 1u : dat & ~1u);      /* the level first, then an output */
-	pin_field(fp_cmgp, FP_GPM43, 0, 1);
-	pin_field(fp_cmgp, FP_GPM43 + 8, 0, 1);         /* the pull-down of its device tree node */
+	return hakios_exynos_gpio_out(FP_GPM43_PA, 0, on) &&
+	       hakios_exynos_gpio_pull(FP_GPM43_PA, 0, 1);      /* the pull-down of its device tree node */
 }
 
 static bool
 fp_reader_on(void)
 {
-	fp_supply(true);
+	if (!fp_supply(true)) {
+		return false;
+	}
 	delay(1100);
 	if (!hakios_pcal6524_p0(FP_RESET_BIT, true)) {
-		fp_supply(false);
+		(void)fp_supply(false);
 		return false;
 	}
 	IOSleep(10);
@@ -149,7 +152,7 @@ fp_reader_off(void)
 	if (!hakios_pcal6524_p0(FP_RESET_BIT, false)) {
 		tee_say("tee_probe: FINGERPRINT: its reset pin could not be set low\n");
 	}
-	fp_supply(false);
+	(void)fp_supply(false);
 }
 
 bool
@@ -188,11 +191,11 @@ tee_fp_power(bool on)
 		}
 		reg_put(fp_cmu, FP_CMU_QCH, fp_qch_found | 3);
 		fp_clock_divider(FP_CMU_DIV_RATIO);
-		pin_field(fp_alive, FP_GPA1, FP_IRQ_PIN, 0);
-		pin_field(fp_alive, FP_GPA1 + 8, FP_IRQ_PIN, 0);
+		(void)hakios_exynos_gpio_in(FP_GPA1_PA, FP_IRQ_PIN);
+		(void)hakios_exynos_gpio_pull(FP_GPA1_PA, FP_IRQ_PIN, 0);
 		fp_on = true;
 		if (!fp_reader_on()) {
-			tee_say("tee_probe: FINGERPRINT: the reader's reset pin could not be set high\n");
+			tee_say("tee_probe: FINGERPRINT: the reader's supply or its reset pin could not be set high\n");
 			(void)tee_fp_power(false);
 			return false;
 		}
@@ -201,9 +204,9 @@ tee_fp_power(bool on)
 		return true;
 	}
 	fp_reader_off();
-	pin_field(fp_alive, FP_GPA1, FP_IRQ_PIN, 0);
-	pin_field(fp_alive, FP_GPA1 + 8, FP_IRQ_PIN, 1);
-	pin_field(fp_alive, FP_GPA1_EINT_CON, FP_IRQ_PIN, fp_irq_type_found);
+	(void)hakios_exynos_gpio_in(FP_GPA1_PA, FP_IRQ_PIN);
+	(void)hakios_exynos_gpio_pull(FP_GPA1_PA, FP_IRQ_PIN, 1);
+	fp_irq_type(fp_irq_type_found);
 	fp_clock_divider(fp_div_found & FP_CMU_DIV_MASK);
 	reg_put(fp_cmu, FP_CMU_QCH, fp_qch_found);
 	for (unsigned int i = FP_GATES; i-- > 0;) {
@@ -226,8 +229,8 @@ tee_fp_interrupt(uint32_t ms)
 
 	nanoseconds_to_absolutetime((uint64_t)ms * NSEC_PER_MSEC, &span);
 	deadline = mach_absolute_time() + span;
-	pin_field(fp_alive, FP_GPA1_EINT_CON, FP_IRQ_PIN, 2);
-	pin_field(fp_alive, FP_GPA1, FP_IRQ_PIN, 0xf);
+	fp_irq_type(2);
+	(void)hakios_exynos_gpio_function(FP_GPA1_PA, FP_IRQ_PIN, 0xf);
 	delay(10);
 	reg_put(fp_alive, FP_GPA1_EINT_PEND, 1u << FP_IRQ_PIN);     /* what the change itself may have latched */
 	do {
@@ -236,7 +239,7 @@ tee_fp_interrupt(uint32_t ms)
 			IOSleep(tee_unlock.rests ? 8 : 1);
 		}
 	} while (!seen && mach_absolute_time() < deadline);
-	pin_field(fp_alive, FP_GPA1, FP_IRQ_PIN, 0);
+	(void)hakios_exynos_gpio_in(FP_GPA1_PA, FP_IRQ_PIN);
 	reg_put(fp_alive, FP_GPA1_EINT_PEND, 1u << FP_IRQ_PIN);
 	return seen;
 }
