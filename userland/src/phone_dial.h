@@ -227,6 +227,8 @@ phone_button_hook(const char *name)
 	}
 }
 
+#include "contact_dial.h"
+
 static void
 phone_dial_hook(const char *name)
 {
@@ -241,6 +243,7 @@ phone_dial_hook(const char *name)
 	}
 	if (strcmp(name, "MobilePhone") == 0) {
 		phone_button_hook(name);
+		contact_dial_hook();
 	}
 	if (cls == Nil) {
 		say("hakios: %s: no TUCallCenter: the keypad's calls stay iOS's\n", name);

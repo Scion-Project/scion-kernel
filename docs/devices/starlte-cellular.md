@@ -110,6 +110,7 @@ Off unless `abox_fw=1` is given and the kernel was built with ABOX's firmware. T
 | `userland/src/telephonyd_calls.h` | `com.hakios.calls`: the one way to the root-only sysctls below, for SpringBoard, the Phone app and InCallService alone, told by the file each was started from |
 | `userland/src/call_screen.h` | in SpringBoard: the ringing, the call's screen over the lock screen, the volume keys (`call_volume.h`), the missed call, the Phone app's list |
 | `userland/src/phone_dial.h` | in the Phone app: its green button and its lists dial here |
+| `userland/src/contact_dial.h` | in the Phone app: a contact's card can call; its "call" button was grey without `callservicesd` |
 
 The screen is ours, not Apple's: the 16.5 image has no `callservicesd`, which [`userland/src/phone`](../pixel10-cellular.md) (iOS 27) goes through. Its rule for
 emergency numbers is used here as well. A window says that there are no emergency calls the first time the modem has a network, and at each try.
@@ -139,6 +140,7 @@ emergency numbers is used here as well. A window says that there are no emergenc
 **What was seen** on one SM-G960F with a Play SIM, on 31 December 2026: calls made from the Phone app and calls answered, also on a phone locked with a passcode, both
 sides heard; hanging up and declining here, the other side hanging up; mute, loudspeaker, the volume keys, which silence the ringing of a call that comes in; a missed call
 in the Phone app's list. The other side of a call to a mobile did not hear the keypad's tones.
+A call from a contact's card was made with `contact_dial.h` in an older image of the same phone, where the number went to the modem without `telephonyd`; by the card's button.
 
 **The firmware is Samsung's and is not here.** Take it from your own phone's `/vendor/firmware`, then `tools/starlte-abox-firmware.sh DIR` before `make kernel`.
 Do not pass on a kernel built with it.
