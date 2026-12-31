@@ -17,6 +17,7 @@ static SInt32 (*note_wait)(cf_note_t, CFTimeInterval, CFOptionFlags *);
 static void (*sound_play)(uint32_t);
 static int32_t (*sound_create)(CFURLRef, uint32_t *);
 static int32_t (*sound_dispose)(uint32_t);
+static int32_t (*sound_stop)(uint32_t, bool);   /* private; what TUSoundPlayer stops a ringtone with */
 static int32_t (*sound_on_end)(uint32_t, CFRunLoopRef, CFStringRef, void (*)(uint32_t, void *), void *);
 static uint32_t ring_id;                /* the ringtone's system sound while it rings, 0 none */
 static int ringing_now;
@@ -34,6 +35,7 @@ call_ui_init(void)
 		sound_play = (void (*)(uint32_t))dlsym(at, "AudioServicesPlaySystemSound");
 		sound_create = (int32_t (*)(CFURLRef, uint32_t *))dlsym(at, "AudioServicesCreateSystemSoundID");
 		sound_dispose = (int32_t (*)(uint32_t))dlsym(at, "AudioServicesDisposeSystemSoundID");
+		sound_stop = (int32_t (*)(uint32_t, bool))dlsym(at, "AudioServicesStopSystemSound");
 		sound_on_end = (int32_t (*)(uint32_t, CFRunLoopRef, CFStringRef, void (*)(uint32_t, void *), void *))dlsym(at,
 		    "AudioServicesAddSystemSoundCompletion");
 	}
@@ -117,10 +119,22 @@ ring_again(uint32_t id, __unused void *unused)
 static void
 ring_stop(void)
 {
-	if (ring_id != 0 && sound_dispose != NULL) {
-		(void)sound_dispose(ring_id);    /* (stops it if it plays) */
+	uint32_t id = ring_id;
+
+	ring_id = 0;            /* first: ring_again() must not start it anew */
+	if (id == 0) {
+		return;
 	}
-	ring_id = 0;
+	if (sound_stop != NULL) {       /* disposing alone lets a sound that plays go on to its end */
+		int32_t err = sound_stop(id, true);
+
+		say("hakios: calls: the ringtone stopped (%d)\n", (int)err);
+	} else {
+		say("hakios: calls: no AudioServicesStopSystemSound: the ringtone plays to its end\n");
+	}
+	if (sound_dispose != NULL) {
+		(void)sound_dispose(id);
+	}
 }
 
 /* an alert with OK, over the lock screen too; `seen` once OK was pressed */
