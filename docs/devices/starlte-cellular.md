@@ -138,7 +138,7 @@ emergency numbers is used here as well. A window says that there are no emergenc
    On the loudspeaker it plays, the microphone's gain is 0 dB at most (it was overdriven), and ABOX is told so (`SOUND_TYPE_SPEAKER`).
 
 **What was seen** on one SM-G960F with a Play SIM, on 31 December 2026: calls made from the Phone app and calls answered, also on a phone locked with a passcode, both
-sides heard; hanging up and declining here, the other side hanging up; mute, loudspeaker, the volume keys, which silence the ringing of a call that comes in; a missed call
+sides heard; hanging up and declining here, the other side hanging up; mute, loudspeaker, the volume keys, which silence the ringing of a call that comes in (the "Silence" button does too, and pressed again lets it ring); a missed call
 in the Phone app's list. The other side of a call to a mobile did not hear the keypad's tones.
 A call from a contact's card was made with `contact_dial.h` in an older image of the same phone, where the number went to the modem without `telephonyd`; by the card's button.
 

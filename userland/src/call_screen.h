@@ -200,6 +200,8 @@ call_no_emergency_once(void)
  */
 static unsigned call_windows;           /* how many there have been: which one a late answer is for */
 static id call_window, call_number_label, call_status_label, call_target, call_grid, call_pad;
+static id call_silence_button;          /* the incoming screen's, nil without one */
+static bool call_silenced;              /* by that button or a volume key: the button can undo it */
 static int call_window_outgoing;
 static bool call_muted, call_on_speaker;
 static char call_digits[40];            /* the keypad's keys pressed in this call, shown where the number is */
@@ -242,7 +244,7 @@ ui_label(id parent, CGRect frame, CFStringRef text, double size, double weight, 
 }
 
 /* a round button around its centre: d across, an SF Symbol in it (white), its caption under it; no action: greyed */
-static void
+static id
 ui_round_button(id parent, double cx, double cy, double d, id color, const char *symbol, double symbol_size,
     CFStringRef caption, const char *action)
 {
@@ -275,28 +277,23 @@ ui_round_button(id parent, double cx, double cy, double d, id color, const char 
 	if (caption != NULL) {
 		ui_label(parent, CGRectMake(cx - d / 2 - 24, cy + d / 2 + 6, d + 48, 20), caption, 14, 0.0, action != NULL ? 1.0 : 0.45);
 	}
+	return button;
 }
 
 static void
 call_screen_decline(__unused id self, __unused SEL cmd, __unused id sender)
 {
 	say("hakios: calls: the red button pressed on the call screen: the call ended\n");
+	call_silenced = false;
 	ringing_now = 2;
 	ring_stop();
 	call_ask("hangup", NULL, 1, NULL);
 }
 
 static void
-call_screen_silence(__unused id self, __unused SEL cmd, __unused id sender)
-{
-	say("hakios: calls: \"Silence\" pressed on the call screen\n");
-	ringing_now = 2;        /* still ringing on the network, quiet here */
-	ring_stop();
-}
-
-static void
 call_screen_answer(__unused id self, __unused SEL cmd, __unused id sender)
 {
+	call_silenced = false;
 	ringing_now = 2;
 	ring_stop();
 	call_ask("answer", NULL, 1, ^(int error, __unused const char *number) {
@@ -311,6 +308,29 @@ call_button_lit(id button, bool on)
 	((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setBackgroundColor:"),
 	    on ? ui_color(1, 1, 1, 1) : ui_color(1, 1, 1, 0.16));
 	((void (*)(id, SEL, id))objc_msgSend)(button, sel_registerName("setTintColor:"), on ? ui_color(0, 0, 0, 1) : ui_color(1, 1, 1, 1));
+}
+
+/* the button silences the ringing and, pressed again, lets it ring; a volume key (no sender) only silences, as on an iPhone */
+static void
+call_screen_silence(__unused id self, __unused SEL cmd, id sender)
+{
+	bool silence = ringing_now == 1;
+
+	if (!silence && (!call_silenced || sender == nil)) {
+		return;
+	}
+	say("hakios: calls: the ringing %s\n", silence ? "silenced" : "on again");
+	call_silenced = silence;
+	ringing_now = silence ? 2 : 1;  /* 2: still ringing on the network, quiet here */
+	(silence ? ring_stop : ring_start)();
+	if (call_silence_button != nil) {
+		call_button_lit(call_silence_button, silence);
+	}
+	if (call_status_label != nil) {
+		((void (*)(id, SEL, id))objc_msgSend)(call_status_label, sel_registerName("setText:"), (id)(silence ?
+		    call_word(CFSTR("Incoming call – silenced"), CFSTR("Połączenie przychodzące – wyciszone")) :
+		    call_word(CFSTR("Incoming call"), CFSTR("Połączenie przychodzące"))));
+	}
 }
 
 /* the button lit once it is done; the call, and its window with the button, may be over by then */
@@ -604,7 +624,7 @@ call_screen_show(CFStringRef number, bool outgoing)
 	call_status_label = ui_label(win, CGRectMake(16, h * 0.115 + 46, w - 32, 24),
 	    outgoing ? call_word(CFSTR("calling…"), CFSTR("dzwonię…")) : call_word(CFSTR("Incoming call"), CFSTR("Połączenie przychodzące")), 18, 0.0, 0.6);
 	if (!outgoing) {
-		ui_round_button(win, w * 0.25, h * 0.665, 44, ui_color(0, 0, 0, 0), "bell.slash.fill", 22, call_word(CFSTR("Silence"), CFSTR("Wycisz")), "silence:");
+		call_silence_button = ui_round_button(win, w * 0.25, h * 0.665, 44, ui_color(0, 0, 0, 0), "bell.slash.fill", 22, call_word(CFSTR("Silence"), CFSTR("Wycisz")), "silence:");
 		ui_round_button(win, w * 0.25, h * 0.815, d, red, "phone.down.fill", 30, call_word(CFSTR("Decline"), CFSTR("Odrzuć")), "decline:");
 		ui_round_button(win, w * 0.75, h * 0.815, d, green, "phone.fill", 30, call_word(CFSTR("Accept"), CFSTR("Odbierz")), "answer:");
 	} else {
@@ -647,6 +667,8 @@ call_screen_hide(void)
 	call_window = nil;
 	call_number_label = nil;
 	call_status_label = nil;
+	call_silence_button = nil;
+	call_silenced = false;
 	call_grid = nil;
 	call_pad = nil;
 	call_muted = false;
