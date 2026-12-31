@@ -21,6 +21,22 @@ struct look_texel {
 	float part[4];
 };
 
+/* a pixel of two bytes: so many bits for each part, from the lowest on */
+static struct look_texel
+look_small(const uint8_t *at, const uint8_t bits[4])
+{
+	struct look_texel t = { LOOK_UNORM, 0, { 0 } };
+	uint32_t word = at[0] | (uint32_t)at[1] << 8;
+
+	for (; t.parts < 4 && bits[t.parts] != 0; t.parts++) {
+		const uint32_t most = (1u << bits[t.parts]) - 1;
+
+		t.part[t.parts] = (float)(word & most) / (float)most;
+		word >>= bits[t.parts];
+	}
+	return t;
+}
+
 static struct look_texel
 look_texel(uint64_t format, const uint8_t *at)
 {
@@ -30,6 +46,10 @@ look_texel(uint64_t format, const uint8_t *at)
 	switch (format) {
 	case 1: case 10: case 11: t.parts = 1; t.part[0] = at[0] / 255.0f; return t;
 	case 30: case 31: t.parts = 2; t.part[0] = at[0] / 255.0f; t.part[1] = at[1] / 255.0f; return t;
+	case 40: return look_small(at, (const uint8_t[4]){ 5, 6, 5, 0 });
+	case 41: return look_small(at, (const uint8_t[4]){ 1, 5, 5, 5 });
+	case 42: return look_small(at, (const uint8_t[4]){ 4, 4, 4, 4 });
+	case 43: return look_small(at, (const uint8_t[4]){ 5, 5, 5, 1 });
 	case 25: t.kind = LOOK_FLOAT; t.parts = 1; break;
 	case 65: t.kind = LOOK_FLOAT; t.parts = 2; break;
 	case 115: t.kind = LOOK_FLOAT; break;
