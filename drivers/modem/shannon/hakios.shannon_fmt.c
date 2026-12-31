@@ -259,6 +259,8 @@ fmt_received(const uint8_t *m, uint32_t n)
 		}
 	} else if (group == 0x04) {
 		sms_received(index, type, m + 7, n - 7);
+	} else if (group == 0x02 || group == 0x09) {
+		call_received(group, index, type, m + 7, n - 7);
 	}
 	/* everything else: the header above and the length only (a message may carry an identity) */
 }

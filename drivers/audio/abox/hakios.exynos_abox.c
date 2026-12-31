@@ -165,6 +165,7 @@
 #include <sys/errno.h>
 #include <sys/hakios.audio.h>
 #include <sys/hakios.exynos_abox.h>
+#include "hakios.abox_call.h"
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
@@ -2527,4 +2528,16 @@ hakios_abox_console(const char *arg)
 	} else {
 		say("abox> abox [tone [S] | rec [S] | rectone [S] | r BLOCK OFF [N] | w BLOCK OFF VALUE | set NAME VALUE]\n");
 	}
+}
+
+/* a call's audio needs ABOX's own firmware, which this driver does not start yet */
+bool
+hakios_abox_call_ready(void)
+{
+	return false;
+}
+
+void
+hakios_abox_call(__unused int on)
+{
 }

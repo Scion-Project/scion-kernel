@@ -173,6 +173,7 @@ drivers/modem/shannon/hakios.shannon_rfs.c bsd/dev/hakios.shannon_rfs.c optional
 drivers/modem/shannon/hakios.shannon_pdp.c bsd/dev/hakios.shannon_pdp.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_data.c bsd/dev/hakios.shannon_data.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sms.c bsd/dev/hakios.shannon_sms.c optional scion_generic_arm64
+drivers/modem/shannon/hakios.shannon_call.c bsd/dev/hakios.shannon_call.c optional scion_generic_arm64
 drivers/modem/shannon/hakios.shannon_sysctl.c bsd/dev/hakios.shannon_sysctl.c optional scion_generic_arm64
 drivers/modem/hakios.ext4ro.h bsd/dev/hakios.ext4ro.h
 drivers/modem/hakios.f2fsro.h bsd/dev/hakios.f2fsro.h
@@ -532,6 +533,7 @@ drivers/audio/codec/max98/hakios.max98512.c bsd/dev/hakios.max98512.c
 drivers/audio/codec/cs47l93/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
 drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
+drivers/audio/abox/hakios.abox_call.h bsd/dev/hakios.abox_call.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
 drivers/audio/hakios.sound_feed.h bsd/dev/hakios.sound_feed.h
