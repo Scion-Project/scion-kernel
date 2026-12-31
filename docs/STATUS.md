@@ -136,7 +136,7 @@ state here is the result on the main image both phones run; "on-but-unverified" 
 | `cs47l93_hp=3` | wired headphones and a headset's microphone as iOS routes (#622, #651) | on-but-unverified | `cs47l93_hp=0` |
 | `audio_receiver=1` | the earpiece as an iOS route (#623) | on-but-unverified | `audio_receiver=0` |
 | `abox_mic=3` | the top microphone for iOS to pick (#645) | on-but-unverified | `abox_mic=1` |
-| `shub_hid=243` | light, proximity, magnetometer, barometer as iOS HID events (#618; barometer in kPa, #801) | on-but-unverified | `shub_hid=3` |
+| `shub_hid=227` | proximity, magnetometer, barometer as iOS HID events (#618; barometer in kPa, #801); the light (0x10) is off: with it the first display waits 5-7 s (docs/ios27/SENSORS.md) | on-but-unverified | `shub_hid=3`; the light back: `shub_hid=243` |
 | `haptics=1` | the MAX77705 vibration motor (#613); test images get `haptics=2` (the dry run) unless made with `USER_IMAGE=1` | on-but-unverified | `haptics=0`, or `kern.hakios.haptics=0` at run time |
 | `torch=1` | the S2MPB02 torch, 60 mA cap, auto-off (#614); user-triggered only | on-but-unverified | `torch=0` |
 | `shub_lcd=1` | the sensor hub told when the screen goes off and on (#641) | on-but-unverified | `shub_lcd=0` |
