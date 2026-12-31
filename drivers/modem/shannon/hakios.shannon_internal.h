@@ -23,6 +23,7 @@
 #define SHANNON_SYM_STR(x)      SHANNON_SYM_STR2(x)
 #define SHANNON_SYM(name)       __asm__(SHANNON_SYM_STR(__USER_LABEL_PREFIX__) "hakios_shannon_" #name)
 
+extern uint32_t shannon_vdp SHANNON_SYM(vdp);  /* hakios.shannon.c: cp_vdp= (0 by default) */
 extern uint32_t shannon_iaa SHANNON_SYM(iaa);  /* hakios.shannon.c: cp_iaa= (0 by default) */
 extern uint32_t shannon_gq SHANNON_SYM(gq);  /* hakios.shannon.c: cp_gq= (0 by default) */
 extern uint32_t shannon_act_layout SHANNON_SYM(act_layout);  /* hakios.shannon.c: cp_act= (0 by default; 2: the S9's own layout) */

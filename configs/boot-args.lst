@@ -15,6 +15,7 @@ abox_bass	k
 abox_bclk_on	k
 abox_burst	k
 abox_dvfs	k
+abox_fw	k
 abox_gain	k
 abox_hpf	k
 abox_mic	k
@@ -259,6 +260,7 @@ cp_rev	k
 cp_rfs	k
 cp_route	k
 cp_sim	k
+cp_vdp	k
 cp_vss	k
 cp_wait	k
 cp_warm	k

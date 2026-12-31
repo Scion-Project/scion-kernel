@@ -2,7 +2,7 @@
 
 December 2026. Seen on one SM-G960F (starlte) with a Play SIM (260-06, Poland), LTE: `pdp_ip0` gets an IPv4 address,
 scion-celld publishes it to configd, and Safari and applications use it. Off by default. Other networks, a SIM with a PIN, IPv6
-and roaming have not been tried. Texts are [below](#texts-sms). Calls are not part of this.
+and roaming have not been tried. Texts are [below](#texts-sms), and so is [what there is of calls](#calls).
 
 This branch was run on that phone on 26 December: registered, the data context active, Safari on mobile data, 4.4 MB down with no
 packet dropped. The data context was up about 6 s after the attach profile was sent, by the log's one-second lines. The log lines at the end are from one of those.
@@ -26,7 +26,7 @@ Run again on 29 December from `main` (67bda38e), kernel, small root and system i
   The use shown is all of `pdp_ip0`'s as one entry: the kernel does not count by application. It goes on
   counting after a restart (19.3 MB before, 19.6 and then 23.0 MB after).
 - The modem looks for the SIM once, at the start: after putting one in, restart the phone. In the log `SIM status: 82` or `83` is ready, `80` is no card.
-- No calls, no choice of the network by hand.
+- No call screen yet ([calls](#calls)), no choice of the network by hand.
 
 ## Two things were missing
 
@@ -95,6 +95,40 @@ came on the lock screen; a short text and one in two parts were sent, and the mo
 `telephonyd` or the phone restarts is lost. With no `telephonyd` nothing is answered, and the network keeps the text and sends it again. A text the modem says nothing about for 45 s
 is shown as not sent, though it may have gone. MMS, iMessage and delivery reports to the sender have not been tried. No number and no
 word of a text is logged.
+
+## Calls
+
+> **No emergency calls.** The driver refuses 112, 911, 999 and every number of three digits or fewer, on purpose: nothing here has
+> been tested for them. Keep another phone at hand.
+
+The kernel's half only: the modem's call group (`drivers/modem/shannon/hakios.shannon_call.c`) and the voice (`drivers/audio/abox/hakios.abox_fw.h`,
+`hakios.abox_call_audio.h`). Nothing in iOS uses it yet. Off unless `abox_fw=1` is given and the kernel was built with ABOX's firmware.
+
+| boot argument | |
+|---|---|
+| `abox_fw=1` | ABOX's own firmware started before the modem. Without it the driver refuses to dial and to answer: the modem crashed when a call's audio opened with nobody there |
+| `cp_vdp=1` | with `cp_iaa`: the modem told to make its calls over 2G and 3G (there is no VoLTE) |
+
+| sysctl (`kern.hakios.`) | |
+|---|---|
+| `cellular_call`, `cellular_call_gen` | the call's state, and a number that grows with each change |
+| `cellular_caller` | the other side's number. Root only |
+| `cellular_dial`, `cellular_answer`, `cellular_hangup` | root only |
+| `call_dtmf` | a key's tone, 0 to stop it. Root only |
+| `call_volume`, `call_mute`, `call_speaker` | 0 to 100; 0 or 1. Root only |
+
+**How the voice gets through.** It runs on ABOX's own CPU, in VSS, a part of the modem's image, not on the application cores:
+
+1. ABOX's firmware is booted before the modem: VSS and the modem shake hands only in that order.
+2. VSS's code (0xF7900000) and its parameters (0xF9000000, 0xA1000000 to ABOX) are mapped in ABOX's SysMMU.
+3. The route and the PCM messages are those that Android's audio HAL gives at a call's start.
+4. The bottom amplifier is off during a call on the earpiece: it is next to the main microphone, and sent the caller's own voice back.
+
+**What was seen** was seen in December with the development build this was taken from, on one SM-G960F with a Play SIM: calls made and received with both sides
+heard, mute, loudspeaker, volume. The other side of a call to a mobile did not hear the keypad's tones.
+
+**The firmware is Samsung's and is not here.** Take it from your own phone's `/vendor/firmware`, then `tools/starlte-abox-firmware.sh DIR` before `make kernel`.
+Do not pass on a kernel built with it.
 
 ## Building
 

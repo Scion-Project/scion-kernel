@@ -15,6 +15,7 @@ ABOX_BASS	arg	abox_bass	Audio and battery	k	hakios.exynos_abox.c	a low shelf at 
 ABOX_BCLK_ON	arg	abox_bclk_on	Audio and battery	k	hakios.exynos_abox.c	ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
 ABOX_BURST	arg	abox_burst	Audio and battery	k	hakios.exynos_abox.c	RDMA0's CTRL0 BURST_LEN [22:19], 1 to 15 (8, set only when it reads 0; given, set anyway; 0: left)
 ABOX_DVFS	arg	abox_dvfs	Audio and battery	k	hakios.exynos_abox.c	ACPM's AUD DVFS domain (index 9) set to this before step 3 (none: left as found, only read)
+ABOX_FW	arg	abox_fw	Audio and battery	k	hakios.exynos_abox.c	ABOX's own firmware booted before the modem starts: a call's voice needs it (0)
 ABOX_GAIN	arg	abox_gain	Audio and battery	k	hakios.exynos_abox.c	eighths of a dB of gain before the speakers' guard, 0 to 96 (0)
 ABOX_HPF	arg	abox_hpf	Audio and battery	k	hakios.exynos_abox.c	the guard's high-pass corner: 200 (the default), 150 or 120 Hz; lower lets more of the bass through
 ABOX_MIC	arg	abox_mic	Audio and battery	k	hakios.cs47l93.c,hakios.exynos_abox.c	with abox=8: /dev/hakios-mic, the codec's main microphone for iOS, recorded through UAIF0 and WDMA1
@@ -249,6 +250,7 @@ CP_REV	arg	cp_rev	User space	k	hakios.shannon.c	the board's revision told to the
 CP_RFS	arg	cp_rfs	User space	k	hakios.shannon.c	
 CP_ROUTE	arg	cp_route	User space	k	hakios.shannon.c	with cp_if=1: an IPv4 default route through pdp_ip0 (only when there is none yet: Wi-Fi's wins)
 CP_SIM	arg	cp_sim	User space	k	hakios.shannon.c	in low power mode, once the SIM is ready, one read of its administrative data file (EF_AD, 4 bytes: no identity) is asked, to see if the modem takes
+CP_VDP	arg	cp_vdp	User space	k	hakios.shannon.c	
 CP_VSS	arg	cp_vss	User space	k	hakios.shannon.c	the image's VSS part (the voice processor's) is not copied
 CP_WAIT	arg	cp_wait	User space	k	hakios.shannon.c	seconds the started modem is watched before it is put back in reset (20; 25 with the link)
 CP_WARM	arg	cp_warm	User space	k	hakios.shannon.c	go on with a CP that an earlier kernel of this power-on started (after a warm restart), reading and writing its memory as before 18 Nov

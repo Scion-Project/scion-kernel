@@ -271,6 +271,9 @@ audio/codec/cs47l93 bsd/dev/hakios.cs47l93.c
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_jack.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_mic.h
 audio/abox bsd/dev/hakios.abox_call.h
+audio/abox bsd/dev/hakios.abox_call_audio.h
+audio/abox bsd/dev/hakios.abox_dtmf.h
+audio/abox bsd/dev/hakios.abox_fw.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_micd.h
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.c
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.h

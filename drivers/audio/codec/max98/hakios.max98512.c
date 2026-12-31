@@ -109,6 +109,7 @@
 #include <sys/hakios.input.h>
 #endif
 #include <sys/hakios.max98512.h>
+#include "hakios.abox_call.h"
 #include <sys/systm.h>
 #include <sys/hakios.exynos_soc.h>
 #if __has_include(<vm/vm_kern_xnu.h>)   /* xnu-12377: ABOX driver is in this kernel; no hakios.drivers.h */
@@ -186,6 +187,9 @@
 #define GAIN_SPEAKER            5       /* +15 dB, maxim,spk-gain: Android's speaker, the most ever set */
 #define VOL_RECEIVER            0x34    /* AMP_VOL_CTRL [6:0]: -3 dB, maxim,digital-gain-rcv */
 #define VOL_MOST                0x40    /* 0 dB, Android's speaker */
+#define GAIN_CALL               2       /* a call's earpiece: +6 dB (asked louder than Android's +3) */
+#define VOL_CALL                VOL_MOST        /* and 0 dB digital: 6 dB over the receiver's level in all */
+#define GAIN_LOUD_CALL          4       /* a call on the loudspeaker: the bottom one +12 dB, 0 dB digital */
 #define BOOST_MOST              0x1C    /* BOOST_CTRL0: 10 V, Android's */
 
 #define TRIES                   3       /* a transfer tried three times, as Android's driver does (MAX_TRY_COUNT) */
@@ -263,6 +267,8 @@ static LCK_MTX_DECLARE(bus_lock, &max98512_lock_group);        /* one transfer a
 static LCK_MTX_DECLARE(amp_lock, &max98512_lock_group);        /* one start, stop or step at a time; the state below */
 static bool broken;             /* a write did not read back, or the bus failed: no more writing (but to shut down) */
 static bool playing;            /* unmuted by start(), until stop() */
+static bool receiver_only;      /* a call (ABOX's driver): the top one alone, the earpiece; the bottom one shut down */
+static bool loud_call;          /* a call on the loudspeaker (kern.hakios.call_speaker): the bottom one GAIN_LOUD_CALL */
 static uint32_t configured_bits;  /* configure() done for this width and nothing written since but mute/unmute: 0 none */
 static unsigned starts, refusals;
 
@@ -655,12 +661,14 @@ unmute(void)
 	bool cold = celsius != -273 && celsius <= 5;
 	bool ok;
 
-	ok = put_bits(&amps[0], SPK_GAIN, 0x07, amps[0].gain) && put_bits(&amps[0], AMP_VOL_CTRL, 0x7f, amps[0].vol) &&
-	    put_bits(&amps[1], SPK_GAIN, 0x07, amps[1].gain) && put_bits(&amps[1], AMP_VOL_CTRL, 0x7f, amps[1].vol) &&
+	ok = put_bits(&amps[0], SPK_GAIN, 0x07, receiver_only ? GAIN_CALL : amps[0].gain) &&
+	    put_bits(&amps[0], AMP_VOL_CTRL, 0x7f, receiver_only ? VOL_CALL : amps[0].vol) &&
+	    put_bits(&amps[1], SPK_GAIN, 0x07, loud_call ? GAIN_LOUD_CALL : amps[1].gain) &&
+	    put_bits(&amps[1], AMP_VOL_CTRL, 0x7f, loud_call ? VOL_MOST : amps[1].vol) &&
 	    both_bits(MEAS_EN, 0x03, 0) &&
 	    both(BROWNOUT_LVL2_THRESH, cold ? 0x40 : 0x30) && both(BROWNOUT_LVL3_THRESH, cold ? 0x20 : 0x10) &&
 	    both(BOOST_BYPASS_2, amps[0].b ? 0x00 : 0x02);
-	for (unsigned i = 0; ok && i < 2; i++) {
+	for (unsigned i = 0; ok && i < (receiver_only ? 1u : 2u); i++) {
 		const struct amp *a = &amps[i];
 
 		ok = put(a, PCM_RX_EN_A, a->rx_en) && put(a, MONOMIX_A, a->monomix_a) && put(a, MONOMIX_B, a->monomix_b) &&
@@ -733,6 +741,38 @@ amp_start(uint32_t rate, uint32_t slot_bits, uint32_t channels)
 		    "the amplifiers did not take it", refusals);
 	}
 	return error;
+}
+
+/*
+ * A call (hakios.abox_call_audio.h): the earpiece alone, as Android's "dev-handset" (One Stop Mode Receiver): the bottom one,
+ * by the main microphone, shut down while it lasts (else the other side hears itself); after it, back on if playing.
+ */
+void
+hakios_max98512_call(enum hakios_call_amps how)
+{
+	bool ok = true;
+
+	lck_mtx_lock(&amp_lock);
+	receiver_only = how == HAKIOS_CALL_EARPIECE;
+	loud_call = how == HAKIOS_CALL_LOUD;
+	if (playing && !broken) {
+		if (loud_call) {
+			ok = put_bits(&amps[0], SPK_GAIN, 0x07, amps[0].gain) && put_bits(&amps[0], AMP_VOL_CTRL, 0x7f, amps[0].vol) &&
+			    put_bits(&amps[1], SPK_GAIN, 0x07, GAIN_LOUD_CALL) && put_bits(&amps[1], AMP_VOL_CTRL, 0x7f, VOL_MOST) &&
+			    put_bits(&amps[1], AMP_EN, 0x01, 0x01) && put_bits(&amps[1], GLOBAL_SHDN, 0x01, 0x01);
+		} else if (receiver_only) {
+			ok = put_bits(&amps[1], GLOBAL_SHDN, 0x01, 0x00) && put_bits(&amps[1], AMP_EN, 0x01, 0x00) &&
+			    put_bits(&amps[0], SPK_GAIN, 0x07, GAIN_CALL) && put_bits(&amps[0], AMP_VOL_CTRL, 0x7f, VOL_CALL);
+		} else {
+			ok = put_bits(&amps[0], SPK_GAIN, 0x07, amps[0].gain) && put_bits(&amps[0], AMP_VOL_CTRL, 0x7f, amps[0].vol) &&
+			    put_bits(&amps[1], SPK_GAIN, 0x07, amps[1].gain) && put_bits(&amps[1], AMP_VOL_CTRL, 0x7f, amps[1].vol) &&
+			    put_bits(&amps[1], AMP_EN, 0x01, 0x01) && put_bits(&amps[1], GLOBAL_SHDN, 0x01, 0x01);
+		}
+	}
+	lck_mtx_unlock(&amp_lock);
+	say("max98512: %s%s\n", how == HAKIOS_CALL_EARPIECE ? "a call: the earpiece alone (+6 dB, 0 dB digital), the bottom one shut down" :
+	    how == HAKIOS_CALL_LOUD ? "a call on the loudspeaker: the bottom one +12 dB, 0 dB digital" : "the call over: both again",
+	    ok ? "" : " (A WRITE FAILED)");
 }
 
 /* before UAIF1's clocks stop: both shut down, and 16 ms for the ramp down */

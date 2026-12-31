@@ -8,6 +8,11 @@ static int audio_on, audio_calls;
 
 bool hakios_abox_call_ready(void) { return audio_ready; }
 void hakios_abox_call(int on) { audio_on = on; audio_calls++; }
+static int call_level = -1, call_key, call_muted, call_loud;
+void hakios_abox_call_volume(int percent) { call_level = percent; }
+void hakios_abox_call_tone(int key) { call_key = key; }
+int hakios_abox_call_mute(bool on) { call_muted = on; return 0; }
+int hakios_abox_call_speaker(bool on) { call_loud = on; return 0; }
 
 /* the messages the driver put in the uplink ring since the last look: "group index type:bytes" of each, the list's GET left out */
 static const char *
@@ -90,6 +95,12 @@ call_do(int which, int v)
 }
 
 static int
+call_sound(int which, int v)
+{
+	return call_write(call_sound_sysctl, which, &v, sizeof(v));
+}
+
+static int
 call_state(void)
 {
 	struct sysctl_req req = { 0 };
@@ -154,6 +165,7 @@ test_calls(void)
 	}
 	is_root = false;
 	CHECK(call_dialled("000100200") == EPERM && call_do(0, 1) == EPERM && call_do(1, 1) == EPERM && call_do(2, '1') == EPERM);
+	CHECK(call_sound(0, 50) == EPERM && call_sound(1, 1) == EPERM && call_sound(2, 1) == EPERM && call_level == -1);
 	CHECK(call_write(call_number_sysctl, 0, NULL, 0) == EPERM);
 	is_root = true;
 	CHECK(call_ticked()[0] == 0 && call_state() == CALL_NONE);
@@ -167,7 +179,9 @@ test_calls(void)
 	call_listed(1, 4, "+48000100200");
 	CHECK(call_state() == CALL_ALERTING && call_do(2, '5') == EINVAL);
 	call_message(0x02, 0x05, 3, up, 4);
-	CHECK(call_state() == CALL_ACTIVE && call_do(2, 'x') == EINVAL && call_do(2, '5') == 0 && call_do(2, 0) == 0);
+	CHECK(call_state() == CALL_ACTIVE && call_do(2, 'x') == EINVAL && call_do(2, '5') == 0 && call_key == '5' && call_do(2, 0) == 0 && call_key == 0);
+	CHECK(call_sound(0, 101) == EINVAL && call_sound(0, -1) == EINVAL && call_sound(0, 40) == 0 && call_level == 40);
+	CHECK(call_sound(1, 2) == EINVAL && call_sound(1, 1) == 0 && call_muted == 1 && call_sound(2, 1) == 0 && call_loud == 1);
 	CHECK(strcmp(call_ticked(), "020803:0135 020803:0200 ") == 0);
 	call_message(0x09, 0x09, 3, none, 1);
 	CHECK(strcmp(call_ticked(), "090901:01 ") == 0);

@@ -1054,6 +1054,21 @@ cap_thread(__unused void *arg, __unused wait_result_t result)
 	}
 }
 
+/* the call's microphone: IN3L's MUTE bit and volume (0 dB at most beside the loudspeaker, which overdrove it), with IN_VU */
+void
+hakios_cs47l93_mic_call(bool muted, bool loud)
+{
+	uint16_t back = 0, vol = loud && gains.main_vol > CS47L93_MIC_VOL_0DB ? CS47L93_MIC_VOL_0DB : (uint16_t)gains.main_vol;
+
+	if (step <= STEPS) {
+		say("cs47l93: the call's microphone not set: the codec's steps are not all done\n");
+		return;
+	}
+	(void)update(CS47L93_ADC_DIGITAL_VOLUME_3L, 0x03FF, (muted ? 0x0300 : 0x0200) | vol);
+	(void)reg_read(CS47L93_ADC_DIGITAL_VOLUME_3L, &back);
+	say("cs47l93: the call's microphone %s (ADC_DIGITAL_VOLUME_3L %04x)\n", muted ? "MUTED" : "on", back);
+}
+
 void
 hakios_cs47l93_capture(uint32_t word)
 {

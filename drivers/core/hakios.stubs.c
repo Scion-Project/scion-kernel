@@ -250,14 +250,20 @@ void hakios_abox_console(__unused const char *arg) {}   /* the USB console's "ab
 bool hakios_abox_headphones(__unused bool on) { return false; }      /* the codec's headphones: no stream to route */
 bool hakios_abox_call_ready(void) { return false; }
 void hakios_abox_call(__unused int on) {}
+void hakios_abox_call_volume(__unused int percent) {}
+void hakios_abox_call_tone(__unused int key) {}
+int hakios_abox_call_mute(__unused bool on) { return ENXIO; }
+int hakios_abox_call_speaker(__unused bool on) { return ENXIO; }
 #endif
 #ifndef HAKIOS_CS47L93
 void hakios_cs47l93_console(__unused const char *arg) {}        /* the USB console's "codec": nothing to drive */
 void hakios_cs47l93_capture(__unused uint32_t word) {}          /* ABOX's capture: no codec to switch */
+void hakios_cs47l93_mic_call(__unused bool muted, __unused bool loud) {}
 void hakios_cs47l93_quiesce(void) {}
 #endif
 #ifndef HAKIOS_MAX98512
 void hakios_max98512_quiesce(void) {}
+void hakios_max98512_call(__unused enum hakios_call_amps how) {}
 #endif
 #ifndef HAKIOS_S6E3HA8
 void hakios_s6e3ha8_init(void) {}

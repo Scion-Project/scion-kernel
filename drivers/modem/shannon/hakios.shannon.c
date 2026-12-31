@@ -134,6 +134,8 @@
  *                it every activation on Play (260-06) was refused with 0x8005; with it the CP attaches again by itself
  *                about 10 s later and the activation is accepted. The CP's NV writes stay in RAM
  *   cp_iaa=2     the same profile set in low power mode, just before normal mode: the first attach carries it, no 10 s wait
+ *   cp_vdp=N     with cp_iaa: the voice domain preference (0x0A2D, SET, N's two bytes, low first) sent before the attach profile, as
+ *                the phone's own RIL does; 1: calls over 2G/3G, which a call needs here (there is no VoLTE)
  *   cp_gq=1      before the data context: the CP asked (GET, no data) for its contexts (0x0D04) and its packet service
  *                state (0x0D03); the first bytes of the answers logged
  *   cp_act=2     the activation request in the layout the phone's own RIL sends (105 bytes); 0: 101 bytes, as before
@@ -195,6 +197,7 @@ uint32_t shannon_data_cid = 1;          /* cp_cid= */
 uint32_t shannon_act_layout;            /* cp_act= */
 uint32_t shannon_gq;                    /* cp_gq= */
 uint32_t shannon_iaa;                   /* cp_iaa= */
+uint32_t shannon_vdp;                   /* cp_vdp= */
 
 struct shannon_state cp;
 
@@ -735,6 +738,7 @@ hakios_shannon_init(void)
 	PE_parse_boot_argn("cp_act", &shannon_act_layout, sizeof(shannon_act_layout));
 	PE_parse_boot_argn("cp_gq", &shannon_gq, sizeof(shannon_gq));
 	PE_parse_boot_argn("cp_iaa", &shannon_iaa, sizeof(shannon_iaa));
+	PE_parse_boot_argn("cp_vdp", &shannon_vdp, sizeof(shannon_vdp));
 	pdp.budget_kb = cp.if_kb;
 	hakios_cell_info_from(cell_view);
 	PE_parse_boot_argn("cp_vss", &cp.vss_on, sizeof(cp.vss_on));

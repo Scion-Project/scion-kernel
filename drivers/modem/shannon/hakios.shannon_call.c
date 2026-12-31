@@ -440,6 +440,7 @@ call_do_sysctl SYSCTL_HANDLER_ARGS
 			return EINVAL;
 		}
 		__atomic_store_n(v != 0 ? &calls.tone : &calls.quiet, v != 0 ? (uint32_t)v : 1u, __ATOMIC_RELEASE);
+		hakios_abox_call_tone(v);
 	}
 	return 0;
 }
@@ -449,3 +450,36 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, cellular_answer, CTLTYPE_INT | CTLFLAG_WR | 
     "write 1: the ringing call is answered (root only)");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, call_dtmf, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 2, call_do_sysctl, "I",
     "write a key's character (0-9 * #): its tone starts; 0: it stops (root only)");
+
+/* the call's sound: 0 its volume (0 to 100), 1 the microphone muted (0, 1), 2 the loudspeaker (0, 1). Root only */
+static int
+call_sound_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, oidp)
+	int v = 0, error;
+
+	if (!kauth_cred_issuser(kauth_cred_get())) {
+		return EPERM;
+	}
+	if (req->newptr == USER_ADDR_NULL) {
+		return 0;
+	}
+	error = SYSCTL_IN(req, &v, sizeof(v));
+	if (error != 0) {
+		return error;
+	}
+	if (v < 0 || v > (arg2 == 0 ? 100 : 1)) {
+		return EINVAL;
+	}
+	if (arg2 == 0) {
+		hakios_abox_call_volume(v);
+		return 0;
+	}
+	return arg2 == 1 ? hakios_abox_call_mute(v != 0) : hakios_abox_call_speaker(v != 0);
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_volume, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 0, call_sound_sysctl, "I",
+    "write the call's volume, 0 to 100 (root only)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_mute, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 1, call_sound_sysctl, "I",
+    "write 1: the microphone is muted in the call; 0: on again (root only)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, call_speaker, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, NULL, 2, call_sound_sysctl, "I",
+    "write 1: the call on the loudspeaker; 0: the earpiece (root only)");

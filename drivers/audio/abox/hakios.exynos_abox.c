@@ -54,6 +54,7 @@
  *   abox_rdma_ctrl1=V  RDMA0's CTRL1 (none: as it reads after reset)
  *   abox_vol=V         RDMA0's VOL_FACTOR [23:0] (none: 0x800000 if it reads 0, else left)
  *   abox_bclk_on=1     ABOX never gates UAIF1's BCLK (QCHANNEL_DISABLE bit 3), as Samsung does for UAIF0 while it plays
+ *   abox_fw=1          ABOX's own firmware booted before the modem starts: a call's voice needs it (0)
  *   abox_gain=N        eighths of a dB of gain before the speakers' guard, 0 to 96 (0)
  *   abox_hpf=N         the guard's high-pass corner: 200 (the default), 150 or 120 Hz; lower lets more of the bass through
  *   abox_bass=N        a low shelf at 250 Hz, +N dB (0 to 6; 0): the speakers' weakest range lifted, inside the guard's limits
@@ -166,6 +167,7 @@
 #include <sys/hakios.audio.h>
 #include <sys/hakios.exynos_abox.h>
 #include "hakios.abox_call.h"
+#include "hakios.abox_dtmf.h"      /* the keypad's tone, heard here too */
 #include <sys/hakios.exynos_acpm.h>
 #include <sys/systm.h>
 #include <vm/vm_kern.h>
@@ -274,6 +276,12 @@ static uint32_t syspower = 1;           /* abox_syspower: SYSPOWER_CTRL 1 (DRAM 
 static uint32_t rdma_fmt = 1;           /* abox_rdma_fmt: RDMA0 CTRL0's FORMAT, FUNC 0, BUF_UPDATE, SBANK_LIMIT, as calliope */
 static uint32_t ring_pa;                /* abox_ring_pa: the ring at this physical address (below 4 GB, in abox_rmem) */
 static volatile uint32_t busy;          /* a run (boot's or the console's) is going on */
+static volatile uint32_t fw_state;      /* calliope, ABOX's own firmware (abox_fw=1, hakios.abox_fw.h): 0 not booted */
+static volatile bool fw_vss_wanted;
+static void fw_map_ring(void);          /* calliope's SysMMU table given the ring (hakios.abox_fw.h) */
+static void fw_boot(void);              /* calliope booted (hakios.abox_fw.h) */
+static uint32_t fw_at_boot;             /* abox_fw=1: calliope booted before step 8, so before the modem starts */
+static volatile bool call_audio;        /* a call's voice runs through calliope: the amplifiers kept on (hakios.abox_fw.h) */
 static uint32_t step;                   /* the step being made, for what is said */
 
 /* the blocks */
@@ -576,8 +584,11 @@ step_power(void)
 	(void)peek(&abox, "REMAP_ADDR", ABOX_REMAP_ADDR);
 	(void)peek(&abox, "DYN_CLOCK_OFF", ABOX_DYN_CLOCK_OFF);
 	(void)peek(&abox, "QCHANNEL_DISABLE", ABOX_QCHANNEL_DISABLE);
-	/* bypass: ABOX's CPU stays off, released last of all in abox_enable() and never here */
-	if ((rd(&pmu, PMU_ABOX_CPU_OPTION) & PMU_ABOX_CPU_ENABLE) || (rd(&pmu, PMU_ABOX_CPU_CONFIG) & 1)) {
+	/* bypass: ABOX's CPU stays off, released last of all in abox_enable() and never here; but calliope (abox_fw=1)
+	 * is left running: VSS, a call's voice, lives on it */
+	if (fw_state != 0) {
+		say("abox: 2: ABOX's CPU runs calliope: left on\n");
+	} else if ((rd(&pmu, PMU_ABOX_CPU_OPTION) & PMU_ABOX_CPU_ENABLE) || (rd(&pmu, PMU_ABOX_CPU_CONFIG) & 1)) {
 		say("abox: 2: ABOX's CPU is on: off again (abox.c's order: released first, then its power)\n");
 		(void)poke_bits(&pmu, "ABOX_CPU_OPTION", PMU_ABOX_CPU_OPTION, PMU_ABOX_CPU_ENABLE, 0);
 		(void)poke_bits(&pmu, "ABOX_CPU_CONFIGURATION", PMU_ABOX_CPU_CONFIG, 1, 0);
@@ -1024,6 +1035,11 @@ static const struct abox_dma *dma = &bypass_dma;
 static bool
 sysmmu_passes(void)
 {
+	if (fw_state != 0) {
+		/* calliope's table maps the ring and abox_rmem's first 4 MB to themselves: left translating */
+		say("abox: %u: ABOX's SysMMU translates with calliope's table: the ring is mapped to itself\n", step);
+		return true;
+	}
 	uint32_t ctrl = peek(&mmu, "MMU_CTRL", MMU_CTRL);
 
 	(void)peek(&mmu, "MMU_CFG", MMU_CFG);
@@ -1258,6 +1274,12 @@ fill_period(uint32_t p, enum source source)
 			short_periods++;
 		}
 		sound_turn_down(period_buf, 2 * n, sink_below);
+		if (call_audio) {
+			bzero(period_buf + 2 * n, (PERIOD_FRAMES - n) * FRAME_BYTES);
+			if (dtmf_add(period_buf, PERIOD_FRAMES)) {
+				n = PERIOD_FRAMES;
+			}
+		}
 	}
 	bzero(period_buf + 2 * n, (PERIOD_FRAMES - n) * FRAME_BYTES);
 	hakios_guard_process(period_buf, PERIOD_FRAMES);       /* silence too: its filter and its averages go on */
@@ -1308,6 +1330,9 @@ stream_start(void)
 
 	if (!sysmmu_passes() || !area_alloc()) {
 		return false;
+	}
+	if (fw_state != 0) {
+		fw_map_ring();
 	}
 	hakios_guard_configure(true, gain);
 	hakios_guard_tone(hpf_hz, bass_db);
@@ -1466,13 +1491,14 @@ stream_run(uint64_t tone_until_us, uint64_t until_us)
 					}
 				}
 			}
-			if (amp_running == NULL && !amp_given_up && !muted && !hp_on && sounded != 0 && since < 100000) {
+			if (amp_running == NULL && !amp_given_up && !hp_on &&
+			    (call_audio || (!muted && sounded != 0 && since < 100000))) {
 				if (amp_hook != NULL) {
 					say("abox: 8: iOS plays: starting the amplifiers\n");
 				}
 				sink_peak = 0;
 				amps_start();
-			} else if (amp_running != NULL && (muted || hp_on || since > QUIET_STOP_US)) {
+			} else if (amp_running != NULL && (hp_on || (!call_audio && (muted || since > QUIET_STOP_US)))) {
 				say("abox: 8: %s: stopping the amplifiers; what iOS wrote peaked at %u of 32768\n",
 				    muted ? "muted" : hp_on ? "the headphones have the sound" : "three seconds of silence", sink_peak);
 				guard_say();
@@ -2209,6 +2235,10 @@ abox_thread_run(void)
 			continue;
 		}
 		if (step == 8) {
+			if (fw_at_boot) {
+				/* VSS (a call's voice) must be up before the modem: it looks for VSS when it starts */
+				fw_boot();
+			}
 			step_sink();            /* returns only when the stream could not start or has failed */
 			say("abox: 8: the stream has stopped\n");
 			put_back();
@@ -2289,6 +2319,7 @@ hakios_exynos_abox_init(void)
 	PE_parse_boot_argn("abox_syspower", &syspower, sizeof(syspower));
 	PE_parse_boot_argn("abox_rdma_fmt", &rdma_fmt, sizeof(rdma_fmt));
 	PE_parse_boot_argn("abox_ring_pa", &ring_pa, sizeof(ring_pa));
+	PE_parse_boot_argn("abox_fw", &fw_at_boot, sizeof(fw_at_boot));
 	PE_parse_boot_argn("abox_mic", &mic_for_ios, sizeof(mic_for_ios));
 	PE_parse_boot_argn("abox_tone", &boot_tone, sizeof(boot_tone));
 #if __has_include(<vm/vm_kern_xnu.h>)   /* xnu-12377: abox_rmem boot-arg; early ring alloc (below-4-GB RAM is scarce) */
@@ -2406,6 +2437,21 @@ console_state(void)
 	    rd(&abox, R0(RDMA_VOL_FACTOR)), rd(&abox, R0(RDMA_SBACK_LIMIT)), rd(&abox, R0(RDMA_STATUS)), rd(&mmu, MMU_CTRL));
 }
 
+#ifdef EXYNOS_ABOX_GICD_PA              /* the Exynos 9810's alone: the 8895's map of it has not been worked out */
+#include "hakios.abox_fw.h"             /* calliope, Samsung's firmware, for VSS (a call's voice) */
+#include "hakios.abox_call_audio.h"     /* a call's audio on top of it */
+#else
+static void fw_map_ring(void) {}
+static void fw_boot(void) { say("abox: fw: not on this phone\n"); }
+static void fw_status(void) {}
+bool hakios_abox_call_ready(void) { return false; }
+void hakios_abox_call(__unused int on) {}
+void hakios_abox_call_volume(__unused int percent) {}
+void hakios_abox_call_tone(__unused int key) { dtmf_key(0); }
+int hakios_abox_call_mute(__unused bool on) { return ENXIO; }
+int hakios_abox_call_speaker(__unused bool on) { return ENXIO; }
+#endif
+
 void
 hakios_abox_console(const char *arg)
 {
@@ -2423,6 +2469,8 @@ hakios_abox_console(const char *arg)
 		if (amp_hook != NULL && amp_hook->status != NULL) {
 			amp_hook->status("asked on the console");
 		}
+	} else if (strcmp(verb, "fw") == 0) {
+		fw_status();
 	} else if (strcmp(verb, "tone") == 0) {
 		uint32_t s = secs;
 
@@ -2526,18 +2574,6 @@ hakios_abox_console(const char *arg)
 		say("abox> set: no %s (route, rdma_ctrl0, rdma_ctrl1, vol, bclk_on, sbank, burst, mmu_off, syspower, rdma_fmt, "
 		    "ring_pa, secs)\n", name);
 	} else {
-		say("abox> abox [tone [S] | rec [S] | rectone [S] | r BLOCK OFF [N] | w BLOCK OFF VALUE | set NAME VALUE]\n");
+		say("abox> abox [fw | tone [S] | rec [S] | rectone [S] | r BLOCK OFF [N] | w BLOCK OFF VALUE | set NAME VALUE]\n");
 	}
-}
-
-/* a call's audio needs ABOX's own firmware, which this driver does not start yet */
-bool
-hakios_abox_call_ready(void)
-{
-	return false;
-}
-
-void
-hakios_abox_call(__unused int on)
-{
 }

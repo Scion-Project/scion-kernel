@@ -534,6 +534,9 @@ drivers/audio/codec/cs47l93/hakios.cs47l93.c bsd/dev/hakios.cs47l93.c
 drivers/audio/codec/cs47l93/hakios.cs47l93_jack.h bsd/dev/hakios.cs47l93_jack.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_mic.h bsd/dev/hakios.cs47l93_mic.h
 drivers/audio/abox/hakios.abox_call.h bsd/dev/hakios.abox_call.h
+drivers/audio/abox/hakios.abox_call_audio.h bsd/dev/hakios.abox_call_audio.h
+drivers/audio/abox/hakios.abox_dtmf.h bsd/dev/hakios.abox_dtmf.h
+drivers/audio/abox/hakios.abox_fw.h bsd/dev/hakios.abox_fw.h
 drivers/audio/codec/cs47l93/hakios.cs47l93_micd.h bsd/dev/hakios.cs47l93_micd.h
 drivers/audio/hakios.mic_level.h bsd/dev/hakios.mic_level.h
 drivers/audio/hakios.sound_feed.h bsd/dev/hakios.sound_feed.h
