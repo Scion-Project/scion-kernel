@@ -175,6 +175,10 @@ SYSCTL_OUT(struct sysctl_req *r, const void *p, size_t n)
 	r->outlen = n;
 	return 0;
 }
+/* named by handlers this test does not run; clang refuses to build without them (gcc only warned) */
+static int sysctl_handle_int(void *o, void *v, int n, struct sysctl_req *r) { (void)o; (void)v; (void)n; (void)r; return ENOTSUP; }
+static int sysctl_handle_quad(void *o, void *v, int n, struct sysctl_req *r) { (void)o; (void)v; (void)n; (void)r; return ENOTSUP; }
+static int sysctl_handle_string(void *o, void *v, int n, struct sysctl_req *r) { (void)o; (void)v; (void)n; (void)r; return ENOTSUP; }
 
 #define LCK_GRP_DECLARE(n, s) int n __attribute__((unused))
 #define LCK_MTX_DECLARE(n, g) int n
