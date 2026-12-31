@@ -157,24 +157,7 @@ struct ifnet_attach_proto_param {
 	errno_t (*input)(ifnet_t, protocol_family_t, mbuf_t, char *);
 	errno_t (*pre_output)(ifnet_t, protocol_family_t, mbuf_t *, const struct sockaddr *, void *, char *, char *);
 };
-struct sysctl_oid;
-struct sysctl_req { user_addr_t newptr; char out[256]; size_t outlen; };
-#define SYSCTL_HANDLER_ARGS (__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
-#define SYSCTL_DECL(n) extern int hk_sysctl_decl_##n
-#define SYSCTL_NODE(...) extern int hk_sysctl_node
-#define SYSCTL_INT(...) extern int hk_sysctl_int
-#define SYSCTL_PROC(...) extern int hk_sysctl_proc
-
-static int
-SYSCTL_OUT(struct sysctl_req *r, const void *p, size_t n)
-{
-	if (n > sizeof(r->out)) {
-		return ENOMEM;
-	}
-	memcpy(r->out, p, n);
-	r->outlen = n;
-	return 0;
-}
+#include "shannon_sysctl.h"
 
 #define LCK_GRP_DECLARE(n, s) int n __attribute__((unused))
 #define LCK_MTX_DECLARE(n, g) int n
