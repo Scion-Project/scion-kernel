@@ -27,6 +27,12 @@
   on_if: '(^|\s)sta_rejoin=[1-9]'
   arg: sta_rejoin
   pr477: da786066
+- key: wifi_relink
+  switch: wifi_relink=5
+  what: a wifid that started after the boot's join is told the link (27.3's ~5.5-min DHCP wait)
+  file: tools/ios27/cmdline/starlte-rc.txt
+  on_if: '(^|\s)wifi_relink=[1-9]'
+  arg: wifi_relink
 - key: sbwarm
   switch: sbwarm=2
   what: chronod abort fix, CA shader warm-up skipped (default in the code; sbwarm=0 runs it)
