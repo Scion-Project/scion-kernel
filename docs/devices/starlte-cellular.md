@@ -26,7 +26,7 @@ Run again on 29 December from `main` (67bda38e), kernel, small root and system i
   The use shown is all of `pdp_ip0`'s as one entry: the kernel does not count by application. It goes on
   counting after a restart (19.3 MB before, 19.6 and then 23.0 MB after).
 - The modem looks for the SIM once, at the start: after putting one in, restart the phone. In the log `SIM status: 82` or `83` is ready, `80` is no card.
-- No call screen yet ([calls](#calls)), no choice of the network by hand.
+- Calls have a screen of their own ([calls](#calls)). No choice of the network by hand.
 
 ## Two things were missing
 
@@ -98,11 +98,21 @@ word of a text is logged.
 
 ## Calls
 
-> **No emergency calls.** The driver refuses 112, 911, 999 and every number of three digits or fewer, on purpose: nothing here has
+> **No emergency calls.** The driver refuses 112, 911, 999 and every number of three digits or fewer, `telephonyd` also the longer ones of `phone.h`, on purpose: nothing here has
 > been tested for them. Keep another phone at hand.
 
-The kernel's half only: the modem's call group (`drivers/modem/shannon/hakios.shannon_call.c`) and the voice (`drivers/audio/abox/hakios.abox_fw.h`,
-`hakios.abox_call_audio.h`). Nothing in iOS uses it yet. Off unless `abox_fw=1` is given and the kernel was built with ABOX's firmware.
+Off unless `abox_fw=1` is given and the kernel was built with ABOX's firmware. The parts:
+
+| | |
+|---|---|
+| `drivers/modem/shannon/hakios.shannon_call.c` | the modem's call group |
+| `drivers/audio/abox/hakios.abox_fw.h`, `hakios.abox_call_audio.h` | the voice |
+| `userland/src/telephonyd_calls.h` | `com.hakios.calls`: the one way to the root-only sysctls below, for SpringBoard, the Phone app and InCallService alone, told by the file each was started from |
+| `userland/src/call_screen.h` | in SpringBoard: the ringing, the call's screen over the lock screen, the volume keys (`call_volume.h`), the missed call, the Phone app's list |
+| `userland/src/phone_dial.h` | in the Phone app: its green button and its lists dial here |
+
+The screen is ours, not Apple's: the 16.5 image has no `callservicesd`, which [`userland/src/phone`](../pixel10-cellular.md) (iOS 27) goes through. Its rule for
+emergency numbers is used here as well. A window says that there are no emergency calls the first time the modem has a network, and at each try.
 
 | boot argument | |
 |---|---|
@@ -121,11 +131,14 @@ The kernel's half only: the modem's call group (`drivers/modem/shannon/hakios.sh
 
 1. ABOX's firmware is booted before the modem: VSS and the modem shake hands only in that order.
 2. VSS's code (0xF7900000) and its parameters (0xF9000000, 0xA1000000 to ABOX) are mapped in ABOX's SysMMU.
-3. The route and the PCM messages are those that Android's audio HAL gives at a call's start.
+3. The route and the PCM messages are those that Android's audio HAL gives at a call's start; a call that comes in gets them when it
+   is answered, 0.4 s before the modem is told: the ringing is iOS's own sound, and crackled in that route.
 4. The bottom amplifier is off during a call on the earpiece: it is next to the main microphone, and sent the caller's own voice back.
+   On the loudspeaker it plays, the microphone's gain is 0 dB at most (it was overdriven), and ABOX is told so (`SOUND_TYPE_SPEAKER`).
 
-**What was seen** was seen in December with the development build this was taken from, on one SM-G960F with a Play SIM: calls made and received with both sides
-heard, mute, loudspeaker, volume. The other side of a call to a mobile did not hear the keypad's tones.
+**What was seen** on one SM-G960F with a Play SIM, on 31 December 2026: calls made from the Phone app and calls answered, also on a phone locked with a passcode, both
+sides heard; hanging up and declining here, the other side hanging up; mute, loudspeaker, the volume keys, which silence the ringing of a call that comes in; a missed call
+in the Phone app's list. The other side of a call to a mobile did not hear the keypad's tones.
 
 **The firmware is Samsung's and is not here.** Take it from your own phone's `/vendor/firmware`, then `tools/starlte-abox-firmware.sh DIR` before `make kernel`.
 Do not pass on a kernel built with it.

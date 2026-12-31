@@ -80,6 +80,7 @@ which does not change when the service is lost; `cellular_registered` and `cellu
 - `serve_ctserver()`: the Mobile Data switch, `kern.hakios.cellular_data_on`.
 - `telephonyd_watch.h`: the clients told when something of this changes, looked at every 2 s.
 - `telephonyd_sms.h`: the texts of Messages, below.
+- `telephonyd_calls.h`: the Galaxy S9's calls, a service of our own, `com.hakios.calls` ([starlte-cellular.md](devices/starlte-cellular.md#calls)).
 
 The status bar's bars and the network's name in it come from `inject_sb.c`.
 

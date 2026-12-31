@@ -590,6 +590,7 @@ struct block_layout {
 
 #include "telephonyd_watch.h"    /* start_watching */
 #include "telephonyd_sms.h"      /* sms_start, serve_sms */
+#include "telephonyd_calls.h"
 
 /*
  * CTXPCServiceInterface's exported object. It implements none of the methods itself: NSXPC decodes a message
@@ -756,6 +757,7 @@ main(void)
 		service = [TelephonyService new];
 		listen_ctserver(dispatch_queue_create("com.hakios.telephonyd.ctserver", DISPATCH_QUEUE_SERIAL));
 		listen_coretelephony(service);
+		listen_calls();
 
 		signal(SIGUSR1, SIG_IGN);
 		usr1 = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGUSR1, 0, dispatch_get_main_queue());

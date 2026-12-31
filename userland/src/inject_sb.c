@@ -632,10 +632,17 @@ signal_view_hook(void)
 	}
 }
 
+#include "call_client.h"
+#include "call_screen.h"
+#include "phone_dial.h"
+
 static void
 cellular_hook(void)
 {
 	signal_view_hook();
+	if (sysctl_int("kern.hakios.cellular_call") >= 0) {
+		call_ui_hook();
+	}
 	{
 		const char *service_selector = "_updateServiceItem:withData:SIMInfo:otherSIMInfo:serviceStringGetter:serviceStringSetter:"
 		    "serviceCrossfadeStringGetter:serviceCrossfadeStringSetter:serviceContentTypeGetter:serviceContentTypeSetter:"
@@ -4015,6 +4022,7 @@ hakios_springboard_init(void)
 			layers();
 		});
 		phone_layout(name);
+		phone_dial_hook(name);
 		return;
 	}
 	caenv();

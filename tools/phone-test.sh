@@ -3,7 +3,7 @@
 # The phone's side above the modem (userland/src/phone) on this machine, under the address and undefined-behaviour
 # sanitizers: tools/phone/sms_test.c, what a text looks like on the air; tools/phone/service_test.c, the daemon's inside, between
 # made-up programs and a made-up back end; tools/phone/loop_test.c, its sockets; tools/phone/sit_test.c, the conversation with the Pixel 10's modem, against a made-up
-# one (tools/phone/modem.c). No radio, no network, no card.
+# one (tools/phone/modem.c); tools/phone/call_number_test.c, what the Galaxy S9's telephonyd dials. No radio, no network, no card.
 # Then the same tests against copies with one mistake in each: every one has to be caught.
 # On Linux and macOS (the checks of a pull request run it on the Mac).
 # usage: tools/phone-test.sh [quick]    quick: without the mistakes. ONLY='text' in the environment: only the mistakes with it in their name
@@ -12,11 +12,12 @@ cd "$(dirname "$0")/.."
 src=userland/src/phone
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-build() {       # build <sms|sit|service|loop> <sources> <output> [more flags]
+build() {       # build <number|sms|sit|service|loop> <sources> <output> [more flags]
 	case $1 in
 	sms) files="tools/phone/sms_test.c $2/sms_pdu.c" ;;
 	sit) files="tools/phone/sit_test.c tools/phone/sit_calls_test.c tools/phone/sit_host.c tools/phone/modem.c $2/sit_client.c $2/sit_calls.c $2/sit_start.c $2/sit_heard.c $2/sit_config.c" ;;
 	loop) files="tools/phone/loop_test.c $2/phone_loop.c $2/phone_service.c $2/phone_texts.c $2/sms_pdu.c" ;;
+	number) files="tools/phone/call_number_test.c" ;;
 	service) files="tools/phone/service_test.c $2/phone_service.c $2/phone_texts.c $2/phone_store.c $2/sms_pdu.c" ;;
 	esac
 	# shellcheck disable=SC2086
@@ -25,7 +26,7 @@ build() {       # build <sms|sit|service|loop> <sources> <output> [more flags]
 # macOS has no timeout(1), and a command that is not there fails like a mistake that is caught: so perl, which both have, and the right
 # code goes through it first and has to pass
 limited() { perl -e 'alarm shift; exec @ARGV or exit 127' 120 "$@"; }
-for t in sms service loop sit; do
+for t in number sms service loop sit; do
 	build $t "$src" "$tmp/$t"
 	mkdir "$tmp/$t.d"
 	limited "$tmp/$t" "$tmp/$t.d"
