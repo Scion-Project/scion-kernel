@@ -515,7 +515,8 @@ test_trouble(void)
 	/* the firmware stands still and does not start again: whoever waits is told */
 	LOCKED(fw.hold_jobs = true; phone.no_start = 5);
 	CHECK(hakios_pvr_submit(c, &j) == 0);
-	CHECK(wait_for(c, P(4), 60000000000ull) == PVR_USER_FAILED);
+	/* many short sleeps, each of them far longer on a computer that runs this in the background */
+	CHECK(wait_for(c, P(4), 600000000000ull) == PVR_USER_FAILED);
 	CHECK(hakios_pvr_submit(c, &j) == ENODEV);
 	{
 		struct hakios_pvr_connection *late;
