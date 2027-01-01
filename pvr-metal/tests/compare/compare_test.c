@@ -83,6 +83,7 @@ static void
 test_far(void)
 {
 	static const uint8_t bytes[3][4] = { { 100, 100, 100, 255 }, { 102, 99, 100, 255 }, { 100, 100, 100, 252 } };
+	static const uint8_t small[3][4] = { { 0x20, 0x43, 0, 0 }, { 0x20, 0x43, 191, 128 }, { 0x21, 0x43, 0, 0 } };
 	static const uint16_t halves[5][4] = { { 0x3c00, 0x7e00, 0x4900, 0 }, { 0x3c08, 0x7e01, 0x4908, 0 }, { 0x3c10, 0x7e00, 0x4900, 0 },
 	    { 0x3c00, 0x3c00, 0x4900, 0 }, { 0x4000, 0x3c00, 0x4900, 0 } };
 	static const uint16_t near[3][4] = { { 5, 0, 300, 0x7e00 }, { 6, 1, 299, 0x7e01 }, { 5, 0, 302, 0x7e00 } };
@@ -93,6 +94,11 @@ test_far(void)
 
 	test_check(test_texel(80, bytes[1], bytes[0], &seen) <= 1 && seen.wrong == 0, "two steps of 255", 0);
 	test_check(test_texel(80, bytes[2], bytes[0], &seen) > 1 && seen.wrong == 1 && seen.parts == 1, "three steps of 255", 0);
+	/* two bytes a pixel: what is behind them is not looked at, and a step of the lowest part is seen */
+	for (uint64_t format = 40; format <= 43; format++) {
+		test_check(test_texel(format, small[1], small[0], &seen) == 0 && seen.wrong == 0, "two bytes, and others behind them", (unsigned)format);
+		test_check(test_texel(format, small[2], small[0], &seen) > 1 && seen.wrong == 1, "one step of a small part", (unsigned)format);
+	}
 	test_check(test_texel(115, halves[1], halves[0], &seen) <= 1 && seen.worst > 0, "halves near each other, and two that are no numbers", 0);
 	test_check(test_texel(115, halves[2], halves[0], &seen) > 1, "halves a hundredth and a half apart", 0);
 	test_check(test_texel(115, halves[0], halves[3], &seen) > 100 && seen.open == 0, "no number for one", 0);
