@@ -36,6 +36,8 @@ python3 pvr-metal/tests/air/four.py "$tmp/ll"
 for k in sets_cs set_tint_fs last_texture_cs past_texture_cs links_vs links_fs four_vs four_fs four_number_fs four_mask_fs four_inside_fs grid_cs; do
 	"$LLVM_AS" "$tmp/ll/pvr_$k.ll" -o "$tmp/air/pvr_$k.bc"
 done
+# the core is software, and on a busy computer a job of it can take more than the five seconds the driver's watchdog gives a GPU
+export MM_WATCHDOG_S=${MM_WATCHDOG_S:-120}
 python3 - "$tmp" "$OUT" <<'PY'
 import concurrent.futures, glob, os, platform, shlex, shutil, subprocess, sys
 tmp, out = sys.argv[1:]
