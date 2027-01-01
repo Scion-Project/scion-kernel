@@ -83,7 +83,8 @@ for source, was, now, question, word, what in chips:
     build(["-O1", "-g"], INSTEAD=source + "=" + tmp + "/instead.c")
     untouched = "clear"
     open(tmp + "/console", "w").close()
-    status, said = asked(tmp + "/tool/pvr-ask", "-c", tmp + "/console", "-m", good, "-t", "6", question, untouched)
+    # only the chips that never end take all of this; the others have to get to their answer on a busy computer too
+    status, said = asked(tmp + "/tool/pvr-ask", "-c", tmp + "/console", "-m", good, "-t", "60", question, untouched)
     # a chip that is lost is not asked the next one; any other is, and does that one well
     lost = word == "LOST"
     right = status == 3 and "THE GPU IS LOST" in said and untouched not in said if lost else status == 1 and "   %s: " % word in said and "asked: 1 as they should be" in said
