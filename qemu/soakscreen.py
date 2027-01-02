@@ -12,18 +12,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import touch                                                        # noqa: E402
 
 BASE, W, H, STRIDE = 0x80000000, 1080, 2424, 4320                   # scion.fb= of the lga scripts, XRGB8888
+CORNER = 0.03, 0.012                                                # the status bar's left end: a tap there does nothing
 TICK = 9                                                            # seconds between two taps that keep the display on
 
 
 class Phone:
     def __init__(self, run, slow=1):
         self.run, self.slow = run, slow                         # slow: how many seconds here are one of the system's (README.md)
+        self.idle = CORNER                                      # where a wait taps
         os.environ['QEMU_QMP'] = os.path.join(run, 'qmp')
         self.qmp = touch.Qmp()
         self.log = open(os.path.join(run, 'log'), 'rb')
         self.lines, self.power, self.clock = 0, None, None      # power: None until CoreAnimation has spoken of it
         self.touched = 0                                        # when a finger was last on the screen
-        self.programs = []                                      # started since somebody emptied it
+        self.programs, self.crashed = [], []                    # started, and ended by themselves, since somebody emptied them
 
     def follow(self):
         """Read on in the serial log: how many lines, whether the display is on, the sampler's last clock."""
@@ -33,6 +35,8 @@ class Phone:
                 self.power = None if b'CA power ?' in line else b'CA power OFF' not in line
             elif line.startswith(b'exec ') and line != b'exec xpcproxy\n':
                 self.programs.append(line[5:].decode('utf-8', 'replace').strip())
+            elif line.startswith(b'CRASH ') and b'] sig ' in line:              # its name has at most 16 letters
+                self.crashed.append(line[6:line.index(b'[')].decode('utf-8', 'replace'))
             elif line.startswith(b'SOAK T '):
                 self.clock = [round(time.time(), 1)] + [float(v) for v in line.split()[2:4]]
 
@@ -63,7 +67,7 @@ class Phone:
         while time.time() < end:
             time.sleep(min(1, max(0.1, end - time.time())))
             if awake and time.time() - self.touched > TICK * self.slow:
-                self.tap(0.03, 0.012)
+                self.tap(*self.idle)
         self.follow()
 
     def frame(self):

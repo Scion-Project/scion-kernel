@@ -5,10 +5,12 @@
 usage: soak.py RUNDIR SECONDS [--only NAME,...] [--pictures DIR] [--slow N]
   RUNDIR holds QEMU's socket "qmp" and its serial log "log" (qemu/run-lga-ufs.sh). Written there:
     marks.jsonl   one line per thing done: host time, line of the log at its start, name, seconds, how it ended, picture
+                  and the programs that crashed meanwhile
   Stops before SECONDS when QEMU ends or the file RUNDIR/stop appears. tools/ios27/soak/soak-report.py reads the marks and the log.
 
 A thing done starts and must end on the Home Screen. Ends: ok; blank (one colour where a program should be); same (Home never went
-away); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by its time, times are only written down.
+away, or is back); ended (the program crashed); away (Home did not come back by the gestures). Emulation is slow: nothing is judged by
+its time, times are only written down.
 iOS locks itself 30 seconds after the last touch, so a wait taps the status bar's left corner every 9 seconds, which does nothing.
 """
 import argparse
@@ -18,7 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from soakscreen import Phone, alert, change, colours, drawn, first_page, is_home, png  # noqa: E402
+from soakscreen import CORNER, Phone, alert, change, colours, drawn, first_page, is_home, png  # noqa: E402
 
 # the Home Screen of a new iPhone, places as fractions of the screen
 COLUMNS, ROWS = (0.137, 0.378, 0.622, 0.863), (0.355, 0.473, 0.590, 0.708)
@@ -28,8 +30,12 @@ APPS = {name: (COLUMNS[i % 4], ROWS[i // 4]) for i, name in enumerate(GRID)}
 APPS.update({name: (x, 0.930) for name, x in zip(DOCK, COLUMNS)})
 PAGE2 = 'Weather Stocks FindMy Home Podcasts Books Fitness Watch Contacts Files Preview Utilities Reminders iTunesStore Translate Freeform Journal Tips'
 APPS2 = {name: (COLUMNS[i % 4], 0.12 + 0.1175 * (i // 4)) for i, name in enumerate(PAGE2.split())}
-# the places in an open folder
-FOLDER = tuple((x, y) for y in (0.40, 0.52, 0.64) for x in (0.26, 0.50, 0.74))
+# the places in an open folder (the middle of the icons: a touch between an icon and its name is lost now and then)
+FOLDER = tuple((x, y) for y in (0.36, 0.483, 0.605) for x in (0.26, 0.50, 0.74))
+# the program behind a name, where it is another
+PROGRAMS = dict(p.split('=') for p in '''Calendar=MobileCal Mail=MobileMail Notes=MobileNotes Clock=MobileTimer TV=AppleTV Wallet=Passbook
+Settings=Preferences Phone=MobilePhone Safari=MobileSafari Messages=MobileSMS Watch=Bridge iTunesStore=MobileStore
+Translate=SequoiaTranslator'''.split())
 # rows of a list (Settings), and how many screens of it are gone through
 LIST, PAGES = tuple(0.16 + 0.085 * i for i in range(9)), 5
 
@@ -106,20 +112,44 @@ class Soak:
             return
         p.follow()
         p.programs.clear()
-        at, line, before = time.time(), p.lines, p.frame()
-        act()
-        now, seconds = self.settle(before, limit)
-        end = 'same' if is_home(now) and change(before, now) < 0.05 else 'ok'
+        p.crashed.clear()
+        at, line = time.time(), p.lines
+        for attempts in (0,) if act in (self.settings, self.lock) else (1, 0):      # a busy system loses a touch now and then
+            before = p.frame()
+            opened = act()
+            if opened is False:                                     # did not get as far as the program: nothing that comes now is it
+                now, seconds, end = p.frame(), time.time() - at, 'same'
+                if not attempts or not self.home():
+                    break
+                continue
+            if isinstance(opened, bytes):                           # what it went through on the way is not the program either
+                before = opened
+            now, seconds = self.settle(before, limit)
+            for _ in range(3):                                      # another program's question over this one is not this one drawing
+                question = alert(now)
+                if not question:
+                    break
+                p.tap(*question)
+                self.mark(at=round(time.time(), 1), line=p.lines, name='alert', end='closed', over=name)
+                now, more = self.settle(now, limit / 3)
+                seconds += more
+            end = 'same' if change(before, now) < 0.05 or is_home(now) else 'ok'
+            if end == 'ok' or not attempts or not self.home():
+                break
         for step in after if end == 'ok' else ():
             step()
             p.wait(6)
         now = p.frame()
         share, colour = colours(now)
-        if end == 'ok' and share >= 0.999:
-            end = 'blank'
+        if end == 'ok':                                             # Home in motion looks like a program: a touch that missed, or one that ended
+            end = 'blank' if share >= 0.999 else 'same' if is_home(now) else 'ok'
+        p.follow()
+        if PROGRAMS.get(name, name)[:16] in p.crashed:
+            end = 'ended'
         picture = 'r%d-%s.png' % (self.round, name)
         png(now, os.path.join(self.pictures, picture))
-        self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3), picture=picture, programs=p.programs[:20])
+        self.mark(at=round(at, 1), line=line, name=name, end=end, seconds=round(seconds), colour=colour, share=round(share, 3),
+                  picture=picture, programs=p.programs[:20], crashed=p.crashed[:20])
 
     def scroll(self):
         self.phone.swipe(0.5, 0.75, 0.5, 0.35, 250)
@@ -132,14 +162,44 @@ class Soak:
                     self.phone.tap(x0 + 0.1 * row.index(ch), y)
             time.sleep(1.2)
 
-    def folder(self, i):
-        """The app at place `i` of the folder Utilities on the second page."""
+    def second_page(self):
         p = self.phone
-        p.swipe(0.95, 0.8, 0.05, 0.8)
-        p.wait(3 + p.slow)
+        for _ in range(4):
+            p.swipe(0.95, 0.8, 0.05, 0.8)
+            p.wait(3 + p.slow)
+            if is_home(p.frame()) and not first_page(p.frame()):
+                break
+        p.wait(1 + p.slow)
+        return p.frame()
+
+    def on_second_page(self, at):
+        page = self.second_page()
+        self.phone.tap(*at)
+        return page
+
+    def folder(self, i):
+        """The app at place `i` of the folder Utilities on the second page; the picture of the open folder, False when it did not open."""
+        p = self.phone
+        closed = self.second_page()
+        p.idle = FOLDER[8]                                             # empty, on the page and in the folder: a tap beside a folder closes it
+        try:
+            return self.open_folder(closed, i)
+        finally:
+            p.idle = CORNER
+
+    def open_folder(self, closed, i):
+        p = self.phone
         p.tap(*APPS2['Utilities'])
-        p.wait(4 + 2 * p.slow)
+        for _ in range(4):                                             # a busy system opens it after minutes; a tap meant for the folder would
+            self.settle(closed, 60)                                    # start what is under it on the Home Screen, or nothing
+            if not is_home(p.frame()):
+                break
+        else:
+            return False
+        p.wait(6 * p.slow)                                             # slow enough to look still while it opens, and it takes no tap until then
+        opened = p.frame()
         p.tap(*FOLDER[i])
+        return opened
 
     def settings(self):
         """Every page the first screens of Settings lead to, and back from each by a stroke from the left edge."""
@@ -178,11 +238,11 @@ class Soak:
         for i, name in enumerate('VoiceMemos Compass Measure Magnifier Calculator Shortcuts Passwords'.split()):
             yield name, lambda i=i: self.folder(i), 150, ()
         for name, at in APPS2.items():
-            yield name, lambda at=at: (p.swipe(0.95, 0.8, 0.05, 0.8), p.wait(3 + p.slow), p.tap(*at)), 150, [self.scroll]
+            yield name, lambda at=at: self.on_second_page(at), 150, [self.scroll]
         yield 'control-centre', lambda: p.swipe(0.92, 0.003, 0.92, 0.45), 60, ()
         yield 'notification-centre', lambda: p.swipe(0.2, 0.003, 0.2, 0.6), 60, ()
         yield 'today', lambda: p.swipe(0.1, 0.5, 0.95, 0.5), 60, [self.scroll]
-        yield 'app-library', lambda: (p.swipe(0.95, 0.8, 0.05, 0.8), p.wait(4 + 2 * p.slow), p.swipe(0.95, 0.8, 0.05, 0.8)), 60, [self.scroll]
+        yield 'app-library', lambda: (self.second_page(), p.swipe(0.95, 0.8, 0.05, 0.8)), 60, [self.scroll]
         yield 'search', lambda: p.tap(0.5, 0.838), 90, [lambda: self.type('clock')]
         yield 'switcher', lambda: p.swipe(0.5, 0.996, 0.5, 0.60, 1200), 60, [lambda: p.swipe(0.3, 0.5, 0.9, 0.5)]
         yield 'lock', self.lock, 60, ()
@@ -201,6 +261,9 @@ class Soak:
     def start(self):
         """Until the system has drawn something for the first time (many minutes): nothing is touched, a touch would only slow it down."""
         self.phone.follow()
+        with open(self.marks.name) as f:
+            if '"name": "start"' in f.read():                       # a second driver in one run: what is up now may be a black program
+                return
         while not self.over() and not (self.phone.power and drawn(self.phone.frame())):
             if self.phone.power is False:                           # it was on and went to sleep before this began
                 self.phone.button('lock')
