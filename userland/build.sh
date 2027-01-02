@@ -233,6 +233,7 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.sb.dylib SpringBoard MobilePhone InCallService
 /redwood/lib/libhakios.media.dylib mediaserverd
 /redwood/lib/libhakios.app.dylib Sileo
+/redwood/lib/libhakios.motion.dylib Compass
 /redwood/lib/libhakios.tweaks.dylib Preferences
 /redwood/lib/libhakios.locationd.dylib locationd"}
 [ -n "$BT" ] && INJECT="$INJECT
@@ -521,6 +522,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c
+		# ... and inside Compass: device motion (the heading its dial turns by) from the raw sensors (src/inject_motion.m)
+		$DYN -Wall -Wextra -Wno-unused-parameter -fobjc-arc -dynamiclib -install_name /redwood/lib/libhakios.motion.dylib \
+			-framework Foundation -framework CoreMotion -o obj/libhakios.motion.dylib src/inject_motion.m
 		# ... and inside BlueTool, so that it runs the Galaxy S9's Bluetooth scripts (BT=1, src/inject_bluetool.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.bluetool.dylib -framework CoreFoundation -lMobileGestalt \
 			-o obj/libhakios.bluetool.dylib src/inject_bluetool.c
@@ -837,6 +841,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	cp obj/libhakios.dylib obj/libhakios.sb.dylib root/lib/
 	[ -f obj/libhakios.media.dylib ] && cp obj/libhakios.media.dylib root/lib/     # (as with cpu_test)
 	[ -f obj/libhakios.app.dylib ] && cp obj/libhakios.app.dylib root/lib/
+	[ -f obj/libhakios.motion.dylib ] && cp obj/libhakios.motion.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	if [ -f obj/libhakios.touchid.dylib ]; then cp obj/libhakios.touchid.dylib root/lib/; fi
 	[ -f obj/libhakios.locationd.dylib ] && cp obj/libhakios.locationd.dylib root/lib/
