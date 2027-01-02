@@ -43,6 +43,9 @@ On top, and only ever lower:
 - **In use (SIOP)**: while the panel is lit, or its level is not known yet, 1200 mA in and 1000 mA charge (S9 DTS:
   `battery,siop_input_limit_current = <1200>`, `siop_charging_limit_current = <1000>`). Samsung applies these when its
   thermal service lowers `siop_level`; here the panel's brightness (`hakios_panel_level()`, 0 = dark) stands in for "in use".
+- **A wall charger that raises its voltage by itself** (VBUS 5.5-10.5 V, no 9 V asked for): 1200 mA in, inside the 9 V
+  conditions only (battery above 15 and up to 39 C, the charger's thermistor read and under 44 C, under 98 %); out of them once, 500 mA
+  until the cable is pulled. In use (SIOP) it is Samsung's high-voltage limit, 500 mA.
 - **A computer on the USB link** (the gadget configured by a host): at most the CDP's 1500/1500 mA, whatever the MUIC called
   the port (a Mac's port was seen detected as a wall charger, and a Mac cut its port when a phone drew 1.7-2.0 A).
 

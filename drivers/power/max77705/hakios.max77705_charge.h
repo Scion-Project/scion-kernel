@@ -288,7 +288,8 @@ struct chg_state {
 	bool stopped_hot, stopped_cold, reduced;        /* the bands' hysteresis */
 	bool full;              /* the charger said done; charging again at the recharge condition */
 	bool expired;           /* the session's time ran out: nothing until the cable goes */
-	bool afc_failed;        /* the 9 V request went wrong once: not again until the cable goes */
+	bool afc_failed;        /* the 9 V request went wrong once, or a charger that raised VBUS by itself left the 9 V
+	                         * conditions: neither again until the cable goes */
 	bool latched_off;       /* a fault (a read-back that differed, the float above 4350 mV, an implausible
 	                         * temperature, 45 C): charging off, nothing written but that, until the cable goes */
 	uint32_t session_start_s, charging_s, last_s;
@@ -516,11 +517,20 @@ chg_step(struct chg_state *s, const struct chg_in *in)
 	 * the input held at the pre-AFC limit, or the type's own if that is lower (a computer's plain port, 475 mA).
 	 * With AFC off no request can be on its way: a wall charger that stays at 5.5-10.5 V went there by itself (seen on
 	 * an S9: VBADC 2, then 4 for the whole session, the battery not rising at 500 mA). It gets CHG_RAISED_INPUT_MA, under
-	 * Samsung's 1650 mA at 9 V for these phones; the charge current and every stop above are unchanged. */
+	 * Samsung's 1650 mA at 9 V for these phones, inside the 9 V conditions only (chg_fast_band(): the charger's thermistor
+	 * read and under 44.0 C among them). Out of them once, or after any stop above: the pre-AFC limit until the cable goes
+	 * (afc_failed), as the band has no hysteresis. The charge current and every stop above are unchanged. */
 	if (s->type != CHG_AFC_9V && in->vbadc > VBADC_5V_MAX) {
-		uint32_t most = s->type == CHG_DCP && !in->afc_wanted && in->vbadc <= VBADC_9V_MAX ?
-		    CHG_RAISED_INPUT_MA : CHG_PRE_AFC_INPUT_MA;
+		uint32_t most = CHG_PRE_AFC_INPUT_MA;
 
+		if (s->type == CHG_DCP && !in->afc_wanted && in->vbadc <= VBADC_9V_MAX) {
+			if (!chg_fast_band(in)) {
+				s->afc_failed = true;
+			}
+			if (!s->afc_failed) {
+				most = CHG_RAISED_INPUT_MA;
+			}
+		}
 		if (o.input_ma > most) {
 			o.input_ma = most;
 		}
@@ -607,13 +617,15 @@ chg_readback_ok(uint8_t wrote, uint8_t read, uint8_t mask)
 #define CHG_SIOP_HV_INPUT_MA    500u
 #define CHG_SIOP_HV_CHARGE_MA   1000u
 
-/* the phone's own SIOP numbers (the same as the S9's on the S9+ and the Note9); NULL: the S9's */
+/* the phone's own SIOP numbers (the same as the S9's on the S9+ and the Note9); NULL: the S9's. The high-voltage ones for a
+ * 9 V session and for any other with VBUS above 5.5 V (vbadc), whoever raised it. */
 static inline void
-chg_siop_cap_phone(struct chg_out *o, enum chg_type type, const struct chg_phone *p)
+chg_siop_cap_phone(struct chg_out *o, enum chg_type type, uint8_t vbadc, const struct chg_phone *p)
 {
-	uint32_t in_max = type == CHG_AFC_9V ? (p ? p->siop_hv_input_ma : CHG_SIOP_HV_INPUT_MA) :
+	bool hv = type == CHG_AFC_9V || vbadc > VBADC_5V_MAX;
+	uint32_t in_max = hv ? (p ? p->siop_hv_input_ma : CHG_SIOP_HV_INPUT_MA) :
 	    (p ? p->siop_input_ma : CHG_SIOP_INPUT_MA);
-	uint32_t cc_max = type == CHG_AFC_9V ? (p ? p->siop_hv_charge_ma : CHG_SIOP_HV_CHARGE_MA) :
+	uint32_t cc_max = hv ? (p ? p->siop_hv_charge_ma : CHG_SIOP_HV_CHARGE_MA) :
 	    (p ? p->siop_charge_ma : CHG_SIOP_CHARGE_MA);
 
 	if (o->input_ma > in_max) {
@@ -625,9 +637,9 @@ chg_siop_cap_phone(struct chg_out *o, enum chg_type type, const struct chg_phone
 }
 
 static inline void
-chg_siop_cap(struct chg_out *o, enum chg_type type)
+chg_siop_cap(struct chg_out *o, enum chg_type type, uint8_t vbadc)
 {
-	chg_siop_cap_phone(o, type, NULL);
+	chg_siop_cap_phone(o, type, vbadc, NULL);
 }
 
 /*

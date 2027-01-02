@@ -39,7 +39,7 @@
  * and S9+ (max77705_afc=1 turns it on there).
  * max77705_siop=0: the guard's in-use limit (SIOP) off; it is on with the guard unless this says 0.
  * On top of the rules, only ever lower: max77705_siop=1 (the default with the guard; 0 turns it off) Samsung's "in use"
- * limit while the panel is lit or its level is not known (1200 mA in, 1000 mA charge); and a computer on the USB link (the
+ * limit while the panel is lit or its level is not known (1200 mA in, 500 with VBUS above 5.5 V, 1000 mA charge); and a computer on the USB link (the
  * gadget configured) holds the limits at the CDP's, 1500/1500 mA, whatever the MUIC called the port. The 5 V limits, the
  * bands and SIOP are the same on all three phones in Samsung's trees; only the cold-band current differs.
  */
@@ -142,9 +142,9 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	in.temp_ok = last_adc >= 0;     /* battery_temperature() gives 25 C when the ADC does not answer: not a reading */
 	in.temp_dc = b->temperature_hundredths / 10;
 #ifndef EXYNOS_MAX77865                 /* (the S8's MAX77865: no thermistor ADC known, so no charger temperature and no 9 V) */
-	if (chg_afc != 0) {
+	if (chg_afc != 0 || in.vbadc > VBADC_5V_MAX) {
 		int raw = -1;
-		int32_t t = battery_temperature(ADC_CHANNEL_CHG, &raw);      /* (only for 9 V: AFC's rule) */
+		int32_t t = battery_temperature(ADC_CHANNEL_CHG, &raw);      /* (only for 9 V and a VBUS raised without it: AFC's rule) */
 
 		in.chg_temp_ok = raw >= 0;
 		in.chg_temp_dc = t / 10;
@@ -160,7 +160,7 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	siop = chg_siop != 0 && level != 0 && !hakios_panel_asleep();
 	host = hakios_usb_gadget_host();
 	if (o.enable && siop) {
-		chg_siop_cap_phone(&o, chg_st.type, chg_phone);
+		chg_siop_cap_phone(&o, chg_st.type, in.vbadc, chg_phone);
 	}
 	if (o.enable && host) {
 		chg_host_cap_phone(&o, chg_phone);
@@ -170,11 +170,12 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	if (!chg_said || chg_st.type != chg_last_type || o.why != chg_last.why || o.enable != chg_last.enable ||
 	    o.input_ma != chg_last.input_ma || o.charge_ma != chg_last.charge_ma || siop != chg_last_siop ||
 	    host != chg_last_host) {
-		say("max77705: chg: %s; %s; %s, input %u mA, charge %u mA%s%s; battery %d.%d C%s, %u %%, %u mV; BC_STATUS %#x "
+		say("max77705: chg: %s; %s; %s, input %u mA, charge %u mA%s%s; battery %d.%d C%s, charger %d.%d C%s, %u %%, %u mV; BC_STATUS %#x "
 		    "VBADC %u; CNFG_00 %#x _02 %#x _04 %#x _06 %#x _09 %#x; DTLS %#x %#x\n",
 		    chg_phone->limits[chg_st.type < CHG_TYPES ? chg_st.type : CHG_NONE].name, chg_why_name(o.why),
 		    o.enable ? "on" : "off", o.input_ma, o.charge_ma, siop ? ", in use (SIOP)" : "", host ? ", a computer on the link" : "",
-		    in.temp_dc / 10, (in.temp_dc < 0 ? -in.temp_dc : in.temp_dc) % 10, in.temp_ok ? "" : " (NOT READ)", in.soc,
+		    in.temp_dc / 10, (in.temp_dc < 0 ? -in.temp_dc : in.temp_dc) % 10, in.temp_ok ? "" : " (NOT READ)",
+		    in.chg_temp_dc / 10, (in.chg_temp_dc < 0 ? -in.chg_temp_dc : in.chg_temp_dc) % 10, in.chg_temp_ok ? "" : " (not read)", in.soc,
 		    in.vcell_mv, in.bc, in.vbadc, in.cnfg00, in.cnfg02, in.cnfg04, cnfg06, in.cnfg09, in.dtls00, in.dtls01);
 		chg_said = true;
 		chg_last = o;
