@@ -21,6 +21,8 @@
  *     the band, with the input at 500 mA meanwhile; a good answer only with result 0 and VBADC 5-7 both ways; 9 V dropped
  *     (5 V asked, 500 mA) when the battery or the charger's thermistor leaves the band, VBUS leaves 7.5-10.5 V, or a fault;
  *     after a drop or a bad answer not asked again on that cable; asked again after the cable goes and comes;
+ *   - a wall charger that raised VBUS by itself with AFC off: 1200 mA inside the 9 V conditions only, 500 once it left
+ *     them until the cable goes, and 500 in use (SIOP);
  *   - the read-back check;
  *   - the iOS 16.5 guard's limits on top (max77705_chg=2): SIOP (1200/1000 mA, 500/1000 at 9 V) and a computer on the link
  *     (the CDP's 1500/1500 mA, no 9 V) only ever lower, for every input and charge current;
@@ -431,6 +433,28 @@ afc(void)
 	in.vbadc = 3;
 	o = to_ask(&s, &in, 5);
 	CHECK(!o.ask_9v && o.input_ma == CHG_PRE_AFC_INPUT_MA, "VBUS above 5.5 V on a plain DCP: no request, 500 mA");
+	/* the same with AFC off: 1200 mA on a wall charger from 5.5 to 10.5 V, 500 above it and for every other type */
+	for (unsigned v = 0; v <= 15; v++) {
+		static const uint8_t bcs[] = { BC_SDP, BC_CDP, BC_DCP };
+
+		for (unsigned k = 0; k < 3; k++) {
+			struct chg_state s3;
+			struct chg_in in3 = healthy(bcs[k], 0);
+			struct chg_out o3;
+			uint32_t type_ma = k == 0 ? 475 : k == 1 ? 1500 : 1800;
+			uint32_t want = v <= VBADC_5V_MAX ? type_ma : k == 2 && v <= 7 ? 1200 : type_ma < 500 ? type_ma : 500;
+
+			chg_state_reset(&s3, 0);
+			in3.vbadc = (uint8_t)v;
+			in3.afc_wanted = false;
+			o3 = chg_step(&s3, &in3);
+			CHECK(o3.input_ma == want && !o3.ask_9v, "AFC off, type %u, VBADC %u: %u mA, not %u", k, v, o3.input_ma, want);
+			in3.temp_dc = 420;
+			in3.now_s = 10;
+			o3 = chg_step(&s3, &in3);
+			CHECK(!o3.enable && o3.input_ma <= 500, "AFC off, hot, VBADC %u: charging on or %u mA", v, o3.input_ma);
+		}
+	}
 
 	/* the good path */
 	chg_state_reset(&s, 0);
@@ -538,6 +562,71 @@ afc(void)
 	CHECK(s.type == CHG_CDP && o.input_ma <= 1500, "9 V, then the MUIC says CDP: CDP limits (%u)", o.input_ma);
 }
 
+/* a wall charger that raised VBUS by itself, AFC off: 1200 mA inside the 9 V conditions, 500 once out of them on that cable */
+static void
+raised(void)
+{
+	static const struct { const char *what; int32_t temp, ctemp; bool cok; uint32_t soc; bool on; } out[] = {
+		{ "the charger at 44.0 C", 300, 440, true, 50, true }, { "the charger at 70.0 C", 300, 700, true, 50, true },
+		{ "the charger's thermistor not read", 300, 300, false, 50, true }, { "the battery at 39.1 C", 391, 300, true, 50, true },
+		{ "the battery at 40.5 C", 405, 300, true, 50, true }, { "the battery at 15.0 C", 150, 300, true, 50, true },
+		{ "98 %", 300, 300, true, 98, true }, { "the battery at 41.0 C", 410, 300, true, 50, false },
+	};
+
+	for (uint8_t v = VBADC_5V_MAX + 1; v <= VBADC_9V_MAX; v++) {
+		for (unsigned i = 0; i < sizeof(out) / sizeof(out[0]); i++) {
+			for (unsigned first = 0; first < 2; first++) {         /* from the start, and in a session at 1200 mA */
+				struct chg_state s;
+				struct chg_in good = healthy(BC_DCP, 1), bad, gone = healthy(BC_NONE, 20);
+				struct chg_out o;
+
+				good.vbadc = v;
+				bad = good;
+				bad.temp_dc = out[i].temp;
+				bad.chg_temp_dc = out[i].ctemp;
+				bad.chg_temp_ok = out[i].cok;
+				bad.soc = out[i].soc;
+				bad.now_s = 5;
+				chg_state_reset(&s, 0);
+				if (!first) {
+					o = chg_step(&s, &good);
+					CHECK(o.enable && o.input_ma == 1200 && o.charge_ma == 2100, "raised, VBADC %u: %u/%u", v, o.input_ma, o.charge_ma);
+				}
+				o = chg_step(&s, &bad);
+				CHECK(o.enable == out[i].on && o.input_ma == 500 && !o.ask_9v && !o.ask_5v, "raised, %s: %u mA", out[i].what, o.input_ma);
+				good.now_s = 10;
+				o = chg_step(&s, &good);
+				CHECK(o.enable && o.input_ma == 500, "raised, after %s: %u mA on the same cable", out[i].what, o.input_ma);
+				(void)chg_step(&s, &gone);
+				good.now_s = 30;
+				o = chg_step(&s, &good);
+				CHECK(o.enable && o.input_ma == 1200, "raised, a new cable after %s: %u mA", out[i].what, o.input_ma);
+			}
+		}
+		for (int32_t c = 300; c <= 500; c++) {
+			struct chg_state s;
+			struct chg_in in = healthy(BC_DCP, 1);
+
+			in.vbadc = v;
+			in.chg_temp_dc = c;
+			chg_state_reset(&s, 0);
+			CHECK(chg_step(&s, &in).input_ma == (c < T_CHG_FAST_MAX_DC ? 1200u : 500u), "raised, the charger at %d", c);
+		}
+	}
+	/* in use: Samsung's high-voltage limit with VBUS above 5.5 V, whatever the type; the 5 V one at 5 V */
+	for (uint8_t v = 0; v <= 15; v++) {
+		struct chg_state s;
+		struct chg_in in = healthy(BC_DCP, 1);
+		struct chg_out o;
+
+		in.vbadc = v;
+		chg_state_reset(&s, 0);
+		o = chg_step(&s, &in);
+		chg_siop_cap(&o, s.type, in.vbadc);
+		CHECK(o.input_ma == (v <= VBADC_5V_MAX ? 1200u : 500u) && o.charge_ma == 1000, "in use, VBADC %u: %u/%u", v, o.input_ma, o.charge_ma);
+	}
+}
+
 /* every input that matters, for every state reached from them: the invariants */
 static void
 grid(void)
@@ -584,7 +673,9 @@ grid(void)
 		    "input %u above type %d's", o.input_ma, s.type);
 		CHECK(o.charge_ma <= chg_limits[s.type].charge_ma, "charge %u above type %d's", o.charge_ma, s.type);
 		CHECK(o.input_ma <= 1800 && o.charge_ma <= 2150, "never above Samsung's highest");
-		CHECK(s.type == CHG_AFC_9V || in.vbadc <= VBADC_5V_MAX || o.input_ma <= CHG_PRE_AFC_INPUT_MA,
+		CHECK(s.type == CHG_AFC_9V || in.vbadc <= VBADC_5V_MAX || o.input_ma <= CHG_PRE_AFC_INPUT_MA ||
+		    (o.enable && s.type == CHG_DCP && !in.afc_wanted && in.vbadc <= VBADC_9V_MAX && o.input_ma <= CHG_RAISED_INPUT_MA &&
+		    chg_fast_band(&in)),
 		    "VBUS %u outside a 9 V session: input %u", in.vbadc, o.input_ma);
 		CHECK(!o.ask_9v || (afc_on && chg_type_of_bc(in.bc) == CHG_DCP && in.temp_dc > T_FAST_MIN_DC &&
 		    in.temp_dc <= T_FAST_MAX_DC && in.chg_temp_dc < T_CHG_FAST_MAX_DC && in.soc < RECHARGE_SOC &&
@@ -609,7 +700,7 @@ caps(void)
 				struct chg_out o = { .enable = true, .input_ma = in_ma, .charge_ma = cc_ma, .ask_9v = true };
 				struct chg_out h = o;
 
-				chg_siop_cap(&o, (enum chg_type)t);
+				chg_siop_cap(&o, (enum chg_type)t, VBADC_5V_MAX);
 				CHECK(o.input_ma <= in_ma && o.charge_ma <= cc_ma, "SIOP raised a limit");
 				CHECK(o.input_ma <= (t == CHG_AFC_9V ? 500u : 1200u) && o.charge_ma <= 1000u,
 				    "SIOP type %d: %u/%u", t, o.input_ma, o.charge_ma);
@@ -630,7 +721,7 @@ caps(void)
 		chg_state_reset(&s, 100);
 		o = chg_step(&s, &in);
 		CHECK(o.enable && o.input_ma == 1800 && o.charge_ma == 2100, "DCP %u/%u", o.input_ma, o.charge_ma);
-		chg_siop_cap(&o, s.type);
+		chg_siop_cap(&o, s.type, in.vbadc);
 		CHECK(o.input_ma == 1200 && o.charge_ma == 1000, "DCP in use %u/%u", o.input_ma, o.charge_ma);
 		o = chg_step(&s, &in);
 		chg_host_cap(&o);
@@ -696,6 +787,7 @@ main(void)
 	session();
 	full();
 	afc();
+	raised();
 	grid();
 	caps();
 	tstop();

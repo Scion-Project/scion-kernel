@@ -242,7 +242,7 @@ phones(void)
 					o = chg_step(&s, &in);
 				}
 				if (o.enable && siop) {
-					chg_siop_cap_phone(&o, s.type, p);
+					chg_siop_cap_phone(&o, s.type, in.vbadc, p);
 				}
 				if (o.enable && host) {
 					chg_host_cap_phone(&o, p);
@@ -279,7 +279,7 @@ phones(void)
 			chg_state_reset(&s, 100);
 			o = chg_step(&s, &in);
 			CHECK(o.enable && o.input_ma == 1800 && o.charge_ma == 2100, "%s DCP %u/%u", p->platform, o.input_ma, o.charge_ma);
-			chg_siop_cap_phone(&o, s.type, p);
+			chg_siop_cap_phone(&o, s.type, in.vbadc, p);
 			CHECK(o.input_ma == 1200 && o.charge_ma == 1000, "%s DCP in use %u/%u", p->platform, o.input_ma, o.charge_ma);
 			in.temp_dc = 120;
 			in.now_s++;
