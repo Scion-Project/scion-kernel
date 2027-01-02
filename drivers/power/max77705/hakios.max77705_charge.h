@@ -207,6 +207,7 @@ chg_phone_of(const char *platform)
 
 #define CHG_FLOAT_MAX_MV        4350u   /* chg_float_voltage */
 #define CHG_PRE_AFC_INPUT_MA    500u    /* pre_afc_input_current: the input limit while the voltage is asked for */
+#define CHG_RAISED_INPUT_MA     1200u   /* ours: a wall charger that raised VBUS by itself, 5.5-10.5 V, 9 V never asked for */
 #define CHG_LOW_TEMP_CHARGE_MA  700u    /* swelling_low_temp_current */
 
 /* BC_STATUS -> the type. ChgTyp 1 with DCDTmo, or ChgTyp 1/2 with a special PrChgTyp, is not a plain port (Samsung's
@@ -512,9 +513,17 @@ chg_step(struct chg_state *s, const struct chg_in *in)
 		}
 	}
 	/* VBUS above 5.5 V without a 9 V session in force (a request on its way, or a charger that went up by itself):
-	 * the input held at the pre-AFC limit, or the type's own if that is lower (a computer's plain port, 475 mA) */
-	if (s->type != CHG_AFC_9V && in->vbadc > VBADC_5V_MAX && o.input_ma > CHG_PRE_AFC_INPUT_MA) {
-		o.input_ma = CHG_PRE_AFC_INPUT_MA;
+	 * the input held at the pre-AFC limit, or the type's own if that is lower (a computer's plain port, 475 mA).
+	 * With AFC off no request can be on its way: a wall charger that stays at 5.5-10.5 V went there by itself (seen on
+	 * an S9: VBADC 2, then 4 for the whole session, the battery not rising at 500 mA). It gets CHG_RAISED_INPUT_MA, under
+	 * Samsung's 1650 mA at 9 V for these phones; the charge current and every stop above are unchanged. */
+	if (s->type != CHG_AFC_9V && in->vbadc > VBADC_5V_MAX) {
+		uint32_t most = s->type == CHG_DCP && !in->afc_wanted && in->vbadc <= VBADC_9V_MAX ?
+		    CHG_RAISED_INPUT_MA : CHG_PRE_AFC_INPUT_MA;
+
+		if (o.input_ma > most) {
+			o.input_ma = most;
+		}
 	}
 	if (o.ask_9v) {
 		o.input_ma = CHG_PRE_AFC_INPUT_MA;

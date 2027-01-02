@@ -431,6 +431,28 @@ afc(void)
 	in.vbadc = 3;
 	o = to_ask(&s, &in, 5);
 	CHECK(!o.ask_9v && o.input_ma == CHG_PRE_AFC_INPUT_MA, "VBUS above 5.5 V on a plain DCP: no request, 500 mA");
+	/* the same with AFC off: 1200 mA on a wall charger from 5.5 to 10.5 V, 500 above it and for every other type */
+	for (unsigned v = 0; v <= 15; v++) {
+		static const uint8_t bcs[] = { BC_SDP, BC_CDP, BC_DCP };
+
+		for (unsigned k = 0; k < 3; k++) {
+			struct chg_state s3;
+			struct chg_in in3 = healthy(bcs[k], 0);
+			struct chg_out o3;
+			uint32_t type_ma = k == 0 ? 475 : k == 1 ? 1500 : 1800;
+			uint32_t want = v <= VBADC_5V_MAX ? type_ma : k == 2 && v <= 7 ? 1200 : type_ma < 500 ? type_ma : 500;
+
+			chg_state_reset(&s3, 0);
+			in3.vbadc = (uint8_t)v;
+			in3.afc_wanted = false;
+			o3 = chg_step(&s3, &in3);
+			CHECK(o3.input_ma == want && !o3.ask_9v, "AFC off, type %u, VBADC %u: %u mA, not %u", k, v, o3.input_ma, want);
+			in3.temp_dc = 420;
+			in3.now_s = 10;
+			o3 = chg_step(&s3, &in3);
+			CHECK(!o3.enable && o3.input_ma <= 500, "AFC off, hot, VBADC %u: charging on or %u mA", v, o3.input_ma);
+		}
+	}
 
 	/* the good path */
 	chg_state_reset(&s, 0);
@@ -584,7 +606,8 @@ grid(void)
 		    "input %u above type %d's", o.input_ma, s.type);
 		CHECK(o.charge_ma <= chg_limits[s.type].charge_ma, "charge %u above type %d's", o.charge_ma, s.type);
 		CHECK(o.input_ma <= 1800 && o.charge_ma <= 2150, "never above Samsung's highest");
-		CHECK(s.type == CHG_AFC_9V || in.vbadc <= VBADC_5V_MAX || o.input_ma <= CHG_PRE_AFC_INPUT_MA,
+		CHECK(s.type == CHG_AFC_9V || in.vbadc <= VBADC_5V_MAX || o.input_ma <= CHG_PRE_AFC_INPUT_MA ||
+		    (o.enable && s.type == CHG_DCP && !in.afc_wanted && in.vbadc <= VBADC_9V_MAX && o.input_ma <= CHG_RAISED_INPUT_MA),
 		    "VBUS %u outside a 9 V session: input %u", in.vbadc, o.input_ma);
 		CHECK(!o.ask_9v || (afc_on && chg_type_of_bc(in.bc) == CHG_DCP && in.temp_dc > T_FAST_MIN_DC &&
 		    in.temp_dc <= T_FAST_MAX_DC && in.chg_temp_dc < T_CHG_FAST_MAX_DC && in.soc < RECHARGE_SOC &&
