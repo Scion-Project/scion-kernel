@@ -19,11 +19,11 @@ build "$tmp/src" "$tmp/pvr_render_test"
 "$tmp/pvr_render_test"
 
 n=0
-mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
-	n=$((n + 1))
-	mkdir "$tmp/m$n"
-	cp "$tmp/src/"*.h "$tmp/m$n/"
-	python3 - "$tmp/m$n/hakios.$1.h" "$2" "$3" <<'PY'
+: > "$tmp/caught"
+one_mistake() { # one_mistake <its number> <as below>
+	m=$tmp/m$1
+	mkdir "$m" && cp "$tmp/src/"*.h "$m/" || return 1
+	python3 - "$m/hakios.$2.h" "$3" "$4" <<'PY' || return 1
 import sys
 path, was, bad = sys.argv[1:]
 text = open(path).read()
@@ -31,13 +31,19 @@ if text.count(was) != 1:
     sys.exit("pvr-render-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
-	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
-		echo "pvr-render-test: NOT CAUGHT: $4" >&2
-		exit 1
+	build "$m" "$m/test" || return 1
+	if timeout 60 "$m/test" >/dev/null 2>&1; then
+		echo "pvr-render-test: NOT CAUGHT: $5" >&2
+		return 1
 	fi
-	rm -rf "$tmp/m$n"
-	echo "pvr-render-test: caught: $4"
+	echo "pvr-render-test: caught: $5"
+	echo "$5" >> "$tmp/caught"
+	rm -rf "$m"
+}
+mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>; four at a time
+	n=$((n + 1))
+	one_mistake "$n" "$@" &
+	if [ $((n % 4)) -eq 0 ]; then wait; fi
 }
 N='pvr_fwif_71_render'
 mistake $N '#define PVR71_TG_LISTS          0x58u' '#define PVR71_TG_LISTS          0x60u' 'the lists where a reset'\''s copy goes'
@@ -143,4 +149,9 @@ mistake $D '(!known || d->fragment.sent == 0) {' '(1) {' 'the contexts'\'' memor
 mistake $D '	gone = pvr_draw_tidy(d, s) == PVR_LET_GO_DONE && pvr_freelist_left(&d->everyone);' '	gone = pvr_freelist_left(&d->everyone);' 'the places forgotten at the end'
 mistake $D '		d->io->give(d->io->ctx, &d->memory);' '		;' 'the contexts'\'' memory lost'
 mistake $D 'PVR71_CLEAN_LIST, d->everyone.block' 'PVR71_CLEAN_CONTEXT, d->everyone.block' 'a list called a context'
+wait
+if [ "$(wc -l < "$tmp/caught")" -ne "$n" ]; then
+	echo "pvr-render-test: not every one of the $n mistakes was caught" >&2
+	exit 1
+fi
 echo "pvr-render-test: $n mistakes, all caught"
