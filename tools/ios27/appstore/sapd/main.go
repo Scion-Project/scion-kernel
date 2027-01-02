@@ -55,6 +55,7 @@ import (
 	"crypto/x509"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -74,6 +75,8 @@ import (
 
 //go:embed apple-roots.pem
 var appleRootsPEM []byte
+
+const certificateHost = "s.mzstatic.com:443" // CertificateURL's
 
 var config = sap.Config{
 	SetupURL:       "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy",
@@ -154,13 +157,36 @@ func installStandaloneHTTPTransport() {
 	}
 }
 
+var errOffline = errors.New("no way to Apple's servers yet")
+
+// online says whether the host of the first setup request can be reached.
+func online() bool {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok || tr.DialContext == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := tr.DialContext(ctx, "tcp", certificateHost)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // get returns a live signer, (re)building it if needed. The setup handshake talks to Apple, so it can
-// fail transiently; callers retry via a fresh signer.
+// fail transiently; callers retry via a fresh signer. The engine is built before the handshake's first request
+// and thrown away when that fails (seconds of a core, 100 MB), so without a network it is not built at all.
 func get() (sap.ActionSigner, error) {
 	mu.Lock()
 	defer mu.Unlock()
 	if signer != nil {
 		return signer, nil
+	}
+	if !online() {
+		lastErr = errOffline.Error()
+		return nil, errOffline
 	}
 	s, err := sap.NewSigner(context.Background(), config)
 	if err != nil {
@@ -308,6 +334,35 @@ func raiseMemoryLimit() {
 		sapdMemoryLimitMB, int(setErrno), int(incErrno), os.Getuid())
 }
 
+// warmUp builds the signer before anybody asks for it. A phone can be without a network for days: that is asked about
+// once a minute and is no attempt. Forty failures with a network, and it is left to the next /sign request.
+func warmUp() {
+	backoff, waiting := 10*time.Second, false
+	for attempt := 1; attempt <= 40; {
+		started := time.Now()
+		_, err := get()
+		switch {
+		case err == nil:
+			log.Printf("signer ready (attempt %d, %v)", attempt, time.Since(started).Round(time.Millisecond))
+			return
+		case errors.Is(err, errOffline):
+			if !waiting {
+				log.Printf("%v: the signer waits for a network", err)
+			}
+			waiting = true
+		default:
+			log.Printf("warm-up attempt %d failed after %v (will retry in %v): %v", attempt,
+				time.Since(started).Round(time.Millisecond), backoff, err)
+			waiting = false
+			attempt++
+		}
+		time.Sleep(backoff)
+		if backoff < time.Minute {
+			backoff += 10 * time.Second
+		}
+	}
+}
+
 func main() {
 	C.sapd_mark(C.CString("sapd: stage 3: main\n"))
 	probe := flag.Bool("probe", false, "probe local unixnu-anisetted (6969) and sapd (8099) services and exit")
@@ -318,8 +373,8 @@ func main() {
 
 	// Listen first, warm in the background. On the phone sapd is started at boot, before the Wi-Fi is up, so
 	// the SAP setup handshake (cert GET + setup POST) would block or fail here; doing it up front then kept
-	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up retries with
-	// backoff until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
+	// sapd from ever reaching ListenAndServe, and nothing answered 127.0.0.1:8099. The warm-up waits
+	// until Wi-Fi + DHCP come up, and any /sign request also rebuilds the signer on demand.
 	log.SetOutput(consoleWriter{})
 	log.Printf("started (pid %d, uid %d)", os.Getpid(), os.Getuid())
 	raiseMemoryLimit()
@@ -336,23 +391,7 @@ func main() {
 			os.Setenv("HOME", home)
 		}
 	}
-	go func() {
-		backoff := 10 * time.Second
-		for attempt := 1; attempt <= 40; attempt++ {
-			started := time.Now()
-			if _, err := get(); err == nil {
-				log.Printf("signer ready (attempt %d, %v)", attempt, time.Since(started).Round(time.Millisecond))
-				return
-			} else {
-				log.Printf("warm-up attempt %d failed after %v (will retry in %v): %v", attempt,
-					time.Since(started).Round(time.Millisecond), backoff, err)
-			}
-			time.Sleep(backoff)
-			if backoff < 30*time.Second {
-				backoff += 5 * time.Second
-			}
-		}
-	}()
+	go warmUp()
 	http.HandleFunc("/sign", handleSign)
 	http.HandleFunc("/health", handleHealth)
 	const addr = "127.0.0.1:8099"
