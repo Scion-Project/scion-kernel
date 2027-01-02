@@ -7,6 +7,7 @@
 #ifndef HAKIOS_MAX77705_GUARD_H
 #define HAKIOS_MAX77705_GUARD_H
 
+#include "hakios.dark.h"
 #include "hakios.max77705_charge.h"
 
 /*
@@ -155,7 +156,8 @@ chg_guard(const struct hakios_battery_state *b, bool read_ok)
 	in.phone = chg_phone;
 	o = chg_step(&chg_st, &in);
 	level = hakios_panel_level();
-	siop = chg_siop != 0 && level != 0;
+	/* (panel_sleep=1 leaves the last level as it was when the screen goes off: a panel asleep is not in use either) */
+	siop = chg_siop != 0 && level != 0 && !hakios_panel_asleep();
 	host = hakios_usb_gadget_host();
 	if (o.enable && siop) {
 		chg_siop_cap_phone(&o, chg_st.type, chg_phone);
