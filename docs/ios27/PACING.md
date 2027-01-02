@@ -143,7 +143,7 @@ XPC lookup of the Mach service `com.apple.spotlightknowledged` (`lookup-handle`)
 launchd with an error, and asked again at once. The root on that phone (built 18 November) still had 112 jobs in
 `launchd-disabled.plist`, the speed trim that was withdrawn that day, among them `com.apple.spotlightknowledged.updater`, whose
 `MachServices` provide that name (and `suggestd`, `parsecd`, `spotlight.IndexAgent`, `corespotlightservice`). Today's root
-step (`fullroot/steps.d/edit-launchd.py`, `DAEMON_SET=bp`) moves out only the 18 hardware-less jobs of `daemons-bp.keys`, so
+step (`fullroot/steps.d/edit-launchd.py`, `DAEMON_SET=bp`) moves out only the hardware-less jobs of `daemons-bp.keys`, so
 a root built now has the service and should not spin; an older root needs that step run again.
 
 Update, 11 Dec 2026: with the service present the loop did not go away, it moved: `spotlightknowledged.updater` then took
