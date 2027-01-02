@@ -10,8 +10,8 @@
  *                     length, its kind (0x11 with a '+', else 0x21), the number in ASCII
  *   03 EXEC           the call ended, or an incoming one refused
  *   04 EXEC           the ringing call answered
- *   05 notification   the call's status: type, number, cause, state (1 dialling, 3 connected, 4 released, 5 connecting)
- *   06 GET            the call list: the count, then for each: type, number, 0, 0, direction (1 made here, 2 from outside),
+ *   05 notification   the call's status: type, the call's place, cause, state (1 dialling, 3 connected, 4 released, 5 connecting)
+ *   06 GET            the call list: the count, then for each: type, the call's place, 0, 0, direction (1 made here, 2 from outside),
  *                     state (1 active, 2 held, 3 dialling, 4 alerting, 5 incoming, 6 waiting), conference, one more byte, the
  *                     other side's number's length, that number. Only the first is read
  *   08 SET            a key's tone: 1 and the key, or 2: it stops
@@ -57,6 +57,7 @@
 
 enum { CALL_NONE, CALL_DIALLING, CALL_ALERTING, CALL_ACTIVE, CALL_RINGING, CALL_OTHER };
 enum { DIAL_IDLE, DIAL_CLAIMED, DIAL_READY };
+#define KEY_STOPS       1u              /* in calls.keys: the tone stops */
 
 /* written by the modem's thread alone, but for the requests, which the sysctls make */
 static struct {
@@ -64,11 +65,13 @@ static struct {
 	uint32_t gen;                   /* odd while the number is written; another one after every change */
 	char number[CALL_NUMBER];
 	uint64_t dialed_ms, list_ms, answer_ms;
+	uint8_t place;                  /* the call's number in the CP's list; 0: not known yet */
 	bool list_want, clock_want, audio;
 	/* the requests */
 	uint32_t dial;                  /* DIAL_*: `to` is the sysctl's while claimed, the thread's once ready */
 	char to[CALL_DIGITS + 1];
-	uint32_t answer, hangup, tone, quiet;
+	uint32_t answer, hangup;
+	uint64_t keys;                  /* the keys' tones in their order, the next one in the low byte: a key or KEY_STOPS; 0: no more */
 } calls;
 
 static void
@@ -86,6 +89,7 @@ call_set(uint32_t state, const char *number)
 	__atomic_fetch_add(&calls.gen, 1, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	if (state == CALL_NONE) {
+		calls.place = 0;
 		bzero(calls.number, sizeof(calls.number));
 	} else if (!same) {
 		strlcpy(calls.number, number, sizeof(calls.number));
@@ -142,6 +146,7 @@ call_list(const uint8_t *m, uint32_t k)
 	if (m[4] == 2 && (state == CALL_DIALLING || state == CALL_ALERTING)) {
 		state = CALL_RINGING;           /* from outside and not answered yet */
 	}
+	calls.place = m[2];
 	call_set(state, number);
 }
 
@@ -152,8 +157,7 @@ call_gone(void)
 	calls.list_want = calls.clock_want = false;
 	__atomic_store_n(&calls.answer, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&calls.hangup, 0, __ATOMIC_RELAXED);
-	__atomic_store_n(&calls.tone, 0, __ATOMIC_RELAXED);
-	__atomic_store_n(&calls.quiet, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&calls.keys, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&calls.dial, DIAL_IDLE, __ATOMIC_RELEASE);
 	if (calls.state != CALL_NONE) {
 		say("cp:   THE CALL is over: the modem is gone\n");
@@ -179,11 +183,55 @@ call_received(uint8_t group, uint8_t index, uint8_t type, const uint8_t *m, uint
 		return;
 	}
 	calls.list_want = true;
-	if (index == 0x05 && k >= 4) {
+	/* (another call's, such as somebody who rang during this one and gave up: the list says what is left) */
+	if (index == 0x05 && k >= 4 && (calls.place == 0 || m[1] == calls.place)) {
 		if (m[3] == 4) {
 			call_set(CALL_NONE, NULL);
 		} else if (m[3] == 3 && calls.state != CALL_NONE) {
 			call_set(CALL_ACTIVE, NULL);
+		}
+	}
+}
+
+/* a key's tone to send, or KEY_STOPS, after those that wait. False: too many wait */
+static bool
+call_key_put(uint8_t key)
+{
+	uint64_t was = __atomic_load_n(&calls.keys, __ATOMIC_RELAXED), keys;
+	uint32_t n;
+
+	do {
+		for (n = 0; n < 8 && (was >> (8 * n)) != 0; n++) {
+		}
+		if (key == KEY_STOPS && n != 0 && (was >> (8 * (n - 1))) == KEY_STOPS) {
+			return true;
+		}
+		if (n + (key == KEY_STOPS ? 1 : 2) > 8) {       /* a key leaves room for its end */
+			return false;
+		}
+		keys = was | (uint64_t)key << (8 * n);
+	} while (!__atomic_compare_exchange_n(&calls.keys, &was, keys, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+	return true;
+}
+
+/* those that wait, in their order; one the ring does not take waits for the next time. The modem's thread */
+static void
+call_keys_send(void)
+{
+	uint64_t keys;
+
+	if (calls.state != CALL_ACTIVE) {
+		__atomic_store_n(&calls.keys, 0, __ATOMIC_RELAXED);
+		return;
+	}
+	while ((keys = __atomic_load_n(&calls.keys, __ATOMIC_ACQUIRE)) != 0) {
+		const uint8_t key = (uint8_t)keys, p[2] = { key == KEY_STOPS ? 0x02 : 0x01, key == KEY_STOPS ? 0x00 : key };
+
+		if (!fmt_send(CALL_GROUP, 0x08, 0x03, p, sizeof(p))) {
+			return;
+		}
+		/* (others only add behind it) */
+		while (!__atomic_compare_exchange_n(&calls.keys, &keys, keys >> 8, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
 		}
 	}
 }
@@ -216,7 +264,6 @@ void
 call_tick(void)
 {
 	uint64_t now = now_ms();
-	uint32_t tone;
 
 	if (!cp.link) {
 		call_gone();
@@ -230,6 +277,7 @@ call_tick(void)
 			bzero(calls.to, sizeof(calls.to));
 			__atomic_store_n(&calls.dial, DIAL_IDLE, __ATOMIC_RELEASE);
 		}
+		__atomic_store_n(&calls.answer, 0, __ATOMIC_RELAXED);   /* nor is one answered that is to end */
 		if (calls.state != CALL_NONE) {
 			say("cp: ending the call\n");
 			if (!fmt_send(CALL_GROUP, 0x03, 0x01, NULL, 0)) {
@@ -246,26 +294,17 @@ call_tick(void)
 			calls.answer_ms = now;
 			hakios_abox_call(1);
 		} else if (now - calls.answer_ms >= CALL_ROUTE_MS) {
-			__atomic_store_n(&calls.answer, 0, __ATOMIC_RELAXED);
-			say("cp: ANSWERING the call\n");
-			(void)fmt_send(CALL_GROUP, 0x04, 0x01, NULL, 0);
+			if (fmt_send(CALL_GROUP, 0x04, 0x01, NULL, 0)) {        /* else again the next time */
+				__atomic_store_n(&calls.answer, 0, __ATOMIC_RELAXED);
+				say("cp: ANSWERING the call\n");
+			}
 			calls.list_want = true;
 		}
 	}
 	if (__atomic_load_n(&calls.dial, __ATOMIC_ACQUIRE) == DIAL_READY) {
 		call_dial_now();
 	}
-	tone = __atomic_exchange_n(&calls.tone, 0, __ATOMIC_ACQUIRE);
-	if (tone != 0 && calls.state == CALL_ACTIVE) {
-		const uint8_t p[2] = { 0x01, (uint8_t)tone };
-
-		(void)fmt_send(CALL_GROUP, 0x08, 0x03, p, sizeof(p));
-	}
-	if (__atomic_exchange_n(&calls.quiet, 0, __ATOMIC_ACQUIRE) != 0 && calls.state == CALL_ACTIVE) {
-		const uint8_t p[2] = { 0x02, 0x00 };
-
-		(void)fmt_send(CALL_GROUP, 0x08, 0x03, p, sizeof(p));
-	}
+	call_keys_send();
 	if (calls.clock_want) {
 		const uint8_t on = 1;
 
@@ -439,7 +478,9 @@ call_do_sysctl SYSCTL_HANDLER_ARGS
 		if (calls.state != CALL_ACTIVE || !(v == 0 || (v >= '0' && v <= '9') || v == '*' || v == '#')) {
 			return EINVAL;
 		}
-		__atomic_store_n(v != 0 ? &calls.tone : &calls.quiet, v != 0 ? (uint32_t)v : 1u, __ATOMIC_RELEASE);
+		if (!call_key_put(v != 0 ? (uint8_t)v : KEY_STOPS)) {
+			return EAGAIN;
+		}
 		hakios_abox_call_tone(v);
 	}
 	return 0;
