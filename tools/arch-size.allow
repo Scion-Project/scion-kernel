@@ -85,7 +85,7 @@ tools/ios27/corefp-helper/bionic_shim.c                      2834  # UniXNU PR #
 tools/ios27/corefp-helper/corefp_ipc.c                       2707  # UniXNU PR #381 (upstream port + iOS kern.uuid fallback)
 tools/ios27/corefp-helper/elf_loader.c                       1204  # UniXNU PR #381 (upstream port + iOS MAP_JIT guard)
 tools/ios27/video/mfc27.c                                  836  # #1128 took it over the ceiling: the block's frames stay in the decoder and a copy is given out (which stay held is mfc27_frames.h); split next
-tools/modem/shannon_test.c                                 1021
+tools/modem/shannon_test.c                                 1026  # +5: the includes and calls of the SMS part and the calls' (shannon_sms_test.h, shannon_call_test.h)
 tools/pvr_graphics_words.h                                880  # measured words, a table: nothing in it to split
 tools/qmi-test/test_qmi.c                                 1562
 userland/src/HakiosMetal.m                                1534

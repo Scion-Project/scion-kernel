@@ -75,7 +75,7 @@ Pixel 10's (`drivers/modem/s5400`, `s5400=`, [pixel10-modem.md](pixel10-modem.md
 - Registration reaches full LTE service, but the data session is still refused until the packet
   domain attaches; the DPM/WDA/bind order above is the current attempt, untested on hardware since
   the phone went off USB.
-- Calls, SMS, IPv6.
+- Calls, IPv6. SMS: only the Galaxy S9 ([starlte-cellular.md](devices/starlte-cellular.md#texts-sms)).
 
 ## How to run it
 

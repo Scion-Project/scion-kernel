@@ -33,6 +33,7 @@
 #include <sys/hakios.sta.h>
 #include <sys/hakios.virtio_blk.h>
 #include "hakios.cs47l93_mic.h"
+#include "hakios.abox_call.h"
 
 /* the ends of a run (loader_return.c, the guards), which have no header of their own */
 void hakios_adsp_stop(void);
@@ -247,6 +248,8 @@ void hakios_exynos_abox_quiesce(void) {}
 void hakios_abox_set_amp(__unused const struct hakios_abox_amp *amp) {}   /* an amplifiers' driver built without ABOX's */
 void hakios_abox_console(__unused const char *arg) {}   /* the USB console's "abox": nothing to drive */
 bool hakios_abox_headphones(__unused bool on) { return false; }      /* the codec's headphones: no stream to route */
+bool hakios_abox_call_ready(void) { return false; }
+void hakios_abox_call(__unused int on) {}
 #endif
 #ifndef HAKIOS_CS47L93
 void hakios_cs47l93_console(__unused const char *arg) {}        /* the USB console's "codec": nothing to drive */

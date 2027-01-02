@@ -644,6 +644,8 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 			cp.bands_asked = true;
 			ask_bands();
 		}
+		sms_tick();
+		call_tick();
 		if (now_ms() >= until) {
 			break;
 		}
@@ -684,6 +686,7 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 	bzero(cp.dns4, sizeof(cp.dns4));
 	cp.have4 = false;
 	print_state();
+	call_gone();
 	cp_stop(!alive ? "it crashed" : why != NULL ? why : why5 != NULL ? why5 : "the watch is over, or asked to");
 	set_state(alive && why == NULL ? 200 : 104);
 }
