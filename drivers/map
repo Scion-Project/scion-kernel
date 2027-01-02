@@ -270,6 +270,10 @@ audio/codec/max98 bsd/dev/hakios.max98512.c
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93.c
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_jack.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_mic.h
+audio/abox bsd/dev/hakios.abox_call.h
+audio/abox bsd/dev/hakios.abox_call_audio.h
+audio/abox bsd/dev/hakios.abox_dtmf.h
+audio/abox bsd/dev/hakios.abox_fw.h
 audio/codec/cs47l93 bsd/dev/hakios.cs47l93_micd.h
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.c
 audio/codec/cs35l43 bsd/dev/hakios.lga_amp.h
@@ -386,6 +390,8 @@ modem/shannon bsd/dev/hakios.shannon_fmt.c
 modem/shannon bsd/dev/hakios.shannon_rfs.c
 modem/shannon bsd/dev/hakios.shannon_pdp.c
 modem/shannon bsd/dev/hakios.shannon_data.c
+modem/shannon bsd/dev/hakios.shannon_sms.c
+modem/shannon bsd/dev/hakios.shannon_call.c
 modem/shannon bsd/dev/hakios.shannon_sysctl.c
 modem    bsd/dev/hakios.ext4ro.h
 modem    bsd/dev/hakios.f2fsro.h

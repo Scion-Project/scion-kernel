@@ -50,8 +50,8 @@
  * The modem: the kernel's modem drivers publish it as sysctl kern.hakios.cellular_* (drivers/modem/hakios.mpss.c on
  * redwood, drivers/modem/shannon/hakios.shannon_sysctl.c on the Exynos 9810), and modem_read() below reads them. While the
  * S9's says that a SIM is in it, one subscription is described: its network, its signal, the Mobile Data
- * switch and what was used. Without that, or with boot-arg tel_sim=0, every answer is "no SIM". No calls, no texts, no
- * choice of the network by hand.
+ * switch and what was used. Without that, or with boot-arg tel_sim=0, every answer is "no SIM". Texts go both
+ * ways (telephonyd_sms.h). No calls, no choice of the network by hand.
  *
  *   telephonyd            serve (launchd: com.hakios.telephonyd.plist)
  *   kill -USR1 <pid>      say the counts: every request and method asked so far, how often, and by whom
@@ -70,6 +70,7 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
+#include "phone/sms_pdu.h"
 
 /* ---- libxpc: the SDK carries no headers for it, the library is in libSystem (as in gnssd.m) ---------------- */
 
@@ -102,6 +103,16 @@ int64_t xpc_int64_get_value(xpc_object_t);
 extern const struct _xpc_type_s _xpc_type_bool, _xpc_type_int64;
 #define XPC_TYPE_BOOL (&_xpc_type_bool)
 #define XPC_TYPE_INT64 (&_xpc_type_int64)
+/* the texts' requests (telephonyd_sms.h) */
+extern const struct _xpc_type_s _xpc_type_uint64;
+#define XPC_TYPE_UINT64 (&_xpc_type_uint64)
+#define XPC_ARRAY_APPEND ((size_t)-1)
+uint64_t xpc_uint64_get_value(xpc_object_t);
+const void *xpc_dictionary_get_data(xpc_object_t, const char *, size_t *);
+void xpc_dictionary_set_data(xpc_object_t, const char *, const void *, size_t);
+void xpc_dictionary_set_string(xpc_object_t, const char *, const char *);
+void xpc_dictionary_set_int64(xpc_object_t, const char *, int64_t);
+void xpc_array_set_int64(xpc_object_t, size_t, int64_t);
 
 /* libobjc's, as the runtime has it: a protocol method's types with the class names and the blocks' own signatures */
 const char *_protocol_getMethodTypeEncoding(Protocol *, SEL, BOOL, BOOL);
@@ -300,6 +311,8 @@ data_switch_restore(void)
 	}
 }
 
+static void serve_sms(const char *request, xpc_object_t message, xpc_object_t reply);
+
 static void
 serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 {
@@ -313,6 +326,10 @@ serve_ctserver(const char *request, xpc_object_t message, xpc_object_t reply)
 		xpc_dictionary_set_value(reply, strcmp(request, "kSmsCopyCellBroadcastAlertTypes") == 0 ?
 		    "kSmsCellBroadcastAlertTypes" : "kSmsCellBroadcastAlertTypesForAllSIMSlots", none);
 		xpc_release(none);
+		return;
+	}
+	if (strncmp(request, "kSms", 4) == 0) {
+		serve_sms(request, message, reply);
 		return;
 	}
 	if (!get && !set) {
@@ -572,6 +589,7 @@ struct block_layout {
 };
 
 #include "telephonyd_watch.h"    /* start_watching */
+#include "telephonyd_sms.h"      /* sms_start, serve_sms */
 
 /*
  * CTXPCServiceInterface's exported object. It implements none of the methods itself: NSXPC decodes a message
@@ -724,6 +742,7 @@ main(void)
 		learn_protocol(protocol);
 		data_switch_restore();
 		start_watching();
+		sms_start();
 		/* kCTServerConnectionDualSimCapability* by number (CoreTelephony's, not in the SDK's stubs) */
 		const char *(*capability_name)(int) = dlsym(RTLD_DEFAULT, "CTServerConnectionDualSimCapabilityAsString");
 		for (int i = 0; capability_name != NULL && i < 8; i++) {

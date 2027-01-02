@@ -257,6 +257,10 @@ fmt_received(const uint8_t *m, uint32_t n)
 			say("cp:   SIGNAL (%s, the %uth): %02x %02x %02x %02x %02x %02x\n", index == 1 ? "icons" : "strength",
 			    cp.signals, m[7], m[8], m[9], m[10], n > 11 ? m[11] : 0, n > 12 ? m[12] : 0);
 		}
+	} else if (group == 0x04) {
+		sms_received(index, type, m + 7, n - 7);
+	} else if (group == 0x02 || group == 0x09) {
+		call_received(group, index, type, m + 7, n - 7);
 	}
 	/* everything else: the header above and the length only (a message may carry an identity) */
 }
