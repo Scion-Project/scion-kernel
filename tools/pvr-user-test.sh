@@ -19,11 +19,11 @@ build "$tmp/src" "$tmp/pvr_user_test"
 "$tmp/pvr_user_test"
 
 n=0
-mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>
-	n=$((n + 1))
-	mkdir "$tmp/m$n"
-	cp "$tmp/src/"*.h "$tmp/m$n/"
-	python3 - "$tmp/m$n/hakios.$1.h" "$2" "$3" <<'PY'
+: > "$tmp/caught"
+one_mistake() { # one_mistake <its number> <as below>
+	m=$tmp/m$1
+	mkdir "$m" && cp "$tmp/src/"*.h "$m/" || return 1
+	python3 - "$m/hakios.$2.h" "$3" "$4" <<'PY' || return 1
 import sys
 path, was, bad = sys.argv[1:]
 text = open(path).read()
@@ -31,13 +31,19 @@ if text.count(was) != 1:
     sys.exit("pvr-user-test: the line of a mistake is not there exactly once: " + was)
 open(path, "w").write(text.replace(was, bad))
 PY
-	build "$tmp/m$n" "$tmp/m$n/test"
-	if timeout 60 "$tmp/m$n/test" >/dev/null 2>&1; then
-		echo "pvr-user-test: NOT CAUGHT: $4" >&2
-		exit 1
+	build "$m" "$m/test" || return 1
+	if timeout 60 "$m/test" >/dev/null 2>&1; then
+		echo "pvr-user-test: NOT CAUGHT: $5" >&2
+		return 1
 	fi
-	rm -rf "$tmp/m$n"
-	echo "pvr-user-test: caught: $4"
+	echo "pvr-user-test: caught: $5"
+	echo "$5" >> "$tmp/caught"
+	rm -rf "$m"
+}
+mistake() {     # mistake <file> <text as it is> <text with the mistake> <what it is>; four at a time
+	n=$((n + 1))
+	one_mistake "$n" "$@" &
+	if [ $((n % 4)) -eq 0 ]; then wait; fi
 }
 mistake pvr_take 'from->samples_log2 > 3 ||' 'from->samples_log2 > 256 ||' 'samples cut to size'
 mistake pvr_take 'from->pixel_words > PVR_PASS_PIXEL_WORDS ||' '' 'pixel words cut to size'
@@ -185,4 +191,9 @@ mistake pvr_shown '			s->one[kept++] = s->one[i];' '			kept++;' 'the wrong ones 
 mistake pvr_shown 's->one[i].surface == surface' 's->one[i].surface == surface && i == 0' 'only the first looked at'
 mistake pvr_shown ' && s->one[i].who != who' '' 'a program held up by its own jobs'
 mistake pvr_shown 'n += s->one[i].who != who' 'n++' 'its own counted among those of others'
+wait
+if [ "$(wc -l < "$tmp/caught")" -ne "$n" ]; then
+	echo "pvr-user-test: not every one of the $n mistakes was caught" >&2
+	exit 1
+fi
 echo "pvr-user-test: $n mistakes, all caught"
