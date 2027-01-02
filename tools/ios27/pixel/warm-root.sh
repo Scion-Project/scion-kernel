@@ -7,14 +7,16 @@
 #   ROOT_IMG=IMG     the small first root (userland/root.apfs) the kernel starts from. INJECT=FILE: COLD.img.inject, if it is not beside it
 #   WARM_EVERY=300 WARM_MAX=5400   the disk is looked at every so many seconds; a run longer than MAX has failed
 #   WARM_LABELS=20   names under the Home Screen's icons that SpringBoard must have drawn into its cache: it draws them last
+#   WARM_CPUS=8      processors iOS gets. On a Mac that has other work, 3 are faster: they wait for one another less
+#   WARM_GROW=50     MB more in /private/var since the look before: above that iOS is still at work it does once. Untouched it writes about 45
 # It is over when a copy of the disk has those and the posters (the wallpapers of the Lock and Home Screens, 1100 to 1400 files), and hardly
-# more posters than at the look before.
+# more posters and data than at the look before.
 # The kernel needs ufs_native=4 (writing) and the tablet. A run that did not get there leaves OUT.img.run (log, pictures) and no OUT.img.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); TOP=$(cd "$H/../../.." && pwd); FR=$TOP/tools/ios27/fullroot
 COLD=${1:?usage: warm-root.sh COLD.img OUT.img KERNEL [boot-args...]}; OUT=${2:?no OUT.img}; KERNEL=${3:?no KERNEL}; shift 3
 SCION=${SCION:-$TOP}; ROOT_IMG=${ROOT_IMG:-$SCION/userland/root.apfs}; INJECT=${INJECT:-$COLD.inject}
-EVERY=${WARM_EVERY:-300} MAX=${WARM_MAX:-5400} LABELS=${WARM_LABELS:-20}
+EVERY=${WARM_EVERY:-300} MAX=${WARM_MAX:-5400} LABELS=${WARM_LABELS:-20} GROW=${WARM_GROW:-50}
 [[ $(uname) == Darwin ]] || { echo "warm-root: a Mac only" >&2; exit 2; }
 [[ ! -e $OUT ]] || { echo "warm-root: $OUT is there already" >&2; exit 1; }
 for f in "$COLD" "$KERNEL" "$ROOT_IMG" "$SCION/socs/lga/shim/qemu-test.sh"; do [[ -f $f ]] || { echo "warm-root: no $f" >&2; exit 1; }; done
@@ -24,11 +26,12 @@ log() { echo "== $* $(date -u +%T)"; }
 att() { hdiutil attach -nobrowse -imagekey diskimage-class=CRawDiskImage "$@"; }
 # fsck IMG OPTION : fsck_hfs's last lines. An image that was not detached cleanly is not attached again before -fy
 fsck() { local d; d=$(att -nomount "$1" | awk 'NR == 1 {print $1}'); fsck_hfs "$2" "/dev/r${d#/dev/}" 2>&1 | tail -3; hdiutil detach "$d" >/dev/null; }
-# made ROOT : how many icon names and poster files iOS has made in it
+# made ROOT : how many icon names and poster files iOS has made in it, and the MB of its data without the log
 made() {
 	local l=$1/private/var/mobile/Library
 	echo "$(find "$l"/Caches/MappedImageCache/com.apple.springboard-* -type f 2>/dev/null | wc -l | tr -d ' ')" \
-		"$(find "$l/Application Support/PRBPosterExtensionDataStore" -type f 2>/dev/null | wc -l | tr -d ' ')"
+		"$(find "$l/Application Support/PRBPosterExtensionDataStore" -type f 2>/dev/null | wc -l | tr -d ' ')" \
+		"$(du -sk -I diagnostics "$1/private/var" 2>/dev/null | awk '{print int($1 / 1024)}')"
 }
 # look : the same of the disk that is in use, read from a copy. Mounted for writing: a journal iOS had open keeps macOS from a read-only mount
 look() {
@@ -73,19 +76,20 @@ inject=; [[ ! -f $INJECT ]] || inject=$(awk '!/^#/ && NF > 1 {l = $1; for (i = 2
 (cd "$SCION" && KERNEL=$KERNEL ROOT_IMG=$ROOT_IMG OUT=$W QEMU_CPU=${QEMU_CPU:-cortex-a710,cntfrq=38400000} QEMU_SMP=8 QEMU_MEM=8G \
 	QEMU_MONITOR=$W/mon QEMU_EXTRA=$extra SHIM_ARGS="scion.fb=$FB,1080,2424,4320" exec nice -n 5 bash socs/lga/shim/qemu-test.sh "$MAX" \
 	adt_layer=s9 wdt=-1 debug=0x8 ufs_native=4 ufs_native_soc=lga-qemu ufs_native_step=5 rd=ufsroot0 virtio_input=1 lga_dpu=$DPU \
-	cpus=8 ufs_root=ios ufs_native_allow=ios rootrw=1 "sweetepoch=$(date +%s)" ${inject:+"sweetinject=$inject"} "$@") > "$W/log" 2>&1 &
+	"cpus=${WARM_CPUS:-8}" ufs_root=ios ufs_native_allow=ios rootrw=1 "sweetepoch=$(date +%s)" ${inject:+"sweetinject=$inject"} "$@") > "$W/log" 2>&1 &
 run=$!
-t0=$(date +%s) next=$EVERY last="0 0" ready=
+t0=$(date +%s) next=$EVERY names=0 posters=0 mb=0 ready=
 while [[ -z $ready ]] && kill -0 $run 2>/dev/null; do
 	sleep 30
 	# up from the bottom edge opens the Lock Screen. On the Home Screen it opens the app switcher: there a tap on the status bar, which does
 	# nothing but keep the display on
-	if (( ${last% *} > 0 )); then touch="tap 0.5 0.02"; else touch="swipe 0.5 0.995 0.5 0.4"; fi
+	if (( names > 0 )); then touch="tap 0.5 0.02"; else touch="swipe 0.5 0.995 0.5 0.4"; fi
 	QEMU_QMP=$W/qmp python3 "$TOP/qemu/touch.py" $touch >/dev/null 2>&1 || true
 	at=$(($(date +%s) - t0)); (( at >= next )) || continue
-	next=$((at + EVERY)); now=$(look) || { echo "   after $at s: a copy that could not be read"; continue; }; echo "   after $at s: ${now% *} icon names, ${now#* } poster files"
-	if (( ${now% *} >= LABELS && ${now#* } > 0 && (${now#* } - ${last#* }) * 50 <= ${now#* } )); then ready=1; fi
-	last=$now
+	next=$((at + EVERY)); lastposters=$posters lastmb=$mb
+	now=$(look) || { echo "   after $at s: a copy that could not be read"; continue; }
+	read -r names posters mb <<< "$now"; echo "   after $at s: $names icon names, $posters poster files, $mb MB"
+	if (( names >= LABELS && posters > 0 && (posters - lastposters) * 50 <= posters && mb - lastmb <= GROW )); then ready=1; fi
 done
 python3 "$TOP/qemu/fbshot.py" "$W/mon" "$W/last.png" $FB 1080 2424 4320 || true
 [[ -n $ready ]] || { echo "warm-root: not ready after $(($(date +%s) - t0)) seconds: $W/log, $W/last.png" >&2; exit 1; }
@@ -99,7 +103,7 @@ log "cleaning"
 att -owners off -mountpoint "$M" "$IMG" >/dev/null
 bash "$H/warm-clean.sh" "$M"
 bash "$FR/root-warmth.sh" "$M"
-echo "icon names and poster files: $(made "$M")"
+echo "icon names, poster files, MB: $(made "$M")"
 hdiutil detach "$M" >/dev/null
 log "checks"
 att -readonly -owners on -mountpoint "$M" "$IMG" >/dev/null
