@@ -48,7 +48,7 @@ sys.exit(bad)
 PY
 if [[ ${ENABLE_THERMALD:-1} != 0 && ! -e $R/usr/libexec/scion-thermald ]]; then bad "no scion-thermald (steps.d/93-thermald.sh; ENABLE_THERMALD=0 leaves it out)"; fi
 # a library that goes into Apple's arm64e programs must be arm64e, and everything of ours signed for 16 KB pages
-for f in "$R"/usr/lib/{cam,libscion_*,libunixnu*,UniXNU*,bt*}.dylib "$R"/usr/libexec/{scion-*,unixnu-*,hakios-*}; do
+for f in "$R"/usr/lib/{cam,hevcenc27,libscion_*,libunixnu*,UniXNU*,bt*}.dylib "$R"/usr/libexec/{scion-*,unixnu-*,hakios-*}; do
     [[ -f $f ]] || continue
     r=$("$PY" -I "$H/macho-pages.py" "$f" 2>&1) || { bad "${f#"$R"}: $r"; continue; }
     case ${f##*/}:$r in *.dylib:*arm64e*" 16384") ok "${f#"$R"}: $r";; *.dylib:*) bad "${f#"$R"}: $r (a library for Apple's programs: arm64e, 16384)";;

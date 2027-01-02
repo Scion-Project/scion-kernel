@@ -1,8 +1,30 @@
-# HEIC writing on the S9: a software HEVC encoder for iOS 27
+# HEIC writing on the S9 and the Pixel 10: a software HEVC encoder for iOS 27
 
-Status: written and tested on computers (Linux and a Mac); **not yet run on a phone**. On by default since the enable sweep of
-18 Dec, behind two switches: the root step (`ENABLE_HEVC_ENC=0` leaves it out) and the boot-arg `hevcenc=1`, which is not on the S9's
-default line yet (the line is at XNU's 607-byte limit; the default moves into `hevcenc27.c` in a follow-up).
+Status (26 Dec): **HEIC pictures are written** with iOS's own software encoder, which this library registers in videocodecd (the
+default; needs no boot argument). Seen in iOS 27.3 (24C69) on the Pixel 10's kernel under QEMU: chronod's 48 icon files, all
+decoded on a Mac to the right icons; before, 0 bytes each. **Not yet run on a phone.** The kvazaar encoder (`hevcenc=1`) cannot
+write HEIC: see "Tile sessions".
+
+| `hevcenc` | what is registered for `hvc1` |
+|---|---|
+| not there, or 2 | iOS's own software encoder, `com.apple.videotoolbox.videoencoder.hevc.vcp` |
+| 1 | kvazaar, `org.scion.videoencoder.hevc.kvazaar`: compression sessions only, no HEIC |
+| 0 | nothing |
+
+`ENABLE_HEVC_ENC=0` leaves the library off the root.
+
+## Tile sessions
+
+CMPhoto does not make a compression session for a HEIC picture. It makes a *tile* compression session, for a picture of any size
+(the icons are 84x84), and the session's work is done in videocodecd. When such a session is made, VideoToolbox asks the encoder's
+class (version 3 or later) for four further functions, after those of a compression session: start a tile session, prepare,
+encode a tile, complete the tiles. An encoder without the first one is passed over, and when no other is left the session fails
+with -12782 ("unsupported operation"). That is the same error as with no encoder at all, so the first tests did not tell the two
+apart. Under QEMU with `hevcenc=1`, in videocodecd, chronod and PosterBoard alike, every write failed this way.
+
+iOS's own software encoder has start, encode and complete for tiles (prepare may be absent). Only its registration is missing
+on iOS, and the library makes up for that. Giving kvazaar the tile functions would work too, but gains nothing: iOS's encoder is
+there, and has NEON code.
 
 ## What is broken
 
@@ -43,6 +65,8 @@ Learnt by reading the 24B156 userland (iOS 27.2.1) by disassembly; described her
 
 ## What it is
 
+This and the next section are mostly about the kvazaar encoder (`hevcenc=1`).
+
 `tools/ios27/hevcenc/`:
 
 | File | What |
@@ -50,7 +74,7 @@ Learnt by reading the 24B156 userland (iOS 27.2.1) by disassembly; described her
 | `hevcenc_core.c`, `.h` | one picture (NV12, I420 or 8-bit grey; any stride, any size up to 8192) in, one IDR picture of HEVC Main out, as parameter sets plus slices with 4-byte lengths. kvazaar does the encoding |
 | `hevcenc27.c` | the VideoToolbox encoder: registered for `hvc1` with the ID `org.scion.videoencoder.hevc.kvazaar`, **as software** (it answers "no" to `UsingHardwareAcceleratedVideoEncoder`). It never takes Apple's encoder's ID or name, so a client that requires hardware still finds none |
 | `kvazaar.sh` | kvazaar fetched at a pinned commit and built as a static library (host or iOS) |
-| `build.sh` | `hevcenc27.dylib` and `heicprobe` for the phone (arm64, ad hoc signed) |
+| `build.sh` | `hevcenc27.dylib` and `heicprobe` for the phone (arm64, or arm64e for the Pixel 10; ad hoc signed) |
 | `heicprobe.c`, `heicprobe.plist` | the phone test's probe and its launchd job |
 | `hevcenc27test.c`, `mac-test.sh` | the encoder through VideoToolbox on a Mac |
 | `../fullroot/steps.d/97-hevc-enc.sh` | the root step (on by default since 18 Dec; `ENABLE_HEVC_ENC=0` leaves it out) |
@@ -112,50 +136,36 @@ snapshot perhaps 0.5–2 s. The probe measures this on the phone.
 Nothing on the phone makes a sound, vibrates, lights the LED or opens the camera. The probe and PosterBoard write only
 files.
 
-Build: `ENABLE_HEVC_ENC=1` for the root build. The step says
-`97-hevc-enc: /usr/lib/hevcenc27.dylib built ... to be inserted into: videocodecd`. Add `hevcenc=1` to the boot image's
-line.
+Build: the root as usual (the step is on). It says
+`97-hevc-enc: /usr/lib/hevcenc27.dylib built ... to be inserted into: videocodecd`. Nothing on the boot image's line.
 
-1. Boot, and after the home screen is up, read the console. Expected:
-   `SCIONHEVC[<pid>]: in videocodecd: a software HEVC encoder (kvazaar) registered for 'hvc1' (0); it is not hardware and says so`.
-   With the root built but no `hevcenc=1`: `... no boot-arg hevcenc=1 (or 2): nothing registered`.
+1. Boot, and after the home screen is up, read the console. Expected, as soon as something encodes or decodes:
+   `SCIONHEVC[<pid>]: in videocodecd: iOS's own software HEVC encoder (VCPHEVC) registered for 'hvc1' (0)`.
 2. The probe, as a launchd job (from the console shell it cannot reach videocodecd; DEVSH.md):
    `launchctl bootstrap system /usr/local/share/scion/heicprobe.plist`, wait about 20 s, then read
    `/private/var/tmp/heicprobe.log` and run `launchctl bootout user/foreground/org.scion.heicprobe`.
    Expected:
-   - `HEICPROBE: an 'hvc1' compression session: encoder ...kvazaar, software`;
+   - `HEICPROBE: an 'hvc1' compression session: encoder ...hevc.vcp, software`;
    - `HEIC 512x512: written` and `HEIC 1440x2960: written`, each with a time;
    - `read back as public.heic, PSNR ... (bar 30): pass`;
    - finally `HEICPROBE: RESULT PASS`.
-   The console then shows `SCIONHEVC[<videocodecd pid>]: picture 1: ...` lines with each picture's time.
-3. PosterBoard: open Settings > Wallpaper. The previews' backgrounds should be the wallpaper, not black. The console should
-   show `SCIONHEVC` picture lines from videocodecd and no `-12782` from PosterBoard.
-4. chronod: after a minute on the home screen, grep the console for `CMPhotoCompressionSessionAddImage`. Expected: no
-   `-12782` lines, where the same boot without `hevcenc=1` logs them.
-5. Record: the time per picture (videocodecd's lines and the probe's), videocodecd's memory before and after (`ps -o rss`),
-   and the probe's PSNR.
+3. PosterBoard: open Settings > Wallpaper. The previews' backgrounds should be the wallpaper, not black, and PosterBoard logs
+   no `-12782`.
+4. chronod: after some minutes on the home screen, `/private/var/mobile/Library/chronod/icons` holds one `.heic` for each app,
+   none of 0 bytes, and the log has no `CMPhotoCompressionSessionAddImage` with -12782.
+5. Record: the probe's time per picture and PSNR, videocodecd's memory before and after (`ps -o rss`).
 
-Variant B (compare): boot with `hevcenc=2`. iOS's own software HEVC encoder (VCPHEVC) is then registered under its own ID
-instead of kvazaar. Expect `... hevcenc=2: iOS's own software HEVC encoder (VCPHEVC) registered`. The probe then names
-`com.apple.videotoolbox.videoencoder.hevc.vcp`. If it works, it is probably faster (it has NEON code). If it fails or
-crashes videocodecd, stay with `hevcenc=1`.
-
-If the encodes turn out to run in the writer's own process (the probe's session works but PosterBoard still logs
--12782 and videocodecd shows no picture lines), rebuild with
-`HEVC_ENC_PROGRAMS="videocodecd PosterBoard chronod heicprobe"`. VideoToolbox's own record says "not for sandboxed
-encodes"; if a sandboxed writer then still finds no encoder, that is the reason, and it goes in the unknowns.
+Variant (compare): `hevcenc=1`, kvazaar instead. The probe's compression session passes and its HEIC files fail.
 
 **Safety stop:** if videocodecd crashes in a loop (`SCIONHEVC` lines repeating with new pids, or video playback broken),
-boot without `hevcenc=` (the library then does nothing) or rebuild without `ENABLE_HEVC_ENC`. Nothing persists: the
+boot with `hevcenc=0` (the library then does nothing) or rebuild with `ENABLE_HEVC_ENC=0`. Nothing persists: the
 library writes no file and no setting.
 
 ## Unknowns
 
-- Whether PosterBoard's and chronod's encodes run in videocodecd or in their own processes (step 3 or 4 answers it).
-- Whether CMPhoto uses VideoToolbox's tile session for large pictures (HEIC grids). The library offers no tile session.
-  If CMPhoto requires one, the probe's 1440x2960 picture fails while 512x512 passes.
+- PosterBoard's snapshots: not seen written yet (chronod's icons are; their encodes run in videocodecd).
 - The time per full-screen picture on the S9, and whether a sequence of snapshots is too slow.
-- 10-bit (HDR) wallpapers: refused (Main 10). CMPhoto then fails as before for those pictures only.
+- 10-bit (HDR) pictures: kvazaar refuses them (Main 10); whether iOS's encoder writes them has not been tried.
 - The MobileGestalt `HardwarePlatform` message seen in chronod's log is unrelated and unchanged.
 
 ## Stage 2 (design only): hardware HEVC encode on the Exynos MFC
