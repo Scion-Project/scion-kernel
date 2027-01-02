@@ -526,6 +526,8 @@ jobs:
         run: bash gate/channel/cachefix-test.sh
       - name: Which cores the Galaxy S9's scheduler is offered while the interface is in use (hakios.ui_cores.h), cpu0 dropped by mode, for a linger after the last use, mode 3 only while a finger drives frames and never in a lock or wake, never leaving nothing; eighteen broken variants must fail (sanitizers)
         run: sh tools/ui-cores-test.sh
+      - name: Compass's attitude and heading from the raw sensors (userland/src/motion_filter.h), every direction, whichever sensor speaks first, a gap, a magnetometer that stops (sanitizers)
+        run: sh tools/motion-filter-test.sh
       - name: Which cluster each QoS prefers on the Galaxy S9 and when it may spill to the other (hakios.amp_policy.h, the fork's Edge scheduler policy, kern.hakios.amp), the cores offered by mode, the run-time tuning; twenty-six broken variants must fail (sanitizers)
         run: sh tools/amp-policy-test.sh
       - name: Memory below an address for the Galaxy S9's 32-bit DMA engines (hakios.lowmem.h), the scan over the RAM beside the page array, which requests only it can serve, and the ceiling check after an allocation with phone 2's cases; fourteen broken variants must fail (sanitizers)
