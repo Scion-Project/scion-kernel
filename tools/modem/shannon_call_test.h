@@ -121,6 +121,86 @@ call_who(void)
 	return req.out;
 }
 
+/* the ring to the CP full, or as it was */
+static void
+call_ring_full(bool full)
+{
+	static uint16_t rp;
+	struct ring *r = &cp.ul[1];
+
+	if (full) {
+		rp = ipc_rd16(r->rp);
+		ipc_wr16(r->rp, (uint16_t)((ipc_rd16(r->wp) + 1) % r->len));
+	} else {
+		ipc_wr16(r->rp, rp);
+	}
+}
+
+/* the maintainers' remarks on the calls: a second call that ends, an answer the ring does not take, keys typed fast */
+static void
+test_call_order(void)
+{
+	static const uint8_t over1[4] = { 0, 1, 0, 4 }, over2[4] = { 0, 2, 0, 4 }, up2[4] = { 0, 2, 0, 3 };
+
+	link_up(7);
+	memset(&calls, 0, sizeof(calls));
+	audio_ready = true;
+	audio_on = audio_calls = 0;
+
+	/* somebody rings during a call and gives up: the call, its number and its audio stay, and the list is asked for */
+	call_listed(1, 1, "000100200");
+	CHECK(call_state() == CALL_ACTIVE && audio_on == 1 && audio_calls == 1);
+	calls.list_want = false;
+	call_message(0x02, 0x05, 3, over2, 4);
+	CHECK(call_state() == CALL_ACTIVE && strcmp(call_who(), "000100200") == 0 && audio_calls == 1 && calls.list_want);
+
+	/* keys: in their order, whatever comes within one pass */
+	CHECK(call_do(2, '1') == 0 && call_ticked()[0] != 0);
+	CHECK(call_do(2, 0) == 0 && call_do(2, '2') == 0 && call_do(2, 0) == 0 && call_do(2, '#') == 0 && call_do(2, 0) == 0);
+	CHECK(strcmp(call_ticked(), "020803:0200 020803:0132 020803:0200 020803:0123 020803:0200 ") == 0);
+	/* too many: refused, but never an end, so that no tone goes on */
+	CHECK(call_do(2, '1') == 0 && call_do(2, 0) == 0 && call_do(2, '2') == 0 && call_do(2, 0) == 0 && call_do(2, '3') == 0 &&
+	    call_do(2, 0) == 0 && call_do(2, '4') == 0 && call_do(2, '5') == EAGAIN && call_do(2, 0) == 0 && call_do(2, 0) == 0 &&
+	    call_do(2, '6') == EAGAIN);
+	/* the ring full: they wait, and go later once */
+	call_ring_full(true);
+	call_tick();
+	call_ring_full(false);
+	CHECK(strcmp(call_ticked(), "020803:0131 020803:0200 020803:0132 020803:0200 020803:0133 020803:0200 020803:0134 020803:0200 ") == 0);
+	CHECK(call_ticked()[0] == 0);
+
+	/* this call ends: at once, and what was typed goes nowhere, nor into the next call */
+	CHECK(call_do(2, '9') == 0);
+	call_message(0x02, 0x05, 3, over1, 4);
+	CHECK(call_state() == CALL_NONE && audio_on == 0 && call_ticked()[0] == 0);
+	call_listed(1, 1, "000100200");
+	CHECK(call_ticked()[0] == 0);
+	call_message(0x02, 0x05, 3, over1, 4);
+
+	/* another call's "connected" does not make the ringing one active */
+	call_listed(2, 5, "000100200");
+	call_message(0x02, 0x05, 3, up2, 4);
+	CHECK(call_state() == CALL_RINGING);
+
+	/* answered while the ring is full: again the next time, and once */
+	CHECK(call_do(1, 1) == 0 && call_ticked()[0] == 0 && audio_on == 1);
+	calls.answer_ms -= CALL_ROUTE_MS;
+	call_ring_full(true);
+	call_tick();
+	call_ring_full(false);
+	CHECK(calls.answer == 1 && strcmp(call_ticked(), "020401: ") == 0 && call_ticked()[0] == 0);
+
+	/* answered, then refused before it went: only refused */
+	call_message(0x02, 0x05, 3, over1, 4);
+	call_listed(2, 5, "000100200");
+	CHECK(call_do(1, 1) == 0 && call_ticked()[0] == 0);
+	calls.answer_ms -= CALL_ROUTE_MS;
+	CHECK(call_do(0, 1) == 0 && strcmp(call_ticked(), "020301: ") == 0 && call_ticked()[0] == 0);
+	audio_ready = false;
+	link_up(7);
+	memset(&calls, 0, sizeof(calls));
+}
+
 static void
 test_calls(void)
 {
@@ -225,6 +305,7 @@ test_calls(void)
 	cp.link = false;
 	call_tick();
 	CHECK(call_state() == CALL_NONE && audio_on == 0 && call_dialled("000100200") == ENXIO);
+	test_call_order();
 	audio_ready = false;
 	link_up(7);
 	memset(&calls, 0, sizeof(calls));
