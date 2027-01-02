@@ -37,7 +37,7 @@ finger_answers(id object, const char *name)
 	return object != NULL && class_getInstanceMethod(object_getClass(object), sel_registerName(name)) != NULL;
 }
 
-static void
+static BOOL
 finger_opens(void)
 {
 	static const char attempt[] = "_attemptUnlockWithPasscode:mesa:finishUIUnlock:";
@@ -47,7 +47,7 @@ finger_opens(void)
 
 	if (!finger_answers(manager, attempt) || !finger_answers(manager, "_userAuthController")) {
 		say("hakios: finger: SBLockScreenManager is not what it was: swipe to open\n");
-		return;
+		return YES;             /* (asking again changes nothing) */
 	}
 	/* it may still have the answer "locked" of a moment ago */
 	authentication = ((id (*)(id, SEL))objc_msgSend)(manager, sel_registerName("_userAuthController"));
@@ -56,6 +56,7 @@ finger_opens(void)
 	}
 	done = ((BOOL (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(manager, sel_registerName(attempt), NULL, YES, YES);
 	say("hakios: finger: the saved one: opening, answer %d\n", done);
+	return done;
 }
 
 /*
@@ -286,6 +287,24 @@ finger_lights(void)
 	((void (*)(id, SEL, long))objc_msgSend)(backlight, light, 1);
 }
 
+/*
+ * After a finger in the dark: the screen lit, and the lock screen opened as soon as it lets itself be. It needs a moment after the
+ * backlight and says no until then, so it is asked again, a second and a half in all.
+ */
+#define DARK_FIRST_MS           250
+#define DARK_AGAIN_MS           150
+#define DARK_TRIES              9
+
+static void
+finger_opens_soon(unsigned wait, unsigned tries)
+{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)wait * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+		if (!finger_opens() && tries > 1) {
+			finger_opens_soon(DARK_AGAIN_MS, tries - 1);
+		}
+	});
+}
+
 /* The kernel answers when something happened. A finger that opened the phone is acted on at once or not at all. */
 static void *
 finger_watch(__unused void *argument)
@@ -314,18 +333,15 @@ finger_watch(__unused void *argument)
 		seen = now.events;
 		if (now.last == FINGER_E_OPENED) {
 			if (now.dark != 0) {
-				/* the kernel matched in the dark, as it may: nothing can be shown until the screen is lit again,
-				   and the lock screen needs a moment more than the backlight to be there to open */
+				/* the kernel matched in the dark, as it may: nothing can be shown until the screen is lit */
 				say("hakios: finger: the saved one in the dark: the screen first\n");
-				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)800 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+				dispatch_async(dispatch_get_main_queue(), ^{
 					finger_lights();
-					dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)800 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-						finger_opens();
-					});
+					finger_opens_soon(DARK_FIRST_MS, DARK_TRIES);
 				});
 			} else {
 				dispatch_async(dispatch_get_main_queue(), ^{
-					finger_opens();
+					(void)finger_opens();
 				});
 			}
 		} else if (now.last == FINGER_E_OTHER) {
