@@ -644,6 +644,7 @@ cp_thread(__unused void *arg, __unused wait_result_t result)
 			cp.bands_asked = true;
 			ask_bands();
 		}
+		sms_tick();
 		if (now_ms() >= until) {
 			break;
 		}

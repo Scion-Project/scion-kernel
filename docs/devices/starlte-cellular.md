@@ -2,7 +2,7 @@
 
 December 2026. Seen on one SM-G960F (starlte) with a Play SIM (260-06, Poland), LTE: `pdp_ip0` gets an IPv4 address,
 scion-celld publishes it to configd, and Safari and applications use it. Off by default. Other networks, a SIM with a PIN, IPv6
-and roaming have not been tried. No SMS. Calls are not part of this.
+and roaming have not been tried. Texts are [below](#texts-sms). Calls are not part of this.
 
 This branch was run on that phone on 26 December: registered, the data context active, Safari on mobile data, 4.4 MB down with no
 packet dropped. The data context was up about 6 s after the attach profile was sent, by the log's one-second lines. The log lines at the end are from one of those.
@@ -26,7 +26,7 @@ Run again on 29 December from `main` (67bda38e), kernel, small root and system i
   The use shown is all of `pdp_ip0`'s as one entry: the kernel does not count by application. It goes on
   counting after a restart (19.3 MB before, 19.6 and then 23.0 MB after).
 - The modem looks for the SIM once, at the start: after putting one in, restart the phone. In the log `SIM status: 82` or `83` is ready, `80` is no card.
-- No calls, no texts, no choice of the network by hand.
+- No calls, no choice of the network by hand.
 
 ## Two things were missing
 
@@ -61,6 +61,40 @@ encrypted. The reader now refuses an encrypted inode, not the file system.
 `kern.hakios.cellular_data_on=0` takes the address and the route off `pdp_ip0` (the Mobile Data switch); 1 brings them back.
 `kern.hakios.cellular_{up,registered,bars,dbm,data,radio,bytes,operator,plmn}` are for the status bar, `cellular_{sim,roaming}` for `telephonyd`: a phone
 that loses its service keeps its SIM, and one away from home is said to roam (roaming has not been tried).
+
+## Texts (SMS)
+
+Messages sends and receives texts through the modem. The driver (`drivers/modem/shannon/hakios.shannon_sms.c`) keeps the last eight that
+came, answers the network for each once `telephonyd` has it, and hands one at a time to the modem; `telephonyd` ([telephonyd.md](../telephonyd.md)) turns them into
+what Messages reads. There is no boot argument for it: it works when the modem is registered.
+
+| sysctl (`kern.hakios.`) | |
+|---|---|
+| `cellular_sms_inbox` | write the last text's number had, read the next one: `number cut length:hex`. The texts up to that number are then answered to the network. Root only |
+| `cellular_sms_send` | write a text for the modem, `EBUSY` while one waits; read how many went, how many the modem answered, its last answer. Root only |
+| `cellular_smsc` | the SIM's service centre, empty until the modem has given it |
+
+**What was seen.** On 26 December, on one SM-G960F with a Play SIM, with the development build this was taken from: texts sent and received
+several times across restarts, one in several parts, and a notification on the lock screen.
+
+On 31 December this version, on the same phone: a kernel and small root with this code, the BlastDoor change below and #1180, over the system image that
+was already on it. Three texts came, one of them in two parts, each shown once and answered to the network after `telephonyd` had it; a notification
+came on the lock screen; a short text and one in two parts were sent, and the modem gave cause 0 for every part. The system image as
+`select-system.py` now makes it was not tried, nor a text that the network sends again.
+
+**What a text that comes needs besides:**
+
+- **A kernel change that is not here yet.** Messages opens a text in BlastDoor, whose services stop unless `sandbox_check()` says that
+  they are sandboxed. That answer belongs in `bsd/kern/kern_minimac.c` of the fork [Scion-Project/xnu](../xnu-fork.md). Without it a text is
+  received and answered to the network, and Messages does not show it: **it is lost.** Sending does not need it.
+- `com.apple.imdsmsrecordstore.plist` in the `/var` template: without the build in it, Messages takes every start for a system migration and
+  posts no notification. It names 20F66 (16.5), the only build this was tried with.
+- `System/Library/UserNotifications` and the regional data detector caches in the system image ([system-selection.md](../system-selection.md)).
+
+**Limits.** The network is told that a text has arrived when `telephonyd` has it, before Messages does: one that Messages had not fetched when
+`telephonyd` or the phone restarts is lost. With no `telephonyd` nothing is answered, and the network keeps the text and sends it again. A text the modem says nothing about for 45 s
+is shown as not sent, though it may have gone. MMS, iMessage and delivery reports to the sender have not been tried. No number and no
+word of a text is logged.
 
 ## Building
 

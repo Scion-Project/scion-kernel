@@ -32,6 +32,7 @@ driver SHANNON
 	file    bsd/dev/hakios.shannon_rfs.c
 	file    bsd/dev/hakios.shannon_pdp.c
 	file    bsd/dev/hakios.shannon_data.c
+	file    bsd/dev/hakios.shannon_sms.c
 	file    bsd/dev/hakios.shannon_sysctl.c
 	requires CELL
 	default n
