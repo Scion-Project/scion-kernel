@@ -23,6 +23,7 @@
 #define SHANNON_SYM_STR(x)      SHANNON_SYM_STR2(x)
 #define SHANNON_SYM(name)       __asm__(SHANNON_SYM_STR(__USER_LABEL_PREFIX__) "hakios_shannon_" #name)
 
+extern uint32_t shannon_vdp SHANNON_SYM(vdp);  /* hakios.shannon.c: cp_vdp= (0 by default) */
 extern uint32_t shannon_iaa SHANNON_SYM(iaa);  /* hakios.shannon.c: cp_iaa= (0 by default) */
 extern uint32_t shannon_gq SHANNON_SYM(gq);  /* hakios.shannon.c: cp_gq= (0 by default) */
 extern uint32_t shannon_act_layout SHANNON_SYM(act_layout);  /* hakios.shannon.c: cp_act= (0 by default; 2: the S9's own layout) */
@@ -183,6 +184,13 @@ void rings_receive(void) SHANNON_SYM(rings_receive);
 bool fmt_send(uint8_t group, uint8_t index, uint8_t type, const uint8_t *data, uint16_t n) SHANNON_SYM(fmt_send);
 void ask_phone_state(int state) SHANNON_SYM(ask_phone_state);
 void ask_bands(void) SHANNON_SYM(ask_bands);
+/* hakios.shannon_sms.c: a message of group 0x04 (m: after the header), and what waits to be sent */
+void sms_received(uint8_t index, uint8_t type, const uint8_t *m, uint32_t k) SHANNON_SYM(sms_received);
+void sms_tick(void) SHANNON_SYM(sms_tick);
+/* hakios.shannon_call.c: a message of the call (0x02) or the sound group (0x09), and what waits to be sent */
+void call_received(uint8_t group, uint8_t index, uint8_t type, const uint8_t *m, uint32_t k) SHANNON_SYM(call_received);
+void call_tick(void) SHANNON_SYM(call_tick);
+void call_gone(void) SHANNON_SYM(call_gone);
 void ask_version(void) SHANNON_SYM(ask_version);
 void print_text(const char *what, const uint8_t *p, uint32_t n) SHANNON_SYM(print_text);
 void fmt_received(const uint8_t *m, uint32_t n) SHANNON_SYM(fmt_received);

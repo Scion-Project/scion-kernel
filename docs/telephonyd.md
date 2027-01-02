@@ -79,8 +79,22 @@ which does not change when the service is lost; `cellular_registered` and `cellu
 - `telephonyd_data.h`: the bytes used, written down once a minute and kept across boots, which are told apart by `kern.bootsessionuuid`.
 - `serve_ctserver()`: the Mobile Data switch, `kern.hakios.cellular_data_on`.
 - `telephonyd_watch.h`: the clients told when something of this changes, looked at every 2 s.
+- `telephonyd_sms.h`: the texts of Messages, below.
+- `telephonyd_calls.h`: the Galaxy S9's calls, a service of our own, `com.hakios.calls` ([starlte-cellular.md](devices/starlte-cellular.md#calls)).
 
 The status bar's bars and the network's name in it come from `inject_sb.c`.
+
+## Texts
+
+`telephonyd_sms.h`, when the kernel has `kern.hakios.cellular_sms_send` (the S9's driver; see
+[starlte-cellular.md](devices/starlte-cellular.md#texts-sms)). `userland/src/phone/sms_pdu.c` makes and reads the messages.
+
+- **Sending.** `kSmsSendMessage` is put in a queue and answered at once. A long text goes in parts, each after the modem's word on the one
+  before. How it went is told with `postSMSMessageSent:success:messageID:err1:err2:`; it counts as sent only when the modem says so.
+- **Receiving.** The kernel is asked every 2 s. A text is told with `smsMessageReceived:msgID:`; Messages fetches it with
+  `kSmsRetrieveMessage` and lets go of it with `kSmsAcknowledgeMessage`. The parts of a long one wait for each other, 10 minutes at most.
+- **Once each.** The number of the last text taken is kept with `kern.bootsessionuuid` in `/private/var/db/com.hakios.telephonyd.sms-seq`, so a
+  restart of `telephonyd` does not give it again. One that Messages had not fetched by then is lost.
 
 ## Debugging
 

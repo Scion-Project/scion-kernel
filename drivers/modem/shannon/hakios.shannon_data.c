@@ -184,6 +184,18 @@ send_dns(void)
 /* ---- stage 6: the data context ---- */
 
 
+/* cp_vdp=N: how the CP is to make calls, told before the attach that the profile sets off */
+static void
+voice_domain(void)
+{
+	const uint8_t v[2] = { (uint8_t)shannon_vdp, (uint8_t)(shannon_vdp >> 8) };
+
+	if (shannon_vdp != 0) {
+		say("cp: the voice domain preference %u %u (0x0A2D, cp_vdp)\n", v[0], v[1]);
+		(void)fmt_send(0x0a, 0x2d, 0x03, v, sizeof(v));
+	}
+}
+
 /*
  * cp_iaa=2: the LTE attach profile set in low power mode, right before normal mode is asked for, as Android's RIL sets the
  * initial attach's access point name before the radio is on: the first attach then carries it. With cp_iaa=1 the profile
@@ -197,6 +209,7 @@ attach_profile_early(void)
 	if (shannon_iaa != 2 || cp.apn[0] == 0 || cp.iaa_sent) {
 		return;
 	}
+	voice_domain();
 	bzero(d, sizeof(d));
 	d[0] = 1;
 	d[1] = 1;
@@ -241,6 +254,7 @@ data_stage(void)
 			strlcpy((char *)d + 3, cp.apn, 101);
 			d[192] = 2;
 			cp.iaa_sent = true;
+			voice_domain();
 			cp.data_result = -1;
 			say("cp: STAGE 6: the LTE attach profile (0x0D14, 194 bytes) with the builder's access point name (cp_iaa=1)\n");
 			if (!fmt_send(0x0d, 0x14, 0x03, d, 194)) {

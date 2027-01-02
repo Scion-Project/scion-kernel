@@ -307,6 +307,7 @@ cs47l93_capture_mics(uint32_t word)
  * (cs47l93_capture_word()), or 0 when it ends. Never waits: the codec's own thread does the switching.
  */
 void hakios_cs47l93_capture(uint32_t word);
+void hakios_cs47l93_mic_call(bool muted, bool loud);    /* the main microphone in a call; loud: the loudspeaker plays beside it */
 #endif
 
 #endif /* HAKIOS_CS47L93_MIC_H */

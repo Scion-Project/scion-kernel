@@ -19,6 +19,9 @@
 		<true/>
 		<key>com.apple.commcenter.coretelephony.xpc</key>
 		<true/>
+		<!-- the Galaxy S9's calls (src/telephonyd_calls.h) -->
+		<key>com.hakios.calls</key>
+		<true/>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>/dev/console</string>
